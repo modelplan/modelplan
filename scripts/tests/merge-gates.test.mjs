@@ -1885,7 +1885,10 @@ test("D481: desktop.yml's PR GUI title is what the gate binds, and merge-gates r
   const sparse = /sparse-checkout: \|\n((?:\s+\S+\n)+)/.exec(gates)[1].trim().split(/\s+/);
   assert.ok(sparse.includes("desktop/native/tools/ci"), "main's GUI test map reaches the gate");
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
-  assert.match(jobIf, /\|\| \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.name == 'desktop'\n\s+&& startsWith\(github\.event\.workflow_run\.display_title, 'desktop PR GUI #'\)\)\n/);
+  assert.match(jobIf, /\|\| \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.path == '\.github\/workflows\/desktop\.yml'\n\s+&& startsWith\(github\.event\.workflow_run\.display_title, 'desktop PR GUI #'\)\)\n/);
+  // desktop.yml sets run-name, so workflow_run.name is the run title, never "desktop": match by path.
+  assert.doesNotMatch(jobIf, /workflow_run\.name == 'desktop'/, "the PR GUI clause must not match the workflow name");
+  assert.match(jobIf, /workflow_run\.path == '\.github\/workflows\/desktop\.yml'/);
   const evaluate = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(evaluate, /guiMaps: maps/, "evaluate.mjs passes the maps");
   assert.match(evaluate, /wr\.event === "workflow_dispatch"/, "a PR GUI run re-evaluates its PR");
