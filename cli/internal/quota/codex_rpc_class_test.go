@@ -724,6 +724,10 @@ func TestCodexRevokedDuringVersionDiscoveryStartsNothingMore(t *testing.T) {
 	if s := loadAccount(cache); s != nil && s.Status == "ok" {
 		t.Fatalf("a reading was recorded after the revocation: %+v", s)
 	}
+	// Ruling round 4: the probe that finished after the revocation leaves no memo behind.
+	if _, err := os.Stat(codexMemoPath(cache)); !os.IsNotExist(err) {
+		t.Fatalf("observed/%s was written after the revocation (%v)", codexMemoFile, err)
+	}
 }
 
 // The gate refuses every start once admission no longer holds, and allows them without a gate.

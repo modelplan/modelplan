@@ -100,9 +100,10 @@ func codexMemoLoad(cache string) *codexMemo {
 	return m
 }
 
-// save writes the memo (0600, atomically); best effort.
-func (m *codexMemo) save() {
-	if m.cache == "" {
+// save writes the memo (0600, atomically); best effort. After a consent revocation saved during
+// the read (the launch gate refuses) nothing is written (review macrevb-1316-3, ruling round 4).
+func (m *codexMemo) save(ctx context.Context) {
+	if m.cache == "" || codexLaunchRefused(ctx) != nil {
 		return
 	}
 	if len(m.Versions) > codexVersionsMax {
@@ -174,7 +175,7 @@ func codexOrder(ctx context.Context, m *codexMemo, home string) (order []string,
 			}
 		}
 	}
-	m.save()
+	m.save(ctx)
 	return order, false
 }
 
@@ -195,7 +196,7 @@ func (m *codexMemo) pinned(ctx context.Context, order []string) string {
 	}
 	if len(order) == 0 || codexPathKey(order[0]) != m.Pin.App || m.appKey(ctx, order[0]) != m.Pin.AppKey {
 		m.Pin = nil
-		m.save()
+		m.save(ctx)
 		return ""
 	}
 	for _, p := range order[1:] {
@@ -230,9 +231,9 @@ func codexFallbackRead(ctx context.Context, cache, failed string) (string, *rlRe
 	if err != nil {
 		return "", nil
 	}
-	if codexSource(failed) == "app" {
+	if codexSource(failed) == "app" && codexLaunchRefused(ctx) == nil {
 		m.Pin = &codexPinRecord{App: codexPathKey(failed), AppKey: m.appKey(ctx, failed), Alt: codexPathKey(next)}
-		m.save()
+		m.save(ctx)
 	}
 	return next, resp
 }
@@ -352,6 +353,9 @@ func (m *codexMemo) versionAt(ctx context.Context, p string, now time.Time) stri
 		return "" // consent changed: no program starts, and nothing is remembered
 	}
 	v := askCodexVersion(p)
+	if codexLaunchRefused(ctx) != nil {
+		return "" // consent changed while the probe ran: its answer is discarded, not remembered
+	}
 	if m.Versions == nil {
 		m.Versions = map[string]codexVersionProbe{}
 	}
@@ -465,7 +469,7 @@ func codexCLIInfo(ctx context.Context, cache, codex string) *codexCLI {
 		source = "override"
 	}
 	info := &codexCLI{Source: source, Version: m.versionAt(ctx, codex, codexClock())}
-	m.save()
+	m.save(ctx)
 	return info
 }
 
