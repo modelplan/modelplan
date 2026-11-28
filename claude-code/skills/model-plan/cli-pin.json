@@ -1,10 +1,10 @@
 {
-  "version": "0.5.77",
-  "release": "https://github.com/modelplan/modelplan/releases/download/v0.5.77",
+  "version": "0.5.78",
+  "release": "https://github.com/modelplan/modelplan/releases/download/v0.5.78",
   "sha256": {
-    "darwin_arm64": "68ca5d5887db29ae8fda20bbb6ac608d51853353c263fd69e5b434d2c4fb96ea",
-    "darwin_amd64": "74c123c99c9be2c76c065b5d9ece74dc90293aa73dfecdfe2047bcccde4462bc",
-    "linux_arm64": "0678b0e53371b6b9b412654957d3c2a4536698e90a1a688338470ce14d7a6e1c",
-    "linux_amd64": "c06c7afd58b65318768f930011bf016eef7c288f33da35a03ceede6ad597b2c1"
+    "darwin_arm64": "ec2339a27a8d11c8e71bf5218548bdbab72b86010984af730fc081330f6d64ea",
+    "darwin_amd64": "6bd7130977d466abf90d6b474be2ef2f382f76fa57591b41fde013a8fcfcfb74",
+    "linux_arm64": "c313b230bacc6818accd82f5ecc35c55aaea859bba458847039b7a8e188b5ce5",
+    "linux_amd64": "bccd7a9b033aa8365848fc2052a98510909d1f25a5a16cb5b88c0d01334bc73d"
   }
 }
