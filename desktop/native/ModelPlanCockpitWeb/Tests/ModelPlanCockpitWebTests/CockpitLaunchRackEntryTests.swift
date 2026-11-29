@@ -327,6 +327,27 @@ import XCTest
     XCTAssertEqual(failures, [])
   }
 
+  /// b7-owner-14 (owner 11-29): the boom had one width with the cockpit open and another closed. Through the real
+  /// controller: open from the icon (a 28 pt status item, narrower than the old closed clamp-only width), settle, close
+  /// the shutter, settle: the rack's panel keeps its width and its place under the icon.
+  func testB7Owner14TheBoomKeepsItsWidthAcrossAShutterToggle() async throws {
+    let fixture = try make(reduceMotion: true)
+    defer { fixture.page.discard() }
+    let window = try open(fixture)
+    try await until("the attached entrance is settled") { self.settledAtHome(fixture, window) }
+    let open = try XCTUnwrap(fixture.page.verificationRack.panel)
+    XCTAssertEqual(open.width, CockpitDockingBoom.drawnWidth(widest: CockpitLaunchRack.statusWidths.width))
+    fixture.page.toggleShutter()
+    try await until("the shutter is closed and the rack still") {
+      fixture.page.verificationLayout?.shutterClosed == true && !fixture.page.shutterMoving && !fixture.page.verificationRack.moving
+        && fixture.page.verificationRack.panel != nil
+    }
+    let closed = try XCTUnwrap(fixture.page.verificationRack.panel)
+    XCTAssertEqual(closed.width, open.width, "one piece, one width open and closed")
+    XCTAssertEqual(closed.minX, open.minX); XCTAssertEqual(closed.maxY, open.maxY)
+    XCTAssertEqual(failures, [])
+  }
+
   /// Owner 11-18: a shutter toggle while attached moves the rack's mask line with the slab, not in one step. Observed
   /// after each rack redraw driven by the shutter's frame animation, with monotonic times, the actual window
   /// height and the actual mask position at each one; no assumption about how often the main queue gets to run (CI

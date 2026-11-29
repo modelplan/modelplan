@@ -228,6 +228,52 @@ public struct CockpitShellLayout: Equatable, Sendable {
         guard open > shut else { return 1 }
         return 1 - min(1, max(0, (rackMaskDrop(windowHeight: windowHeight) - shut) / (open - shut)))
     }
+    /// b7-owner-15 (owner 11-29): the open canopy frame's outer edge near the left shoulder, in page px: (x, depth below
+    /// the window's top edge). Left of the shoulder the frame falls away in a wide rounded corner, so a mask line flat at
+    /// the shoulder's depth hid the boom's clamp over empty space there (the tower "stopping in mid-air", its hook cut
+    /// off). Measured on the built official page (first row at alpha >= 50 %); b7-rack-hull-edge.spec.mjs reads this
+    /// table from this file and checks it against the page. Right of the last sample the edge is above the shoulder
+    /// line, so the line governs there.
+    public static let openHullEdge: [CGPoint] = [
+        CGPoint(x: 8, y: 217), CGPoint(x: 10, y: 183), CGPoint(x: 12, y: 165), CGPoint(x: 14, y: 151), CGPoint(x: 16, y: 139),
+        CGPoint(x: 18, y: 128), CGPoint(x: 20, y: 118), CGPoint(x: 22, y: 109), CGPoint(x: 24, y: 101), CGPoint(x: 28, y: 85),
+        CGPoint(x: 32, y: 72), CGPoint(x: 36, y: 61), CGPoint(x: 40, y: 53), CGPoint(x: 44, y: 47), CGPoint(x: 48, y: 43),
+        CGPoint(x: 52, y: 39), CGPoint(x: 56, y: 36), CGPoint(x: 60, y: 34), CGPoint(x: 64, y: 32),
+    ]
+    /// The open canopy edge's depth (page px) at page column `x`, linear between the samples; the last sample's depth
+    /// right of the table.
+    static func hullEdgeDepth(atPageX x: CGFloat) -> CGFloat {
+        let edge = Self.openHullEdge
+        guard let first = edge.first, let last = edge.last else { return 0 }
+        if x <= first.x { return first.y }
+        if x >= last.x { return last.y }
+        let i = edge.firstIndex { $0.x >= x } ?? edge.count - 1
+        let a = edge[i - 1], b = edge[i]
+        return a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)
+    }
+    /// b7-owner-15: where the rack's hidden region starts in page column `x`, in points below the window's top edge, for a
+    /// window of `windowHeight`. The boom is hidden only where the cockpit is drawn: at the mask line, or lower where the
+    /// open canopy frame is lower (left of the shoulder), blended with the shutter like the line; closed, the cap's flat
+    /// first row. Left of the hull (the page's 8 px margin) nothing is drawn, so nothing hides the boom (the window height).
+    public func rackMaskDepth(atPageX x: CGFloat, windowHeight: CGFloat) -> CGFloat {
+        guard let first = Self.openHullEdge.first, x >= first.x else { return windowHeight }
+        let line = rackMaskDrop(windowHeight: windowHeight), shut = Self.shoulderDrop(closed: true) * scale
+        let open = 1 - shutterClosure(windowHeight: windowHeight)
+        return min(windowHeight, max(line, shut + (Self.hullEdgeDepth(atPageX: x) * scale - shut) * open))
+    }
+    /// b7-owner-15: the region of a cockpit window `frame` (screen coordinates, y up) the rack is hidden in: a polygon
+    /// whose top follows `rackMaskDepth` across the window, from its bottom-left corner clockwise.
+    public func rackHiddenOutline(frame: CGRect) -> [CGPoint] {
+        guard let first = Self.openHullEdge.first else { return [] }
+        let h = frame.height
+        var points = [CGPoint(x: frame.minX + first.x * scale, y: frame.minY)]
+        for sample in Self.openHullEdge {
+            points.append(CGPoint(x: frame.minX + sample.x * scale, y: frame.maxY - rackMaskDepth(atPageX: sample.x, windowHeight: h)))
+        }
+        let line = frame.maxY - rackMaskDrop(windowHeight: h)
+        points += [CGPoint(x: frame.maxX, y: line), CGPoint(x: frame.maxX, y: frame.minY)]
+        return points
+    }
     /// The porthole band the closed window leaves out above the slab (G3-108), in points.
     static func portholeBand(scale: CGFloat) -> CGFloat {
         ((stripTop - closedSlabBand) * scale).rounded(.down)

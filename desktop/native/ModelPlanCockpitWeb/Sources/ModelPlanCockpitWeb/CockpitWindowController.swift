@@ -707,6 +707,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     /// The rack clipping rectangle in its flipped view coordinates.
     public var verificationRackMask: CGRect? { (rack.panel?.contentView as? CockpitRackView)?.maskedOut }
+    /// b7-owner-15: the rack's hidden-region polygon in its flipped view coordinates.
+    public var verificationRackMaskOutline: [CGPoint]? { (rack.panel?.contentView as? CockpitRackView)?.maskedOutline }
     /// D430/D439/D447: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
     public var verificationBoom: (pose: CockpitDockingBoom.Pose?, clampTarget: CGFloat) { (rack.pose, clampTarget()) }
     /// Every ignition change sent to the page, in order.
@@ -2729,11 +2731,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// frame while the open or close runs), so nothing of it shows through the window (D175).
   private func refreshRack() {
     guard let window, !ending else { return }
-    var hidden: CGRect?
+    var hidden: CGRect?, outline: [CGPoint]?
     if let layout {
       let frame = rackHidesInHome ? layout.frame : window.frame
       let drop = layout.rackMaskDrop(windowHeight: frame.height)
       hidden = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(0, frame.height - drop))
+      // b7-owner-15: the boom is hidden only where the cockpit is drawn; left of the shoulder the canopy frame falls away
+      // and the clamp hangs over empty space, whole.
+      outline = layout.rackHiddenOutline(frame: frame)
     }
     // The canopy line the clamp meets: the attached frame's shoulder, known while the cockpit is home or the rack hides
     // in it (an open or close); otherwise the rack keeps the last one.
@@ -2753,7 +2758,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D378: under a hidden status item the boom hangs from the menu-bar edge anchor at that anchor's own width, so its
     // left side stays on the notch's right edge (the widest real status width, D447, is for a visible item).
     let icon = (rackExtension > 0 || clampClosure > 0) && shown ? rackIcon() : nil
-    rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, line: line,
+    rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, outline: outline, line: line,
                 slide: rackExtension, closure: clampClosure, lugShown: home)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationRackDrawn?()
