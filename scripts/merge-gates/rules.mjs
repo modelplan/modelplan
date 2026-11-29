@@ -14,6 +14,8 @@ import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } fro
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
+import { decisionTestProblem } from "./decision-tests.mjs";
+export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
 export const REPO = "modelplan/modelplan";
@@ -759,7 +761,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -832,6 +834,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
+  // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
+  const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);

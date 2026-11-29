@@ -225,6 +225,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	// Classify the provider file only during a live, admitted read, under the
 	// consent reader lock. Route discovery itself remains metadata-only.
+	rerouted := false
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode" &&
 		(selected == nil || selected["zai"]) && (g.StillValid == nil || g.StillValid()) {
 		if zcodeProviderFileKeyless(g.ConfigSource.SettingsPath) {
@@ -238,9 +239,20 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			home, _ := os.UserHomeDir()
 			_, mode := consent.Current()
 			applyZCodeLogin(&p, home, state, mode, glmSourceConfigured(p))
+			// The key route is gone when the saved login took over, or when the login is still
+			// waiting for its Keychain choice (D380) and so holds no route at all.
+			_, hasRoute := p.ReaderAccessGrant("zai")
+			rerouted = zcodeLoginRoute(p, "zai") || !hasRoute
 		}
 	}
-	if scope, _ := ctx.Value(refreshScopeKey{}).(string); scope != "" && !zaiScopeMatches(p, scope) {
+	scope, _ := ctx.Value(refreshScopeKey{}).(string)
+	if scope != "" && (!zaiScopeMatches(p, scope) || rerouted && scope == consent.ScopeZaiAccountUsageAPIKey) {
+		if rerouted {
+			// The memory-only keyless classification moved the route to the saved login during
+			// this check (first read after each engine start). Nothing was read or sent: defer
+			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
+			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
+		}
 		return errors.New("reader scope does not match selected route")
 	}
 	sessionRead := false
@@ -934,7 +946,7 @@ func credentialStageFailure(e readerEntry) bool {
 // With ZCode's QR-code sign-in present but its saved-login scope not allowed (D369), the fixed reason
 // is "consent required": the row offers the consent action and shows no data.
 func applyZCodeNoProviderFile(r *Report, p Paths) {
-	if !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && p.ZCodeKeychainPending == "" {
+	if !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" {
 		return
 	}
 	// S6 (#1031 sampling): a selected, admitted pasted GLM key is a route that can run; its own
@@ -945,6 +957,10 @@ func applyZCodeNoProviderFile(r *Report, p Paths) {
 	cause := SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "unsupported_login", ErrorCode: "unsupported_login"}
 	if p.ZCodeLoginConsent {
 		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "consent_required", ErrorCode: "consent_required"}
+	}
+	if p.ZCodeLoginDenied {
+		// A refused saved-login scope is shown as refused and never offered again (#1182 sampling).
+		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "consent_denied", ErrorCode: "consent_denied"}
 	}
 	if code := map[string]string{"unset": "keychain_unset", "denied": "keychain_denied"}[p.ZCodeKeychainPending]; code != "" {
 		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: code, ErrorCode: code}

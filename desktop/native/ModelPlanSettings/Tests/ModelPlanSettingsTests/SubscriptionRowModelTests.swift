@@ -137,6 +137,29 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertNil(calm.added[0].fix)
     }
 
+    /// b7-owner-11g: ZCode's saved-login scope is off by default; the engine reports consent_required and has no row.
+    /// The row says so and needs attention instead of "Reading..." forever.
+    func testConsentRequiredWithNoEngineRowShowsThePermissionReason() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_required")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "consent_required", tool: "zai", toolName: "Zai"))
+        XCTAssertEqual(row.status, entry.reason)
+        XCTAssertEqual(row.status.english, "ZCode sign-in found; reading it needs your permission")
+        XCTAssertEqual(row.fix?.action, entry.action)
+        XCTAssertEqual(row.fix?.target, .openSettings)
+        XCTAssertTrue(row.needsAttention)
+    }
+
+    func testConsentDeniedWithNoEngineRowIsNotShownAsReading() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_denied")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        XCTAssertNotEqual(row.status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertTrue(row.needsAttention)
+        XCTAssertEqual(row.fix?.target, .openSettings)
+    }
+
     func testDetectedNotAddedAndNotInstalledSections() {
         let tools = [tool("claude"), tool("codex"), tool("cursor"), tool("grok", block: .notSignedIn, readable: false), tool("gemini", detected: false)]
         let model = build([sub("claude", vendor: "claude")], order: ["claude"], tools: tools, reading: ["codex"])

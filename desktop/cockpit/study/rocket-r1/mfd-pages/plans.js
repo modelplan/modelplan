@@ -132,10 +132,12 @@ export function usageBlock(a,ui){
  if(rangeOf(ui)==='today')return `<div class="sp-stats" data-days="today"><p class="mp-empty">${t('mfd.rangeNoToday')}</p></div>`;
  const days=rangeOf(ui)==='30d'?30:7,w=a.usageStats?.[`recent${days}d`],s=w?.sums,rate=w?.metrics?.generationTps;
  const hit=s?.inputTokens!=null&&s?.cacheReadTokens!=null&&s.inputTokens+s.cacheReadTokens>0?s.cacheReadTokens/(s.inputTokens+s.cacheReadTokens):null;
+ // b7-owner-4: the big figure is the total: input + output + cache read + cache write. One unreported kind makes it unknown.
+ const kinds=s?[s.inputTokens,s.observedOutputTokens,s.cacheReadTokens,s.cacheWriteTokens]:[],total=kinds.length&&kinds.every(v=>typeof v==='number'&&Number.isFinite(v))?kinds.reduce((p,v)=>p+v,0):null;
  const rows=s?[[t('mfd.statInput'),tok(s.inputTokens)],[t('mfd.statOutput'),tok(s.observedOutputTokens)],
   [t('mfd.statCache'),tok(s.cacheReadTokens)],[t('mfd.statWrite'),tok(s.cacheWriteTokens)],
   [t('mfd.statHit'),hit==null?'--':`${Math.round(hit*100)}%`],[t('mfd.statSpeed'),rate?.status==='ok'?`${Math.round(rate.value)} t/s`:'--']]:[];
- return `<div class="sp-stats" data-days="${days}"><span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle',{d:days})} · ${t('mfd.statsScope')}</span>${rows.length?rows.map(([k,v])=>`<span class="stat"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join(''):`<span class="missing">${t('mfd.statsMissing')}</span>`}</div>`;
+ return `<div class="sp-stats" data-days="${days}"><span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle',{d:days})} · ${t('mfd.statsScope')}</span>${total!=null?`<span class="stat-total"><span>${t('mfd.statTotal')}</span><b>${esc(tok(total))}</b></span>`:''}${rows.length?rows.map(([k,v])=>`<span class="stat"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join(''):`<span class="missing">${t('mfd.statsMissing')}</span>`}</div>`;
 }
 
 // CKP-MFD-64 (V1-FINAL 8.2): the subscription the page expands. A chosen scope wins; with fewer than 3 subscriptions

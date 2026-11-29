@@ -220,7 +220,12 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	delete(p.ReaderAccess.Grants, "zai")
 	p.ZCodeNoProviderFile = false
 	if !state.AllowsScope(scope, mode) {
-		p.ZCodeLoginConsent = true
+		// Offer consent only for an undecided scope; a refusal stays refused (#1182 sampling).
+		if state.ScopeDenied(scope) {
+			p.ZCodeLoginDenied = true
+		} else {
+			p.ZCodeLoginConsent = true
+		}
 		return
 	}
 	// D380 (macrev2-1162-1): every store waits for the scope's own Keychain choice. ZCode can bind a

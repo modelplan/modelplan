@@ -115,11 +115,11 @@ function priced(){
   daily:[{at:localDay(1),source:'codex',estimatedUsd:6,pricedTokens:900,unpricedTokens:100},{at:localDay(0),source:'codex',estimatedUsd:3,pricedTokens:180,unpricedTokens:20}]};
  return data;
 }
-test('WP-12 CKP-MFD-60 wire cost draws one bar per day, the ≈cost total and the unpriced note',async({page})=>{
+test('WP-12 CKP-MFD-60 wire cost draws one bar per day, the ≈cost beside the token total and the unpriced note',async({page})=>{
  await open(page,priced());
  await expect(page.locator('.pg-overview svg.ov-chart')).toHaveCount(1);
  await expect(page.locator('.pg-overview .ov-bucket')).toHaveCount(7);
- await expect(page.locator('.pg-overview .ov-top .ov-total')).toContainText('9');
+ await expect(page.locator('.pg-overview .ov-top .ov-usd')).toContainText('9');await expect(page.locator('.pg-overview .ov-top .ov-total')).not.toContainText('≈');
  await expect(page.locator('.pg-overview .ov-note')).toContainText('has no public price');
 });
 

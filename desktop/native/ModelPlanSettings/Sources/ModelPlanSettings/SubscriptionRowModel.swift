@@ -85,6 +85,11 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         return code
     }
 
+    /// The consent codes a reading-by-default tool with no engine row must show instead of "Reading…".
+    static func consentCode(_ code: String?) -> String? {
+        code == "consent_required" || code == "consent_denied" ? code : nil
+    }
+
     /// D87 slice 8: one prerequisite line per tool on the first-run list, from the same table as the rows.
     /// What it says: a problem to fix first (not signed in, command missing, ...), else that a Keychain
     /// prompt will appear, else that nothing more is needed.
@@ -170,7 +175,9 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 if tool.canRead && isReading(tool.tool) {
                     // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
                     // D322: a reader that failed before any account exists says why, with the table's cause and next step.
-                    let failCode = actionableCode(toolFacts?.code)
+                    // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
+                    // keeps dropping these codes through actionableCode, only this no-engine-row case keeps them.
+                    let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
                     let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
                     pending.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .added,
                                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: true,

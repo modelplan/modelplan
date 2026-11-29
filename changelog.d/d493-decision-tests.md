@@ -1,0 +1,1 @@
+The merge gate now fails a PR that deletes or retitles a test naming an approved decision (unless it says `Supersedes: D<n> by D<m>`) and a PR that claims `Decisions: D<n>` without adding a test that names it; this applies to PRs branched after this change.

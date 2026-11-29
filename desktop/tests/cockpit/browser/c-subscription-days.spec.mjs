@@ -59,11 +59,11 @@ test('D59 the cycle key switches the history between the 5h and weekly windows',
  await key.locator('b').nth(0).click();await expect(page.locator('.cy')).toHaveCount(1);
 });
 
-test('D59 the 30-day credits total stays unknown without a daily credits history',async({page})=>{
+test('D59 / b7-owner-4 without a daily credits history there is no 30-day credits line at all (never "30 d --")',async({page})=>{
  const data=fixture();data.details.subscriptions[0].credits={balance:1200,observedAt:new Date(NOW-6e4).toISOString()};
  await open(page,data);await subscription(page);
  await expect(page.locator('.mfd-page .cr-bal')).toHaveText('1,200');
- await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveText('30 d --');
+ await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveCount(0);await expect(page.locator('.mfd-page')).not.toContainText('30 d --');
  await expect(page.locator('.mfd-page svg.cr-30')).toHaveCount(0);
  // Credits belong to Now; the History tab shows resets and cycles only.
  await page.locator('[data-opt="tab"] b').nth(1).click();

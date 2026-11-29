@@ -21,7 +21,7 @@ import {calendarModel,type CalModel} from './calendar-model.js';
 import {paintStrip,stripCard} from './calendar-page.js';
 import {mountHoverCards} from './hover-card.js';
 import {pageOfSubscription,type LayoutPage} from './plugin-layout.js';
-import {engineView,rowsTemplate} from '../study/rocket-r1/engine-view.js';
+import {engineView,rowsTemplate,numInk} from '../study/rocket-r1/engine-view.js';
 import {setLanguage,t} from '../study/rocket-r1/i18n.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
@@ -186,7 +186,10 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const entries=[...host.querySelectorAll<HTMLElement>('.qtxt[data-full],.qrv-p[data-full],.ek-name[data-full],.qrv-c[data-full],.qrv-x[data-full],.pl-fit[data-full]')]
    .filter(e=>e.isConnected&&e.clientWidth>0).map(e=>({e,forms:[e.dataset.full,e.dataset.short,e.dataset.small].filter((v):v is string=>!!v)}));
   // Batch writes and width reads: interleaving them forces a full layout for each label on a page switch.
-  const setText=(e:HTMLElement,text:string)=>{if(e.textContent!==text)e.textContent=text;};
+  const setText=(e:HTMLElement,text:string)=>{
+   // The reserve line keeps its numbers in value ink (B3): those two spans are redrawn with the numbers marked.
+   if(e.matches('.qrv-c,.qrv-p')){const marked=numInk(text);if(e.innerHTML!==marked)e.innerHTML=marked;return;}
+   if(e.textContent!==text)e.textContent=text;};
   for(const {e,forms} of entries)setText(e,forms[0]??'');
   for(let i=1;i<=2;i++){
    const shorten=entries.filter(({e,forms})=>i<forms.length&&e.scrollWidth>e.clientWidth);

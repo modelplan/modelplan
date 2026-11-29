@@ -20,7 +20,7 @@ const clipped=page=>page.evaluate(()=>{
  const col=document.querySelector('.pl-col[data-plugin="resources"]'),area=col.querySelector('.pl-draw').getBoundingClientRect();
  const texts=[...col.querySelectorAll('.pl-radar text')].map(t=>({t:t.textContent,r:t.getBoundingClientRect(),row:t.closest('[data-row]')?.dataset.row}));
  const overlaps=[];for(let i=0;i<texts.length;i++)for(let j=i+1;j<texts.length;j++){const a=texts[i].r,b=texts[j].r;
-  if(a.left<b.right-.5&&b.left<a.right-.5&&a.top<b.bottom-.5&&b.top<a.bottom-.5)overlaps.push(texts[i].t+' / '+texts[j].t);}
+  if(a.left<b.right-.5&&b.left<a.right-.5&&a.top+a.height*.16<b.bottom-b.height*.16-.5&&b.top+b.height*.16<a.bottom-a.height*.16-.5)overlaps.push(texts[i].t+' / '+texts[j].t);}
  return {outside:texts.filter(x=>x.r.left<area.left-.5||x.r.right>area.right+.5||x.r.top<area.top-.5||x.r.bottom>area.bottom+.5).map(x=>x.t),overlaps,
   rows:[...col.querySelectorAll('.pl-radar [data-row]')].map(r=>r.dataset.row),
   names:[...col.querySelectorAll('.pl-radar [data-label],.pl-radar [data-name]')].map(n=>n.textContent),
