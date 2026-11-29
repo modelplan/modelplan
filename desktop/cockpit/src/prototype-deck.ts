@@ -103,7 +103,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   if(k!=null||!same)ghost.classList.remove('back');else if(ghost.classList.contains('back'))return;
   if(k!=null)ghost.dataset.for=owner;else delete ghost.dataset.for;
   ghost.hidden=k==null;line.hidden=k==null||Math.abs(k-.5)<.001;ghost.classList.toggle('drag',dragging);
-  if(k==null){ghost.style.removeProperty('--k');return;}ghost.style.setProperty('--k',String(k));line.style.setProperty('--k0','.5');line.style.setProperty('--k1',String(k));line.style.setProperty('--kl',String(leverK));
+  if(k==null){ghost.style.removeProperty('--k');return;}ghost.style.setProperty('--k',String(k));line.style.setProperty('--k0','.5');line.style.setProperty('--k1',String(k));
  }
  // The travel position under the pointer: 0 = Max .. 1 = Low, on the same rows as the level labels (pad at both ends).
  function travelK(travel:HTMLElement,clientY:number){

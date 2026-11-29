@@ -39,11 +39,12 @@ export async function openThrottles(page,{theme='night',tier='tall',height=890,g
  await page.waitForFunction(()=>document.querySelectorAll('.fd-cap').length&&[...document.querySelectorAll('.fd-cap')].every(c=>!c.getAnimations().length));
  return {send,receive};
 }
-const centres=page=>page.locator('.fd-ch:not(.empty)').evaluateAll(list=>list.map(ch=>{const mid=e=>{const r=e.getBoundingClientRect();return r.left+r.width/2;};
+const centres=page=>page.locator('.fd-ch:not(.empty)').evaluateAll(list=>list.map(ch=>{const mid=e=>{const r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=new DOMMatrix(cs.transform).c||0,oy=parseFloat((cs.transformOrigin||'0 0').split(' ')[1])||0;return r.left+r.width/2-(r.height/2-oy)*t;};
  return {name:ch.querySelector('.st-name').textContent,column:mid(ch),slot:mid(ch.querySelector('.fd-slot')),lever:mid(ch.querySelector('.fd-cap')),strip:mid(ch.querySelector('.fd-strip')),frame:ch.querySelector('.fd-cap').dataset.frame};}));
 // The vertical centre of a level label (Max .. Low) beside the travels: the detent rows.
 const row=(page,level)=>page.locator(`.sc-l[data-level="${level}"]`).first().evaluate(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;});
-const box=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,top:r.top,bottom:r.bottom,width:r.width,height:r.height};});
+// B7: the cap is sheared about its grip row, so its box middle moves; x is the tile's centre line at that grip row (the unsheared x).
+const box=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=new DOMMatrix(cs.transform).c||0,oy=parseFloat((cs.transformOrigin||'0 0').split(' ')[1])||0;return {x:r.left+r.width/2-(r.height/2-oy)*t,y:r.top+r.height/2,top:r.top,bottom:r.bottom,width:r.width,height:r.height};});
 const channel=(page,i)=>page.locator('.fd-ch:not(.empty)').nth(i);
 // D405 (owner 11-24): the slot is code-drawn on the tilted lever face, so its centre line leans for the outer columns. The
 // centre x of a column's slot at page row y, read from the drawn slot polygon.
@@ -104,6 +105,29 @@ for(const theme of ['night','day'])
   }
  });
 
+// B7 real lever perspective (owner 11-29): the real lever follows the slanted slot at EVERY effort in EVERY slot: its grip centre and the
+// pivot end of its baked arm (tile x = middle, the slot-centre pivot row) both lie on the drawn slot line within 1 px. The baked arm is
+// vertical in the sprite, so the cap is sheared about its grip centre by the slot's slope; without that the arm's pivot end is up to 2 px
+// off the line in the outer slots (the long Low and Max arms).
+for(const theme of ['night','day'])
+ test(`B7 the real lever grip and arm lie on the slot line at every effort in every slot (${theme})`,async({page})=>{
+  const {send,receive}=await openThrottles(page,{theme});
+  for(const eff of ['low','medium','high','xhigh','max']){
+   const data=throttleData({glmEfforts:['low','medium','high','xhigh','max']});data.details.sessions.forEach(x=>{x.effort=eff;});
+   expect(await receive(send('display',{data}))).toBe(true);
+   await page.waitForFunction(()=>[...document.querySelectorAll('.fd-cap')].every(c=>!c.getAnimations().length));
+   for(let i=0;i<3;i++){
+    const ch=channel(page,i);
+    const m=await ch.locator('.fd-cap').evaluate(c=>{const b=c.getBoundingClientRect(),cs=getComputedStyle(c),mat=new DOMMatrix(cs.transform),oy=parseFloat(cs.transformOrigin.split(' ')[1]),u=b.height/134,t=mat.c;
+     const layoutX=b.left+b.width/2-(b.height/2-oy)*t; // the skew moves the box's middle by (middle row - origin row) x tan
+     return {top:b.top,u,oy,t,layoutX,frame:Number(c.dataset.frame)};});
+    const gripX=m.layoutX,gripY=m.top+m.oy,pivotY=m.top+65*m.u,pivotX=m.layoutX+(65*m.u-m.oy)*m.t;
+    expect(Math.abs(gripX-await slotLine(ch,gripY)),`slot ${i} ${eff} grip on the slot line`).toBeLessThanOrEqual(1);
+    expect(Math.abs(pivotX-await slotLine(ch,pivotY)),`slot ${i} ${eff} arm pivot end on the slot line`).toBeLessThanOrEqual(1);
+   }
+  }
+ });
+
 test('G3-92 a Max-only model shows no ghost: keys, drag and label clicks all land on its one effort',async({page})=>{
  await openThrottles(page);
  const glm=channel(page,2),slider=glm.locator('[role=slider]');await slider.focus();
@@ -118,7 +142,7 @@ for(const [tier,height,u] of [['tall',890,TALL_U]])
  test(`CKP-FAD-24 the baked throttle is drawn per theme at the travel's scale (${tier})`,async({page})=>{
   const {send,receive}=await openThrottles(page,{tier,height});
   const sol=channel(page,0),lever=await box(sol.locator('.fd-cap'));
-  expect(lever.width).toBeCloseTo(64*u,1);expect(lever.height).toBeCloseTo(134*u,1);
+  expect(await sol.locator(".fd-cap").evaluate(e=>e.offsetWidth)).toBeCloseTo(64*u,0);expect(lever.height).toBeCloseTo(134*u,1);
   // the grip of the baked lever sits on its detent row (Max 16.5 u .. Low 113.5 u inside the frame)
   expect(Math.abs(await grip(sol)-await row(page,'High'))).toBeLessThanOrEqual(.6);
   // D405: the slot is code-drawn; no plate bitmap. The lever art follows the theme.
@@ -151,16 +175,14 @@ test('CKP-FAD-24/-17 a drag moves the blue ghost continuously and snaps it to th
  // between the detents the ghost follows the pointer (no snapping while dragging)
  const between=med+(low-med)*.7;await page.mouse.move(t.x,between,{steps:4});
  await expect(ghost).toBeVisible();expect(Math.abs((await box(ghost)).y-between)).toBeLessThanOrEqual(1);
- const drawn=await box(line);expect(Math.abs(drawn.top-pivot)).toBeLessThanOrEqual(1);expect(Math.abs(drawn.bottom-between)).toBeLessThanOrEqual(1);
+ await expect(line).toBeHidden(); // option B: no ghost rod
  expect(await lever.getAttribute('data-frame')).toBe(frameFor('High'));
  await page.mouse.up();
  // released 70 % of the way to Low: the trial is Low, the ghost sits on the Low row and the real lever stays on High
  await expect(travel).toHaveAttribute('aria-valuetext','Low');await expect(travel).toHaveAttribute('data-trial','Low');await expect(travel).toHaveAttribute('data-lever','High');
  await expect.poll(async()=>Math.abs((await box(ghost)).y-low)).toBeLessThanOrEqual(1);
  expect(await lever.getAttribute('data-frame')).toBe(frameFor('High'));await expect(sol.locator('.cd-try')).toContainText('Low');
- const spans=await box(line);expect(Math.abs(spans.top-pivot)).toBeLessThanOrEqual(1);expect(Math.abs(spans.bottom-low)).toBeLessThanOrEqual(1);
- // the rod is faint (a quarter of the trial blue's opacity), still visible
- expect(await line.evaluate(e=>getComputedStyle(e).backgroundColor)).toMatch(/^color\(srgb 0\.62\d* 0\.82\d* 1 \/ 0\.25\)$|^rgba\(159, 210, 255, 0\.25\)$/);
+ await expect(line).toBeHidden();
  // dropping the ghost back on the real lever cancels the trial (CKP-FAD-17)
  const g=await box(ghost);await page.mouse.move(t.x,g.y);await page.mouse.down();await page.mouse.move(t.x,high+3,{steps:4});await page.mouse.up();
  await expect(travel).toHaveAttribute('data-trial','');await expect(ghost).toBeHidden();await expect(line).toBeHidden();await expect(travel).toHaveAttribute('aria-valuetext','High');
@@ -222,24 +244,12 @@ for(const theme of ['night','day'])for(const dsf of [1,2])for(const [tier,height
     const ch=channel(page,i),slider=ch.locator('[role=slider]');await slider.focus();for(const k of keys)await page.keyboard.press(k);
     await expect(slider).toHaveAttribute('aria-valuetext',to);await expect(slider).toHaveAttribute('data-lever',from);
     await expect.poll(async()=>Math.abs((await box(ch.locator('.fd-ghost'))).y-rows[to]),{timeout:15000}).toBeLessThanOrEqual(.6);
-    const rod=await box(ch.locator('.fd-tline')),lever=await box(ch.locator('.fd-cap')),ghost=await box(ch.locator('.fd-ghost'));
-    // the lever pivots about the slot centre: the rod runs from that pivot (midway between the Max and Low rows) to the ghost
-    const pivot=(rows.Max+rows.Low)/2,down=rows[to]>pivot;
-    expect(Math.abs((down?rod.top:rod.bottom)-pivot),'rod starts at the slot-centre pivot').toBeLessThanOrEqual(.6);
-    expect(Math.abs((down?rod.bottom:rod.top)-rows[to]),'rod ends on the ghost detent').toBeLessThanOrEqual(.6);
+    const lever=await box(ch.locator('.fd-cap')),ghost=await box(ch.locator('.fd-ghost'));
+    // option B (owner 11-29): no ghost rod
+    await expect(ch.locator('.fd-tline')).toBeHidden();
     expect(Math.abs(await grip(ch)-rows[from]),'lever grip on its own detent row').toBeLessThanOrEqual(.6);
     // D405: every part sits on the (tilted-face) slot line at its own row
     for(const [name,x,y] of [['ghost',ghost.x,ghost.y],['lever',lever.x,await grip(ch)]])expect(Math.abs(x-await slotLine(ch,y)),name+' on the slot line').toBeLessThanOrEqual(.5);
-    // B7: the rod joins the real arm's pivot end (x of the lever's own row, pivot row) to the ghost's centre: its middle is halfway between them
-    expect(Math.abs(rod.x-(ghost.x+lever.x)/2),'rod middle between the lever x and the ghost x').toBeLessThanOrEqual(.8);
-    // the rod is faint but visible; in the day theme it is the dark blue
-    // the ghost rod is as wide as the real lever's rod (5 u)
-    // the rod's own width (its box, before the skew along the tilted slot line: macrevb-1229-2)
-    const rodWidth=await ch.locator('.fd-tline').evaluate(e=>parseFloat(getComputedStyle(e).width));
-    expect(Math.abs(rodWidth-5*TALL_U),'ghost rod width').toBeLessThanOrEqual(.5);
-    const bg=await ch.locator('.fd-tline').evaluate(e=>getComputedStyle(e).backgroundColor);
-    if(theme==='night')expect(bg).toMatch(/0\.25\)$/);
-    if(theme==='day')expect(bg).toMatch(/0\.55\)$/);
    }
   } finally { await ctx.close(); }
  });
