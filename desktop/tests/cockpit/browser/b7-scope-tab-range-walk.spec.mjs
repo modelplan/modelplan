@@ -22,7 +22,7 @@ for(const scenario of walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoadin
  const tabs=await page.locator('.mfd-pk .pk').evaluateAll(k=>k.map(b=>b.dataset.mfd));
  const ranges=await page.locator('[data-range-key]').evaluateAll(k=>k.map(b=>b.dataset.rangeKey));
  expect(tabs).toHaveLength(5);expect(ranges).toHaveLength(3);
- let cases=0;
+ let pairCases=0,cases=0,prevTab=null,prevSig='';
  for(const scope of scopes){
   const key=scope==='all'?page.locator('.eng-krow [data-all]'):page.locator(`.eng-keys .ek[data-sub="${scope}"]`);
   await key.click();
@@ -35,8 +35,12 @@ for(const scenario of walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoadin
      const pk=document.querySelector(`.mfd-pk .pk[data-mfd="${tab}"]`),page=document.querySelector('.mfd-page');
      const r=page?.getBoundingClientRect();
      return {active:pk.classList.contains('on')||pk.getAttribute('aria-pressed')==='true'||pk.getAttribute('aria-selected')==='true'||pk.getAttribute('aria-current')==='page',
-      hasPage:!!page,w:r?.width??0,h:r?.height??0,text:(page?.innerText??'').trim().length,shown:page?[...page.querySelectorAll('*')].filter(e=>{const c=e.getBoundingClientRect();return c.width>0&&c.height>0&&c.left>=r.left-1&&c.top>=r.top-1&&c.right<=r.right+1&&c.bottom<=r.bottom+1&&(e.textContent??'').trim().length>0&&!e.closest('[hidden]');}).length:0,visible:page?getComputedStyle(page).visibility!=='hidden'&&getComputedStyle(page).display!=='none':false};
+      hasPage:!!page,cls:page?.className??'',sig:page?.innerText??'',w:r?.width??0,h:r?.height??0,text:(page?.innerText??'').trim().length,shown:page?[...page.querySelectorAll('*')].filter(e=>{const c=e.getBoundingClientRect();return c.width>0&&c.height>0&&c.left>=r.left-1&&c.top>=r.top-1&&c.right<=r.right+1&&c.bottom<=r.bottom+1&&(e.textContent??'').trim().length>0&&!e.closest('[hidden]');}).length:0,visible:page?getComputedStyle(page).visibility!=='hidden'&&getComputedStyle(page).display!=='none':false};
     },tab);
+    const want='pg-'+tab.split(':')[1];
+    expect(state.cls.split(' '),label+': the page is the '+tab+' page').toContain(want==='pg-sub'?'pg-sub':want);
+    if(prevTab!==null&&prevTab!==tab&&range!=='today')expect(state.sig,label+': content differs from previous tab '+prevTab).not.toBe(prevSig);
+    prevTab=tab;prevSig=state.sig;
     expect(state.hasPage,label+': a page is shown').toBe(true);
     expect(state.visible&&state.w>0&&state.h>0,label+': page has a box').toBe(true);
     expect(state.text,label+': page has visible text').toBeGreaterThan(0);
@@ -44,6 +48,21 @@ for(const scenario of walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoadin
     expect(state.active,label+': tab is active').toBe(true);
     cases++;
    }
+  }
+ }
+ // Under 全部 every ordered pair of tabs: leaving any tab for any other must show the target's own page, never the previous one.
+ await page.locator('.eng-krow [data-all]').click();
+ for(const range of ranges){
+  await page.locator(`[data-range-key="${range}"]`).click();
+  for(const from of tabs)for(const tab of tabs){
+   if(from===tab)continue;
+   await page.locator(`.mfd-pk .pk[data-mfd="${from}"]`).click();
+   const before=await page.evaluate(()=>document.querySelector('.mfd-page').className);
+   await page.locator(`.mfd-pk .pk[data-mfd="${tab}"]`).click();
+   const after=await page.evaluate(()=>document.querySelector('.mfd-page').className);
+   expect(before.split(' '),`all ${range} ${from}: page identity`).toContain('pg-'+from.split(':')[1]);
+   expect(after.split(' '),`all ${range} ${from} -> ${tab}: the page switches`).toContain('pg-'+tab.split(':')[1]);
+   pairCases++;
   }
  }
  expect(cases).toBe(scopes.length*ranges.length*tabs.length);
