@@ -82,8 +82,8 @@ final class CockpitLaunchRackTests: XCTestCase {
     }
   }
 
-  /// Owner 11-18: the rack's mask line follows the shutter. Closed, the window's top edge is the slab's top edge, so the
-  /// line is 0 pt below it; open, it is the hull's shoulder depth. A toggle while attached moves only the line (the
+  /// Owner 11-18: the rack's mask line follows the shutter. Closed, the cap art's first row is `closedCapInset` page px
+  /// below the window's top edge (b7-owner-11h: a line at the edge left a gap above the slab); open, it is the hull's shoulder depth. A toggle while attached moves only the line (the
   /// window top stays), so the mask's top edge is the same y apart from that depth.
   func testTheRackMaskLineFollowsTheShutterState() throws {
     let usable = CGRect(x: 0, y: 0, width: 1728, height: 1080)
@@ -94,15 +94,19 @@ final class CockpitLaunchRackTests: XCTestCase {
       let closed = try XCTUnwrap(CockpitShellLayout.fit(usable: room, anchor: at, shutterClosed: true, screenWidth: 1728))
       XCTAssertEqual(open.rackMaskDrop, CockpitShellLayout.shoulderDrop(closed: false) * open.scale)
       XCTAssertGreaterThan(open.rackMaskDrop, 0, "open: the rack meets the canopy shoulder")
-      XCTAssertEqual(closed.rackMaskDrop, 0, "closed: the rack ends at the slab's top edge, nothing hangs in empty space")
-      XCTAssertEqual(closed.shoulder.y, closed.frame.maxY)
+      XCTAssertEqual(closed.rackMaskDrop, CockpitShellLayout.closedCapInset * closed.scale,
+                     "closed: the rack ends on the cap art's first row (no gap above the slab, nothing hangs in empty space)")
+      XCTAssertGreaterThan(closed.rackMaskDrop, 0, "b7-owner-11h: the closed line is below the window's top edge")
+      XCTAssertEqual(closed.shoulder.y, closed.frame.maxY - closed.rackMaskDrop)
+      XCTAssertEqual(closed.shutterClosure(windowHeight: closed.frame.height), 1, accuracy: 1e-9)
+      XCTAssertEqual(open.shutterClosure(windowHeight: open.frame.height), 0, accuracy: 1e-9)
       XCTAssertEqual(open.shoulder.y, open.frame.maxY - open.rackMaskDrop)
       XCTAssertEqual(open.frame.maxY, closed.frame.maxY, "attached, the top edge stays when the shutter toggles")
       XCTAssertEqual(open.shoulder.x, closed.shoulder.x, "the icon stays over the same shoulder")
     }
     let forced = try XCTUnwrap(CockpitShellLayout.fit(usable: CGRect(x: 0, y: 0, width: 1728, height: 400), anchor: icon.offsetBy(dx: 0, dy: -680), shutterClosed: false, screenWidth: 1728))
     XCTAssertTrue(forced.forcedClosed, "D444: under the 0.5 floor")
-    XCTAssertEqual(forced.rackMaskDrop, 0, "a forced-closed cockpit is closed too")
+    XCTAssertEqual(forced.rackMaskDrop, CockpitShellLayout.closedCapInset * forced.scale, "a forced-closed cockpit is closed too")
   }
 
   /// D158/D178: attached, the window top is 10 pt under the menu bar and the icon sits above the left canopy shoulder.

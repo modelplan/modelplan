@@ -1,0 +1,1 @@
+Cockpit: the engine flames now animate whenever the cockpit is visible (not only while it is the key window), so a burn started from the shortcut or with another app in front is no longer a still picture; the closed cockpit's launch rack now ends on the cap art instead of hanging 7 px above it.

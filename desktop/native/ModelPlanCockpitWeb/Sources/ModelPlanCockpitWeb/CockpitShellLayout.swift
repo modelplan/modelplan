@@ -92,7 +92,12 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// Closed (shutter closed or forced closed): the window's top edge IS the slab's top edge (G3-108 cuts the porthole
     /// band above it), so the hull edge at the shoulder is 0 px below the top; the open hull's 32 px / 6 px would let
     /// the rack hang that far into empty space until the cockpit covers it.
-    public static func shoulderDrop(closed: Bool) -> CGFloat { closed ? 0 : 32 }
+    /// b7-owner-11h (owner 11-29): the closed cap art (`cap-slab.svg`, 9 px tall) starts 7 px below the window's top edge in
+    /// the graphite pack (D451/D452; the box is 17 px, the art sits at y 8 and the crown rule lifts it 1 px). The rack
+    /// must end on the art's first row, not on the window's edge, or a 7 px gap shows between boom and slab.
+    /// Pinned to the built page by b7-closed-cap-inset.spec.mjs.
+    public static let closedCapInset: CGFloat = 7
+    public static func shoulderDrop(closed: Bool) -> CGFloat { closed ? closedCapInset : 32 }
     /// `screenWidth` is the full width of the screen the cockpit opens on; it defaults to the usable width.
     /// `basis` (G3-132): the size basis of all connected displays; without it, this display alone (as before G3-132).
     /// D444: attached or detached, the layout is always the full one; only the scale and the forced close change.
@@ -200,11 +205,17 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// height (slab at the top edge, line 0) and the open height (line at the hull's shoulder), so the line follows the
     /// window's own height and moves with the slab, driven by the shutter's frame animation (no separate timer).
     public func rackMaskDrop(windowHeight: CGFloat) -> CGFloat {
-        let open = Self.shoulderDrop(closed: false) * scale
+        let open = Self.shoulderDrop(closed: false) * scale, shut = Self.shoulderDrop(closed: true) * scale
         let band = Self.portholeBand(scale: scale)
         guard band > 0 else { return Self.shoulderDrop(closed: shutterClosed) * scale }
         let closedHeight = canvasHeight - band
-        return open * min(1, max(0, (windowHeight - closedHeight) / band))
+        return shut + (open - shut) * min(1, max(0, (windowHeight - closedHeight) / band))
+    }
+    /// How closed the shutter is for a window of `windowHeight` (0 open ... 1 closed), from the mask line's depth.
+    public func shutterClosure(windowHeight: CGFloat) -> CGFloat {
+        let open = Self.shoulderDrop(closed: false) * scale, shut = Self.shoulderDrop(closed: true) * scale
+        guard open > shut else { return 1 }
+        return 1 - min(1, max(0, (rackMaskDrop(windowHeight: windowHeight) - shut) / (open - shut)))
     }
     /// The porthole band the closed window leaves out above the slab (G3-108), in points.
     static func portholeBand(scale: CGFloat) -> CGFloat {

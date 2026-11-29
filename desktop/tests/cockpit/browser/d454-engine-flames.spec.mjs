@@ -32,6 +32,7 @@ async function open(page,{reduceMotion=false,active=true,attached=true}={}){
   shell:async value=>expect(await receive(send('shell',{...shell,...value}))).toBe(true),
   ignite:async on=>expect(await receive(send('ignition',{on}))).toBe(true),
   visibility:async on=>expect(await receive(send('visibility',{visible:on,occluded:!on,key:on}))).toBe(true),
+  window:async value=>expect(await receive(send('visibility',value))).toBe(true),
   appearance:async value=>expect(await receive(send('appearance',{...appearance,...value}))).toBe(true),
  };
 }
@@ -99,6 +100,31 @@ test('D450 the flipbook stops under Reduce Motion and on a hidden cockpit, holdi
  await host.ignite(true);
  v=await read(page);
  expect(v.nozzles.every(n=>kind(n.flame.image)==='full'&&n.flame.anim==='none')).toBe(true);
+});
+
+// b7-owner-11i (owner 11-29): "the flames look like a still picture". The burn is host-timed (1.2 s after a detach, the whole put-back
+// flight) and the cockpit is routinely NOT the key window of the active app then (a shortcut launch, another app in front). The flipbook was
+// gated on data-active (visible AND key), so those burns showed the held middle frame. Visible is enough; hidden/occluded stays still.
+test('b7-owner-11i the burn animates on a visible cockpit that is not the key window; hidden and occluded stay still',async({page})=>{
+ const host=await open(page);
+ await host.shell({attached:false});await host.ignite(true);
+ const anim=()=>read(page).then(v=>v.nozzles.map(n=>n.flame.anim));
+ expect((await anim()).every(a=>a.startsWith('cockpit-flame-flip'))).toBe(true);
+ // Another app takes focus: visible, unoccluded, not key.
+ await host.window({visible:true,occluded:false,key:false});
+ expect(await page.evaluate(()=>document.getElementById('cockpit').dataset.active)).toBe('false');
+ expect((await anim()).every(a=>a.startsWith('cockpit-flame-flip'))).toBe(true);
+ // The frames really change over time (not a still held by a paused animation).
+ const frames=new Set();
+ for(let i=0;i<10;i++){
+  frames.add(await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const s=getComputedStyle(document.querySelector('.ck-base .bz-flame'));r(s.backgroundPositionX+'|'+s.opacity);})))));
+  await page.waitForTimeout(120);}
+ expect(frames.size).toBeGreaterThan(1);
+ // Covered by another window: still.
+ await host.window({visible:true,occluded:true,key:false});
+ expect((await anim()).every(a=>a==='none')).toBe(true);
+ await host.window({visible:false,occluded:false,key:false});
+ expect((await anim()).every(a=>a==='none')).toBe(true);
 });
 
 // macrev2-1292-3: the fade runs once per full->out transition. After it has finished, nothing may bring the flame back.

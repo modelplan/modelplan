@@ -323,7 +323,7 @@ import XCTest
     try await until("the open is settled at the closed home") { window.frame == home && !fixture.page.verificationRack.moving }
     XCTAssertEqual(window.frame, home)
     let layout = try XCTUnwrap(fixture.page.verificationLayout)
-    XCTAssertEqual(layout.rackMaskDrop, 0)
+    XCTAssertEqual(layout.rackMaskDrop, CockpitShellLayout.closedCapInset * layout.scale)
     XCTAssertEqual(failures, [])
   }
 
@@ -376,7 +376,7 @@ import XCTest
     XCTAssertTrue(seen.contains { $0.height < openHeight - 0.5 && $0.height > closedLayout.frame.height + 0.5 },
                   "the window passes through in-between heights")
     XCTAssertTrue(seen.contains { $0.line > 0.1 && $0.line < total - 0.1 }, "and so does the line")
-    XCTAssertEqual(try XCTUnwrap(line()), 0, accuracy: 0.5, "closed: the line ends at the slab's top edge")
+    XCTAssertEqual(try XCTUnwrap(line()), closedLayout.rackMaskDrop, accuracy: 0.5, "closed: the line ends on the cap art's first row")
     XCTAssertEqual(failures, [])
   }
 

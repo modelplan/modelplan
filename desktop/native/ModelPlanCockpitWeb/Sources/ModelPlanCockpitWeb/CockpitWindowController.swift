@@ -2689,9 +2689,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if cockpitHome || rackHidesInHome || clampReleasing, let hidden, let layout {
       // How closed the shutter is (0 open ... 1 closed), from the mask line's depth, which follows the slab.
       let frame = rackHidesInHome ? layout.frame : window.frame
-      let open = CockpitShellLayout.shoulderDrop(closed: false) * layout.scale
-      let drop = layout.rackMaskDrop(windowHeight: frame.height)
-      line = (hidden.maxY, open > 0 ? 1 - min(1, max(0, drop / open)) : 1)
+      line = (hidden.maxY, layout.shutterClosure(windowHeight: frame.height))
     }
     let home = cockpitHome || clampReleasing
     if appearance.reduceMotion { clampClosure = clampTarget() }
