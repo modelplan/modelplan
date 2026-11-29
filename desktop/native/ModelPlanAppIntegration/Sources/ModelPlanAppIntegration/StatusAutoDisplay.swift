@@ -15,7 +15,7 @@ import Foundation
 /// widens without a quota below the line).
 enum StatusAutoMode: Equatable {
     case iconOnly
-    /// A compact number (for example "15%"); `StatusAutoDisplay.compactLength` wide.
+    /// A compact number (for example "15%"); `StatusAutoDisplay.length(for:)` wide.
     case number(String)
     /// The quota is used up: the icon with a red dot, no text.
     case usedUp
@@ -42,8 +42,29 @@ enum StatusAutoInput: Equatable {
 }
 
 struct StatusAutoDisplay {
-    /// The compact item width in points (icon, a 3 pt gap and up to three characters in monospaced digits).
-    static let compactLength: CGFloat = 42
+    /// b7-owner-11a: the compact item's width is measured from its text (icon, a 3 pt gap, the text, and the button's
+    /// side padding). A fixed 42 pt clipped the percent sign of "21%".
+    static func length(for text: String) -> CGFloat {
+        16 + 3 + ceil(attributedTitle(text, tone: nil).size().width) + 10
+    }
+    /// The font of the compact number: monospaced digits, so the width does not move as the value changes.
+    static var compactFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular) }
+
+    /// The number's colour, the cockpit's danger rule: red at or under the alert line, amber while the estimate runs out
+    /// before the reset, otherwise the menu-bar colour (nil), for example inside the red latch's recovery band.
+    enum Tone: Equatable { case red, amber }
+    static func tone(_ reading: StatusAutoReading) -> Tone? {
+        reading.remaining <= reading.alertLine ? .red : reading.amber ? .amber : nil
+    }
+    static func attributedTitle(_ text: String, tone: Tone?) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [.font: compactFont]
+        switch tone {
+        case .red?: attributes[.foregroundColor] = NSColor.systemRed
+        case .amber?: attributes[.foregroundColor] = NSColor.systemOrange
+        case nil: break
+        }
+        return NSAttributedString(string: text, attributes: attributes)
+    }
     /// A number goes away only when the remaining quota is this far above the alert line (no flicker at the line).
     static let hysteresis: Double = 5
     /// A squeeze must last this long before the item falls back to the icon.

@@ -195,7 +195,44 @@ import ModelPlanWire
         XCTAssertEqual(StatusAutoDisplay.accessibilityLabel(.init(name: "Claude", remaining: 80, shown: "80%", alertLine: 25)), "ModelPlan \u{00B7} Claude 80%",
                        "also when the item shows the icon only")
         XCTAssertEqual(StatusAutoDisplay.accessibilityLabel(nil), "ModelPlan")
-        XCTAssertEqual(StatusAutoDisplay.compactLength, 42)
+    }
+
+    // ---- b7-owner-11a: the number keeps its percent sign and wears the danger colour ----
+
+    func testTheCompactNumberKeepsItsPercentSignAndTheItemIsWideEnoughForIt() {
+        for text in ["21%", "100%"] {
+            let title = StatusAutoDisplay.attributedTitle(text, tone: nil)
+            XCTAssertEqual(title.string, text, "the percent sign is part of the title")
+            // icon (16) + gap (3) + the text, never narrower than what is drawn.
+            XCTAssertGreaterThanOrEqual(StatusAutoDisplay.length(for: text), 16 + 3 + ceil(title.size().width), text)
+        }
+        XCTAssertGreaterThan(StatusAutoDisplay.length(for: "100%"), StatusAutoDisplay.length(for: "21%"))
+    }
+
+    /// The same colours as the cockpit and the ring: red at or under the alert line, amber when the estimate runs out
+    /// before the reset, the menu-bar colour otherwise (the red latch's recovery band).
+    func testTheToneFollowsTheCockpitDangerRule() {
+        XCTAssertEqual(StatusAutoDisplay.tone(.init(name: "Codex", remaining: 21, shown: "21%", alertLine: 25)), .red)
+        XCTAssertEqual(StatusAutoDisplay.tone(.init(name: "Codex", remaining: 25, shown: "25%", alertLine: 25)), .red, "at the line")
+        var amber = StatusAutoReading(name: "Codex", remaining: 60, shown: "60%", alertLine: 25); amber.amber = true
+        XCTAssertEqual(StatusAutoDisplay.tone(amber), .amber)
+        XCTAssertNil(StatusAutoDisplay.tone(.init(name: "Codex", remaining: 28, shown: "28%", alertLine: 25)), "recovery band: not red")
+        let red = StatusAutoDisplay.attributedTitle("21%", tone: .red)
+        XCTAssertEqual(red.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemRed)
+        let orange = StatusAutoDisplay.attributedTitle("60%", tone: .amber)
+        XCTAssertEqual(orange.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemOrange)
+        XCTAssertNil(StatusAutoDisplay.attributedTitle("28%", tone: nil).attribute(.foregroundColor, at: 0, effectiveRange: nil))
+    }
+
+    /// b7-owner-11a (build 7c8e672d): the weekly window at 21 % showed "21" in the normal colour.
+    func testAFreshProfileBelowTheLineShowsTheRedNumberWithItsPercentSignAndRoom() async throws {
+        let (app, button) = try await launch(weekly: 21)
+        app.applyStatusContent(to: button, detail: "")
+        XCTAssertEqual(button.title, "21%")
+        XCTAssertEqual(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemRed)
+        XCTAssertEqual(app.statusAutoTitleToneForTesting, .red)
+        app.applyStatusContent(to: button, detail: "")
+        XCTAssertEqual(button.title, "21%", "a second render keeps it")
     }
 
     // ---- through the real application ----

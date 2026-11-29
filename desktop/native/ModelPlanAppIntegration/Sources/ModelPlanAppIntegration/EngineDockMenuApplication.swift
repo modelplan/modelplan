@@ -1060,6 +1060,10 @@ struct StatusNoticePresentation {
     private var statusAuto = StatusAutoDisplay()
     private var displayEpoch = 0
     private(set) var statusAutoMode: StatusAutoMode = .iconOnly
+    /// b7-owner-11a: the colour of the automatic number now on the button, and whether it is an attributed title.
+    private var statusAutoTone: StatusAutoDisplay.Tone?
+    private var statusAutoAttributed = false
+    var statusAutoTitleToneForTesting: StatusAutoDisplay.Tone? { statusAutoTone }
     let usedUpDot = StatusUsedUpDotView(frame: .zero)
     private var statusCompactFontApplied = false
     private var statusAutoArmedFor: Date?
@@ -1542,7 +1546,20 @@ struct StatusNoticePresentation {
         // Never let the item collapse to zero width when the template image is unavailable.
         // Only changed values are written: re-setting the same title or position makes the item re-measure itself.
         let shownTitle = button.image == nil && title.isEmpty ? Self.statusFallbackTitle : title
-        if forceStatusRewrite || button.title != shownTitle { button.title = shownTitle }
+        // b7-owner-11a: the automatic number is an attributed title (danger colour, monospaced digits); a plain title
+        // write clears it, so it is written only when the text or the tone changed.
+        var tone: StatusAutoDisplay.Tone?
+        if autoMode != nil, !title.isEmpty, let autoReading { tone = StatusAutoDisplay.tone(autoReading) }
+        if autoMode != nil, !title.isEmpty {
+            if forceStatusRewrite || button.title != shownTitle || statusAutoTone != tone || !statusAutoAttributed {
+                button.attributedTitle = StatusAutoDisplay.attributedTitle(shownTitle, tone: tone)
+            }
+            statusAutoAttributed = true
+        } else {
+            if forceStatusRewrite || button.title != shownTitle || statusAutoAttributed { button.title = shownTitle }
+            statusAutoAttributed = false
+        }
+        statusAutoTone = tone
         // With no image the fallback title is the whole item; image-only would hide it.
         let iconOnly = button.image != nil && title.isEmpty
         let position: NSControl.ImagePosition = iconOnly ? .imageOnly : .imageLeading
@@ -1552,7 +1569,7 @@ struct StatusNoticePresentation {
             // a percentage title keeps a variable length. The autosave name keeps a ⌘-dragged position.
             // D377: the automatic number is a fixed compact width (icon, a small gap, up to three characters).
             let compact = !iconOnly && autoMode != nil
-            let length = compact ? StatusAutoDisplay.compactLength : iconOnly ? NSStatusItem.squareLength : NSStatusItem.variableLength
+            let length = compact ? StatusAutoDisplay.length(for: title) : iconOnly ? NSStatusItem.squareLength : NSStatusItem.variableLength
             if forceStatusRewrite || appliedStatusLength != length || item.length != length { item.length = length; appliedStatusLength = length }
             forceStatusRewrite = false
         }
