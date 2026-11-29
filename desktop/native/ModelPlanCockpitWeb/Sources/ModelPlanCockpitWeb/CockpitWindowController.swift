@@ -202,6 +202,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// G3-108: true while the shutter moves the window's bottom edge; the content then keeps the live window size, so
   /// nothing is rescaled (the D88 grow and shrink keep the layout size and scale with the frame).
   private(set) var shutterMoving = false
+  /// b7-owner-11h (owner 11-29): the scale a shutter toggle kept (`CockpitShellLayout.fit(keepingScale:)`), so the
+  /// attached fit the rack, the catch zone and the put back read matches the window until the next full relayout
+  /// (open, display change, size setting), which fits afresh and clears it.
+  private(set) var shutterScale: CGFloat?
   /// G3-108: a later toggle's motion owns `shutterMoving`; an earlier motion's completion leaves it alone.
   private var shutterGeneration = 0
   /// G3-108: a detached close lowers the top edge once the page has closed its porthole.
@@ -1871,7 +1875,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shellSession.detached = false; defer { shellSession.detached = detached }
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
-                                           screenWidth: screenWidth(usable), basis: sizeBasis()) else { return nil }
+                                           screenWidth: screenWidth(usable), basis: sizeBasis(), keepingScale: shutterScale) else { return nil }
     return (fit, usable, icon)
   }
   /// CKP-SHELL-33: the menu bar icon the rack hangs from, only while it is a real icon on the attached cockpit's display.
@@ -1904,10 +1908,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The fit and the window frame an open or a relayout uses. Build 14c (G3-79): a detached cockpit's remembered
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
   /// the display `environment()` chose (attached: the icon's, G3-128; detached: the click's).
-  func placement() -> (fit: CockpitShellLayout, frame: CGRect)? {
+  func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size, screenWidth: screenWidth(usable),
-                                           basis: sizeBasis()) else { return nil }
+                                           basis: sizeBasis(), keepingScale: keepingScale) else { return nil }
     guard shellSession.detached else { return (fit, fit.frame) }
     #if MODELPLAN_TEST_ONLY_SPI
     if verificationPlacement != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
@@ -1919,9 +1923,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D88: a closing cockpit keeps its close animation. A relayout then (a screen-parameter change, a resize from
     // Settings) set the frame back to the layout frame and cut the shrink into the icon; a re-open cancels the close
     // first and lays out again.
-    guard closeTask == nil, let window, let (fit, frame) = placement() else { return }
+    // b7-owner-11h: a shutter toggle keeps the scale the page is drawn at; the room under a visible Dock can have
+    // moved since the open, and a refit here redrew the deck 0.6 % off while the shutter closed. Every other relayout
+    // fits afresh.
+    guard closeTask == nil, let window, let (fit, frame) = placement(keepingScale: shutter ? layout?.scale : nil) else { return }
     shutterTask?.cancel(); shutterTask = nil
     layout = fit
+    shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
       reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers)

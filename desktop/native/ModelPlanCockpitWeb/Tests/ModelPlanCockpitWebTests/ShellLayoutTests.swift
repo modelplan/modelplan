@@ -31,6 +31,43 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(shell.profile, .open); XCTAssertEqual(shell.tier, .tall); XCTAssertFalse(shell.forcedClosed)
         assertHoldsThePage(value, "700 pt")
     }
+    func fit(_ height: CGFloat, closed: Bool, keeping scale: CGFloat?) throws -> CockpitShellLayout {
+        try XCTUnwrap(CockpitShellLayout.fit(usable: .init(x: 100, y: 50, width: 1400, height: height),
+            anchor: .init(x: 800, y: height + 50, width: 20, height: 22), shutterClosed: closed, keepingScale: scale))
+    }
+    /// b7-owner-11h (owner 11-29, badcase/1128): closing the shutter moved the lower cockpit by a few pixels. The owner's
+    /// laptop (Auto 85 %, Dock shown) has less room than 0.85 x 1017 = 864.45 pt, so the scale is room / 1017, and the
+    /// room is read live from the visible frame. His open shot is drawn at 853 / 1017 (0.8387, a 534 pt hull), the closing
+    /// and closed shots at 858 / 1017 (0.8437, 537 pt): 1.0059 larger in x and y alike. A toggle refitted on the moved
+    /// room and redrew the page at the new scale while the porthole closed. The toggle now keeps the scale it is drawn at.
+    func testB7Owner11hShutterToggleKeepsTheDrawnScale() throws {
+        let open = try fit(863) // 853 pt of room
+        XCTAssertEqual(open.scale, 853 / 1017, accuracy: 1e-9); XCTAssertEqual(open.frame.width, 534)
+        // The room grew by 5 pt between the open and the toggle (the Dock shrank or hid): a fresh fit draws larger.
+        let refit = try fit(868, closed: true, keeping: nil)
+        XCTAssertEqual(refit.scale, 858 / 1017, accuracy: 1e-9); XCTAssertEqual(refit.frame.width, 537)
+        XCTAssertEqual(refit.scale / open.scale, 1.00586, accuracy: 5e-5, "the 0.6 % the owner's shots show")
+        // The toggle keeps the drawn scale: same zoom, same canvas, same width, same top edge; only the porthole goes.
+        let closed = try fit(868, closed: true, keeping: open.scale)
+        XCTAssertEqual(closed.scale, open.scale); XCTAssertEqual(closed.canvasHeight, open.canvasHeight)
+        XCTAssertEqual(closed.frame.width, open.frame.width); XCTAssertEqual(closed.frame.minX, open.frame.minX)
+        XCTAssertEqual(closed.frame.height, open.canvasHeight - CockpitShellLayout.portholeBand(scale: open.scale))
+        XCTAssertEqual(closed.windowRect(page: closed.titleDragFrame), open.windowRect(page: open.titleDragFrame),
+                       "the strip is at the same place on the canvas")
+        assertHoldsThePage(closed, "kept closed")
+        // And back open: still the same scale.
+        let reopened = try fit(868, closed: false, keeping: closed.scale)
+        XCTAssertEqual(reopened.scale, open.scale); XCTAssertEqual(reopened.frame, open.frame.offsetBy(dx: 0, dy: 5))
+        // A room that shrank below the kept open window refits: the open cockpit is never cut.
+        let shrunk = try fit(858, closed: false, keeping: open.scale)
+        XCTAssertEqual(shrunk.scale, 848 / 1017, accuracy: 1e-9)
+        assertHoldsThePage(shrunk, "shrunk open")
+        // Closing into that shrunk room still keeps the scale: the closed window is far inside it.
+        XCTAssertEqual(try fit(858, closed: true, keeping: open.scale).scale, open.scale)
+        // A forced close and a kept scale under the floor never keep.
+        XCTAssertEqual(try fit(518, closed: true, keeping: 0.6).scale, CockpitShellLayout.minimumScale)
+        XCTAssertEqual(try fit(863, closed: true, keeping: 0.4).scale, 853 / 1017, accuracy: 1e-9)
+    }
     /// D444: the open cockpit is never under the 0.5 floor. One point shorter, it opens forced closed at the floor.
     func testD444FloorBoundaryForcesTheShutterClosed() throws {
         let open = try fit(519) // 509 pt of room / 1017 px (D454: the canvas holds the whole flame)
