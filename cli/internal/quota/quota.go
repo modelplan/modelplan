@@ -344,7 +344,8 @@ type Paths struct {
 	ReaderAccess                *ReaderAccess             // explicit shared-consent admission for saved-login readers
 	ZCodeNoProviderFile         bool                      // ZCode is present on the default route but keeps no provider file (G3-21)
 	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
-	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is not allowed (D369)
+	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
+	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
 	eraseGuard                  consent.EraseGuard        // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
