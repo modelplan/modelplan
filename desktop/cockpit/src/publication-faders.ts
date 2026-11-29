@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Map published model verdicts to the study's fader inputs. This does not fill
-// missing values. D123 order: models in use (last 7 days, even when no own plan offers them, D135), then the
-// publication's starred recommendations, then the others by ability.
+// missing values. Order (C8, owner 11-29): 7-day tokens descending, ties by ability; models used in the last 7 days
+// stay in the set even when no own plan offers them (D135).
+import {orderModels,starAbility} from './model-order.js';
 import {speedTierFor,type FastTier} from './speed-tiers.js';
 type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true};
 const object=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
@@ -102,14 +103,9 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   taken.add(id);tierOf.set(id,rank);const tier=speedTierFor(root.speedTiers,id);
   faders.push({id,name,short:name,rec:recommended,e:rows,accounts:developer?subscriptions.filter(s=>s.developer===developer).map(s=>s.key):[],sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
  }
- // D123 order after favourites (applied by the deck): in use, most recent first; then the publication's starred
- // recommendations; then the others by published ability at their recommended effort, strongest first.
- const ability=(f:Fader)=>f.e.find(r=>r[0]===f.rec)?.[1]??-1,used=(f:Fader)=>lastUsed.has(f.id);
- // G3-133: after the sessions, models only the history shows: 7-day tokens, then 30-day tokens.
- const usage=options.usage,past=(f:Fader)=>!used(f)&&((usage?.get(f.id)?.d30??0)>0||(usage?.get(f.id)?.d7??0)>0);
- const inUse=faders.filter(used).sort((a,b)=>(lastUsed.get(b.id)??0)-(lastUsed.get(a.id)??0));
- const history=faders.filter(past).sort((a,b)=>(usage!.get(b.id)!.d7-usage!.get(a.id)!.d7)||(usage!.get(b.id)!.d30-usage!.get(a.id)!.d30));
- const rest=faders.filter(f=>!used(f)&&!past(f)),starred=rest.filter(f=>tierOf.get(f.id)===1),others=rest.filter(f=>tierOf.get(f.id)!==1).sort((a,b)=>ability(b)-ability(a));
+ // C8 (owner 11-29): one order for the lever cards, the Models page and the HUD list: 7-day tokens (history ranking) descending,
+ // ties by ability at the recommended effort (study/rocket-r1/model-order.js). A session no longer lifts a model to the front.
+ const usage=options.usage,tokens7=(f:Fader)=>usage?.get(f.id)?.d7??0;
  // G3-134: a live session of a model the publication does not list, whose raw ID the producer could read
  // (`modelDisplay`, from modeldisplay.Display), gets a card by that name: no efforts, no lever. One card per name.
  const unlisted:Fader[]=[];
@@ -122,7 +118,9 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   if(found){found.sessions.push({ref,sub});if(account&&!found.accounts.includes(account))found.accounts.push(account);}
   else if(faders.length+unlisted.length<FADER_LIMIT)unlisted.push({id,name:display,short:display,rec:'',e:[],accounts:account?[account]:[],sessions:[{ref,sub}],unlisted:true});
  }
- return {accounts,faders:[...inUse,...unlisted,...history,...starred,...others]};
+ // A card for a model the publication does not list has no tokens or ability to rank by: it sits after the models with 7-day tokens and before the rest.
+ const ordered=orderModels(faders,f=>({tokens:tokens7(f),ability:starAbility(f.e,f.rec)})),firstIdle=ordered.findIndex(f=>!(tokens7(f)>0));
+ return {accounts,faders:firstIdle<0?[...ordered,...unlisted]:[...ordered.slice(0,firstIdle),...unlisted,...ordered.slice(firstIdle)]};
 }
 
 /** CKP-FAD-32 proposed (G3-110): a subscription scope shows only the faders of that subscription, as the opus-r7 study's faders()

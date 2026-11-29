@@ -30,7 +30,8 @@ async function open(page,locale='en',tiers=false,edit=null,tier='tall'){
  edit?.(data);
  expect(await receive(send('display',{data}))).toBe(true);
 }
-const sol=page=>page.locator('.fd-ch:not(.empty)').first();
+// C8 (owner 11-29): the lever cards are ordered by 7-day tokens, then ability, so a card is found by name, not by position.
+const sol=page=>page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first();
 // The numbers under the two bars, per bar: [[role, text], ...] (v8: shares of the top effort).
 const cells=page=>page.locator('.mfd-page svg.cmp-bars').evaluate(svg=>[...svg.querySelectorAll('.pc-bar')].map(g=>[...g.querySelectorAll('.pc-num')].map(n=>[n.dataset.role,n.textContent])));
 
@@ -67,9 +68,9 @@ test('CKP-MFD compare: the effort keys move the trial, one trial at a time, and 
  await page.locator('.cmp-lad [data-mfd="try:Max"]').click();
  expect((await cells(page))[0][1]).toEqual(['trial','100%']);
  // Trying another fader replaces this trial.
- const second=page.locator('.fd-ch:not(.empty)').nth(1);
+ const second=page.locator('.fd-ch:not(.empty)').filter({hasText:'Terra'}).first();
  await second.locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
- await expect(page.locator('.mfd-title')).toHaveText('Effort · Astra 6');
+ await expect(page.locator('.mfd-title')).toHaveText('Effort · Terra 6.1');
  await expect(page.locator('.fd-ch.trying')).toHaveCount(1);
  await page.locator('.mfd-pk .pk').first().click();
  await expect(page.locator('.mfd-page')).toHaveClass(/pg-overview/);await expect(page.locator('.mfd-pk .pk.on')).toHaveCount(1);
@@ -143,7 +144,8 @@ test('CKP-MFD compare: no back key on the bottom strip (D405/D387), and a HUD ro
 
 test('CKP-MFD compare: the title stays whole when the current effort is unknown',async({page})=>{
  await open(page);
- const astra=page.locator('.fd-ch:not(.empty)').nth(1);await astra.locator('.fd-strip').click();
+ await page.locator('[data-bank="1"]').click(); // Astra sits on the second bank in the C8 order
+ const astra=page.locator('.fd-ch:not(.empty)').filter({hasText:'Astra'}).first();await astra.locator('.fd-strip').click();
  const title=page.locator('.mfd-title');await expect(title).toHaveText('Effort · Astra 6');
  expect(await title.evaluate(e=>e.scrollWidth<=e.clientWidth+.5)).toBe(true);
 });
@@ -168,7 +170,9 @@ test('CKP-FAD-11 fast key: a published speed tier lights the LCD lamp and the Of
  const key=page.locator('.mfd-vk button.vk-fast');
  // Overview: a model with a tier shows the fast lamp on its LCD (off until a fast session or trial), one without shows none.
  await expect(fader('Sol').locator('.fd-indicator')).toHaveAttribute('data-fast-mode','off');
+ await page.locator('[data-bank="1"]').click();
  await expect(fader('Astra').locator('.fd-indicator')).not.toHaveAttribute('data-fast-mode',/.*/);
+ await page.locator('[data-bank="-1"]').click();
  // Tier with a stated ratio: the key shows Off|On, toggles, and the trial lamp follows.
  const sol=await trial('Sol');
  await expect(key).toHaveCount(1);await expect(key).toContainText(/off/i);await expect(key).toContainText(/on/i);
@@ -180,10 +184,12 @@ test('CKP-FAD-11 fast key: a published speed tier lights the LCD lamp and the Of
  await key.click();await expect(key).toHaveAttribute('aria-pressed','false');
  await back();
  // A model the published tiers do not list (Astra here carries an id they do not name) keeps the key dark.
+ await page.locator('[data-bank="1"]').click(); // Astra is on the second bank in the C8 order
  await trial('Astra');
  await expect(page.locator('.mfd-vk button.vk-fast')).toHaveCount(0);
  await expect(page.locator('.mfd-vk span.vk-fast')).toHaveClass(/off/);
  await back();
+ await page.locator('[data-bank="-1"]').click();
  // Unstated ratio (Terra): the key shows; switching it on still prices the trial (the cost share grows by the
  // subscription ratio). Its unknown time is covered by the unit test of the share helper (compare-unknown-current.test.mjs (the configShare taskTimeUnknown assertion)).
  await trial('Terra');
@@ -383,7 +389,7 @@ const colLabels=page=>page.locator('.mfd-page svg.cmp-chart').evaluate(svg=>[...
 const collisions=page=>page.locator('.mfd-page svg.cmp-chart').evaluate(svg=>{const tx=[...svg.querySelectorAll('.pc-col-l,.pc-up-l,.pc-tick-l,.pc-legend-l')].map(e=>({t:e.textContent,b:e.getBBox()})),out=[];
  for(let i=0;i<tx.length;i++)for(let j=i+1;j<tx.length;j++){const a=tx[i].b,b=tx[j].b;if(a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height)out.push([tx[i].t,tx[j].t,[a.x,a.y,a.width,a.height].map(v=>v.toFixed(1)).join(),[b.x,b.y,b.width,b.height].map(v=>v.toFixed(1)).join()]);}
  const w=Number(svg.getAttribute('width'));for(const q of tx)if(q.b.x<-.5||q.b.x+q.b.width>w+.5)out.push([q.t,'edge']);return out;});
-for(const [locale,words] of [['en',{c:'Current',t:'Try',b:'Current · Try'}],['zh-CN',{c:'当前',t:'试',b:'当前·试'}]])
+for(const [locale,words] of [['en',{c:'Now',t:'Try',b:'Now·Try'}],['zh-CN',{c:'当前',t:'试',b:'当前·试'}]])
 test(`CKP-MFD-33 column labels (${locale}): Current on the current column, Try on the trial column, one label when equal`,async({page})=>{
  await open(page,locale,true);
  await page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();
@@ -409,7 +415,7 @@ test(`CKP-MFD-33 column labels do not collide with the gridline or ▲ value lab
 });
 
 // Owner 11-12: a labelled column that is also the recommended effort carries a gold " ★"; a recommended column that is neither current nor trial has no label and no background.
-for(const [locale,w] of [['en',{c:'Current',t:'Try',b:'Current · Try'}],['zh-CN',{c:'当前',t:'试',b:'当前·试'}]])
+for(const [locale,w] of [['en',{c:'Now',t:'Try',b:'Now·Try'}],['zh-CN',{c:'当前',t:'试',b:'当前·试'}]])
 for(const tier of ['tall'])
 test(`CKP-MFD-33 column label ★ (${locale}, ${tier}): appended when the labelled column is the recommended effort`,async({page})=>{
  const sol=()=>page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();

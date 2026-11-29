@@ -38,8 +38,8 @@ const colOf = (m, tier, label, fast) => { const r = rowOf(m, label), f = !!(fast
 
 // v8 (CKP-MFD-33; D165, D177, D190, D201, demo v8) as amended for v1 final (V1-FINAL §8.5, LATER, CKP-MFD-52): cost and
 // time are shares of the model's top effort (the published top of the ladder, = 100 %, "Max"); a fast configuration
-// multiplies its own cost and time, so a fast trial may go past 100 %. Ability is a share of the model's HIGHEST-SCORING
-// effort (which need not be the top one; the page then names it), each metric's reference independent of the others.
+// multiplies its own cost and time, so a fast trial may go past 100 %. Ability is a share of the same top effort (owner ruling 11-29, D165; D292's
+// best-scoring reference is retired), so a "100%" always means Max.
 // Ability is ModelPlan's own published score (row[1]), never the AA score (row[4], a tooltip reference only; D292 as amended
 // by the owner 11-17). Only ratios are used: no threshold, axis top or "average" text depends on the score's scale, so the
 // planned AA-aligned display scale (34.185 + 8.150·q) changes the numbers, not the page.
@@ -48,8 +48,9 @@ const topRow = m => m.e.reduce((a, b) => !a || ORDER.indexOf(b[0]) >= ORDER.inde
 // The highest published ability score of the model (ties: the higher effort); null when no effort has a score.
 export const bestRow = m => m.e.reduce((a, b) => numeric(b[1]) && b[1] > 0 && (!a || b[1] > a[1] || (b[1] === a[1] && ORDER.indexOf(b[0]) > ORDER.indexOf(a[0]))) ? b : a, null);
 export function shareOfTop(m, c) {
-  const top = topRow(m), best = bestRow(m);
-  return top ? {abl: best ? ratio(c.r[1], best[1]) : null, cost: ratio(c.cost, top[2]), time: ratio(c.time, top[3])} : {abl: null, cost: null, time: null};
+  const top = topRow(m);
+  // D165 (owner ruling 11-29): ability, like cost and time, is a share of the model's OWN Max (top) effort.
+  return top ? {abl: ratio(c.r[1], top[1]), cost: ratio(c.cost, top[2]), time: ratio(c.time, top[3])} : {abl: null, cost: null, time: null};
 }
 // One configuration (effort + fast mode) as shares of the top effort: the helper the bars, the chart and a later
 // fast-mode view read. Fast multiplies cost by the tier's cost ratio and divides time by its speed (unknown when the
@@ -125,9 +126,8 @@ function barsSvg(m, s, cols, W, ui) {
     b += box(E - 2, y0 - 1.5, 2, TH + 3, 'pc-end', ' rx=".5" data-v="1"');
     // ★ (standard speed; the recommendation never includes fast): the gold line through the bar and a small ★ above it
     const xr = vr != null ? X(vr) : null;
-    // "100%" above the ability bar's end; when the best-scoring effort is not the top one it is named: "100% = XHigh"
-    const best = i === 0 ? bestRow(m) : null, named = best && best[0] !== topRow(m)?.[0];
-    if (i === 0 && (named || xr == null || (E - xr > 30 && !over))) b += label(E, top + 6, named ? t('mfd.pctMaxAt', {e: best[0]}) : t('mfd.pctMax'), 'pc-max', 'end');
+    // "Max" above the ability bar's end names the reference both bars are measured against (b7-owner-10)
+    if (i === 0 && (xr == null || (E - xr > 30 && !over))) b += label(E, top + 6, t('mfd.pctMax'), 'pc-max', 'end');
     if (xr != null) {
       // ★ placement is switchable (ui.starMode): a = above the tube on the tick, b = tick through the tube and ★ below it, c = ★ centred on the tube at the tick
       const sy0 = starMode === 'a' ? top + 6.5 : y0 - 2, tick = (a, z) => box(xr - 1.5, a, 3, z - a, 'pc-halo') + box(xr - .5, a, 1, z - a - .5, 'pc-rec', ` data-role="rec" data-v="${vr}"`);
@@ -223,7 +223,7 @@ function lineSvg(m, s, cols, {w: W, h: H}, ui) {
     if (!(ly - 10 < T0 + 8.5 && upBoxes.some(([a, z]) => a < E && z > lx))) g += `<g class="pc-legend"><line class="pc-legend-time" x1="${n1(lx)}" x2="${n1(lx + 9)}" y1="${n1(ly - 3)}" y2="${n1(ly - 3)}"/>${label(lx + 12, ly, word, 'pc-legend-l')}</g>`;
   }
   // a small label at the top of each highlighted column names it (the same effort carries one label for both); the plot starts below it
-  const colLabel = (i, role, key) => `<text class="pc-col-l pc-col-${role}" data-role="${role}" data-effort="${esc(efforts[i])}" x="${n1(X(i))}" y="8.6" text-anchor="middle">${esc(t(key))}${i === ri ? '<tspan class="pc-col-star"> ★</tspan>' : ''}</text>`;
+  const colLabel = (i, role, key) => `<text class="pc-col-l pc-col-${role}" data-role="${role}" data-effort="${esc(efforts[i])}" x="${n1(X(i))}" y="8.2" text-anchor="middle">${esc(t(key))}${i === ri ? '<tspan class="pc-col-star"> ★</tspan>' : ''}</text>`;
   if (ci >= 0 && ci === ti) g += colLabel(ci, 'both', 'mfd.colBoth');
   else { if (ci >= 0) g += colLabel(ci, 'current', 'mfd.colCurrent'); if (ti >= 0) g += colLabel(ti, 'trial', 'mfd.colTrial'); }
   g += efforts.map((l, i) => box(L + i * bw, 0, bw, H, 'pc-hit', ` data-mfd="try:${esc(l)}" data-hover="${esc(l)}"`)).join('');
@@ -235,7 +235,7 @@ export function comparison(d, ui, args) {
   if (!s) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
   const {m, cur, base, tier, trial} = s;
   const cols = {C: colOf(m, tier, base, s.curFast), T: colOf(m, tier, trial, s.trialFast), R: colOf(m, tier, m.rec, false)};
-  const note = [!cur ? `<em>${t('mfd.currentUnknown')}</em>` : '', !bestRow(m) ? `<em class="cmp-no-abl">${t('mfd.noAbility')}</em>` : ''].filter(Boolean).join('');
+  const note = [!cur ? `<em>${t('mfd.currentUnknown')}</em>` : '', !(numeric(topRow(m)?.[1]) && topRow(m)[1] > 0) ? `<em class="cmp-no-abl">${t('mfd.noAbility')}</em>` : ''].filter(Boolean).join('');
   const words = websiteWords(ui.lang), size = fill(ui, 'cmp', {w: 300, h: 60}), title = t('mfd.cmpTitle', {m: m.short});
   // CKP-MFD-50 (V1-FINAL §8.5, §14): right of the title, the model's own 7-day use; the ≈$ part only when an estimated
   // cost exists. The website links moved to the hint row at the bottom right (at least one is always kept).
@@ -244,6 +244,13 @@ export function comparison(d, ui, args) {
   // CKP-FAD-18 / CKP-MFD-54: one quiet hint, bottom right: how to try while idle, "trial only" while trying. The info
   // mark (hidden by CSS since D444 retired the compact shell) carries the full text as its accessible name.
   // §14: the long form first, then the short one, then none (the bare ↗ link stays); the ⓘ always names the long form.
+  // D177(3), D165 (b7-owner-9/11e): in a trial a text delta against the current effort (★ when it is unreported): the RELATIVE
+  // change of the Max-% figures (trial / current − 1), ability and cost; the absolute ability index sits right as small secondary text.
+  const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), rel = (a, b) => numeric(a) && numeric(b) && b > 0 ? a / b - 1 : null;
+  const signed = v => { if (v == null) return '--'; const p = Math.round(v * 100); return (p > 0 ? '+' : p < 0 ? '−' : '±') + Math.abs(p) + '%'; };
+  const deltaText = s.trying ? t(cur ? 'mfd.cmpDeltaCur' : 'mfd.cmpDeltaRec', {a: signed(rel(vt.abl, vc.abl)), c: signed(rel(vt.cost, vc.cost))}) : '';
+  const shownRow = rowOf(m, s.trying ? trial : base), idx = numeric(shownRow?.[1]) && shownRow[1] > 0 ? t('mfd.cmpIndex', {v: aaText(Math.round(shownRow[1] * 10) / 10)}) : '';
+  const deltaRow = `<div class="cmp-delta"${s.trying ? ' data-trying="true"' : ''}><span class="cmp-d">${esc(deltaText)}</span>${idx ? `<span class="cmp-idx">${esc(idx)}</span>` : ''}</div>`;
   const hintText = s.trying ? (ui.trialNote !== false ? t('mfd.cmpTrialNote') : '') : t('mfd.cmpHintIdle');
   const hintShown = !hintText ? '' : [hintText, t(s.trying ? 'mfd.cmpTrialNoteShort' : 'mfd.cmpHintIdleShort')].find(x => textW(x) * 1.05 + 26 <= size.w) ?? '';
   const hint = hintShown ? `<p class="cmp-hint${s.trying ? ' cmp-trial-note' : ''}"${hintShown !== hintText ? ` title="${esc(hintText)}"` : ''}>${esc(hintShown)}</p>` : '';
@@ -263,13 +270,13 @@ export function comparison(d, ui, args) {
   const nums = `<div class="cmp-nums">${levels.map(l => {
     const v = shareOfTop(m, colOf(m, tier, l, fastShown)), a = pctOrDash(v.abl), c = v.cost == null ? '—' : '$' + pctText(v.cost), aa = rowOf(m, l)[4];
     const tip = t('mfd.ladNumsAria', {e: l, a, c}) + (numeric(aa) && aa > 0 ? ' · ' + t('mfd.aaRef', {v: aaText(aa)}) : '');
-    return `<span class="lad-n ${keyCls(l)}" data-effort="${esc(l)}" title="${esc(tip)}"><b class="lad-a">${a}</b><b class="lad-c">${esc(c)}</b></span>`;
+    return `<span class="lad-n ${keyCls(l)}" data-effort="${esc(l)}" title="${esc(tip)}"><b class="lad-a">${a}</b><i class="lad-dot" aria-hidden="true">·</i><b class="lad-c">${esc(c)}</b></span>`;
   }).join('')}</div>`;
   // polish A: on a short screen the chart is left out instead of being clipped (the bars and the keys still compare).
   // CKP-MFD-54: a model with a single effort has nothing to chart: "only one effort".
   const chart = levels.length < 2 ? `<p class="cmp-single">${esc(t('mfd.cmpSingle'))}</p>` : size.h >= 34 && size.w >= 160 ? lineSvg(m, s, cols, size, ui) : '';
   return `<div class="cmp-h"><b class="mfd-title">${esc(title)}</b>${note ? `<span class="cmp-note">${note}</span>` : ''}${use ? `<span class="cmp-use">${esc(use)}</span>` : ''}</div>
-    <div class="cmp-bars-row" data-trying="${s.trying}">${barsSvg(m, s, cols, size.w, ui)}</div><div class="mfd-fill" data-fill="cmp">${chart}</div><div class="cmp-keys" style="--cl:${L}px;--cr:${size.w - E}px">${ladder}${nums}<div class="cmp-foot">${links}${hint}${hintMark}</div></div>`;
+    ${deltaRow}<div class="cmp-bars-row" data-trying="${s.trying}">${barsSvg(m, s, cols, size.w, ui)}</div><div class="mfd-fill" data-fill="cmp">${chart}</div><div class="cmp-keys" style="--cl:${L}px;--cr:${size.w - E}px">${ladder}${nums}<div class="cmp-foot">${links}${hint}${hintMark}</div></div>`;
 }
 const pctOrDash = v => v == null ? '—' : pctText(v);
 const aaText = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
