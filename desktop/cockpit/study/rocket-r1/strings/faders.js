@@ -14,7 +14,7 @@ register('fad', {
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],
   cardNow: ['lcd', '当前 {e}', 'Now {e}'],
-  cardTryShare: ['lcd', '能{a} 费{c}', 'A{a} C{c}'], // D337 restored (D444 removed it by mistake): ability and cost as % of the model's Max
+  cardVsRec: ['lcd', '比', 'vs'], // owner choice 11-29: the reference line when the current effort is unreported, "比 ★Med"
   cardTrying: ['lcd', '试算中', 'Trying'],
   // One LCD state; cost/ability/speed text is retained for tooltip/accessibility facts.
   tryEffort: ['lcd', '试 {e}', 'Try {e}'],

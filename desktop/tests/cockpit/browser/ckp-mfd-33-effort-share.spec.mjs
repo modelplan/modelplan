@@ -411,7 +411,6 @@ test('CKP-MFD-52 + D165 ability is always a share of Max, so another effort may 
  expect((await bars(page)).abl.max.map(m=>m.text)).toEqual(['Max']);
  // no ability score at all: every ability number is "—", no ability fill, and the header says why
  await open(page,{locale:'zh-CN',edit:data=>solEfforts(data,m=>{for(const e of m.efforts)e.ability=null;})});
- await page.locator('[data-bank="1"]').click(); // no ability anywhere: Sol ranks last (C8), on the second bank
  screen=await openSol(page);
  n=await keyNums(screen);
  expect(n.map(x=>x.a)).toEqual(['—','—','—','—','—']);expect(n.map(x=>x.c)).toEqual(SOL_KEYS.map(k=>k[2]));

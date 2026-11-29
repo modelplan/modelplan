@@ -118,7 +118,7 @@ test('D386 a running dominated model remains selectable in the scoped Models lis
  await expect(row).toHaveClass(/\bsel\b/);
 });
 
-test('D386 + C8 all eleven running models are listed on the Models page, in the one shared order (tokens, then ability: no tokens here, so the strongest first)',async({page})=>{
+test('D386 + D494 all eleven running models precede unused scoped Models rows',async({page})=>{
  test.setTimeout(60000);await excludePortholeFlicker(page);
  const fleet=Array.from({length:10},(_,i)=>model('front-'+i,40+i,.1*(i+1)));
  const sessions=Array.from({length:11},(_,i)=>{
@@ -129,9 +129,8 @@ test('D386 + C8 all eleven running models are listed on the Models page, in the 
  expect(await receive(send('shell',{...shell,scope:ref}))).toBe(true);
  await page.getByRole('button',{name:'Models',exact:true}).click();
  const ids=await page.locator('.md-row').evaluateAll(rows=>rows.map(row=>row.dataset.model));
- expect(ids.filter(id=>id.startsWith('running-'))).toHaveLength(11);
- expect(ids[0]).toBe('front-9'); // C8 (owner 11-29): a running session no longer lifts a model; ability breaks the tie without tokens
- expect(ids.some(id=>id.startsWith('front-'))).toBe(true);
+ expect(ids.slice(0,11).sort()).toEqual(Array.from({length:11},(_,i)=>'running-'+i).sort()); // D494 (owner 11-29): a model with a session running now leads
+ expect(ids.slice(11).some(id=>id.startsWith('front-'))).toBe(true);
  for(let i=0;i<11;i++){const row=page.locator(`.md-row[data-model="running-${i}"]`);await row.click();await expect(row).toHaveClass(/\bsel\b/);}
  await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
  const chart=(await page.locator('.pg-tune [data-fill="fc"]').getAttribute('data-models')).split(' ');

@@ -185,11 +185,12 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  // macrevb-1052-4: with the pointer still down the card already shows the tentative effort.
  await page.mouse.move(t.x,xhigh,{steps:2});
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','A98 C59']);
+ // owner choice 11-29 (option B): the card's foot is the reference line, then one signed value per line (the arrows are drawn, so only the digits show): ability 4 %, cost $66 %
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  await page.mouse.move(t.x,xhigh+2,{steps:2});await page.mouse.up(); // released near XHigh: snaps to it
  await expect(travel).toHaveAttribute('data-trial','XHigh');
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','A98 C59']);
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  expect(await lever.getAttribute('data-frame')).toBe(frame);
  // 4 release: nothing changes; the trial stays.
  await page.waitForTimeout(400);

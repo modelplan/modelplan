@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {comparison,configShare} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
-import {faderModel,cardText} from '../../../cockpit/study/rocket-r1/fader-view.js';
+import {faderModel,cardText,lcdView} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {orderModels,starAbility} from '../../../cockpit/.tmp/compiled/src/model-order.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
@@ -76,16 +76,6 @@ test('b7-owner-7 the numbers under each key are ONE line: ability, then $cost',(
  assert.match(css,/\.lad-n\{[^}]*flex-direction:row/);assert.doesNotMatch(css,/\.lad-n\{[^}]*flex-direction:column/);
 });
 
-test('D337 restored: a trial\'s small card reads "A92 C55" / "能92 费55" (tried effort, shares of Max)',()=>{
- const LADDER=['Low','Med','High','XHigh','Max'];
- const e=LADDER.map((l,i)=>[l,40+i*3,.2*(i+1),60*(i+1)]); // ability 52 at Max, cost 1 at Max
- const f={id:'m',name:'GPT-6.1 Sol',short:'Sol 6.1',rec:'Med',e,current:'High',currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:['a'],sessions:[]};
- const channel=()=>faderModel({faders:[f],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews:{m:'XHigh'},view:null}).channels[0];
- // XHigh: ability 49/52 = 94 %, cost .8/1 = 80 %
- setLanguage('en');assert.ok(cardText(channel().card).includes('A94 C80'));
- setLanguage('zh-CN');assert.ok(cardText(channel().card).includes('能94 费80'));
-});
-
 test('C8 one order: 7-day tokens descending, ties by ability; the helper itself',()=>{
  const rows=[{id:'a',t:0,x:50},{id:'b',t:10,x:10},{id:'c',t:10,x:20},{id:'d',t:0,x:60}];
  assert.deepEqual(orderModels(rows,r=>({tokens:r.t,ability:r.x})).map(r=>r.id),['c','b','d','a']);
@@ -135,10 +125,47 @@ test('C8 the order uses TOTAL 7-day tokens (cost rows: priced + unpriced), not o
  assert.deepEqual(faders.map(f=>f.id),['cache-heavy','out-heavy']);
 });
 
-test('the D337 card readout is set small so "能100 费100" stays inside the card slot (click-walk clipped it at 10 px)',()=>{
- const f={id:'m',name:'GPT-6.1 Sol',short:'Sol 6.1',rec:'Med',e:[['Low',40,.2,60],['Med',50,.4,120],['Max',52,1,200]],current:null,currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:['a'],sessions:[]};
- const ch=faderModel({faders:[f],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews:{m:'Max'},view:null}).channels[0];
- setLanguage('zh-CN');assert.equal(ch.card.eff.note,'能100 费100');assert.equal(ch.card.eff.share,true);
- const fad=readFileSync(new URL('../../../cockpit/prototype/prototype-faders.css',import.meta.url),'utf8');
- assert.match(fad,/\.cd-eff\.cd-share\{font-size:8\.5px/);
+// Owner choice 11-29 (option B, v9 symbols), D337 superseded by owner choice 11-29 (option B): the small card in a trial.
+const cardFader=(o={})=>({id:'m',name:'GPT-6.1 Sol',short:'Sol 6.1',rec:'Med',e:[['Low',33.9,.13,38],['Med',39.8,.25,70],['High',42.8,.38,104],['XHigh',46,.63,162],['Max',47.5,1.06,221]],current:'High',currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:['a'],sessions:[],...o});
+const cardOf=(f,preview)=>faderModel({faders:[f],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews:{m:preview},view:null}).channels[0];
+
+test('D337 superseded by owner choice 11-29 (option B): the trial card reads "当前 High" then arrow, ability change, $ cost change',()=>{
+ setLanguage('zh-CN');
+ // High -> XHigh: ability 46/42.8 = +7 %, cost .63/.38 = +66 %: one arrow for both (same direction)
+ let ch=cardOf(cardFader(),'XHigh');
+ assert.deepEqual(cardText(ch.card),['Sol 6.1','试 XHigh','当前 High','↑7%','$↑66%']); // one value per line, both signed, $ before the cost's arrow
+ // High -> Low: both down
+ ch=cardOf(cardFader(),'Low');
+ assert.deepEqual(cardText(ch.card).slice(-2),['↓21%','$↓66%']);
+ // opposite directions: each value carries its own arrow (a model whose cost falls while ability rises)
+ ch=cardOf(cardFader({e:[['Med',40,.5,70],['High',42,.3,104]],rec:'Med',current:'Med'}),'High');
+ assert.deepEqual(cardText(ch.card).slice(-2),['↑5%','$↓40%']);
+ // no change at all: ±0
+ ch=cardOf(cardFader({e:[['Med',40,.5,70],['High',40,.5,104]],rec:'Med',current:'Med'}),'High');
+ assert.deepEqual(cardText(ch.card).slice(-2),['±0%','$±0%']);
+ setLanguage('en');
+ assert.deepEqual(cardText(cardOf(cardFader(),'XHigh').card),['Sol 6.1','Try XHigh','Now High','↑7%','$↑66%']);
+ // the old D337 share-of-Max readout is gone
+ assert.doesNotMatch(cardText(cardOf(cardFader(),'XHigh').card).join(' '),/能|A9\d C|C\d\d$/);
+});
+
+test('owner choice 11-29: an unreported current is compared with ★ in gold ("比 ★Med" / "vs ★Med")',()=>{
+ const f=cardFader({current:null});
+ setLanguage('zh-CN');let ch=cardOf(f,'High');
+ assert.equal(ch.card.nowLine,'比 ★Med');assert.match(lcdView(ch),/<span class="cd-now">比 <span class="cd-rec">.*Med<\/span><\/span>/);
+ setLanguage('en');ch=cardOf(f,'High');assert.equal(ch.card.nowLine,'vs ★Med');
+ // High against ★ Med: +8 % ability, +52 % cost
+ assert.deepEqual(cardText(ch.card).slice(-2),['↑8%','$↑52%']);
+});
+
+test('owner choice 11-29: every card state keeps each line inside the 9-character budget and the readout rows are exempt (their fit is measured in the browser)',()=>{
+ for(const lang of ['zh-CN','en']){
+  setLanguage(lang);
+  for(const [f,p] of [[cardFader(),null],[cardFader(),'XHigh'],[cardFader(),'Low'],[cardFader({current:null}),'High'],[cardFader({current:null}),'Max'],[cardFader({e:[['Low',10,.01,1],['Max',40,1.2,9]],rec:'Low',current:'Low'}),'Max']]){
+   const ch=cardOf(f,p||undefined);
+   for(const line of cardText(ch.card).filter(l=>!ch.card.eff?.rb?.rows.includes(l)))assert.ok([...line].length<=10,`${lang} ${p}: "${line}" is ${[...line].length} characters`);
+  }
+ }
+ // Low -> Max: ability +300 %, cost +11900 %: each value is on its own line, so even this one is a single short line
+ assert.deepEqual(cardText(cardOf(cardFader({e:[['Low',10,.01,1],['Max',40,1.2,9]],rec:'Low',current:'Low'}),'Max').card).slice(-2),['↑300%','$↑11900%']);
 });

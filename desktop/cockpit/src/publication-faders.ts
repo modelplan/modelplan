@@ -109,6 +109,8 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
  }
  // C8 (owner 11-29): one order for the lever cards, the Models page and the HUD list: 7-day tokens (history ranking) descending,
  // ties by ability at the recommended effort (study/rocket-r1/model-order.js). A session no longer lifts a model to the front.
+ // D494 (owner 11-29): a model with a session RUNNING now (live session state 'running', the lamp's signal) leads; a recorded session does not.
+ const running=new Set((Array.isArray(live)?live:[]).flatMap(v=>{const x=object(v);return x?.state==='running'&&text(x.model)?[text(x.model)!]:[];}));
  const usage=options.usage,tokens7=(f:Fader)=>usage?.get(f.id)?.d7??0;
  // G3-134: a live session of a model the publication does not list, whose raw ID the producer could read
  // (`modelDisplay`, from modeldisplay.Display), gets a card by that name: no efforts, no lever. One card per name.
@@ -122,8 +124,8 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   if(found){found.sessions.push({ref,sub});if(account&&!found.accounts.includes(account))found.accounts.push(account);}
   else if(faders.length+unlisted.length<FADER_LIMIT)unlisted.push({id,name:display,short:display,rec:'',e:[],accounts:account?[account]:[],sessions:[{ref,sub}],unlisted:true});
  }
- // A card for a model the publication does not list has no tokens or ability to rank by: it sits after the models with 7-day tokens and before the rest.
- const ordered=orderModels(faders,f=>({tokens:tokens7(f),ability:starAbility(f.e,f.rec)})),firstIdle=ordered.findIndex(f=>!(tokens7(f)>0));
+ // A card for a model the publication does not list has no tokens or ability to rank by: it sits after the running models and before the rest.
+ const ordered=orderModels(faders,f=>({live:running.has(f.id),tokens:tokens7(f),ability:starAbility(f.e,f.rec)})),firstIdle=ordered.findIndex(f=>!running.has(f.id));
  return {accounts,faders:firstIdle<0?[...ordered,...unlisted]:[...ordered.slice(0,firstIdle),...unlisted,...ordered.slice(firstIdle)]};
 }
 

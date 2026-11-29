@@ -12,7 +12,7 @@ type ShortLabel=(name:string)=>string;
 const WEEK=7*864e5,USED_LIMIT=3;
 export interface HudOptions {readonly scope?:string;readonly now?:number;readonly selected?:string|null;readonly closed?:boolean}
 export type HudModel=FieldModel&{readonly dominated:boolean;readonly latestEffort?:string|null;readonly running?:boolean;readonly tokens7d?:number};
-const useKey=(m:HudModel)=>({tokens:m.tokens7d??0,ability:m.sel[1]});
+const useKey=(m:HudModel)=>({live:m.running===true,tokens:m.tokens7d??0,ability:m.sel[1]});
 function roundRobin(list:readonly HudModel[]) {
  const groups=new Map<string,HudModel[]>();for(const m of list)(groups.get(m.dev)??groups.set(m.dev,[]).get(m.dev)!).push(m);
  const out:HudModel[]=[];for(let slot=0;slot<Math.max(0,...[...groups.values()].map(g=>g.length));slot++)for(const g of groups.values())if(g[slot])out.push(g[slot]!);
