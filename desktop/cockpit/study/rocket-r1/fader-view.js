@@ -7,12 +7,41 @@
 import {shortLabel} from './short-label.js';
 import {t} from './i18n.js';
 import {tokShort, approxCost} from './mfd-pages/fmt.js';
-import {configShare} from './mfd-pages/views.js';
 import './strings/faders.js';
 
 export const LADDER = ['Low', 'Med', 'High', 'XHigh', 'Max'];
-// Where a level sits on the travel: 0 = Max at the top … 1 = Low at the bottom (faders.css places it).
-export const levelK = label => (4 - LADDER.indexOf(label)) / 4;
+// D405 (owner 11-24): the lever tier is one tilted face seen in perspective, slightly narrower and more compressed at the far
+// (top) end. TIER_Q is the face's width at the Max row relative to the Low row; everything on the face (slots, detent dashes,
+// effort names, ★, levers) takes its position from this one geometry, so the slots converge together and the detent spacing
+// shrinks evenly towards the top (by TIER_Q² there). No CSS 3D: positions only, text stays sharp.
+export const TIER_Q = 0.955;
+// The face's horizontal scale at screen fraction y of the travel (0 = Max row, 1 = Low row); linear in y, as on a tilted plane.
+export const tierScale = y => TIER_Q + (1 - TIER_Q) * y;
+// Screen fraction of an evenly spaced detent t (0 Max .. 1 Low) on that face: the vertical scale goes as tierScale², so
+// t = ∫dy/s(y)² normalised, inverted here.
+export function tierY(t) {
+  const q = TIER_Q, a = 1 / q, inv = a - t * (a - 1);
+  return Math.min(1, Math.max(0, (1 / inv - q) / (1 - q)));
+}
+// Where a level sits on the travel: 0 = Max at the top … 1 = Low at the bottom (faders.css places it), on the tilted face.
+export const levelK = label => tierY((4 - LADDER.indexOf(label)) / 4);
+// The code-drawn slot of channel `off` (channel offset from the lever-area centre in pitches: -1, 0, 1), as SVG in the
+// channel's own pixels: a dark core --slot-w wide on the face, a 1 px shadow on its upper end and inner edge, a 1 px faint
+// highlight on its lower lip. It runs 8 u past the Max and Low rows, so it is .367 of the column
+// height long as on the direction 06 prototype (D419, measured: 161 px slot over a 439 px column) and follows the shared face geometry (it is not a bitmap).
+export function slotSvg({width, height, pad, slotW, off, pitch}) {
+  const u = (height - 2 * pad) / 97, rows = height - 2 * pad, y0 = pad - 8 * u, y1 = height - pad + 8 * u;
+  const at = y => { const f = (y - pad) / rows, s = tierScale(f); return {x: width / 2 + off * pitch * (s - 1), w: slotW * s}; };
+  const top = at(y0), bot = at(y1), r = n => +n.toFixed(2);
+  const poly = (a, b, ya, yb) => `${r(a.x - a.w / 2)},${r(ya)} ${r(a.x + a.w / 2)},${r(ya)} ${r(b.x + b.w / 2)},${r(yb)} ${r(b.x - b.w / 2)},${r(yb)}`;
+  const inner = off < 0 ? -1 : 1; // the inner edge faces the lever-area centre (right edge on the left slot); the centre slot shades its left edge
+  const edge = (a, b) => { const sx = w => (inner < 0 ? w.x + w.w / 2 - 1 : w.x - w.w / 2); return `${r(sx(a))},${r(y0)} ${r(sx(a) + 1)},${r(y0)} ${r(sx(b) + 1)},${r(y1)} ${r(sx(b))},${r(y1)}`; };
+  return `<svg class="fd-slotsvg" width="${width}" height="${r(height)}" viewBox="0 0 ${width} ${r(height)}" aria-hidden="true">`
+    + `<polygon class="sl-core" points="${poly(top, bot, y0, y1)}"/>`
+    + `<polygon class="sl-shade" points="${edge(top, bot)}"/>`
+    + `<polygon class="sl-shade" points="${poly(top, top, y0, y0 + 1)}"/>`
+    + `<polygon class="sl-lip" points="${poly(bot, bot, y1 - 1, y1)}"/></svg>`;
+}
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const dhm = m => m == null ? '--' : m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, '0')}` : `${Math.floor(m / 1440)}d${Math.floor(m % 1440 / 60)}h`;
 // Multiples on a 56 px LCD: ×2.8, ×1.5, ×2, ×0.7, ×13 (one decimal below 10, whole numbers bare).
@@ -77,13 +106,13 @@ function channel(f, ui, colour) {
     leds: f.sessions.slice(0, 6).map(x => ({...x, colour: colour.get(x.sub) || null})),
     fast: tier ? {state: from === 'fast' ? 'try' : f.currentFast ? 'on' : 'off', std: f.currentFast} : null,
     sel: ui.selModel === f.id};
-  // CKP-FAD-55: one session lamp. Lit in the subscription colour = a session is running; dim = used in this range; off.
+  // CKP-FAD-55: one session lamp. Lit teal = a session is running; dim = used in this range; off.
   // macrevb-1052-2: from every verified session (f.lamps), not the six the tooltip lists; the colour is a bound session's
-  // subscription, never another subscription's (an unbound running session lights the lamp in the neutral ink).
+  // subscription, never another subscription's .
   const lamps = f.lamps || f.sessions, running = lamps.find(x => x.active && x.sub) || lamps.find(x => x.active);
   ch.session = running ? 'live' : f.live || f.recorded || f.use || lamps.length ? 'used' : 'off';
-  ch.lampColour = running && running.sub ? colour.get(running.sub) || null : null;
-  ch.card = card(ch, {...f, compact: !!ui.compact});
+  ch.running = lamps.filter(x => x.active).length; // D467: the title counts every running session, not the six listed
+  ch.card = card(ch, f);
   return ch;
 }
 
@@ -124,22 +153,22 @@ export function card(c, f = {}) {
     // G3-182 (owner row 35, build 2): the trial line names the effort being tried; with no reported current tier a
     // "档位未报告" line under it read as a contradiction, so the second line is simply left out.
     lines.nowLine = c.cur ? t('fad.cardNow', {e: c.cur}) : '';
-    // D337 (owner, closes D190): on the short cockpit's small card the trial reads with letters, not colour alone:
-    // "A92 C55" / "能92 费55" = ability and cost as shares of the top effort. Colour stays for alerts. The full figures
-    // (cost, ability change) stay in the strip's accessible label.
-    const sh = f.compact && f.e ? configShare({e: f.e, rec: f.rec}, f.tier, tr.effort, !!(tr.fast ?? c.currentFast)) : null;
-    const pc = v => v == null ? '--' : String(Math.round(v * 100));
-    lines.eff = {cur: '', rec: '', note: sh ? clip(t('fad.cardTryShare', {a: pc(sh.abl), c: pc(sh.cost)})) : t('fad.cardTrying')};
+    // D444: the short cockpit's share line (D337, "A92 C55") is retired with the short layout; the full figures stay
+    // in the strip's accessible label.
+    lines.eff = {cur: '', rec: '', note: t('fad.cardTrying')};
     return lines;
   }
   if (use) {
     const priced = typeof use.cost === 'number' && Number.isFinite(use.cost) && use.cost > 0;
-    lines.bigFull = priced ? approxCost(use.cost) : tokShort(use.tokens); lines.big = clip(priced ? cardCost(use.cost) : lines.bigFull); lines.bigKind = priced ? 'cost' : 'tokens';
-    // "1000B 100%" is 10 characters: the share (also drawn by the bar) drops off before the tokens are cut.
-    const tok = tokShort(use.tokens), pct = pctOf(use.share) + '%';
-    // D405: the token count is set larger than the share, so the share stays on the line only while both fit the 52 px slot
+    // D464 (owner 11-26, as the band's range row): tokens are the big figure; ≈cost moves to the small line with the share.
+    lines.bigFull = tokShort(use.tokens); lines.big = clip(lines.bigFull); lines.bigKind = 'tokens';
+    const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = pctOf(use.share) + '%';
+    // D405: the first part is set larger than the share, so the share stays on the line only while both fit the 52 px slot
     // (seven characters together); otherwise the bar alone shows it, and the accessible name keeps it.
-    lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [tok, pct]; lines.use = [...tok].length + [...pct].length <= USE_FIT ? [tok, pct] : [clip(tok)];
+    // Without a public price the small line keeps the tokens with the share, as before.
+    const first = priced ? cost : tok;
+    lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [priced ? approxCost(use.cost) : tok, pct];
+    lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [clip(first)];
   } else if (f.live || f.recorded) {
     lines.state = 'norecord'; lines.big = t('fad.cardNoRecord'); lines.bigKind = 'note';
   } else {
@@ -181,27 +210,26 @@ export function stripAria(c) {
   if (c.unlisted) return `${c.name}: ${t('fad.cardUnlisted')}`;
   const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
     more: c.others.length ? t('fad.stripAriaMore', {more: c.others.map(([e, n]) => `${e}×${n}`).join(' ')}) : '',
-    use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.bigKind === 'cost' ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});
+    use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.useFull[0] !== c.card.bigFull ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});
   if (!c.trial) return current;
   const tr = c.trial, fastOnly = tr.fast != null && tr.effort === c.base;
   return current + ' · ' + t('fad.stripTrialAria', {m: c.name, e: fastOnly ? t(tr.fast ? 'fad.tryFast' : 'fad.tryStd') : tr.effort + (tr.fast ? ' ⚡' : ''),
     cost: t('fad.cost', {x: times(tr.cost)}), d: fastOnly ? t('fad.speed', {x: times(tr.speed)}) : t('fad.abl', {d: delta(tr.abl)})});
 }
-// CKP-FAD-55 (WP-08): one session lamp per card, under the row label 会话 / Sessions: lit in the subscription colour while
+// CKP-FAD-55 (WP-08): one session lamp per card, with no row label (owner 11-27, D467, G3-164; overrides D405): lit in teal (#4fd1a5, the owner-approved live lamp; no longer the subscription colour) while
 // a session runs, dim when the model was used in this range, off otherwise. The ⚡ beside it is fast mode (CKP-FAD-24).
 // Selection and trial are shown on the card (frame, blue lines), not on the lamp.
 export function indicatorView(c) {
   if (!c) return '';
   const trying = !!c.trial, fast = !!c.tier && !!(c.tFast ?? c.currentFast);
   const tone = c.session || 'off';
-  const label = t('fad.indicatorAria', {m: c.name, s: t(tone === 'live' ? 'fad.sessionLive' : tone === 'used' ? 'fad.sessionUsed' : 'fad.sessionNone'),
-    fast: c.tier ? t('fad.fastLampAria', {s: trying ? t(fast ? 'fad.tryFast' : 'fad.tryStd') : t(fast ? 'fad.lampOn' : 'fad.lampOff')}) : ''});
+  const n = c.running || 0, name = `${c.name} · ${tone === 'live' ? t(n === 1 ? 'fad.sessionLive' : 'fad.sessionLiveMany', {n}) : t('fad.sessionNone')}`; // D467: hover title, "Sol 6.2 · 2 个会话在跑" / "Sol 6.2 · 1 session running"
   const sessions = c.leds.map(x => `${x.account ? x.account + ' · ' : ''}${x.tool} · ${x.project} · ${agoText(x)}`).join('\n');
   // CKP-FAD-24 / owner 11-12: fast mode is a ⚡ beside the lamp, symbol only: white = the real configuration is fast, solid blue =
   // a trial turns it on, blue outline = a trial turns it off. The lamp itself stays a dot. Nothing for a tool without a fast mode.
   const state = !c.tier ? '' : c.tFast === true ? 'try' : c.tFast === false ? 'off' : c.currentFast ? 'on' : '';
   const bolt = state ? `<svg class="fd-fast ${state}" data-fast-state="${state}" viewBox="0 0 6 9" role="img" aria-label="${esc(t(state === 'on' ? 'fad.lampOn' : state === 'try' ? 'fad.tryFast' : 'fad.tryStd'))}"><path d="M3.9 0 .3 5.1h2.4L2 9l3.7-5.4H3.3z"/></svg>` : '';
-  return `<span class="fd-indicator ${tone}" data-state="${tone}" data-fast="${fast}"${c.lamp ? ` data-fast-mode="${c.lamp}"` : ''} role="img" aria-label="${esc(label + (sessions ? '\n' + sessions : ''))}"></span>${bolt}`;
+  return `<span class="fd-indicator ${tone}" data-state="${tone}" data-fast="${fast}"${c.lamp ? ` data-fast-mode="${c.lamp}"` : ''} role="img" title="${esc(name)}" aria-label="${esc(name + (tone === 'used' ? '；' + t('fad.sessionUsed') : '') + (c.tier ? '；' + t('fad.fastLampAria', {s: trying ? t(fast ? 'fad.tryFast' : 'fad.tryStd') : t(fast ? 'fad.lampOn' : 'fad.lampOff')}) : '') + (sessions ? '\n' + sessions : ''))}"></span>${bolt}`;
 }
 // The travel's fixed marks: a tick per level the model has, the ★ detent (round D1: this fader's own ★ level, a short
 // gold notch beside the cap's lane and a tiny gold ★, because the shared scale cannot show each model's ★), and white
@@ -210,7 +238,7 @@ export const marksView = c => !c ? '' : `${c.ticks.map(k => `<i class="fd-tick" 
 // Round D1: the ⚡ lit push button above the travel is gone (the owner could not tell what it was); fast mode is tried
 // with the comparison view's own ⚡ key; its state shares the indicator above the LCD.
 // D405 (owner 2026-11-24): the effort names are printed in the two gaps between the three levers, shown twice, like the
-// detent labels on a thrust-lever quadrant; 会话 / Sessions heads the lamp row. Both columns set the same trial.
+// detent labels on a thrust-lever quadrant; the lamp row has no heading (D467). Both columns set the same trial.
 const scaleColumn = gap => `<span class="sc-travel" data-gap="${gap}">${LADDER.map(l => `<button class="silk sc-l" data-level="${l}" tabindex="-1" style="--k:${levelK(l)}">${l}</button>`).join('')}</span>`;
-export const scaleView = () => `<span class="silk sc-led">${t('fad.status')}</span>${scaleColumn(1)}${scaleColumn(2)}`;
+export const scaleView = () => `<span class="silk sc-led"></span>${scaleColumn(1)}${scaleColumn(2)}`;
 export const bankView = M => M.banks > 1 ? `<button class="key sm" data-bank="-1" data-mat="part" aria-label="${esc(t('fad.bankPrevAria'))}">◀</button><span class="bank-lcd" data-mat="well">${esc(t('fad.bank', {i: M.bank + 1, n: M.banks}))}</span><button class="key sm" data-bank="1" data-mat="part" aria-label="${esc(t('fad.bankNextAria'))}">▶</button>` : '';

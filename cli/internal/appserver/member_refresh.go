@@ -51,7 +51,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if err != nil {
 		return wire.MemberRefreshResult{}, Stamp{}, err
 	}
-	admission := consent.Capture()
+	admission, ticket := s.capture()
 	stamp := stampOfFence(admission.Fence())
 	if stamp != view.Stamp {
 		return wire.MemberRefreshResult{}, Stamp{}, ProtocolError{wire.CodeConsentChanged}
@@ -78,7 +78,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !quota.MemberProfilesAreScoped(definition.Tool) && routeMembers != 1 {
 		return refused, stamp, nil
 	}
-	paths, ok := quota.NarrowMemberPaths(s.paths(admission), definition.Tool, member.AccountLocator, member.SubscriptionRef)
+	paths, ok := quota.NarrowMemberPaths(s.paths(admission, ticket), definition.Tool, member.AccountLocator, member.SubscriptionRef)
 	if !ok {
 		return refused, stamp, nil
 	}
@@ -90,7 +90,12 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !plan.Admitted || plan.PolicyPending {
 		return refused, stamp, nil
 	}
-	if plan.At.After(now) {
+	// Owner bad case 2026-11-28: one minute after a transient Codex failure the user may ask again.
+	manualDue := false
+	if scope == consent.ScopeCodexRuntimeUsage {
+		_, manualDue = quota.CodexManualNext(paths.Cache, now)
+	}
+	if plan.At.After(now) && !manualDue {
 		at := plan.At
 		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
 		return deferredMember(reason, &at), stamp, nil
@@ -111,7 +116,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 		return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 	}
-	if until := s.autoNext[key]; until.After(now) {
+	if until := s.autoNext[key]; until.After(now) && !manualDue {
 		at := until.UTC()
 		reason := s.autoReason[key]
 		if reason == "" {

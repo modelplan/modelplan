@@ -98,26 +98,72 @@ func TestG3158RateLimitDecodeErrorBodyIsAReading(t *testing.T) {
 	}
 }
 
-// An error without a usable body stays rpc_error; a malformed 5h window gives no reading (as in
-// CodexBar: a partial body never stands in for the session window).
+// An error without a usable body stays an error; a malformed 5h window gives no reading (as in
+// CodexBar: a partial body never stands in for the session window). Owner bad case 2026-11-28:
+// the error names its class: a server error, or a Codex CLI too old to decode the plan.
 func TestG3158RateLimitErrorWithoutAUsableBodyStaysAnError(t *testing.T) {
-	for name, message := range map[string]string{
-		"no_body":    "failed to fetch codex rate limits: request failed: 500",
-		"no_windows": g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"allowed":true}}`),
-		"bad_primary": g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"primary_window":{"used_percent":"oops","limit_window_seconds":18000,"reset_at":1},
- "secondary_window":{"used_percent":19,"limit_window_seconds":604800,"reset_at":1792649570}}}`),
-		"truncated": g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"primary_window":{"used_percent":4`),
+	for name, c := range map[string]struct{ message, want string }{
+		"no_body":    {"failed to fetch codex rate limits: request failed: 500", "http_5xx"},
+		"no_windows": {g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"allowed":true}}`), "schema_changed"},
+		"bad_primary": {g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"primary_window":{"used_percent":"oops","limit_window_seconds":18000,"reset_at":1},
+ "secondary_window":{"used_percent":19,"limit_window_seconds":604800,"reset_at":1792649570}}}`), "schema_changed"},
+		"truncated": {g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"primary_window":{"used_percent":4`), "schema_changed"},
 	} {
+		message := c.message
 		t.Run(name, func(t *testing.T) {
 			isolateHome(t)
 			cache := t.TempDir()
 			if err := RefreshCodexAccount(context.Background(), cache, rpcErrorCodex(t, message), acctNow); err == nil {
 				t.Fatal("an unusable error body counted as a reading")
 			}
-			if s := loadAccount(cache); s == nil || s.Status == "ok" || s.ErrorCode != "rpc_error" {
-				t.Fatalf("snapshot %+v", s)
+			if s := loadAccount(cache); s == nil || s.Status == "ok" || s.ErrorCode != c.want {
+				t.Fatalf("snapshot %+v, want %s", s, c.want)
 			}
 		})
+	}
+}
+
+func TestG3158UnrepresentableResetKeepsLastGoodAndAllowsLaterRefresh(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	read := func(body string, at time.Time) error {
+		return RefreshCodexAccount(ctx, cache, rpcErrorCodex(t, g3158DecodeErrorMessage(body)), at)
+	}
+	body := func(percent, reset string) string {
+		return `{"rate_limit":{"primary_window":{"used_percent":` + percent +
+			`,"limit_window_seconds":18000,` + reset + `}}}`
+	}
+	if err := read(body("30", `"reset_after_seconds":3600`), acctNow); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	now := acctNow.Add(AccountEvery)
+	// A decode error whose body cannot be used names an outdated Codex CLI (owner bad case 2026-11-28).
+	if err := read(body("99", `"reset_at":253402300800`), now); errorCode(err) != "schema_changed" {
+		t.Fatalf("malformed reset error = %q", errorCode(err))
+	}
+	failed := loadAccount(cache)
+	if failed == nil || failed.ErrorCode != "schema_changed" || failed.Good == nil ||
+		len(failed.Good.Windows) < 1 || failed.Good.Windows[0].UsedPercent == nil ||
+		*failed.Good.Windows[0].UsedPercent != 30 {
+		t.Fatal("malformed reset did not preserve the last good reading")
+	}
+	if err := save(cache, &accountSnap{ObservedAt: time.Unix(253402300800, 0).UTC()}); errorCode(err) != "parse_error" {
+		t.Fatalf("unserializable snapshot error = %q", errorCode(err))
+	}
+	if kept := loadAccount(cache); kept == nil || kept.Good == nil || !kept.Good.ObservedAt.Equal(acctNow) {
+		t.Fatal("serialization failure replaced the readable snapshot")
+	}
+	next, err := codexRefreshNext(cache)
+	if err != nil || !next.After(now) {
+		t.Fatalf("ordinary retry budget unavailable: %v", err)
+	}
+	if err := read(body("50", `"reset_after_seconds":3600`), next); err != nil {
+		t.Fatalf("later refresh: %v", err)
+	}
+	if got := loadAccount(cache); got == nil || got.Status != "ok" ||
+		len(got.Windows) < 1 || got.Windows[0].UsedPercent == nil || *got.Windows[0].UsedPercent != 50 {
+		t.Fatal("valid retry did not replace the retained reading")
 	}
 }
 

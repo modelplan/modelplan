@@ -21,6 +21,15 @@ const COLOUR=/^#[0-9a-f]{6}$/i;
 export type BaseLight={key:string;col:string;x:number;w:number;cw:number;colour:string;fuel:string;state:'work'|'stale'|'idle'|'plugin';rate:number|null;len:number;name?:string};
 
 // Glow sheet length: 30 t/s or less -> 12, 120 t/s or more -> 24, no rate -> the middle (study flameLen).
+// D454/D468 per-nozzle flame dynamics, deterministic per nozzle index (bells then empty sockets), spread wide enough to read at a glance:
+// flip 7-11 fps (4-step loop), each nozzle starting at its own point of the loop (0, 1/3, 2/3, 1/2 for the first four), length breath +-10% over 1.1-1.9 s
+// (the +-10% lives in bells.css), brightness floor 80-95% per nozzle (--fmin, up to 100%), flicker 0.9-1.3 s.
+const FLAME_PHASE=[0,1/3,2/3,1/2];
+export function flameDynamics(j:number):[string,string][] {
+ const fp=4/(7+(j*7%11)*.4),phase=(FLAME_PHASE[j%4]+Math.floor(j/4)*.07)%1;
+ return [['--fp',fp.toFixed(3)+'s'],['--fb',(1.1+(j*13%9)*.1).toFixed(2)+'s'],['--fbo',(-(j*37%5)*.31).toFixed(2)+'s'],
+  ['--fl',(.9+(j*29%5)*.1).toFixed(2)+'s'],['--flo',(-(j*53%7)*.17).toFixed(2)+'s'],['--fo',(-phase*fp).toFixed(3)+'s'],['--fmin',(.8+(j*3%4)*.05).toFixed(2)]];
+}
 export function flameLength(rate:number|null):number {
  if(rate===null)return (FLAME_MIN+FLAME_MAX)/2;
  return Math.round(FLAME_MIN+(FLAME_MAX-FLAME_MIN)*Math.max(0,Math.min(1,(rate-30)/90)));
@@ -66,6 +75,7 @@ export function baseLights(root:HTMLElement,data:WireCockpitData):{lights:BaseLi
 }
 
 function px(n:number){return n.toFixed(2)+'px';}
+function flameNode(){const flame=document.createElement('i');flame.className='bz-flame';flame.setAttribute('aria-hidden','true');return flame;}
 
 // Paints the row into its own layer under the root; returns a disposer.
 export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|null,label:(light:BaseLight)=>string) {
@@ -81,17 +91,21 @@ export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|nul
   for(const [j,z] of lights.entries()){
    const b=document.createElement('span');b.className='bz '+z.state;b.setAttribute('role','img');b.setAttribute('aria-label',label(z));
    for(const [k,v] of [['left',px(z.x)],['--w',px(z.w)],['--cw',px(z.cw)],['--v',z.colour],['--fuel',z.fuel],['--len',z.len+'px'],
-    ['--fd',(.19+(j*37%5)*.017).toFixed(3)+'s'],['--fo',(-(j*53%7)*.023).toFixed(3)+'s']] as const)b.style.setProperty(k,v);
+    ['--fd',(.19+(j*37%5)*.017).toFixed(3)+'s'],
+    ...flameDynamics(j)] as const)b.style.setProperty(k,v);
    const glow=document.createElement('i');glow.className='bz-glow';const line=document.createElement('i');line.className='bz-line';b.append(glow,line);
    // D85: a working bell shows the study's in-mouth glow only; no flame or plume.
    if(z.state==='work'){const sheet=document.createElement('i');sheet.className='bz-sheet';b.append(sheet);}
+   // D454/D459: every nozzle hangs the owner's blue flame (official edition; the community edition hides it). Its kind is
+   // the cockpit's thrust (#cockpit[data-thrust], view.ts), never the subscription's output, which is the sheet's glow.
+   b.append(flameNode());
    // CKP-ENG-20: hovering lights the column and shows the name (text only).
    const tip=document.createElement('span');tip.className='bz-tip';tip.setAttribute('aria-hidden','true');tip.textContent=label(z);b.append(tip);
    const column=()=>[...root.querySelectorAll<HTMLElement>('.ck-eng .ec[data-col]')].find(e=>e.dataset.col===z.col);
    b.addEventListener('pointerenter',()=>column()?.classList.add('xhl'));b.addEventListener('pointerleave',()=>column()?.classList.remove('xhl'));
    nodes.push(b);
   }
-  for(const s of sockets){const e=document.createElement('span');e.className='bz-empty';e.setAttribute('aria-hidden','true');e.style.setProperty('left',px(s.x));e.style.setProperty('--cw',px(s.cw));const line=document.createElement('i');line.className='bz-line';e.append(line);nodes.push(e);}
+  for(const [k,s] of sockets.entries()){const e=document.createElement('span');e.className='bz-empty';for(const [n,v] of flameDynamics(lights.length+k))e.style.setProperty(n,v);e.setAttribute('aria-hidden','true');e.style.setProperty('left',px(s.x));e.style.setProperty('--cw',px(s.cw));const line=document.createElement('i');line.className='bz-line';e.append(line);e.append(flameNode());nodes.push(e);}
   base.replaceChildren(...nodes);
  };
  const engine=root.querySelector<HTMLElement>('.ck-eng');
