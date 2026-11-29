@@ -76,6 +76,7 @@ func TestSampling1124KeylessFirstStartDefersKeyScope(t *testing.T) {
 	writeZCodeProviders(t, home, zcodeStaleProviderFiles["no_selection"])
 	z := newZCodeServer(t, zcodeQuotaBody, 200, "api.z.ai")
 	grantZCodeLogin(t)
+	grantZCodeKeychain(t, "allow") // D380: the saved-login route waits for both choices
 	cache := t.TempDir()
 	now := time.Now()
 	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())

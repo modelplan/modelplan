@@ -239,10 +239,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			home, _ := os.UserHomeDir()
 			_, mode := consent.Current()
 			applyZCodeLogin(&p, home, state, mode, glmSourceConfigured(p))
-			rerouted = zcodeLoginRoute(p, "zai")
+			// The key route is gone when the saved login took over, or when the login is still
+			// waiting for its Keychain choice (D380) and so holds no route at all.
+			_, hasRoute := p.ReaderAccessGrant("zai")
+			rerouted = zcodeLoginRoute(p, "zai") || !hasRoute
 		}
 	}
-	if scope, _ := ctx.Value(refreshScopeKey{}).(string); scope != "" && !zaiScopeMatches(p, scope) {
+	scope, _ := ctx.Value(refreshScopeKey{}).(string)
+	if scope != "" && (!zaiScopeMatches(p, scope) || rerouted && scope == consent.ScopeZaiAccountUsageAPIKey) {
 		if rerouted {
 			// The memory-only keyless classification moved the route to the saved login during
 			// this check (first read after each engine start). Nothing was read or sent: defer
