@@ -56,7 +56,8 @@ export function cardsBlock(a, ui) {
 // the used-up state.
 export function creditsBlock(a, ui) {
   const c = a.credits;
-  if (!c) return '';
+  // The cockpit's list-only credits ({balance, drawing}, set under 全部) has no daily series: the expanded page draws its own line (b7-owner-19).
+  if (!c || !Array.isArray(c.daily30)) return '';
   // polish A: the 30 daily bars take the screen's width (label 40, the total about 64)
   const W = Math.max(120, Math.min(240, fill(ui, 'page', {w: 330, h: 170}).w - 16 - 40 - 64 - 12));
   const max = Math.max(...c.daily30, 1), bw = W / 30, sum = c.daily30.reduce((s, v) => s + v, 0);
