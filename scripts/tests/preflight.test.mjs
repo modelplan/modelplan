@@ -5,7 +5,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WEBKIT_CAP, importedPaths, relatedWebkitSpecs, selectChecks, withSnapshot } from "../preflight.mjs";
+import { createServer, connect } from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { WEBKIT_CAP, freePort, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -194,4 +197,46 @@ test("the snapshot is removed when a check throws", () => {
     assert.equal(existsSync(snapDir), false);
     assert.ok(!g("worktree", "list").includes("/preflight/snap-"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const SERVE = fileURLToPath(new URL("../../desktop/tests/cockpit/serve.mjs", import.meta.url));
+const listening = (port) => new Promise((ok) => { const s = connect(port, "127.0.0.1"); s.once("connect", () => { s.destroy(); ok(true); }); s.once("error", () => ok(false)); });
+const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+
+test("freePort hands parallel runs distinct bindable ports", async () => {
+  const ports = await Promise.all([freePort(), freePort(), freePort()]);
+  assert.equal(new Set(ports).size, 3);
+  for (const p of ports) await new Promise((ok, no) => { const s = createServer().once("error", no).listen(p, "127.0.0.1", () => s.close(ok)); });
+});
+
+test("two cockpit servers start in parallel on their own ports", async () => {
+  const root = mkdtempSync(join(tmpdir(), "serve-root-"));
+  writeFileSync(join(root, "index.html"), "ok");
+  const [a, b] = await Promise.all([freePort(), freePort()]);
+  const kids = [a, b].map((p) => spawn(process.execPath, [SERVE], { env: { ...process.env, COCKPIT_TEST_PORT: String(p), COCKPIT_TEST_ROOT: root }, stdio: "ignore" }));
+  try {
+    assert.ok(await until(async () => (await listening(a)) && (await listening(b))), "both servers listen");
+  } finally {
+    kids.forEach((k) => k.kill("SIGKILL"));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a timed-out grouped run leaves no listener behind", async () => {
+  const root = mkdtempSync(join(tmpdir(), "serve-root-"));
+  writeFileSync(join(root, "index.html"), "ok");
+  const port = await freePort();
+  // The shell child starts the server as a grandchild, like playwright's webServer, then outlives the timeout.
+  const script = `require("node:child_process").spawn(process.execPath,[${JSON.stringify(SERVE)}],{stdio:"ignore"});setInterval(()=>{},1000)`;
+  const r = await runGrouped(process.execPath, ["-e", script], { env: { ...process.env, COCKPIT_TEST_PORT: String(port), COCKPIT_TEST_ROOT: root }, timeoutMs: 1500 });
+  assert.equal(r.timedOut, true);
+  assert.ok(await until(async () => !(await listening(port))), "no listener after the timeout");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("runGrouped reports status and output of a normal run", async () => {
+  const r = await runGrouped(process.execPath, ["-e", "console.log('hi');process.exit(3)"], { timeoutMs: 10000 });
+  assert.equal(r.status, 3);
+  assert.equal(r.timedOut, false);
+  assert.match(r.stdout, /hi/);
 });

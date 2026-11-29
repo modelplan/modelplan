@@ -2,6 +2,7 @@
 // CKP-FAD-24 / CKP-FAD-17 (D115, D122, D196) and G3-92 on the built official page through its normal bridge, synthetic data only.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell} from '../fixture.mjs';
+import {origin} from '../port.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
 import {levelK} from '../../../cockpit/study/rocket-r1/fader-view.js';
 
@@ -233,7 +234,7 @@ const grip=async ch=>{const b=await box(ch.locator('.fd-cap')),f=Number(await ch
 const scaleRows=async page=>Object.fromEntries(await Promise.all(['Low','Med','High','XHigh','Max'].map(async l=>[l,await row(page,l)])));
 for(const theme of ['night','day'])for(const dsf of [1,2])for(const [tier,height] of [['tall',890]])
  test(`G3-92 detent rows are one mapping for lever, ghost and rod; axis shared (${theme}, ${dsf}x, ${tier})`,async({browser})=>{
-  const ctx=await browser.newContext({deviceScaleFactor:dsf,baseURL:'http://127.0.0.1:41783'});
+  const ctx=await browser.newContext({deviceScaleFactor:dsf,baseURL:origin});
   try {
    const page=await ctx.newPage();
    await openThrottles(page,{theme,tier,height,glmEfforts:['low','max']});

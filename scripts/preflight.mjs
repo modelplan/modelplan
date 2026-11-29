@@ -5,7 +5,8 @@
 // Selected by the diff alone: skill copies (package-skill --check), related WebKit specs (at most 8, one file at a time;
 // the rest are printed as "CI will run"), and the GUI-map script tests. Without Playwright WebKit the specs print SKIP and
 // the stamp records it; --strict refuses the stamp instead.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,6 +140,44 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   return checks;
 }
 
+// A free loopback port for this run's cockpit WebKit server (passed to the specs as COCKPIT_TEST_PORT), so parallel
+// preflights never collide on the fixed CI port.
+export function freePort() {
+  return new Promise((ok, no) => {
+    const s = createServer();
+    s.once("error", no);
+    s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); });
+  });
+}
+
+// Runs a command in its own process group so a timeout, a signal or our own exit kills the whole tree (playwright's web
+// server is a grandchild). Resolves {status, stdout, stderr, error, timedOut}; never rejects.
+const groups = new Set();
+const killGroup = (pid) => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } };
+const sweepGroups = () => { for (const pid of groups) killGroup(pid); groups.clear(); };
+process.on("exit", sweepGroups);
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweepGroups(); process.exit(130); });
+export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+  return new Promise((ok) => {
+    const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let error = null;
+    let timedOut = false;
+    groups.add(child.pid);
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.once("error", (e) => { error = e; });
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    child.once("close", (status) => {
+      clearTimeout(timer);
+      killGroup(child.pid); // sweep stragglers the command left in its group
+      groups.delete(child.pid);
+      ok({ status: timedOut ? null : status, stdout, stderr, error, timedOut });
+    });
+  });
+}
+
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 // Go directories (relative to cli/) present in the tree, and for each the cli packages it imports.
@@ -161,17 +200,35 @@ function goInfo(root) {
 // Runs fn(snapshotDir) inside a temporary detached worktree of exactly `sha`, and always removes it. Checks read this
 // snapshot, never the user's worktree, so the user can switch branches mid-run and the receipt still describes `sha`.
 export function withSnapshot(root, sha, fn) {
+  const { snap, cleanup } = openSnapshot(root, sha);
+  try {
+    return fn(snap);
+  } finally {
+    cleanup();
+  }
+}
+
+// Same, for an async fn (the checks run in process groups and are awaited).
+export async function withSnapshotAsync(root, sha, fn) {
+  const { snap, cleanup } = openSnapshot(root, sha);
+  try {
+    return await fn(snap);
+  } finally {
+    cleanup();
+  }
+}
+
+function openSnapshot(root, sha) {
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const snap = resolve(common, "preflight", `snap-${sha.slice(0, 12)}-${process.pid}`);
   mkdirSync(dirname(snap), { recursive: true });
   git(["worktree", "add", "--detach", "--force", snap, sha], root);
-  try {
-    return fn(snap);
-  } finally {
+  const cleanup = () => {
     try { git(["worktree", "remove", "--force", snap], root); } catch { /* fall through */ }
     rmSync(snap, { recursive: true, force: true });
     try { git(["worktree", "prune"], root); } catch { /* best effort */ }
-  }
+  };
+  return { snap, cleanup };
 }
 
 const webkitInstalled = () => {
@@ -179,7 +236,7 @@ const webkitInstalled = () => {
   return existsSync(dir) && readdirSync(dir).some((d) => /^webkit-\d+$/.test(d));
 };
 
-function main() {
+async function main() {
   const strict = process.argv.includes("--strict");
   const root = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (git(["status", "--porcelain"], root)) {
@@ -195,7 +252,8 @@ function main() {
   const ran = [];
   const skipped = [];
   let failed = 0;
-  withSnapshot(root, head, (snap) => {
+  const port = String(await freePort());
+  await withSnapshotAsync(root, head, async (snap) => {
     // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
     const snapModules = resolve(snap, "desktop/cockpit/node_modules");
     if (existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
@@ -222,7 +280,8 @@ function main() {
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
-      const r = spawnSync(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), encoding: "utf8" });
+      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port } });
+      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (timed out; process group killed)`); continue; }
       if (r.status === 0) { console.log(`PASS  ${label}`); ran.push(label); }
       else {
         failed++;
@@ -240,4 +299,4 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main());
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());
