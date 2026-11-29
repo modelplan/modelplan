@@ -82,6 +82,28 @@ for(const theme of ['night','day'])for(const [tier,height] of [['tall',890]])
   }
  });
 
+// B7 ghost lever (owner 11-29): at every trial row, in every slot, the ghost grip's centre lies on the drawn slot line (1 px), and the
+// ghost rod meets the real lever's pivot point: its end is on the pivot row at the x of the lever's own row (the baked arm's end).
+for(const theme of ['night','day'])
+ test(`B7 the ghost grip is centred on the slot line at every trial row in every slot (${theme})`,async({page})=>{
+  await openThrottles(page,{theme,tier:'tall',height:890,glmEfforts:['low','medium','high','xhigh','max']});
+  await page.locator('.fd-ghost').evaluateAll(g=>g.forEach(e=>e.style.setProperty('transition','none','important')));
+  for(let i=0;i<3;i++){
+   const ch=channel(page,i),slider=ch.locator('[role=slider]');await slider.focus();
+   let seen=0;
+   for(const key of ['ArrowUp','ArrowUp','ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowDown']){
+    await page.keyboard.press(key);
+    if(!await ch.locator('.fd-ghost').isVisible())continue;
+    await page.waitForTimeout(60);
+    const ghost=await box(ch.locator('.fd-ghost'));seen++;
+    expect(Math.abs(ghost.x-await slotLine(ch,ghost.y)),`slot ${i} ghost on the slot line`).toBeLessThanOrEqual(1);
+    expect(Math.abs(ghost.width-37*TALL_U),`slot ${i} ghost is the W74 grip size`).toBeLessThanOrEqual(.5);
+   }
+   expect(seen,`slot ${i} showed ghosts`).toBeGreaterThan(2);
+   await page.keyboard.press('Escape');
+  }
+ });
+
 test('G3-92 a Max-only model shows no ghost: keys, drag and label clicks all land on its one effort',async({page})=>{
  await openThrottles(page);
  const glm=channel(page,2),slider=glm.locator('[role=slider]');await slider.focus();
@@ -208,8 +230,8 @@ for(const theme of ['night','day'])for(const dsf of [1,2])for(const [tier,height
     expect(Math.abs(await grip(ch)-rows[from]),'lever grip on its own detent row').toBeLessThanOrEqual(.6);
     // D405: every part sits on the (tilted-face) slot line at its own row
     for(const [name,x,y] of [['ghost',ghost.x,ghost.y],['lever',lever.x,await grip(ch)]])expect(Math.abs(x-await slotLine(ch,y)),name+' on the slot line').toBeLessThanOrEqual(.5);
-    // B7: the rod is vertical like the baked arm and carried by the ghost's own x translate
-    expect(Math.abs(rod.x-ghost.x),'rod x follows the ghost').toBeLessThanOrEqual(.5);expect(Math.abs(rod.width-5*TALL_U),'rod unskewed width').toBeLessThanOrEqual(.5);
+    // B7: the rod joins the real arm's pivot end (x of the lever's own row, pivot row) to the ghost's centre: its middle is halfway between them
+    expect(Math.abs(rod.x-(ghost.x+lever.x)/2),'rod middle between the lever x and the ghost x').toBeLessThanOrEqual(.8);
     // the rod is faint but visible; in the day theme it is the dark blue
     // the ghost rod is as wide as the real lever's rod (5 u)
     // the rod's own width (its box, before the skew along the tilted slot line: macrevb-1229-2)
