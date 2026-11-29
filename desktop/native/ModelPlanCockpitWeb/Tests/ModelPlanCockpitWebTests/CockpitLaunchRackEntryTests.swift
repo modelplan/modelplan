@@ -302,8 +302,9 @@ import XCTest
     XCTAssertTrue(samples.contains { $0.slide < 1 }, "\(label): then the boom left", file: file, line: line)
   }
 
-  /// Owner 11-18: with the shutter closed, the rack must not show below the closed cockpit's top edge at any frame of the
-  /// open (it used to hang 27-32 pt into empty space from ~83 ms until the cockpit covered it at ~364 ms).
+  /// Owner 11-18: with the shutter closed, the rack must not show below the closed cockpit's cap at any frame of the
+  /// open (it used to hang 27-32 pt into empty space from ~83 ms until the cockpit covered it at ~364 ms). b7-owner-16
+  /// (#1328): the rack now ends on the cap art, `closedCapInset` page px below the closed top edge, and never beyond.
   func testClosedShutterIconOpenNeverShowsRackBelowTheClosedTopEdge() async throws {
     let fixture = try make()
     defer { fixture.page.discard() }
@@ -314,7 +315,8 @@ import XCTest
     for _ in 0..<30 {
       if let mask = fixture.page.verificationRackMask, let panel = fixture.page.verificationRack.panel {
         let maskTop = panel.maxY - mask.minY
-        XCTAssertEqual(maskTop, home.maxY, accuracy: 0.5, "rack mask line is the closed slab's top edge")
+        let scale = try XCTUnwrap(fixture.page.verificationLayout).scale
+        XCTAssertEqual(maskTop, home.maxY - CockpitShellLayout.closedCapInset * scale, accuracy: 0.5, "rack mask line is the cap's first row, closedCapInset below the closed slab's top edge")
         sampled += 1
       }
       try await wait(20)
