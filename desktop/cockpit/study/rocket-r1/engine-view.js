@@ -10,7 +10,13 @@ const TAG = {'5h':'eng.t5h', day:'eng.tDay', week:'eng.tWeek', month:'eng.tMonth
 const LABEL = {'5h':'eng.row5h', day:'eng.rowDay', week:'eng.rowWeek', month:'eng.rowMonth'};
 const H = 3600e3;
 // D464: the range row holds the big token figure (32 px); the reserve is one quiet line (26 px).
-export const rowsTemplate = m => [m.rows.length ? `repeat(${m.rows.length},minmax(0,1fr))` : '', '32px', m.reserve ? '26px' : ''].filter(Boolean).join(' ');
+// The one source of the card's row heights (b7-owner-6): the label column and every column take this same template, and the
+// Today and Reserve heights are the CSS variables --eng-row-t / --eng-row-r (prototype-engine.css), so a row and its label
+// can never be sized apart. Every row's content and its label are centred in their own track.
+export const rowsTemplate = m => [m.rows.length ? `repeat(${m.rows.length},minmax(0,1fr))` : '', 'var(--eng-row-t)', m.reserve ? 'var(--eng-row-r)' : ''].filter(Boolean).join(' ');
+// B3 (owner 11-29): the numbers of the reserve line (reset count, credits, balance) use value ink; the words stay quiet.
+const NUM = /([$¥€]?\d[\d,.]*)/;
+export const numInk = text => String(text).split(NUM).map((p, i) => i % 2 ? `<b class="qrv-n">${esc(p)}</b>` : esc(p)).join('');
 const bar = c => `<span class="qmeter"><span class="qbar">${Array.from({length:10},(_,i)=>`<i${i<c.lit?' class="on"':''}></i>`).join('')}</span>${c.timeLit==null?'':`<span class="qtime" data-frac="${c.timeLeft}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<i${i<c.timeLit?' class="on"':''}></i>`).join('')}</span>`}</span>`;
 const paint = c => ` style="--qf:${fillColour(c.level)||'var(--lcd-muted)'};--qn:${numberColour(c.level)||'var(--lcd-ink)'}"`;
 // G3-109: an extra whose period has no copy (role "other") shows its name alone, never a raw key like extra.per.other.
@@ -129,9 +135,9 @@ function reserve(col,m,ui){
   // Narrow with an expiry: if even the short pair does not fit, the host drops the count (data-drop) so the clause stays
   // whole ("reset exp. 40h"); the time is never cut.
   const drop=narrow&&left?' data-drop=""':'';
-  const cards=(words?`<span class="qrv-c"${drop} data-full="${esc(f(words,compact))}" data-short="${esc(compact)}">${esc(f(words,compact))}</span>`:'')+plus;
+  const cards=(words?`<span class="qrv-c"${drop} data-full="${esc(f(words,compact))}" data-short="${esc(compact)}">${numInk(f(words,compact))}</span>`:'')+plus;
   const expiry=left?`<span class="qrv-x warn" data-full="${esc(f(exp,expShort))}" data-short="${esc(expShort)}" data-small="${esc(expSmall)}">${esc(f(exp,expShort))}</span>`:'';
-  const pts=points&&!(narrow&&left)?`<span class="qrv-p"${r.money?` data-full="${esc(points)}" data-short="${esc(r.money)}"`:''}>${esc(points)}</span>`:'';
+  const pts=points&&!(narrow&&left)?`<span class="qrv-p"${r.money?` data-full="${esc(points)}" data-short="${esc(r.money)}"`:''}>${numInk(points)}</span>`:'';
   const sep=d=>`<i class="qrv-sep"${d} aria-hidden="true">${narrow&&ui.lang!=='en'?'·':' · '}</i>`;
   const parts=[cards,expiry,pts].filter(Boolean);
   // §7.1 reserve row: each banked reset with its expiry, the points, the balance.

@@ -130,17 +130,33 @@ const networkWords=(s:ResourceSample)=>s.netIn===undefined||s.netOut===undefined
 export interface RadarLayout {
   readonly cx:number;readonly cy:number;readonly scale:number;readonly r:readonly [number,number,number];readonly bw:number;
   readonly fs:number;readonly vfs:number;readonly rows:readonly number[];readonly rowH:number;readonly pad:number;readonly top:number;
+  /** Height of each row: CPU, memory and disk (the values) are taller than network and pressure. */
+  readonly heights:readonly number[];
 }
-const MIN_ROW=15,MAX_ROW=26,ROW_COUNT=5;
+const MIN_VALUE_ROW=15,MIN_TEXT_ROW=13.5,ROW_COUNT=5,VALUE_ROWS=3,TEXT_ROWS=ROW_COUNT-VALUE_ROWS;
+/** b7-owner-2: the three value rows aim at this height (a 16 px value in the LCD face needs ~19.5 px of font box) before the radar gives up more. */
+const VALUE_ROW=19.6;
 export function radarLayout(width:number,height:number):RadarLayout {
   const W=Math.max(60,width),H=Math.max(80,height),pad=4,tick=9,fs=W>170?10:9.5;
   const bw=Math.max(7,Math.min(13,W*0.065)),gap=Math.max(3,bw*0.4);
   const labelRoom=Math.ceil(textWidth('CPU',fs)+3)+1;// the room left of the outermost foot for the "CPU" label
-  const byHeight=H-pad-tick-bw/2-3-4-ROW_COUNT*MIN_ROW;
-  const r0=Math.max(18,Math.min(W/2-labelRoom,byHeight));
+  const fixed=pad+tick+bw+3+4;// everything above and below the radar and rows that is not the radar's radius
+  const r0wide=W/2-labelRoom;
+  // The radar keeps at least 74 % of the column width (was 85 %): b7-owner-2 trades the difference for taller value rows.
+  const r0ink=W*0.37-bw/2-2-5.5;
+  const byValues=H-fixed-(VALUE_ROW*VALUE_ROWS+MIN_TEXT_ROW*TEXT_ROWS);
+  const byHeight=H-fixed-(MIN_VALUE_ROW*VALUE_ROWS+MIN_TEXT_ROW*TEXT_ROWS);
+  const r0=Math.max(18,Math.min(r0wide,byHeight,Math.max(r0ink,byValues)));
   const cx=W/2,cy=pad+tick+r0+bw/2,top=cy+bw/2+3;
-  const rowH=Math.min(MAX_ROW,(H-top-4)/ROW_COUNT),vfs=Math.max(9,Math.min(W>170?14:13,rowH*0.55));
-  return {cx,cy,scale:r0+bw/2+2,r:[r0,r0-bw-gap,r0-2*(bw+gap)],bw,fs,vfs,pad,rowH,top,rows:Array.from({length:ROW_COUNT},(_,i)=>top+i*rowH)};
+  // b7-owner-2: no cap on the rows. They take the whole height below the radar. The two text rows keep their minimum until
+  // the value rows are 1.6 times as tall, then the height is shared in that ratio; the values and sparklines grow with their row.
+  const avail=H-top-4,tight=avail<MIN_VALUE_ROW*VALUE_ROWS+MIN_TEXT_ROW*TEXT_ROWS;
+  const small=tight?avail/ROW_COUNT:Math.max(MIN_TEXT_ROW,avail/(VALUE_ROWS*1.6+TEXT_ROWS));
+  const big=tight?small:(avail-small*TEXT_ROWS)/VALUE_ROWS;
+  const heights=Array.from({length:ROW_COUNT},(_,i)=>i<VALUE_ROWS?big:small),rowH=small;
+  const vfs=Math.max(9,Math.min(big/1.22,W*0.16));
+  const rows:number[]=[];heights.reduce((y,h)=>{rows.push(y);return y+h;},top);
+  return {cx,cy,scale:r0+bw/2+2,r:[r0,r0-bw-gap,r0-2*(bw+gap)],bw,fs,vfs,pad,rowH,top,rows,heights};
 }
 const polar=(cx:number,cy:number,r:number,v:number)=>{const a=Math.PI-Math.min(100,Math.max(0,v))/100*Math.PI;return [cx+r*Math.cos(a),cy-r*Math.sin(a)] as const;};
 const arcPath=(cx:number,cy:number,r:number,v:number)=>{const [x,y]=polar(cx,cy,r,v);return `M${(cx-r).toFixed(2)},${cy.toFixed(2)}A${r.toFixed(2)},${r.toFixed(2)} 0 0 1 ${x.toFixed(2)},${y.toFixed(2)}`;};
@@ -187,7 +203,7 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
   // form. Full-width (CJK) glyphs are about one em; Latin and digits in the LCD face about 0.62 em.
   const width=textWidth,right=W-pad-2,recent=samples.slice(-60);
   const side:Record<Arc,PluginWords>={cpu:w('plugin.resourcesPeak',{n:pct(peak(samples))}),memory:w('plugin.resourcesGb',{used:gb(v.memoryUsed),total:gb(last.memTotal)}),disk:w('plugin.resourcesFree',{gb:gb(last.diskFree)})};
-  const xv=cx-r[2]+bw/2+8,baseOf=(i:number)=>L.rows[i]!+L.rowH/2+vfs*0.35;
+  const xv=cx-r[2]+bw/2+8,baseOf=(i:number)=>L.rows[i]!+L.heights[i]!/2+(i<3?vfs:fs+1)*0.35;
   ARCS.forEach((a,i)=>{
     const foot=cx-r[i]!,base=baseOf(i),ink=tone(lv[a]),label=tags[a];
     node('line',{'data-leader':a,x1:f(foot),x2:f(foot),y1:f(cy+bw/2),y2:f(base+1),stroke:ink,'stroke-opacity':0.75,'stroke-width':1},svg);
@@ -199,7 +215,7 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
     // The sparkline needs 22 px; the side value only takes what is left beyond it.
     const said=[side[a].full,side[a].short].find(t=>width(t,fs)+6<=room-spark)??'';
     if(said)node('text',{'data-side':'',x:f(right),y:f(base),'text-anchor':'end','font-size':fs,'font-family':T.lcdFont,fill:T.muted},row).textContent=said;
-    const sx=after,sr=right-(said?width(said,fs)+6:0),sh=Math.min(vfs*0.8,L.rowH-6),sy=base-sh;
+    const sx=after,sr=right-(said?width(said,fs)+6:0),sh=Math.min(vfs*0.8,L.heights[i]!-6),sy=base-sh;
     if(hasSpark&&sh>=4&&sr-sx>=22){
       const pts=recent.map((p,j)=>{const pv=resourceView(p)[a];return `${f(sx+j/(recent.length-1)*(sr-sx))},${f(sy+sh-Math.min(100,pv)/100*sh)}`;});
       node('line',{x1:f(sx),x2:f(sr),y1:f(sy+sh),y2:f(sy+sh),stroke:T.muted,'stroke-opacity':0.3,'stroke-width':0.6},row);
