@@ -79,7 +79,7 @@ for(const [lang,cards,expiry,points] of [['en','2 resets','2 expire in 30h','Cre
    account('b',[win('5h',75,90)],{cards:[{count:0,expiresAt:NOW+30*H}],credits:{balance:0}}),
    account('d',[win('5h',75,90)],{cards:[{count:1,expiresAt:NOW+96*H}]})],lang);
   const a=col(html,'a'),b=col(html,'b'),d=col(html,'d');
-  assert.match(a,new RegExp(`<span class="qrv-c[^"]*" data-full="${cards}"`));assert.match(a,new RegExp(`<span class="qrv-x warn" data-full="${expiry}"`));assert.match(a,new RegExp(`>${points}</span>`));
+  assert.match(a,new RegExp(`<span class="qrv-c[^"]*" data-full="${cards}"`));assert.match(a,new RegExp(`<span class="qrv-x warn" data-full="${expiry}"`));assert.match(a.replace(/<\/?b[^>]*>/g,''),new RegExp(`>${points}</span>`));// B3: the numbers sit in <b class="qrv-n"> (value ink)
   assert.doesNotMatch(d,/qrv-x/,'an expiry more than 48 h away is not written');
   assert.doesNotMatch(b,/qrv-c|qrv-p/,'nothing that is zero is shown');
   // Nothing anywhere: no reserve row at all.
