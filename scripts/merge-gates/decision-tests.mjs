@@ -17,12 +17,12 @@
 export const DECISION_TESTS_RULE = "D493";
 
 const TEST_FILE = /(^|\/)(Tests?|tests?)\/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|Tests?\.swift$/;
-const JS_TEST = /\b(test|it|describe)(\.(skip|only|todo|concurrent|serial|fixme))?\s*\(/;
-const GO_FUNC = /^\s*func\s+Test\w*/;
-const GO_RUN = /\bt\.Run\s*\(/;
-const SWIFT_FUNC = /^\s*(@\w+\s+)*(public\s+|private\s+|override\s+)*func\s+test\w*/;
+const JS_TEST = /\b(?:test|it|describe)(?:\.(?:skip|only|todo|concurrent|serial|fixme))?\s*\(\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1/;
+const GO_FUNC = /^\s*func\s+(Test\w*)/;
+const GO_RUN = /\bt\.Run\s*\(\s*(["`])((?:(?!\1)[^\\]|\\.)*)\1/;
+const SWIFT_FUNC = /^\s*(?:@\w+\s+)*(?:public\s+|private\s+|override\s+)*func\s+(test\w*)/;
 const GO_COMMENT = /^\s*\/\/\s*D\d+\b/;
-const ID = /(?<![A-Z0-9])D(\d{1,4})(?!\d)/g;
+const ID = /(?<!\d)D(\d{1,4})(?!\d)/g;
 
 export const isTestFile = (path) => TEST_FILE.test(path);
 
@@ -30,15 +30,22 @@ export function decisionIds(text) {
   return [...String(text).matchAll(ID)].map((m) => `D${m[1]}`);
 }
 
-// The decision IDs a test line names, or [] when the line is not a test title line.
-export function testLineIds(path, text) {
+// The title of a test line, or null when the line is not a test title line: {key, ids}. Only the title argument (JS string,
+// t.Run string), the function name (Go, Swift) or the `// D<n>` comment text counts; the rest of the physical line (an async
+// callback, an inline assertion) is neither identity nor evidence.
+export function testTitle(path, text) {
   const t = String(text);
-  const titled = JS_TEST.test(t) || GO_FUNC.test(t) || GO_RUN.test(t) || SWIFT_FUNC.test(t) || (/\.go$/.test(path) && GO_COMMENT.test(t));
-  return titled ? [...new Set(decisionIds(t))] : [];
+  let key = null, m;
+  if ((m = JS_TEST.exec(t))) key = m[2];
+  else if ((m = GO_FUNC.exec(t)) || (m = SWIFT_FUNC.exec(t))) key = m[1];
+  else if ((m = GO_RUN.exec(t))) key = m[2];
+  else if (/\.go$/.test(path) && GO_COMMENT.test(t)) key = t.trim();
+  if (key === null) return null;
+  return { key, ids: [...new Set(decisionIds(key))] };
 }
 
-// { removed: [{id, path, line}], added: [{id, path, line}] }: test lines taken out of / put into test files by the patches.
-// A removed line that is added again unchanged in the same file is a move, not a removal.
+// { removed: [{id, path, line}], added: [{id, path, line}] }: test titles taken out of / put into test files by the patches.
+// A removed title that is added again unchanged in the same file is a move or a body edit, not a removal.
 export function testLineChanges(files) {
   const removed = [], added = [];
   for (const f of files ?? []) {
@@ -46,13 +53,12 @@ export function testLineChanges(files) {
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
     const plus = [], minus = [];
     for (const raw of f.patch.split("\n")) {
-      if (raw.startsWith("+") && !raw.startsWith("+++")) plus.push(raw.slice(1));
-      else if (raw.startsWith("-") && !raw.startsWith("---")) minus.push(raw.slice(1));
+      if (raw.startsWith("+") && !raw.startsWith("+++")) plus.push(testTitle(path, raw.slice(1)));
+      else if (raw.startsWith("-") && !raw.startsWith("---")) minus.push(testTitle(path, raw.slice(1)));
     }
-    const norm = (s) => s.trim();
-    const kept = new Set(plus.map(norm));
-    for (const line of minus) for (const id of testLineIds(path, line)) if (!kept.has(norm(line))) removed.push({ id, path, line: norm(line) });
-    for (const line of plus) for (const id of testLineIds(path, line)) added.push({ id, path, line: norm(line) });
+    const kept = new Set(plus.filter(Boolean).map((x) => x.key));
+    for (const x of minus) if (x && !kept.has(x.key)) for (const id of x.ids) removed.push({ id, path, line: x.key });
+    for (const x of plus) if (x) for (const id of x.ids) added.push({ id, path, line: x.key });
   }
   return { removed, added };
 }
@@ -74,11 +80,7 @@ export function parseDecisions(body) {
   for (const l of String(body ?? "").split("\n")) {
     const m = DECISIONS_LINE.exec(l.replace(/\r$/, ""));
     if (!m) continue;
-    for (const part of m[1].split(",")) {
-      const ids = decisionIds(part);
-      if (ids.length !== 1) continue;
-      if (/\(\s*no-build\s*\)/i.test(part)) noBuild.add(ids[0]); else claimed.add(ids[0]);
-    }
+    for (const t of m[1].matchAll(/(?<!\d)D(\d{1,4})(?!\d)(\s*\(\s*no-build\s*\))?/g)) (t[2] ? noBuild : claimed).add(`D${t[1]}`);
   }
   return { claimed: [...claimed], noBuild: [...noBuild] };
 }

@@ -2146,3 +2146,29 @@ test("D493 rule 2: a claimed decision needs an added test whose title names it",
   assert.equal(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+// D12 mention only")], "Decisions: D12").state, R.FAILURE, "a mention is not a test");
   assert.equal(dt([file("scripts/tests/a.test.mjs")], "Decisions: D12").state, R.FAILURE, "no patch: not provable");
 });
+
+test("D493 review: identity is the title or name, not the whole physical line", () => {
+  const edit = (a, b, f = "a.test.mjs") => patchFile(f, `@@ -1 +1 @@\n-${a}\n+${b}`);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", async () => {`)]).state, R.FAILURE, "async callback");
+  assert.notEqual(dt([edit(`test("D12 title", () => assert.equal(f(), 1));`, `test("D12 title", () => assert.equal(f(), 2));`)]).state, R.FAILURE, "inline assertion");
+  assert.notEqual(dt([edit(`func TestD12Title(t *testing.T) { // a`, `func TestD12Title(t *testing.T) { // b`, "x_test.go")]).state, R.FAILURE, "Go name unchanged");
+  assert.equal(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)]).state, R.FAILURE, "real retitle");
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", () => {`)], "x").state, R.FAILURE);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)], "Supersedes: D12 by D13").state, R.FAILURE, "control");
+  const inline = patchFile("a.test.mjs", `@@ -1 +1 @@\n+test("other title", () => assert.match(x, /D12/));`);
+  assert.equal(dt([inline], "Decisions: D12").state, R.FAILURE, "an ID only in an assertion is not a title");
+});
+
+test("D493 review: a Go name with an acronym before the ID, and multi-ID Decisions lines", () => {
+  const go = patchFile("cli/x_test.go", `@@ -1 +1 @@\n-func TestCLID123Example(t *testing.T) {\n+func TestCLIExample(t *testing.T) {`);
+  assert.match(dt([go]).why, /D123/);
+  const t1 = (id) => `+test("${id} guard", () => {`;
+  const add = (...ids) => patchFile("a.test.mjs", `@@ -1 +1 @@\n${ids.map(t1).join("\n")}`);
+  const body = "Decisions: D1 and D2";
+  assert.equal(dt([add()], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], body).state, R.FAILURE);
+  assert.notEqual(dt([add("D1", "D2")], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], "Decisions: D1, D2 and D3").state, R.FAILURE);
+  assert.equal(dt([add()], "Decisions: D1 (no-build) and D2").state, R.FAILURE, "the neighbour stays required");
+  assert.notEqual(dt([add("D2")], "Decisions: D1 (no-build) and D2").state, R.FAILURE);
+});
