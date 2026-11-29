@@ -199,7 +199,7 @@ final class CockpitLaunchRackTests: XCTestCase {
   /// clamp-only width (macrev2-1207-2), so a narrow boom may show a little shaft below the menu bar on a closed shell.
   /// b7-owner-16: closed, the lug stands on the cap's first row (gap + closedCapInset) with the pin in the grip, and the
   /// hook's lower jaw reaches that row (it tucks behind the cap, never stops above it).
-  func testB7Owner14And16TheBoomHasOneWidthAndTheClosedHookReachesTheCap() throws {
+  @MainActor func testB7Owner14And16TheBoomHasOneWidthAndTheClosedHookReachesTheCap() throws {
     let m = CockpitDockingBoom.metrics, gap = CockpitShellLayout.menuBarGap
     for scale in [CGFloat(0.825), 0.85, 1] {
       let line = gap + CockpitShellLayout.closedCapInset * scale

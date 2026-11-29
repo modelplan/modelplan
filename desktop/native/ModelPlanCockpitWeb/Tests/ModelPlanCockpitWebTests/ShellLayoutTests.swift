@@ -580,7 +580,7 @@ final class ShellLayoutTests: XCTestCase {
     /// rack's mask was a rectangle under the shoulder line across the whole window, but left of the shoulder the canopy
     /// frame falls away in a wide rounded corner, so the mask hid the hook over empty space. The boom is hidden only where
     /// the cockpit is drawn: never above the canopy frame's edge, and no column of the boom at rest is cut above it.
-    func testB7Owner15TheRackIsHiddenOnlyUnderTheCanopyFrameNeverOverEmptySpace() throws {
+    @MainActor func testB7Owner15TheRackIsHiddenOnlyUnderTheCanopyFrameNeverOverEmptySpace() throws {
         let usable = CGRect(x: 0, y: 0, width: 1470, height: 919)
         let icon = CGRect(x: 760, y: 919, width: 46, height: 37)
         for size in [CockpitSize.percent80, .percent85, .percent100] {
