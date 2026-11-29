@@ -7,6 +7,9 @@ import {appearance,commands,pageId,shell,currentSample,excludePortholeFlicker} f
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 test.use({timezoneId:'UTC'});
+// CI budget: by default the owner's scenario (one readable with reserve credits) is walked with every tab pair under 全部 at every
+// range, and every other scenario checks each tab once per scope at 7天. COCKPIT_WALK_FULL=1 runs the full scope x tab x range matrix.
+const FULL=process.env.COCKPIT_WALK_FULL==='1',OWNER='one-readable-with-reserve-credits';
 
 // b7-owner-19 data shape: ONE readable subscription plus FIVE unreadable ones (not signed in / not recognised).
 function oneReadableFiveUnreadable(){
@@ -42,7 +45,7 @@ for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLo
  for(const scope of scopes){
   const key=scope==='all'?page.locator('.eng-krow [data-all]'):page.locator(`.eng-keys .ek[data-sub="${scope}"]`);
   await key.click();
-  for(const range of ranges){
+  for(const range of FULL?ranges:['7d']){
    await page.locator(`[data-range-key="${range}"]`).click();
    for(const tab of tabs){
     const label=`scope ${scope} range ${range} tab ${tab}`;
@@ -67,6 +70,7 @@ for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLo
   }
  }
  // Under 全部 every ordered pair of tabs: leaving any tab for any other must show the target's own page, never the previous one.
+ if(FULL||scenario.name===OWNER){
  await page.locator('.eng-krow [data-all]').click();
  for(const range of ranges){
   await page.locator(`[data-range-key="${range}"]`).click();
@@ -81,6 +85,7 @@ for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLo
    pairCases++;
   }
  }
- expect(cases).toBe(scopes.length*ranges.length*tabs.length);
+ }
+ expect(cases).toBe(scopes.length*(FULL?ranges.length:1)*tabs.length);
  expect(errors).toEqual([]);
 });
