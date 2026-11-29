@@ -11,7 +11,7 @@ import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {orderModels,starAbility} from '../../../cockpit/.tmp/compiled/src/model-order.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
-import {publicationFaders} from '../../../cockpit/.tmp/compiled/src/publication-faders.js';
+import {publicationFaders,historyUsage} from '../../../cockpit/.tmp/compiled/src/publication-faders.js';
 import {frontierOf,fleetOf} from '../../../cockpit/.tmp/compiled/src/hud-fleet.js';
 import {shortLabel} from '../../../cockpit/study/rocket-r1/short-label.js';
 import {sampleWithDetails} from '../fixture.mjs';
@@ -121,4 +121,16 @@ test('C8 Models page: lists the HUD list\'s models in the same order, whatever r
  // the page's own ranking says "mid" leads 30 days; the order still follows the shared one
  const view={listModels,models:listModels,accounts:[],modelRanking:{recent7d:{top:[{name:'cheap',tokens:900}]},recent30d:{top:[{name:'mid',tokens:5e6}]}}};
  for(const range of ['7d','30d'])assert.deepEqual(usageRows(view,{range,scope:null}).rows.map(r=>r.m.id),listModels.map(m=>m.id),range);
+});
+
+test('C8 the order uses TOTAL 7-day tokens (cost rows: priced + unpriced), not output tokens: the two orders differ',()=>{
+ const model=(id,ability)=>({id,name:id,developerId:'openai',recommended:'medium',efforts:[{effort:'medium',star:true,ability,cost:1,time:null}]});
+ const row=(m,priced,unpriced=0)=>({model:m,source:'codex',estimatedUsd:1,pricedTokens:priced,unpricedTokens:unpriced});
+ // output tokens say "out-heavy" leads (900 > 100); total tokens (cache included) say "cache-heavy" leads (5000 > 1000)
+ const history={coverage:'local-history',models:{recent7d:{top:[{name:'out-heavy',observedOutputTokens:900},{name:'cache-heavy',observedOutputTokens:100}],totalObservedOutputTokens:1000},recent30d:{top:[]}},
+  cost:{basis:'api-list-price',currency:'USD',models:{today:[],recent7d:[row('out-heavy',1000),row('cache-heavy',4000,1000)],recent30d:[]}}};
+ const usage=historyUsage(history);
+ assert.equal(usage.get('cache-heavy').d7,5000);assert.equal(usage.get('out-heavy').d7,1000);
+ const {faders}=publicationFaders({contractVersion:1,models:[model('out-heavy',90),model('cache-heavy',10)]},[],[],[],{now:Date.now(),usage});
+ assert.deepEqual(faders.map(f=>f.id),['cache-heavy','out-heavy']);
 });

@@ -3,6 +3,7 @@
 // missing values. Order (C8, owner 11-29): 7-day tokens descending, ties by ability; models used in the last 7 days
 // stay in the set even when no own plan offers them (D135).
 import {orderModels,starAbility} from './model-order.js';
+import {cardUsage} from './model-card.js';
 import {speedTierFor,type FastTier} from './speed-tiers.js';
 type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true};
 const object=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
@@ -44,6 +45,9 @@ export function historyUsage(history:{readonly models?:{readonly recent7d?:{read
   if(typeof e.name!=='string'||!(e.observedOutputTokens>0))continue;
   const row=out.get(e.name)??{d7:0,d30:0};row[key]+=e.observedOutputTokens;out.set(e.name,row);
  }
+ // C8 (owner 11-29, D474/D464): the order uses TOTAL tokens (input + output + cache read + cache write) where the producer's cost section
+ // carries them (cardUsage); the ranking's output tokens stay as the fallback for a model the cost rows do not name.
+ for(const [key,range] of [['d7','7d'],['d30','30d']] as const)for(const [name,u] of cardUsage(history as Parameters<typeof cardUsage>[0],range)){const row=out.get(name)??{d7:0,d30:0};row[key]=u.tokens;out.set(name,row);}
  return out;
 }
 /** D391 (owner 11-22): the history ranking carries no tool attribution (`WireCockpitRankedEntity` is name and tokens),
