@@ -47,8 +47,8 @@ test('CKP-MFD compare: a fader trial opens the comparison with the two share bar
  await expect(screen.locator('svg.cmp-chart .pc-line')).toHaveCount(3);
  await expect(screen.locator('.cmp-lad .lad')).toHaveText(['Low','★Med','High','XHigh','Max']);
  await expect(screen.locator('.cmp-lad .lad.try')).toHaveText('XHigh');
- // The keys sit under the chart's columns: the shared left edge after the English bar labels (demo v8: 50 px).
- expect(await screen.locator('.cmp-lad').evaluate(e=>getComputedStyle(e).paddingLeft)).toBe('50px');
+ // The keys sit under the chart's columns: the shared left edge after the English bar labels (58 px since the owner's 11-29 clipping report; was 50).
+ expect(await screen.locator('.cmp-lad').evaluate(e=>getComputedStyle(e).paddingLeft)).toBe('58px');
  // V1-FINAL §8.5/§14 (WP-05): the website link moved to the bottom row, left of the hint; in English the full words do not
  // fit beside the hint, so the one guaranteed link is a bare ↗ named by its tooltip.
  await expect(screen.locator('.cmp-foot .cmp-links a')).toHaveCount(1);

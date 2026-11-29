@@ -60,7 +60,7 @@ const n1 = v => (+v).toFixed(1);
 const pctText = v => v == null ? '--' : Math.round(v * 100) + '%';
 // The bars and the chart share one left edge (after the bar labels) and one right edge; the effort keys sit under the
 // chart's columns.
-const edges = (ui, W) => ({L: /^en/.test(ui.lang || '') ? 50 : 36, E: W - 8});
+const edges = (ui, W) => ({L: /^en/.test(ui.lang || '') ? 58 : 36, E: W - 8});
 const box = (x, y, w, h, cls, extra = '') => `<rect class="${cls}" x="${n1(x)}" y="${n1(y)}" width="${n1(Math.max(0, w))}" height="${h}"${extra}/>`;
 const label = (x, y, s, cls, anchor = 'start') => `<text class="${cls}" x="${n1(x)}" y="${n1(y)}" text-anchor="${anchor}">${esc(s)}</text>`;
 const star = (x, y, r, extra = '') => { let d = ''; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; d += (i ? 'L' : 'M') + (x + rr * Math.cos(a)).toFixed(2) + ' ' + (y + rr * Math.sin(a)).toFixed(2); }
