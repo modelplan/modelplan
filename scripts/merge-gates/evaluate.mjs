@@ -183,6 +183,26 @@ async function readVisual(runs, scope, pr = null) {
   }
 }
 
+// D493 rollout: the decision-test rules judge only heads that contain the commit that added decision-tests.mjs to main
+// ("newer than the merge of the PR that introduced them"), so open PRs are not failed retroactively. Any git error or an
+// unknown introduction commit means "not applied" (logged); the rules never fail a PR on a doubt about the rollout.
+let decisionTestsSince;
+function decisionTestsApply(headSha) {
+  try {
+    if (decisionTestsSince === undefined) {
+      G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
+      const out = G.git(cwd, ["log", MAIN, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
+      decisionTestsSince = out.at(-1) ?? null;
+    }
+    const apply = !!decisionTestsSince && G.ensure(cwd, headSha) && G.isAncestor(cwd, decisionTestsSince, headSha);
+    log({ decisionTests: apply, since: decisionTestsSince });
+    return apply;
+  } catch (e) {
+    log({ decisionTests: `rollout unreadable: ${String(e?.message || e).split("\n")[0]}` });
+    return false;
+  }
+}
+
 async function prResult(number) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
@@ -202,7 +222,7 @@ async function prResult(number) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const result = evaluatePr({ pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, visual });
+  const result = evaluatePr({ pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, visual, decisionTests: decisionTestsApply(head) });
   return { pr, result };
 }
 
