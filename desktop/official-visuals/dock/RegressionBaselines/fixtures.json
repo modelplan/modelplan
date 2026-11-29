@@ -713,7 +713,7 @@
       "theme": "dark",
       "appTheme": "night",
       "state": "rest",
-      "sha256": "0ab847426b62d710d42dffc4f29028c2fe3e1770ad736cbade822331c4f228ea",
+      "sha256": "07baa64eb665925c2222868e0b6e0160f822dde7cc2423160494b49319658c5d",
       "prototypeSourceCommit": "69f1b639201f0b9cedd1ad9f109d26423e67e75f",
       "clip": {
         "x": 440.1629943847656,
@@ -738,7 +738,7 @@
       "theme": "light",
       "appTheme": "night",
       "state": "rest",
-      "sha256": "8d33ab47533c97399e1c09afc53008f6db68b1e146250f9af200b4946c6d3586",
+      "sha256": "7212f64c405f28dac9056c89ec61ef58b6e6fe8cbfb6aaad8e706ea38c535c6a",
       "prototypeSourceCommit": "69f1b639201f0b9cedd1ad9f109d26423e67e75f",
       "clip": {
         "x": 440.1629943847656,

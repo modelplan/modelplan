@@ -1,0 +1,1 @@
+The menu-bar number keeps its percent sign (the item was too narrow and clipped it) and is red at or under the red line and amber while the estimate runs out before the reset, the same colours as the cockpit. The widget card's Reserve row no longer repeats its label.

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
+import { origin } from './port.mjs';
 export const pageId='00000000-0000-4000-8000-000000000001';
 export const sessionId='00000000-0000-4000-8000-000000000002';
-export const source={origin:'http://127.0.0.1:41783',isMainFrame:true};
+export const source={origin,isMainFrame:true};
 export const capture=()=>JSON.parse(readFileSync(new URL('../../../schema/app-cli/captures/WireCockpitData.json',import.meta.url)));
 export function commands() {
   let sequence=0;
