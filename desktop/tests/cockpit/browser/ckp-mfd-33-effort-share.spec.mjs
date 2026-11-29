@@ -26,7 +26,7 @@ async function open(page,{locale='en',tier='tall',height=890,theme='night',edit=
 const SOL={High:{abl:42.8/47.5,cost:.375/1.056},XHigh:{abl:46/47.5,cost:.63/1.056},Med:{abl:39.8/47.5,cost:.248/1.056}};
 const pct=v=>Math.round(v*100)+'%';
 async function openSol(page){
- await page.locator('.fd-ch:not(.empty)').first().locator('.fd-strip').click();
+ await page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();
  const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
  await expect(screen.locator('.mfd-title')).toContainText('Sol 6.1');
  return screen;
@@ -66,8 +66,8 @@ test('CKP-MFD-33 idle: the full 0-100 % track and its end bar are always drawn; 
   expect(b[k].numbers.map(n=>[n.role,n.text])).toEqual([['current',pct(SOL.High[k])]]);
   expect(b[k].over).toBeNull();
  }
- // "100%" once, above the ability bar only
- expect(b.abl.max.map(m=>m.text)).toEqual(['100%']);expect(b.cost.max).toEqual([]);
+ // "Max" (the end stop's name, b7-owner-10) once, above the ability bar only
+ expect(b.abl.max.map(m=>m.text)).toEqual(['Max']);expect(b.cost.max).toEqual([]);
  expect(b.abl.max[0].bottom).toBeLessThanOrEqual(b.abl.bar.top+.5);near(b.abl.max[0].right,b.abl.track.x+b.abl.track.w+8,10);
  await expect(screen.locator('svg.cmp-bars .pc-label')).toHaveText(['Ability','Cost']);
  // the line chart below: ability, cost and time; the current column tinted; ★ on the ability line
@@ -221,16 +221,15 @@ test('CKP-MFD-33 chart link: a bar row sets its chart line apart; a bar segment 
 // CKP-MFD-52 as ruled for v1 final (V1-FINAL §8.5, LATER; supersedes the macrevc-885-1 rule for ABILITY only): ability is a
 // share of the model's highest-scoring effort, so a top effort without a score no longer blanks every ability number. Cost
 // keeps the top effort as its reference (macrevc-885-1 still holds for cost and time, each metric independently).
-test('CKP-MFD-52 top effort without a published ability: ability is a share of the best-scoring effort, which is named; cost keeps the top effort',async({page})=>{
+test('CKP-MFD-52 + D165 (owner 11-29) top effort without a published ability: ability is unknown (Max is its reference), cost keeps the top effort',async({page})=>{
  const dropMaxAbility=data=>{const drop=list=>list.map(m=>{if(m.id!=='gpt-6.1-sol')return m;const c=structuredClone(m);for(const e of c.efforts)if(e.effort==='max')e.ability=null;return c;});data.details.publishedModels=drop(data.details.publishedModels);data.details.publication.models=drop(data.details.publication.models);};
  await open(page,{edit:dropMaxAbility});
  const screen=await openSol(page);
  const b=await bars(page);
  near(b.cost.fill.w,SOL.High.cost);expect(b.cost.numbers.map(n=>n.text)).toEqual([pct(SOL.High.cost)]);
- near(b.abl.fill.w,42.8/46);expect(b.abl.numbers.map(n=>n.text)).toEqual([pct(42.8/46)]);
- expect(b.abl.max.map(m=>m.text)).toEqual(['100% = XHigh']);
- await expect(screen.locator('.cmp-nums .lad-n[data-effort="Max"] .lad-a')).toHaveText('—');
- await expect(screen.locator('.cmp-nums .lad-n[data-effort="XHigh"] .lad-a')).toHaveText('100%');
+ expect(b.abl.fill).toBeNull();
+ await expect(screen.locator('.cmp-nums .lad-n[data-effort="XHigh"] .lad-a')).toHaveText('—');
+ await expect(screen.locator('.cmp-note .cmp-no-abl')).toHaveCount(1);
  await expect(screen.locator('svg.cmp-chart')).toBeVisible();
 });
 
@@ -351,7 +350,7 @@ test('CKP-MFD-54 a model with a single effort shows "Only one effort" and no cha
  screen=await openSol(page);
  const b=await bars(page);
  expect(b.abl.fill).toBeNull();expect(b.cost.fill).toBeNull();expect(b.abl.rec).not.toBeNull();
- await expect(screen.locator('.cmp-note')).toContainText('current unknown');
+ await expect(screen.locator('.cmp-note')).toContainText('unreported · vs ★');
 });
 
 test('CKP-MFD-50 the title carries the model\'s 7-day use: "7d 212M · 17%" (no ≈$ until estimated cost exists); nothing without history',async({page})=>{
@@ -380,7 +379,7 @@ test('G3-144 the title shows one ≈ with the 7-day cost, and names an unreporte
  await open(page,{locale:'zh-CN',edit:priced});
  const screen=await openSol(page);
  await expect(screen.locator('.cmp-h .cmp-use')).toHaveText('7天 1k · ≈$7.3 · 占 100%');
- await expect(screen.locator('.cmp-h .cmp-note')).toHaveText('档位未报告');
+ await expect(screen.locator('.cmp-h .cmp-note')).toHaveText('未报告 · 比 ★');
 });
 
 // V1-FINAL §14 (WP-05): every new string passes the pseudo-long check: long form, then short, then left out; numbers never cut.
@@ -403,13 +402,13 @@ test('CKP-MFD-50…54 pseudo-long English: the effort page keeps its numbers who
  }
 });
 
-test('CKP-MFD-52 the best-scoring effort need not be the top one; a model with no ability scores says so',async({page})=>{
- // XHigh scores above Max: XHigh is 100 % and named, Max reads below 100 %; cost still a share of Max
+test('CKP-MFD-52 + D165 ability is always a share of Max, so another effort may read over 100 %; a model with no ability scores says so',async({page})=>{
+ // XHigh scores above Max: XHigh reads above 100 % (owner 11-29: 100 % is always Max); cost still a share of Max
  await open(page,{edit:data=>solEfforts(data,m=>{for(const e of m.efforts)if(e.effort==='xhigh')e.ability=50;})});
  let screen=await openSol(page);
  let n=await keyNums(screen);
- expect(n.map(x=>[x.e,x.a,x.c])).toEqual([['Low',pct(33.9/50),'$13%'],['Med',pct(39.8/50),'$23%'],['High',pct(42.8/50),'$36%'],['XHigh','100%','$60%'],['Max',pct(47.5/50),'$100%']]);
- expect((await bars(page)).abl.max.map(m=>m.text)).toEqual(['100% = XHigh']);
+ expect(n.map(x=>[x.e,x.a,x.c])).toEqual([['Low',pct(33.9/47.5),'$13%'],['Med',pct(39.8/47.5),'$23%'],['High',pct(42.8/47.5),'$36%'],['XHigh',pct(50/47.5),'$60%'],['Max','100%','$100%']]);
+ expect((await bars(page)).abl.max.map(m=>m.text)).toEqual(['Max']);
  // no ability score at all: every ability number is "—", no ability fill, and the header says why
  await open(page,{locale:'zh-CN',edit:data=>solEfforts(data,m=>{for(const e of m.efforts)e.ability=null;})});
  screen=await openSol(page);
