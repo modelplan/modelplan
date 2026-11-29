@@ -33,8 +33,8 @@ const pr = (over = {}) => ({
 });
 // D374: a native head also needs the mac-compile success status; the default statuses carry it so unrelated tests stay green.
 const compileOk = { context: "mac-compile", state: "success" };
-const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr() } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf });
+const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests });
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV, DESIGN and non-GPT verdict blocks are
 // advisory. They never change the PR state; the status description names them after "info:". advisory() reads the
@@ -2091,4 +2091,99 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
   assert.equal(reverted.own, true, reverted.why);
   // A marker line with another value does not count.
   assert.equal((await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v0";')))).own, true);
+});
+
+// ---- D493: approved decisions are protected by tests ----
+const patchFile = (filename, patch, extra = {}) => file(filename, { status: "modified", patch, ...extra });
+const withBody = (body) => pr({ body });
+const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body), decisionTests: true });
+
+test("D493 rule 1: removing or retitling a test that names a decision fails unless Supersedes names it", () => {
+  const removed = patchFile("scripts/tests/a.test.mjs", `@@ -1,3 +1,2 @@\n ctx\n-test("D337 small card shows the readout", () => {\n+test("other", () => {`);
+  const r = dt([removed]);
+  assert.equal(r.state, R.FAILURE);
+  assert.match(r.why, /D337/);
+  assert.match(r.why, /small card shows the readout/);
+  assert.match(r.why, /a\.test\.mjs/);
+  // retitled: the old title line is gone, a different one added
+  const retitled = patchFile("a.spec.ts", `@@ -1 +1 @@\n-  test("D12 old title", async () => {\n+  test("D12 new title", async () => {`);
+  assert.equal(dt([retitled]).state, R.FAILURE);
+  // a moved or unchanged title line is fine
+  const moved = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 same", () => {\n+test("D12 same", () => {`);
+  assert.notEqual(dt([moved]).state, R.FAILURE);
+  // exception
+  assert.notEqual(dt([removed], "Supersedes: D337 by D444").state, R.FAILURE);
+  assert.equal(dt([removed], "Supersedes: D12 by D444").state, R.FAILURE, "must name the same decision");
+  // not applied before the rollout point
+  assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
+});
+
+test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
+  const go = patchFile("cli/x_test.go", `@@ -1 +0,0 @@\n-func TestD177Overview(t *testing.T) {`);
+  assert.match(dt([go]).why, /TestD177Overview/);
+  const sw = patchFile("desktop/native/Tests/AppTests/A.swift", `@@ -1 +0,0 @@\n-    func testD464OverviewShowsChart() {`);
+  assert.match(dt([sw]).why, /D464/);
+  const cmt = patchFile("cli/x_test.go", `@@ -1,2 +1,1 @@\n-// D12 keeps the readout\n-func TestReadout(t *testing.T) {\n+func TestReadout(t *testing.T) {`);
+  assert.match(dt([cmt]).why, /D12/);
+  const prose = patchFile("scripts/tests/a.test.mjs", `@@ -1 +1 @@\n-  // see D12 for context\n+  // see D13`);
+  assert.notEqual(dt([prose]).state, R.FAILURE);
+  const notTest = patchFile("src/app.mjs", `@@ -1 +0,0 @@\n-test("D12 x", () => {`);
+  assert.notEqual(dt([notTest]).state, R.FAILURE);
+  assert.equal(dt([file("scripts/tests/gone.test.mjs", { status: "removed", patch: `@@ -1 +0,0 @@\n-test("D9 gone", () => {` })]).state, R.FAILURE);
+});
+
+test("D493 rule 2: a claimed decision needs an added test whose title names it", () => {
+  const added = patchFile("scripts/tests/a.test.mjs", `@@ -1 +1,2 @@\n ctx\n+test("D493 guard", () => {`);
+  assert.notEqual(dt([added], "Decisions: D493").state, R.FAILURE);
+  const none = dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Decisions: D493, D12");
+  assert.equal(none.state, R.FAILURE);
+  assert.match(none.why, /D493/);
+  assert.match(none.why, /D12/);
+  assert.match(dt([added], "Decisions: D49").why, /D49/, "D49 is not D493");
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Decisions: D12 (no-build), D13 (no-build)").state, R.FAILURE);
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Intro\n**Decisions:** none").state, R.FAILURE);
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "no declaration").state, R.FAILURE);
+  assert.equal(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+// D12 mention only")], "Decisions: D12").state, R.FAILURE, "a mention is not a test");
+  assert.equal(dt([file("scripts/tests/a.test.mjs")], "Decisions: D12").state, R.FAILURE, "no patch: not provable");
+});
+
+test("D493 review: identity is the title or name, not the whole physical line", () => {
+  const edit = (a, b, f = "a.test.mjs") => patchFile(f, `@@ -1 +1 @@\n-${a}\n+${b}`);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", async () => {`)]).state, R.FAILURE, "async callback");
+  assert.notEqual(dt([edit(`test("D12 title", () => assert.equal(f(), 1));`, `test("D12 title", () => assert.equal(f(), 2));`)]).state, R.FAILURE, "inline assertion");
+  assert.notEqual(dt([edit(`func TestD12Title(t *testing.T) { // a`, `func TestD12Title(t *testing.T) { // b`, "x_test.go")]).state, R.FAILURE, "Go name unchanged");
+  assert.equal(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)]).state, R.FAILURE, "real retitle");
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", () => {`)], "x").state, R.FAILURE);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)], "Supersedes: D12 by D13").state, R.FAILURE, "control");
+  const inline = patchFile("a.test.mjs", `@@ -1 +1 @@\n+test("other title", () => assert.match(x, /D12/));`);
+  assert.equal(dt([inline], "Decisions: D12").state, R.FAILURE, "an ID only in an assertion is not a title");
+});
+
+test("D493 review: multi-ID Decisions lines", () => {
+  const go = patchFile("cli/x_test.go", `@@ -1 +1 @@\n-func TestCLID123Example(t *testing.T) {\n+func TestCLIExample(t *testing.T) {`);
+  assert.notEqual(dt([go]).state, R.FAILURE, "TestCLID123Example is not a decision test by the convention");
+  const t1 = (id) => `+test("${id} guard", () => {`;
+  const add = (...ids) => patchFile("a.test.mjs", `@@ -1 +1 @@\n${ids.map(t1).join("\n")}`);
+  const body = "Decisions: D1 and D2";
+  assert.equal(dt([add()], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], body).state, R.FAILURE);
+  assert.notEqual(dt([add("D1", "D2")], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], "Decisions: D1, D2 and D3").state, R.FAILURE);
+  assert.equal(dt([add()], "Decisions: D1 (no-build) and D2").state, R.FAILURE, "the neighbour stays required");
+  assert.notEqual(dt([add("D2")], "Decisions: D1 (no-build) and D2").state, R.FAILURE);
+});
+
+test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", () => {
+  const rm = (f, line) => patchFile(f, `@@ -1 +0,0 @@\n-${line}`);
+  assert.notEqual(dt([rm("a.test.mjs", `test("build A-D12B label", () => {`)]).state, R.FAILURE, "build label");
+  assert.notEqual(dt([rm("a.test.mjs", `test("ID12 thing", () => {`)]).state, R.FAILURE);
+  assert.notEqual(dt([rm("x_test.go", "func TestCLID123Example(t *testing.T) {")]).state, R.FAILURE);
+  assert.match(dt([rm("x_test.go", "func TestFoo_D493_Bar(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("x_test.go", "func TestD493Foo(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("A.swift", "    func testFoo_D77()")].map((f) => ({ ...f, filename: "Tests/A.swift" }))).why, /D77/);
+  assert.notEqual(dt([rm("Tests/A.swift", "    func testCLID77()")]).state, R.FAILURE);
+  assert.match(dt([rm("a.test.mjs", `test("title (D12)", () => {`)]).why, /D12/);
+  const asyncEdit = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 title", () => {\n+test("D12 title", async () => {`);
+  assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
+  assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });
