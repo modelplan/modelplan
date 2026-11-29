@@ -611,8 +611,10 @@ final class ShellLayoutTests: XCTestCase {
             let outline = open.rackHiddenOutline(frame: open.frame)
             XCTAssertEqual(outline.first?.y, open.frame.minY); XCTAssertEqual(outline.last, CGPoint(x: open.frame.maxX, y: open.frame.minY))
             XCTAssertEqual(outline[outline.count - 2].y, open.frame.maxY - line, accuracy: 1e-6)
-            for point in outline.dropFirst().dropLast(2) {
-                XCTAssertEqual(point.y, open.frame.maxY - open.rackMaskDepth(atPageX: (point.x - open.frame.minX) / s, windowHeight: h), accuracy: 1e-6)
+            XCTAssertEqual(outline.count, CockpitShellLayout.openHullEdge.count + 3)
+            for (point, sample) in zip(outline.dropFirst(), CockpitShellLayout.openHullEdge) {
+                XCTAssertEqual(point.x, open.frame.minX + sample.x * s, accuracy: 1e-6)
+                XCTAssertEqual(point.y, open.frame.maxY - open.rackMaskDepth(atPageX: sample.x, windowHeight: h), accuracy: 1e-6)
             }
             // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
             // where the frame is below the boom's lowest point the column is drawn whole, hook included.
