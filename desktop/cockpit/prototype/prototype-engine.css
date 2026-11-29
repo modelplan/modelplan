@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ModelPlan. Owner-released G/P6 port; source 1d3f82429f1b853314ee120d4bd0007f84fc051d. */
-.ck-eng{--eng-pl:0px;--eng-lab:52px;--eng-gap:0px;--eng-pr:0px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:26px minmax(0,1fr);grid-auto-rows:var(--row-h,18px);row-gap:var(--key-gap,4px);height:var(--eng-h,220px)}
+.ck-eng{--eng-row-t:32px;--eng-row-r:26px;--eng-pl:0px;--eng-lab:52px;--eng-gap:0px;--eng-pr:0px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:26px minmax(0,1fr);grid-auto-rows:var(--row-h,18px);row-gap:var(--key-gap,4px);height:var(--eng-h,220px)}
 
 .eng-krow{position:relative;min-width:0}
 .ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:4px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised)}
@@ -33,7 +33,6 @@
 .eng-lcd::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,var(--lcd-glare),color-mix(in srgb,var(--lcd-glare) 30%,transparent) 32%,transparent 33%)}
 .eng-labels{display:grid;grid-template-rows:var(--rows);align-items:center;min-height:0}
 .eng-labels .lb{font:10px/1 var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
-.eng-labels .lb-r{align-self:start;margin-top:3.5px;padding-top:0}
 .eng-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap);min-width:0;min-height:0}
 .ck-eng .ec{position:relative;display:grid;grid-template-rows:var(--rows);min-width:0;min-height:0;color:var(--lcd-ink)}
 .ck-eng .ec+.ec::before{content:"";position:absolute;left:0px;top:0;bottom:0;width:1px;background:var(--lcd-rule)}
@@ -62,7 +61,7 @@
 .ck-eng .qrow-t{justify-content:space-between;border-top:1px solid var(--lcd-rule)}
 .ck-eng .qrow-t em{font:400 10px/1 var(--f-lcd);color:var(--lcd-muted)}
 .ck-eng .qaverage{margin-left:auto;font-size:11px}
-.ck-eng .qrow-r{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;padding-top:2px;font-size:11px;line-height:13px}
+.ck-eng .qrow-r{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;font-size:11px;line-height:13px}
 .ck-eng .qrv-c.warn{color:var(--st-mid)}
 .ck-eng .qrv-p{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ck-eng .ec.grey .qbar i.on{background:var(--lcd-muted);opacity:.6;box-shadow:none}

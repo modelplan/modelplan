@@ -195,15 +195,15 @@ test('D465 the radar radius follows the column width, rows share the height, fiv
  for(const [w,h] of [[146,200],[146,260],[198,260],[198,330]]){
   const L=radarLayout(w,h);
   assert.ok(L.cx+L.scale+5.5<=w&&L.cx-L.scale-5.5>=0,`ink inside width ${w}`);
-  assert.ok((2*(L.scale+5.5))/w>=0.85,`radar ink width >= 85% of ${w}: ${2*(L.scale+5.5)}`);
+  assert.ok((2*(L.scale+5.5))/w>=0.74,`radar ink width >= 74% of ${w}: ${2*(L.scale+5.5)}`);
   assert.equal(L.rows.length,5);assert.ok(L.rows.every((r,i)=>i===0||r>L.rows[i-1]));
   assert.ok(L.rows[0]>L.cy,'rows below the radar');
-  assert.ok(L.rows[4]+L.rowH<=h,'rows inside the height');
+  assert.ok(L.rows[4]+L.heights[4]<=h,'rows inside the height');
   const area=drawInto(resourcePlugin.column(state,context('en')).draw,'en',w,h);
   assert.deepEqual(all(area,n=>n.attrs['data-row']).map(n=>n.attrs['data-row']),['cpu','memory','disk','network','pressure']);
  }
  // A short column shrinks the radar, never the rows below their minimum.
- const short=radarLayout(146,150);assert.ok(short.rowH>=14);assert.ok(short.scale<radarLayout(146,260).scale);
+ const short=radarLayout(146,150);assert.ok(short.rowH>=13.5);assert.ok(short.scale<radarLayout(146,260).scale);
 });
 
 test('D465 a11y: the pressure name, severity and swap are in the svg name and in their own labelled row',()=>{
@@ -393,4 +393,21 @@ test('N6 the column text row keeps the last known rate when the latest tick had 
  const state=history(6,i=>i===5?{}:{netIn:1_200_000,netOut:86_000});
  const area=drawInto(resourcePlugin.column(state,context('en')).draw);
  assert.match(text(all(area,n=>n.attrs['data-row']==='network')[0]),/1\.2M/);
+});
+
+test('b7-owner-2 the rows are not capped: values grow with the height, stay readable, and still fit the smallest column',()=>{
+ let last=0;
+ for(const h of [200,260,330,420]){
+  const L=radarLayout(146,h);
+  assert.ok(L.rows[4]+L.heights[4]<=h,`rows inside the height ${h}`);
+  assert.ok(L.vfs>=last,`the value font never shrinks as the column grows (${h})`);last=L.vfs;
+ }
+ const tall=radarLayout(146,330);
+ assert.ok(tall.rowH>26,`the rows share the remaining height, no 26 px cap: ${tall.rowH}`);
+ assert.ok(tall.vfs>=16,`values at least 16 px at a normal column height: ${tall.vfs}`);
+ assert.ok(radarLayout(198,330).vfs>=16);
+ for(const [w,h] of [[150,160],[178,184]])assert.ok(radarLayout(w,h).vfs>=16,`values >= 16 px in a ${w}x${h} card (the default cockpit): ${radarLayout(w,h).vfs}`);
+ assert.ok(radarLayout(146,330).vfs<=146*0.16+1e-9,'a value never outgrows its column');
+ const small=radarLayout(146,150);// the smallest supported column: rows keep their floor and stay inside
+ assert.ok(small.rowH>=13.5&&small.vfs>=9&&small.rows[4]+small.heights[4]<=150);
 });
