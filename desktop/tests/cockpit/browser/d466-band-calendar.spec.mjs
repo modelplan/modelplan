@@ -241,8 +241,8 @@ test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with 
  await expect(cal.locator('.w7-li').first()).toContainText('储备到期');
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  await expect(cal).toHaveAttribute('data-view','30d');
- await expect(cal.locator('.cal-30 .c30-li')).not.toHaveCount(0);
- await expect(cal.locator('.cal-30')).toContainText('每周额度重置');await expect(cal.locator('.cal-30')).not.toContainText('高峰');
+ await expect(cal.locator('.cal-mo .mo-day[data-day]')).toHaveCount(30);await expect(cal.locator('.cal-30')).toHaveCount(0);// D466 grid, see d466-calendar-grid-ranges.spec.mjs
+ await expect(cal.locator('.cal-mo .mo-m.resetWeek').first()).toBeVisible();await expect(cal).not.toContainText('高峰');
 });
 
 for(const locale of ['zh-CN','en'])test(`D466 five page keys and the Resources switch fit without clipping (${locale})`,async({page})=>{
