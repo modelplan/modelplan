@@ -10,6 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
+import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
@@ -60,7 +61,9 @@ const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));
 // 0 docs, assets, CI config only; 1 ordinary code and test-only PRs; 2 seams, credentials, privacy,
 // signing, release. A trusted comment that starts with "REVIEW-TIER: N" overrides; the latest one wins.
 const TEST_RE = /(^|\/)Tests\/|^desktop\/tests\/|(^|\/)tests?\/|_test\.go$|\.(test|spec)\.m?[jt]s$/;
-const TIER2_RE = /^schema\/app-cli\/|^cli\/internal\/appserver\/wire\/|^cli\/internal\/swiftwire\/|^clients\/swift\/|keychain|consent|credential|secret|privacy|signing|codesign|notari[sz]|sparkle|\.github\/workflows\/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|desktop\/native\/tools\/[^/]*(identity|sign|seal|bundle)[^/]*$|^scripts\/release|^cli\/internal\/(quota|readers|connections)\/|^desktop\/native\/ModelPlan(EngineStore|EngineClient|CockpitWeb)\/|^desktop\/cockpit\/src\/bridge/i;
+// D491 (owner 2026-11-28): ModelPlanCockpitWeb, ModelPlanEngineStore and desktop/cockpit/src/bridge are ordinary code (tier 1); the wire
+// schema/contracts, ModelPlanEngineClient, credentials/privacy, quota/readers/connections and signing/release stay tier 2.
+const TIER2_RE = /^schema\/app-cli\/|^cli\/internal\/appserver\/wire\/|^cli\/internal\/swiftwire\/|^clients\/swift\/|keychain|consent|credential|secret|privacy|signing|codesign|notari[sz]|sparkle|\.github\/workflows\/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|desktop\/native\/tools\/[^/]*(identity|sign|seal|bundle)[^/]*$|^scripts\/release|^cli\/internal\/(quota|readers|connections)\/|^desktop\/native\/ModelPlanEngineClient\//i;
 const TIER0_RE = /^docs\/|\.md$|^NOTICE|^LICEN|\.(png|jpe?g|svg|webp|woff2?|ttf|otf)$|^desktop\/official-visuals\/|^desktop\/third-party\/|^scripts\/check-[a-z-]+\.mjs$|^scripts\/tests\/(check-|[a-z-]+-pack\.test\.mjs$)|^\.github\/|^source-policy\.json$/;
 // Stricter: the gate's own rules and workflows are tier 2, so a PR cannot loosen the gate that judges it
 // with less review than a seam change gets. The tier table counts too: it decides which scenarios need evidence.
@@ -756,7 +759,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -848,6 +851,14 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const ci = ciState(runs.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, ...(dataSync ? { required: [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] } : {}) });
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
+  // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
+  // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
+  const declared = parseVisualChange(pr.body);
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
+  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
+  if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true })) : null;
@@ -861,6 +872,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
   // D481: after mac-compile, because the coordinator dispatches the PR GUI run only once mac-compile passed.
   if (gui && gui.state !== SUCCESS) return res(PENDING, say(gui.why), extra);
+  // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
+  if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
 
@@ -897,18 +910,77 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
 }
 
 // The GUI leg of desktop.yml's queue run, read from its jobs (GET /actions/runs/{id}/jobs). A skipped GUI job is
-// ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision); otherwise the
-// leg must have actually run: one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all, fails closed. null jobs = not read: no check.
+// ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision), or (D488) when
+// gui-defer's "GUI covered by a later group" step succeeded AND guiCoverState verifies the covering run itself
+// (`cover`, read by evaluate.mjs; the step's claim alone never passes). Otherwise the leg must have actually run:
+// one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all,
+// fails closed. null jobs = not read: no check.
 export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
-export function guiLegState(jobs) {
+export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
   const leg = guiPoolState(jobs);
-  return leg.missing ? { state: FAILURE, why: `${leg.why} without queue-scope saying it is not needed` } : leg;
+  if (!leg.missing) return leg;
+  if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
+    return guiCoverState(cover, { groupSha, runId, repo });
+  return { state: FAILURE, why: `${leg.why} without queue-scope saying it is not needed` };
+}
+
+// ---- Merge-queue GUI leg for the group tail only (D488, owner 2026-11-28) ----
+// The queue builds up to four groups at once and every group commit contains the groups before it, but the owner
+// has one GUI Mac. desktop.yml's gui-defer job (gui-defer.mjs) lets an entry that is not the tail of the building
+// window wait for a later group's GUI leg instead of queueing its own. It records the covering run as a notice
+// annotation titled GUI_COVER_TITLE ("run=<id> sha=<head>") and runs its "GUI covered by a later group" step.
+// The gate trusts neither: guiCoverState re-reads that run and passes only when it is a desktop.yml merge_group run of
+// this repository on a queue branch, other than this group's run, at a different commit whose history contains this
+// group commit (cover.contains: git merge-base --is-ancestor in evaluate.mjs), with gui-scope green and a GUI leg
+// that actually ran green. Anything missing or unreadable fails.
+// The marker gui-defer.mjs looks for in main's rules.mjs before it defers (merge-gates.yml runs main's evaluator, so a
+// group may only skip its GUI leg once main can verify the cover). Keep the line exactly; change the value only together
+// with gui-defer.mjs COVER_MARKER.
+export const GUI_COVER_MARKER = "D488-v1";
+// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
+// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
+export const VISUAL_DIFF_MARKER = "D489-v1";
+export const GUI_DEFER_JOB = "gui-defer";
+export const GUI_COVERED_STEP = "GUI covered by a later group";
+export const GUI_COVER_TITLE = "D488 GUI covered by";
+export const parseCoverRecord = (msg) => {
+  const m = /^run=([1-9][0-9]*) sha=([0-9a-f]{40})$/.exec(String(msg ?? ""));
+  return m ? { runId: Number(m[1]), sha: m[2] } : null;
+};
+export const queuePrOf = (branch) => {
+  const m = /^(?:refs\/heads\/)?gh-readonly-queue\/main\/pr-([1-9][0-9]*)-[0-9a-f]{40}$/.exec(String(branch ?? ""));
+  return m ? Number(m[1]) : null;
+};
+// A run that can cover another group's GUI leg, without the containment proof (callers add it).
+export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null } = {}) {
+  return !!run && Number.isInteger(run.id) && run.id !== Number(runId)
+    && String(run.path ?? "").split("@")[0] === DESKTOP_WORKFLOW && run.event === "merge_group"
+    && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
+    && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
+}
+// The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
+export function coverGuiState(jobs) {
+  if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
+  if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
+  const leg = guiPoolState(jobs);
+  return leg.missing ? { state: PENDING, why: "covering run's GUI leg has not run" } : leg;
+}
+export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
+  const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });
+  if (!cover?.run) return no("the covering run could not be read");
+  const r = cover.run;
+  if (!coverCandidate(r, { repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group desktop run of ${repo}`);
+  if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
+  if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  const leg = coverGuiState(cover.jobs);
+  if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
+  return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
 
 // The GUI leg jobs of one desktop run: one pool green (native, or native-hosted + native-owner-gui), none failed.
-function guiPoolState(jobs) {
+export function guiPoolState(jobs) {
   // Only the actual GUI leg jobs count (names from a real merge-group run: the reusable workflow's job named after the
   // task, "<caller> (os) / <task> (os)"). Its other child jobs (probe, sequences, transport, u11-native, ...) are skipped
   // by design and ignored, and so is a whole job skipped before it expanded (its name keeps "${{ matrix.os }}").
@@ -983,7 +1055,7 @@ export function prGuiState(runs, pr, classes, full = classes) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, repo = REPO, now = Date.now() }) {
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   for (const s of steps) {
     const n = `#${s.pr}`;
@@ -994,12 +1066,18 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const hosted = steps.every((s) => s.prResult.hostedExempt === true);
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
-  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs);
+  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
     if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
   if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
+  // one of them carries a trusted VISUAL-ACCEPT at its head.
+  // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
+  // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
+  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
 
