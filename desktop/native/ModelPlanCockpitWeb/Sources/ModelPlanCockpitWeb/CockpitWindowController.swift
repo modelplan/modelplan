@@ -1661,17 +1661,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The plugin state, then any held screen request (which needs that state on the page first).
   private func publishPluginState(force: Bool = false) { publishPlugins(force: force); publishPluginScreen(); publishNews(force: force); publishSeen(force: force) }
   /// D466: the host's shared news clock answers. Sent on load, with each display and whenever an answer changes.
-  private var newsWanted: [CockpitNewsItem] = []
+  /// Nil until the app calls `setNews`: a host that never negotiated news sends no `news` message at all.
+  private var newsWanted: [CockpitNewsItem]?
   private var newsSentValue: [CockpitNewsItem]?
   public func setNews(_ items: [CockpitNewsItem]) {
     newsWanted = Array(items.prefix(64)); publishNews()
   }
   private func publishNews(force: Bool = false) {
     guard (web == nil || web?.superview != nil), bridge.ready, !bridge.blocked, !ending,
-      force || newsWanted != newsSentValue,
-      let raw = try? bridge.news(newsWanted) else { return }
-    let value = newsWanted
-    newsSentValue = value
+      let wanted = newsWanted, force || wanted != newsSentValue,
+      let raw = try? bridge.news(wanted) else { return }
+    newsSentValue = wanted
     send(raw, coalesce: "news", onRejected: { [weak self] in self?.newsSentValue = nil; return true },
          onFailed: { [weak self] in self?.newsSentValue = nil }, dropped: { [weak self] in self?.newsSentValue = nil })
   }
