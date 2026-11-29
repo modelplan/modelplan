@@ -4,6 +4,7 @@ import Foundation
 import OSLog
 import CoreGraphics
 import ModelPlanCore
+import ModelPlanCockpitWeb
 import ModelPlanShell
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
@@ -1871,7 +1872,7 @@ struct DockHelpInteraction: Equatable {
         } else {
             value = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         }
-        value.isFloatingPanel = true; value.level = .floating; value.isOpaque = false
+        value.isFloatingPanel = true; value.level = CockpitWindowController.widgetLevel; value.isOpaque = false
         value.backgroundColor = .clear; value.hasShadow = false; value.hidesOnDeactivate = false
         value.isReleasedWhenClosed = false; value.collectionBehavior = panelCollectionBehavior
         return value
@@ -2001,7 +2002,7 @@ struct DockHelpInteraction: Equatable {
         if value.state == .sliver, previousState == .expanded, panel.contentView === container, !value.moving {
             collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion)
         } else if value.state == .expanded { collapseGhost.stop() }
-        panel.level = value.moving ? .statusBar : .floating
+        panel.level = value.moving ? .statusBar : CockpitWindowController.widgetLevel
         panel.setFrame(frame, display: false)
         panel.collectionBehavior = panelCollectionBehavior
         let content: NSView

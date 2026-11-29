@@ -140,11 +140,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
 {
   /// DOCK-3.1-26: a short press opens with this fade.
   static let openFade: TimeInterval = 0.18
-  /// D49: the widget stays at `.floating` while the cockpit is open, and the cockpit opens over it.
-  /// A widget being dragged rises to `.statusBar`, above this.
+  /// D49 (b7-owner-18): the widget stays visible while the cockpit is open, so it sits ABOVE the attached cockpit
+  /// (`widgetLevel`); the cockpit and its launch rack are one level below. A widget being dragged rises to
+  /// `.statusBar`, above all of these.
   public static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
   /// G3-102 (build 14e): a detached cockpit is an ordinary window, so other apps can cover it; only the attached
-  /// one (under the menu-bar icon, over the widget, D49) floats.
+  /// one (under the menu-bar icon, under the widget, D49) floats.
   public static func level(detached: Bool) -> NSWindow.Level { detached ? .normal : panelLevel }
   /// Native-shell spec item 3 (Maccy `FloatingPanel`, CodexBar `SettingsWindowStageBehavior`, Pulse panel): the attached
   /// cockpit opens on the active Space, over another app's full-screen Space, and stays out of Cmd-` and the window
@@ -153,8 +154,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public static func collectionBehavior(detached: Bool) -> NSWindow.CollectionBehavior {
     detached ? [] : [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
   }
-  /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it.
-  public static let aboveCockpitLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
+  /// D49: the Quota Widget's resting level, one above the cockpit, so the cockpit never covers it. Its order among
+  /// windows of other levels is all that changes; the widget never takes focus (non-activating panel).
+  public static let widgetLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
+  /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it and above the widget.
+  public static let aboveCockpitLevel = NSWindow.Level(rawValue: widgetLevel.rawValue + 1)
   /// G3-108 (owner, build 14e): the shutter reads as the porthole closing or opening, 250 ms, the same time as the
   /// page's own porthole motion (cockpit.css `cockpit-shutter`); Reduce Motion is instant (CKP-MOT-03).
   public static let shutterDuration: TimeInterval = 0.25

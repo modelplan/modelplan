@@ -788,15 +788,18 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
 
     /// glm-660-3: the cockpit's own close button ends in the page's onClosed, not in `hide()`; the field panel closes with it.
-    /// D49 review (#695): the widget stays at `.floating` under the cockpit, and every window the cockpit
+    /// D49 (b7-owner-18): the widget stays visible ABOVE the cockpit, and every window the cockpit
     /// brings up is not hidden behind it. (The snap guide is gone; the launch rack panel uses the cockpit's level.)
     @MainActor func testD49WindowsAroundTheCockpitStackInOrder() {
         let cockpit = CockpitWindowController.panelLevel.rawValue
-        XCTAssertGreaterThan(cockpit, NSWindow.Level.floating.rawValue, "the cockpit opens above the widget")
-        XCTAssertLessThan(cockpit, NSWindow.Level.statusBar.rawValue, "a widget being dragged still rises above it")
-        XCTAssertGreaterThan(CockpitFieldPanel.level.rawValue, cockpit, "the launch field opens above the cockpit")
-        XCTAssertGreaterThan(DockHelpPresenter.overlayLevel.rawValue, cockpit, "Help draws above the cockpit")
-        XCTAssertEqual(CockpitWindowController.aboveCockpitLevel.rawValue, cockpit + 1, "the launch rack shares the cockpit level and the field and Help stack just above it")
+        let widget = CockpitWindowController.widgetLevel.rawValue
+        XCTAssertGreaterThan(widget, cockpit, "the widget stays above the open cockpit, never covered by it")
+        XCTAssertGreaterThanOrEqual(cockpit, NSWindow.Level.floating.rawValue, "the cockpit still floats")
+        XCTAssertLessThan(widget, NSWindow.Level.statusBar.rawValue, "a widget being dragged still rises above its resting level")
+        XCTAssertGreaterThan(CockpitFieldPanel.level.rawValue, widget, "the launch field opens above the cockpit and the widget")
+        XCTAssertGreaterThan(DockHelpPresenter.overlayLevel.rawValue, widget, "Help draws above the cockpit and the widget")
+        XCTAssertEqual(CockpitWindowController.aboveCockpitLevel.rawValue, widget + 1, "the field and Help stack just above the widget")
+        XCTAssertEqual(CockpitWindowController.panelLevel.rawValue, NSWindow.Level.floating.rawValue + 1, "the launch rack shares the cockpit level")
     }
 
     @MainActor func testTheCockpitsOwnCloseAlsoClosesTheField() async throws {
