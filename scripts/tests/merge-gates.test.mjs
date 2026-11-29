@@ -2159,9 +2159,9 @@ test("D493 review: identity is the title or name, not the whole physical line", 
   assert.equal(dt([inline], "Decisions: D12").state, R.FAILURE, "an ID only in an assertion is not a title");
 });
 
-test("D493 review: a Go name with an acronym before the ID, and multi-ID Decisions lines", () => {
+test("D493 review: multi-ID Decisions lines", () => {
   const go = patchFile("cli/x_test.go", `@@ -1 +1 @@\n-func TestCLID123Example(t *testing.T) {\n+func TestCLIExample(t *testing.T) {`);
-  assert.match(dt([go]).why, /D123/);
+  assert.notEqual(dt([go]).state, R.FAILURE, "TestCLID123Example is not a decision test by the convention");
   const t1 = (id) => `+test("${id} guard", () => {`;
   const add = (...ids) => patchFile("a.test.mjs", `@@ -1 +1 @@\n${ids.map(t1).join("\n")}`);
   const body = "Decisions: D1 and D2";
@@ -2171,4 +2171,19 @@ test("D493 review: a Go name with an acronym before the ID, and multi-ID Decisio
   assert.equal(dt([add("D1")], "Decisions: D1, D2 and D3").state, R.FAILURE);
   assert.equal(dt([add()], "Decisions: D1 (no-build) and D2").state, R.FAILURE, "the neighbour stays required");
   assert.notEqual(dt([add("D2")], "Decisions: D1 (no-build) and D2").state, R.FAILURE);
+});
+
+test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", () => {
+  const rm = (f, line) => patchFile(f, `@@ -1 +0,0 @@\n-${line}`);
+  assert.notEqual(dt([rm("a.test.mjs", `test("build A-D12B label", () => {`)]).state, R.FAILURE, "build label");
+  assert.notEqual(dt([rm("a.test.mjs", `test("ID12 thing", () => {`)]).state, R.FAILURE);
+  assert.notEqual(dt([rm("x_test.go", "func TestCLID123Example(t *testing.T) {")]).state, R.FAILURE);
+  assert.match(dt([rm("x_test.go", "func TestFoo_D493_Bar(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("x_test.go", "func TestD493Foo(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("A.swift", "    func testFoo_D77()")].map((f) => ({ ...f, filename: "Tests/A.swift" }))).why, /D77/);
+  assert.notEqual(dt([rm("Tests/A.swift", "    func testCLID77()")]).state, R.FAILURE);
+  assert.match(dt([rm("a.test.mjs", `test("title (D12)", () => {`)]).why, /D12/);
+  const asyncEdit = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 title", () => {\n+test("D12 title", async () => {`);
+  assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
+  assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });
