@@ -8,7 +8,7 @@ const size = (name) => { const b = readFileSync(new URL('assets/' + name, dir));
 test('ghost grips are 74x21 px like the W74 lever grip', () => {
   for (const t of ['night', 'day']) assert.deepEqual(size(`ghost-${t}.png`), [74, 21]);
 });
-test('the ghost grip is drawn at the real grip size (37 x 10.5 u) and its rod joins the lever's pivot end to the ghost', () => {
+test('the ghost grip is drawn at the real grip size (37 x 10.5 u) and its rod joins the pivot end of the lever to the ghost', () => {
   const css = readFileSync(new URL('throttle.css', dir), 'utf8');
   assert.match(css, /\.fd-ghost\{left:50%;width:calc\(37 \* var\(--u\)\);height:calc\(10\.5 \* var\(--u\)\)/);
   assert.match(css, /\.fd-tline\{transform:skewX\(atan\(/);
