@@ -15,7 +15,15 @@ function oneReadableFiveUnreadable(){
  for(let i=1;i<5;i++){const row=structuredClone(unreadable);row.id='unread'+i;row.name={en:'Tool '+i,zh:'工具'+i};data.projection.rows.push(row);}
  return [{name:'one-readable-five-unreadable-seen',data,plugins:base.plugins,seen:[]},{name:'one-readable-five-unreadable-listed',data:structuredClone(data),plugins:base.plugins}];
 }
-for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoading)&&s.name!=='empty'),...oneReadableFiveUnreadable()])test(`b7-owner-19 scope x tab x range walk: ${scenario.name}`,async({page})=>{
+// b7-owner-19 root cause: one readable Codex with a reserve balance (点数 1,865). Under 全部 the page auto-expands that
+// single subscription and its reserve block got the list-only credits shape (no daily30), which threw mid-paint:
+// the tab lit and the previous page stayed. Scoped to the subscription the credits are not set, so it worked there.
+function oneWithReserveCredits(){
+ const base=walkScenarios(WALK_CLOCK).find(s=>s.name==='one'),data=structuredClone(base.data);
+ data.details.subscriptions[0].credits={balance:1865,observedAt:WALK_CLOCK};
+ return [{name:'one-readable-with-reserve-credits',data,plugins:base.plugins}];
+}
+for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoading)&&s.name!=='empty'),...oneReadableFiveUnreadable(),...oneWithReserveCredits()])test(`b7-owner-19 scope x tab x range walk: ${scenario.name}`,async({page})=>{
  test.setTimeout(120000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
