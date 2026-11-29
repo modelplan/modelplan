@@ -6,7 +6,7 @@
 // - Its hover card, to the left of the strip: "<name> · 接下来 24 小时", one line per item (or "nothing" and the next two
 //   later items), then "7 天日历 ›".
 // - The big screen's 日历 tab (the 5th page key): the header range switch picks the view (今天 = the 24 h agenda, 7天 = the
-//   week grid with the picked day's word list, 30天 = a dated list), and a chip shows the subscription filter.
+//   week grid with the picked day's word list, 30天 = the same week grid over 30 days), and a chip shows the subscription filter.
 // Every word comes from the string tables (strings/calendar.js); the page has no timers (the host's tick redraws it).
 import {t} from '../study/rocket-r1/i18n.js';
 import '../study/rocket-r1/strings/calendar.js';
@@ -121,7 +121,7 @@ export function paintCalendarPage(page:HTMLElement,model:CalModel,o:CalendarPage
  if(o.filter!==null&&o.filterName){const chip=el('button','cal-chip on');chip.type='button';chip.dataset.calFilter=o.filter;chip.append(el('span','',t('cal.only',{s:o.filterName})),el('b','','✕'));chip.setAttribute('aria-label',`${t('cal.only',{s:o.filterName})} · ${t('cal.onlyClear')}`);const colour=model.subs[0]?.colour;if(colour&&/^#[0-9a-f]{6}$/i.test(colour))chip.style.setProperty('--c',colour);chip.onclick=e=>{if(e.isTrusted)o.clearFilter();};head.append(chip);}
  else head.append(el('span','cal-chip',t('cal.all')));
  box.append(head);
- if(o.range==='today')agenda(box,head,model,o);else if(o.range==='7d')week(box,head,model,o);else list(box,head,model,o);
+ if(o.range==='today')agenda(box,head,model,o);else if(o.range==='7d')week(box,head,model,o);else month(box,head,model,o);
  if(o.range!=='30d')box.append(legend(o.locale));
 }
 function newsLine(box:HTMLElement,model:CalModel,o:CalendarPageOptions){
@@ -225,7 +225,11 @@ function week(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOpti
  }
  const nowLine=el('i','w7-now');nowLine.style.top=pct(wallHours(now)/24);place(nowLine,0);body.append(nowLine);
  grid.append(days,allDay,body);box.append(grid);
- // The picked day in words: all-day items first, then by time.
+ dayList(box,model,o,pick);
+}
+/** The picked day in words: all-day items first, then by time (shared by the week and the month grid). */
+function dayList(box:HTMLElement,model:CalModel,o:CalendarPageOptions,pick:number){
+ const now=model.now,today=startOfDay(now);
  const from=addDays(today,pick),to=addDays(today,pick+1),many=model.subs.length>1;
  const listBox=el('div','w7-list');listBox.append(el('p','w7-lh',dayTitle(from,now)));
  const dayItems=within(model.items,from,to).filter(x=>!(x.kind==='reset5h'&&pick>0)).sort((a,b)=>Number(b.allDay)-Number(a.allDay)||a.at-b.at);
@@ -235,16 +239,35 @@ function week(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOpti
  if(!dayItems.length)listBox.append(el('p','w7-li quiet',t('cal.nothingDay')));
  box.append(listBox);
 }
-/** 30天: a list grouped by date: monthly and weekly resets, reserve expiries and announcements. */
-function list(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOptions){
- const now=model.now,today=startOfDay(now),end=addDays(today,30),many=model.subs.length>1;
- head.append(el('span','cal-range',`${monthDay(today)} – ${monthDay(addDays(today,29))}`));
- const items=model.items.filter(x=>x.at>=today&&x.at<end&&['resetMonth','resetWeek','reserve','official','credit'].includes(x.kind)).sort((a,b)=>a.at-b.at||Number(b.allDay)-Number(a.allDay));
- const out=el('div','cal-30');let day=-1;
- for(const x of items){
-  const d=startOfDay(x.at);if(d!==day){day=d;out.append(el('p','c30-d',`${monthDay(d)} ${dayTitle(d,now)}`));}
-  const p=marked(el('p','c30-li '+tone(x)),x);const mark=el('i','w7-sw');mark.style.background=model.subs[x.sub]!.colour;p.append(mark,el('b','',itemTime(x)),el('span','',`${many?nameOf(model,x.sub,o.locale)+' ':''}${itemWords(x,o.locale)}`));out.append(p);
+const MONTH=30,MONTH_KINDS:readonly string[]=['resetMonth','resetWeek','reserve','official','credit'];
+/** 30天: the same week grid as the 7天 view, stretched to the 30 days from today: Sunday-first week rows of day cells that
+ *  carry the monthly and weekly resets, reserve expiries and announcements as marks, and the picked day in words below
+ *  (D466; never a plain list of days: owner report b7-owner-17). */
+function month(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOptions){
+ const now=model.now,today=startOfDay(now),pick=Math.max(0,Math.min(MONTH-1,o.day)),lead=new Date(today).getDay(),weeks=Math.ceil((lead+MONTH)/7);
+ head.append(el('span','cal-range',`${monthDay(today)} – ${monthDay(addDays(today,MONTH-1))}`));
+ const mo=el('div','cal-mo'),wds=el('div','mo-wk mo-wds');
+ for(let d=0;d<7;d++)wds.append(el('i','mo-wd',t('plugin.calWd'+d)));
+ mo.append(wds);
+ const byDay=new Map<number,CalItem[]>();
+ for(const x of model.items){if(!MONTH_KINDS.includes(x.kind))continue;const i=dayOffset(now,x.at);if(i<0||i>=MONTH)continue;byDay.set(i,[...(byDay.get(i)??[]),x]);}
+ for(let w=0;w<weeks;w++){
+  const row=el('div','mo-wk');
+  for(let c=0;c<7;c++){
+   const i=w*7+c-lead;
+   if(i<0||i>=MONTH){row.append(el('i','mo-day pad'));continue;}
+   const at=addDays(today,i),d=new Date(at).getDate(),cell=el('button','mo-day'+(i===0?' today':'')+(i===pick?' sel':''));cell.type='button';cell.dataset.day=String(i);cell.setAttribute('aria-pressed',String(i===pick));
+   cell.append(el('b','mo-n',i===0||d===1?monthDay(at):String(d)));
+   const xs=byDay.get(i)??[],shown=xs.length>1?xs.slice(0,1):xs,ms=el('span','mo-ms');cell.append(ms);
+   for(const x of shown){
+    const m=marked(el('span','mo-m '+x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':''),x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(o.locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):t('cal.officialChip')),x);
+    m.style.setProperty('--c',model.subs[x.sub]!.colour);m.title=`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)} ${itemTime(x)}`;ms.append(m);
+   }
+   if(xs.length>1){const more=el('span','mo-m mo-more',`+${xs.length-1}`);more.title=xs.slice(1).map(x=>`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)}`).join('\n');ms.append(more);}
+   cell.onclick=e=>{if(e.isTrusted)o.pickDay(i);};row.append(cell);
+  }
+  mo.append(row);
  }
- if(!items.length)out.append(el('p','c30-li quiet',t('cal.nothingRange')));
- box.append(out);
+ box.append(mo);
+ dayList(box,model,o,pick);
 }
