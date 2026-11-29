@@ -16,13 +16,14 @@ test('admitted cockpit details populate faders and pin on release',async({page})
  ]};
  expect(await receive(send('display',{data}))).toBe(true);
  const strips=page.locator('.fd-strip');await expect(page.locator('.fd-ch:not(.empty)')).toHaveCount(3);
- await expect(strips.nth(0)).toContainText('Alpha');await expect(strips.nth(1)).toContainText('Bravo');await expect(strips.nth(2)).toContainText('Charlie');
+ // C8 (owner 11-29): no tokens, so the order is ability: Charlie 50, Alpha 40, Bravo unknown
+ await expect(strips.nth(0)).toContainText('Charlie');await expect(strips.nth(1)).toContainText('Alpha');await expect(strips.nth(2)).toContainText('Bravo');
  const box=await strips.nth(2).boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.waitForTimeout(600);
  await expect(page.locator('.st-pin')).toHaveCount(0);await page.mouse.up();
- await expect(strips.nth(0)).toContainText('Charlie');await expect(strips.nth(0).locator('.st-pin')).toHaveCount(1);
+ await expect(strips.nth(0)).toContainText('Bravo');await expect(strips.nth(0).locator('.st-pin')).toHaveCount(1);
  data.details.sessions=[{sessionRef:'0123456789abcdef',source:'codex',subscriptionRef:null,model:'model-b',effort:'high',projectLabel:null,lastObservedAt:new Date(Date.now()-3600e3).toISOString(),state:'running',rate:null}];
  expect(await receive(send('display',{data}))).toBe(true);
- await expect(strips.nth(0)).toContainText('Charlie');await expect(strips.nth(1)).toContainText('Bravo');await expect(strips.nth(2)).toContainText('Alpha');
+ await expect(strips.nth(0)).toContainText('Bravo');await expect(strips.nth(1)).toContainText('Charlie');await expect(strips.nth(2)).toContainText('Alpha'); // a session no longer reorders (C8)
  delete data.details.publication;expect(await receive(send('display',{data}))).toBe(true);await expect(page.locator('.fd-ch.empty')).toHaveCount(3);
 });
 
@@ -59,5 +60,5 @@ test('the normal entry shows faders from negotiated details, without the visual 
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:sampleWithDetails()}))).toBe(true);
  await expect(page.locator('.fd-ch:not(.empty)')).toHaveCount(2);await expect(page.locator('.fd-ch.empty')).toHaveCount(1);
- await expect(page.locator('.fd-ch:not(.empty) .st-name').first()).toHaveText('Alpha');
+ await expect(page.locator('.fd-ch:not(.empty) .st-name').first()).toHaveText('Bravo'); // C8 (owner 11-29): no tokens, so the stronger model (50 against 40) leads
 });

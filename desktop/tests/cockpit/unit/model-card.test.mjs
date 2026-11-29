@@ -56,7 +56,8 @@ test('CKP-FAD-52 a trial reads "试 XHigh / 当前 High" with no multiple; every
  for(const lang of ['zh-CN','en']){setLanguage(lang);
   for(const name of names)for(const rec of LADDER)for(const cur of [null,...LADDER])for(const trial of [null,...LADDER])for(const use of [null,{tokens:1.23e9,share:.999,cost:12345},{tokens:830e3,share:.004}])for(const live of [true,false]){
    const c=channel(fader({name,rec,current:cur,live,use}),trial?{previews:{m:trial},view:{modelId:'m',trial,fast:null,from:'fader'}}:{});
-   for(const line of cardText(c.card))assert.ok(chars(line)<=CARD_LINE,`${lang} ${name} ${cur}/${rec}/${trial}: "${line}" is ${chars(line)} characters`);
+   // owner choice 11-29 (option B): the trial readout (arrow, change, $ change) is sized by its length (rb.size); card-fit.spec.mjs measures that it fits
+   for(const line of cardText(c.card).filter(l=>!c.card.eff?.rb?.rows.includes(l)))assert.ok(chars(line)<=CARD_LINE,`${lang} ${name} ${cur}/${rec}/${trial}: "${line}" is ${chars(line)} characters`);
   }
  }
  assert.deepEqual(effortLine('XHigh','High'),{cur:'XHigh',rec:''},'"XHigh ★High" does not fit: the current effort alone');
@@ -145,12 +146,12 @@ test('G3-145 D464 the card cost is a short form on the small line: under $0.01 "
 // G3-146 named the unknown current effort "档位未报告" / "Effort ?" and banned the "当前未报告" look. G3-182 (owner row 35,
 // build 2): under a trial line ("试 XHigh") that second line read as a contradiction, so a trial card with no reported
 // current drops the line; the wording itself stays on the non-trial card's note (CKP-FAD-51 above).
-test('G3-182 a trial on a model with no reported current shows the trial alone, no "档位未报告" line',()=>{
+test('G3-182 amended (owner choice 11-29, option B): a trial on a model with no reported current compares with ★ in gold, never with a "档位未报告" line',()=>{
  for(const lang of ['zh-CN','en']){
   setLanguage(lang);
   const c=channel(fader({current:null,use:{tokens:5e6,share:.4}}),{previews:{m:'XHigh'},view:{modelId:'m',trial:'XHigh',fast:null,from:'fader'}});
   assert.equal(c.card.state,'try');assert.equal(c.card.tryLine,lang==='zh-CN'?'试 XHigh':'Try XHigh');
-  assert.equal(c.card.nowLine,'');assert.doesNotMatch(lcdView(c),/cd-now/);
+  assert.equal(c.card.nowLine,lang==='zh-CN'?'比 ★Med':'vs ★Med');assert.match(lcdView(c),/cd-now[^>]*>[^<]*<span class="cd-rec">/);
   assert.doesNotMatch(lcdView(c),/档位未报告|Effort \?/);assert.match(lcdView(c),/cd-try/);
  }
  setLanguage('zh-CN');

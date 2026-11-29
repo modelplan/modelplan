@@ -12,6 +12,7 @@ import {levelK} from '../../../cockpit/study/rocket-r1/fader-view.js';
 
 // The CKP-FAD-24 throttle fixture (Sol ★Med current High, Opus ★Med current XHigh, GLM ★Max).
 const effort=(e,ability,cost,star=false)=>({effort:e,label:e,star,ability,cost,time:null});
+// C8 (owner 11-29): lever cards are ordered by 7-day tokens, then ability, so Sol's synthetic abilities are set above Opus's to keep the card order Sol, Opus, GLM.
 // Sol: ★ Med, current High; Opus: ★ Med, current XHigh; GLM: one effort, ★ Max = current Max (owner build G3-92).
 function throttleData({glmEfforts=['max'],paged=false}={}){
  const data=visualFixture().data;
@@ -19,7 +20,7 @@ function throttleData({glmEfforts=['max'],paged=false}={}){
  const zai=structuredClone(data.projection.rows[0]);zai.id='zai';zai.name={en:'ZCode',zh:'ZCode'};zai.vendorKey='glm';
  zai.accounts.forEach(a=>{a.subscriptionRef=null;a.accountLocator=null;});data.projection.rows.push(zai);
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-11-12T00:00:00Z',source:'client',truncated:false,models:[
-  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',33.9,.13),effort('medium',39.8,.25,true),effort('high',42.8,.38),effort('xhigh',46,.63),effort('max',47.5,1.06)]},
+  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',63.9,.13),effort('medium',69.8,.25,true),effort('high',72.8,.38),effort('xhigh',76,.63),effort('max',77.5,1.06)]},
   {id:'opus',name:'Opus 5.5',developerId:'anthropic',recommended:'medium',efforts:[effort('low',45.6,1.2),effort('medium',55.4,2.9,true),effort('high',58.1,3.95),effort('xhigh',60.1,7.5),effort('max',62.4,13)]},
   {id:'glm',name:'GLM-5.3',developerId:'zhipuai',recommended:'max',efforts:glmEfforts.map((e,i)=>effort(e,40+i,1+i,e==='max'))},
  ]};
@@ -215,7 +216,7 @@ const slotGeometry=page=>channels(page).evaluateAll(list=>list.map(ch=>{
   return {y,l:{right:tb.left-parseFloat(be.right),w:parseFloat(be.width),h:parseFloat(be.height)},r:{left:tb.left+parseFloat(af.left),w:parseFloat(af.width),h:parseFloat(af.height)},content:[be.content,af.content]};});
  const cap=ch.querySelector('.fd-cap'),cb=r(cap);
  return {box:{top:box.top,left:box.left,h:box.height},tq,slotImage:getComputedStyle(slot).backgroundImage,svg:!!svg,shade:svg?svg.querySelectorAll('.sl-shade').length:0,lip:svg?svg.querySelectorAll('.sl-lip').length:0,
-  top:pts.length?at(pts[0][1]):null,bottom:pts.length?at(pts[3][1]):null,atRow:y=>null,pts,dashes,cap:{x:cb.left+cb.width/2},capRow:parseFloat(cap.style.getPropertyValue('--k')),
+  top:pts.length?at(pts[0][1]):null,bottom:pts.length?at(pts[3][1]):null,atRow:y=>null,pts,dashes,cap:{x:cb.left+cb.width/2-(cb.height/2-parseFloat(getComputedStyle(cap).transformOrigin.split(' ')[1]))*(new DOMMatrix(getComputedStyle(cap).transform).c||0)},capRow:parseFloat(cap.style.getPropertyValue('--k')),
   slotAt:dashes.map(d=>at(d.y)),capSlot:at(parseFloat(getComputedStyle(travel).getPropertyValue('--fd-pad'))+(box.height-2*parseFloat(getComputedStyle(travel).getPropertyValue('--fd-pad')))*parseFloat(cap.style.getPropertyValue('--k')))};
 }));
 
@@ -274,16 +275,12 @@ test('macrevb-1229-3 the 1 px side shade hugs the inner edge of the outer slots'
  expect(side[2].shade-side[2].core,'right slot: shade on its left (inner) edge').toBeLessThan(-.5);
 });
 
-test('macrevb-1229-2 the trial rod runs along the slot line at both ends (outer levers, Max and Low)',async({page})=>{
- const glm=['low','max'];await openThrottles(page,{glmEfforts:glm});
- // Sol (left) lever High: try Max (rod up) and Low (rod down); GLM (right) lever Max: try Low.
+// B7 (owner 11-29, option B): the trial draws no rod; only the ghost grip, centred on the slot line, shows (checked in ckp-fad-24-throttle).
+test('macrevb-1229-2 the trial draws no rod (outer levers, Max and Low)',async({page})=>{
+ await openThrottles(page,{glmEfforts:['low','max']});
  for(const [i,keys] of [[0,['ArrowUp','ArrowUp']],[0,['ArrowDown','ArrowDown','ArrowDown','ArrowDown']],[2,['ArrowDown']]]){
   const ch=channels(page).nth(i),slider=ch.locator('[role=slider]');await slider.focus();for(const k of keys)await page.keyboard.press(k);
-  const rod=ch.locator('.fd-tline');await expect(rod).toBeVisible();
-  await page.waitForFunction(()=>[...document.querySelectorAll('.fd-ghost')].every(g=>!g.getAnimations().length));
-  const g=await rod.evaluate(e=>{const r=e.getBoundingClientRect(),m=getComputedStyle(e).transform,c=m==='none'?0:Number(m.slice(7,-1).split(',')[2]);return {cx:r.left+r.width/2,top:r.top,bottom:r.bottom,h:e.offsetHeight,c};});
-  const ends=[[g.top+(g.bottom-g.top-g.h)/2,g.cx-g.c*g.h/2],[g.bottom-(g.bottom-g.top-g.h)/2,g.cx+g.c*g.h/2]];
-  for(const [y,x] of ends)expect(Math.abs(x-await lineAt(page,i,y)),`rod end at ${y.toFixed(1)} on the slot line`).toBeLessThanOrEqual(.3);
+  await expect(ch.locator('.fd-ghost')).toBeVisible();await expect(ch.locator('.fd-tline')).toBeHidden();
  }
 });
 

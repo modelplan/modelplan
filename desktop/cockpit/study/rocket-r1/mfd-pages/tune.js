@@ -26,8 +26,11 @@ export function usageRows(d, ui) {
   // A model the history ranks as used stays listed even when it falls outside the ten-model field (macrevc-1058-4).
   const extra = (d.listModels ?? []).filter(m => used.has(m.id) && !field.some(f => f.id === m.id));
   const ms = [...field, ...extra].map(m => withOlderLabel(m, t('mfd.olderBadge')));
-  const rows = ms.map((m, order) => ({m, order, tokens: used.get(m.id)?.tokens ?? null}));
-  rows.sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || a.order - b.order);
+  const rows = ms.map(m => ({m, tokens: used.get(m.id)?.tokens ?? null}));
+  // C8 (owner 11-29): the one shared order (7-day tokens, then ability, src/model-order.ts) is the order of `listModels`, the HUD
+  // list's models; the rows follow it whatever range the page shows (the share column still follows the page range).
+  const rank = new Map((d.listModels ?? []).map((m, i) => [m.id, i]));
+  rows.sort((a, b) => (rank.get(a.m.id) ?? Infinity) - (rank.get(b.m.id) ?? Infinity));
   // The share's whole is every known model's tokens, so the shares of the rows shown add up.
   const total = rows.reduce((sum, r) => sum + (r.tokens ?? 0), 0);
   return {rows, total, hasUsage: rows.some(r => r.tokens != null)};

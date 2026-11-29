@@ -5,11 +5,14 @@ import {FIELD_LIMIT,fieldModel,type FieldModel} from './field-model.js';
 import {cockpitMembers} from './members.js';
 import {memberModelList} from './plan-models.js';
 import {sessionMember,toolDevelopers} from './session-binding.js';
+import {historyUsage} from './publication-faders.js';
+import {compareByUse,orderModels} from './model-order.js';
 
 type ShortLabel=(name:string)=>string;
 const WEEK=7*864e5,USED_LIMIT=3;
 export interface HudOptions {readonly scope?:string;readonly now?:number;readonly selected?:string|null;readonly closed?:boolean}
-export type HudModel=FieldModel&{readonly dominated:boolean;readonly latestEffort?:string|null;readonly running?:boolean};
+export type HudModel=FieldModel&{readonly dominated:boolean;readonly latestEffort?:string|null;readonly running?:boolean;readonly tokens7d?:number};
+const useKey=(m:HudModel)=>({live:m.running===true,tokens:m.tokens7d??0,ability:m.sel[1]});
 function roundRobin(list:readonly HudModel[]) {
  const groups=new Map<string,HudModel[]>();for(const m of list)(groups.get(m.dev)??groups.set(m.dev,[]).get(m.dev)!).push(m);
  const out:HudModel[]=[];for(let slot=0;slot<Math.max(0,...[...groups.values()].map(g=>g.length));slot++)for(const g of groups.values())if(g[slot])out.push(g[slot]!);
@@ -34,20 +37,21 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
  const running=new Set(recent.filter(s=>s.state==='running').map(s=>s.model));
  const candidates=published.flatMap(m=>{const f=fieldModel(m,shortLabel);return f&&(usable(m.id)||latest.has(m.id))?[f]:[];});
  const beaten=(m:FieldModel)=>candidates.some(n=>n.id!==m.id&&n.sel[2]>0&&m.sel[2]>0&&n.sel[1]>=m.sel[1]&&n.sel[2]<=m.sel[2]&&(n.sel[1]>m.sel[1]||n.sel[2]<m.sel[2]));
- const models=candidates.map((m):HudModel=>({...m,dominated:beaten(m),...(latest.has(m.id)?{latestEffort:latest.get(m.id)??null}:{}),...(running.has(m.id)?{running:true}:{})}));
+ const tokens7=historyUsage(data?.history),models=candidates.map((m):HudModel=>({...m,dominated:beaten(m),...(tokens7.has(m.id)?{tokens7d:tokens7.get(m.id)!.d7}:{}),...(latest.has(m.id)?{latestEffort:latest.get(m.id)??null}:{}),...(running.has(m.id)?{running:true}:{})}));
  const byId=new Map(models.map(m=>[m.id,m]));
  const used=[...latest.keys()].flatMap(id=>{const m=byId.get(id);return m?[m]:[];}).slice(0,usedLimit),taken=new Set(used.map(m=>m.id));
  const rest=models.filter(m=>!taken.has(m.id)),lineup=(data?.details?.publication?.models??[]).flatMap(p=>{const m=rest.find(x=>x.id===p.id&&!x.dominated);return m?[m]:[];}),picked=new Set(lineup.map(m=>m.id));
- return [...used,...lineup,...roundRobin(rest.filter(m=>!m.dominated&&!picked.has(m.id))),...roundRobin(rest.filter(m=>m.dominated&&!picked.has(m.id)))].slice(0,limit);
+ // C8 (owner 11-29): the chosen models are listed in the one shared order, 7-day tokens then ability.
+ return orderModels([...used,...lineup,...roundRobin(rest.filter(m=>!m.dominated&&!picked.has(m.id))),...roundRobin(rest.filter(m=>m.dominated&&!picked.has(m.id)))].slice(0,limit),useKey);
 }
 /** D386 (supersedes the CKP-PORT-04/07 order): the ability frontier of the scope, the yellow line of the ability-vs-cost chart: models no other model
  *  beats on both ability and cost at ★ effort, best ability first. Models off the frontier are not listed. */
 export function frontierOf(fleet:readonly HudModel[]):HudModel[] {
- return fleet.filter(m=>!m.dominated).sort((a,b)=>b.sel[1]-a.sel[1]||a.sel[2]-b.sel[2]);
+ return fleet.filter(m=>!m.dominated).sort((a,b)=>compareByUse(useKey(a),useKey(b))||a.sel[2]-b.sel[2]);
 }
 export const frontierFleetOf=(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now()):HudModel[]=>frontierOf(fleetOf(shortLabel,data,scope,now,Infinity));
 /** The enlarged chart's field: the frontier first, in the HUD's order, then the beaten models as dim points, up to the field limit. */
 export function chartFleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now(),limit=FIELD_LIMIT):HudModel[] {
  const all=fleetOf(shortLabel,data,scope,now,Infinity);
- return [...frontierOf(all),...all.filter(m=>m.dominated).sort((a,b)=>b.sel[1]-a.sel[1])].slice(0,limit);
+ return [...frontierOf(all),...all.filter(m=>m.dominated).sort((a,b)=>compareByUse(useKey(a),useKey(b)))].slice(0,limit);
 }

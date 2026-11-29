@@ -19,7 +19,7 @@ const nums=html=>[...html.matchAll(/<text class="pc-num pc-(\w+)"[^>]*>(\d+)</g)
 test('CKP-MFD-19: with current unknown nothing stands in for it; the trial and ★ are still drawn',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:null,trial:'XHigh',currentFast:false});
- assert.match(html,/<em>current unknown<\/em>/);
+ assert.match(html,/<em>unreported · vs ★<\/em>/); // b7-owner-11e: the bare "current unknown" is now "unreported · vs ★"
  assert.doesNotMatch(html,/data-role="current"/);assert.doesNotMatch(html,/pc-band-current/);
  // XHigh: 61.1 / 70.3 and 0.6 / 1.1 of the top effort (Max).
  assert.deepEqual(nums(html),[['trial','87%'],['trial','55%']]);
@@ -50,13 +50,13 @@ test('configShare: shares of the top effort, for a standard or a fast configurat
 // metric is measured against its own reference value and stays unknown when that value is missing.
 // Cost and time: shares of the top of the published ladder, each reference metric independent (macrevc-885-1). Ability,
 // as ruled for v1 final (CKP-MFD-52, V1-FINAL §8.5, LATER): a share of the model's highest-scoring effort.
-test('CKP-MFD-33/52: cost and time are shares of the top effort; ability is a share of the best-scoring effort; a missing metric is unknown on its own',()=>{
+test('CKP-MFD-33/52 + D165 (owner 11-29): cost, time AND ability are shares of the top (Max) effort; a missing metric is unknown on its own',()=>{
  const m={id:'synthetic',rec:'High',e:[['Low',40,1,1],['High',60,2,2],['Max',null,4,4]]};
- assert.deepEqual(configShare(m,null,'High'),{abl:1,cost:.5,time:.5}); // Max has no ability: High is the best score
+ assert.deepEqual(configShare(m,null,'High'),{abl:null,cost:.5,time:.5}); // Max has no ability: its share is unknown, no other reference stands in
  assert.deepEqual(configShare(m,null,'Max'),{abl:null,cost:1,time:1});
  const odd={id:'odd',rec:'High',e:[['Low',40,1,1],['High',60,2,2],['Max',50,4,4]]}; // Max is less able than High
- assert.deepEqual(configShare(odd,null,'Max'),{abl:50/60,cost:1,time:1});
- assert.equal(configShare(odd,null,'High').abl,1);
+ assert.deepEqual(configShare(odd,null,'Max'),{abl:1,cost:1,time:1});
+ assert.equal(configShare(odd,null,'High').abl,60/50); // above Max: still a share of Max
  assert.equal(configShare(odd,null,'High').cost,.5);
  const noCost={id:'nc',rec:'High',e:[['Low',40,1,1],['High',60,2,2],['Max',70,null,4]]};
  assert.deepEqual(configShare(noCost,null,'High'),{abl:60/70,cost:null,time:.5});

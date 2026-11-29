@@ -130,18 +130,20 @@ register('mfd', {
   pctAbility: ['lcd', '能力', 'Ability'],
   pctCost: ['lcd', '花费', 'Cost'],
   pctTime: ['lcd', '耗时', 'Time'],
-  pctMax: ['lcd', '100%', '100%'],
-  pctMaxAt: ['lcd', '100% = {e}', '100% = {e}'], // the best-scoring effort is not the top one
+  pctMax: ['lcd', 'Max', 'Max'], // b7-owner-10: the end stop is named, so Max (full bar) and the current effort are told apart
   noAbility: ['line', '没有能力分', 'no ability scores'],
-  colCurrent: ['lcd', '当前', 'Current'],
+  colCurrent: ['lcd', '当前', 'Now'],
   colTrial: ['lcd', '试', 'Try'],
-  colBoth: ['lcd', '当前·试', 'Current · Try'],
+  colBoth: ['lcd', '当前·试', 'Now·Try'],
   pctBarsAria: ['aria', '{m} {e}：能力 {a}、花费 {c}（占最高档）', '{m} {e}: ability {a}, cost {c} (share of the top effort)'],
   pctChartAria: ['aria', '{m}：已发布档位 {efforts} 的能力、花费、耗时，占最高档的百分比', '{m}: ability, cost and time for the published efforts {efforts}, as a share of the top effort'],
   fastOn: ['lcd', '开', 'on'],
   fastOff: ['lcd', '关', 'off'],
   fastRow: ['aria', '快速模式', 'Fast mode'], // the accessible name of the ⚡ glyph (drawn as SVG, polish A)
-  currentUnknown: ['line', '档位未报告', 'current unknown'],
+  currentUnknown: ['line', '未报告 · 比 ★', 'unreported · vs ★'], // b7-owner-11e: an unreported current is compared with ★
+  cmpDeltaCur: ['lcd', '比当前 能力 {a} · 花费 {c}', 'vs current ability {a} · cost {c}'], // D177(3): relative change of the Max-% figures
+  cmpDeltaRec: ['lcd', '比 ★ 能力 {a} · 花费 {c}', 'vs ★ ability {a} · cost {c}'],
+  cmpIndex: ['lcd', '指数 {v}', 'index {v}'], // D165: the absolute ability index, small and secondary
   ladderAria: ['aria', '试 {e}', 'Try {e}'],
   // round D1 (owner 2026-10-23): the comparison names itself on the screen and has its own bottom keys
   sameCurrent: ['line', '试 = 当前', 'Try = Current'],
