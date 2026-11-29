@@ -216,7 +216,8 @@ const timing=page=>page.evaluate(()=>[...document.querySelectorAll('.ck-base :is
   props:[...new Set(f.getAnimations({subtree:true}).flatMap(a=>a.effect.getKeyframes().flatMap(k=>Object.keys(k))).filter(k=>!['offset','easing','composite','computedOffset'].includes(k)))].sort(),
   fp:p.getPropertyValue('--fp'),fb:p.getPropertyValue('--fb'),fl:p.getPropertyValue('--fl')};}));
 
-test('D454 per-nozzle dynamics: full thrust gives each nozzle its own subtle timing, moving only the strip translate, scale and opacity',async({page})=>{
+// Title kept verbatim for the D493 gate: the "background frame" now moves as the strip's translate (b7-owner-11i).
+test('D454 per-nozzle dynamics: full thrust gives each nozzle its own subtle timing, moving only background frame, scale and opacity',async({page})=>{
  const host=await open(page);await host.ignite(true);
  const t=await timing(page);
  expect(t.length).toBeGreaterThanOrEqual(4);
