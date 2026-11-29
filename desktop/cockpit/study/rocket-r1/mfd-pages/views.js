@@ -159,7 +159,7 @@ function barsSvg(m, s, cols, W, ui) {
 // The line chart under the bars: ability (white), cost (mid-grey) and time (grey dotted) across the published efforts,
 // each as a share of the top effort. Current column tinted white, trial column blue; ★ on the ability line.
 function lineSvg(m, s, cols, {w: W, h: H}, ui) {
-  const {L, E} = edges(ui, W), T0 = 13, B0 = 4, efforts = m.e.map(r => r[0]), bw = (E - L) / efforts.length;
+  const {L, E} = edges(ui, W), T0 = 16, B0 = 4, efforts = m.e.map(r => r[0]), bw = (E - L) / efforts.length;
   const standard = efforts.map(l => shareOfTop(m, colOf(m, s.tier, l, false)));
   // Fast on (the real mode, or the trial's): every effort's cost and time are drawn with the tier applied, the Standard
   // lines stay faint behind them and a band between each pair shows every effort's move (the website's effort page).
@@ -223,7 +223,7 @@ function lineSvg(m, s, cols, {w: W, h: H}, ui) {
     if (!(ly - 10 < T0 + 8.5 && upBoxes.some(([a, z]) => a < E && z > lx))) g += `<g class="pc-legend"><line class="pc-legend-time" x1="${n1(lx)}" x2="${n1(lx + 9)}" y1="${n1(ly - 3)}" y2="${n1(ly - 3)}"/>${label(lx + 12, ly, word, 'pc-legend-l')}</g>`;
   }
   // a small label at the top of each highlighted column names it (the same effort carries one label for both); the plot starts below it
-  const colLabel = (i, role, key) => `<text class="pc-col-l pc-col-${role}" data-role="${role}" data-effort="${esc(efforts[i])}" x="${n1(X(i))}" y="8.2" text-anchor="middle">${esc(t(key))}${i === ri ? '<tspan class="pc-col-star"> ★</tspan>' : ''}</text>`;
+  const colLabel = (i, role, key) => `<text class="pc-col-l pc-col-${role}" data-role="${role}" data-effort="${esc(efforts[i])}" x="${n1(X(i))}" y="10.2" text-anchor="middle">${esc(t(key))}${i === ri ? '<tspan class="pc-col-star"> ★</tspan>' : ''}</text>`;
   if (ci >= 0 && ci === ti) g += colLabel(ci, 'both', 'mfd.colBoth');
   else { if (ci >= 0) g += colLabel(ci, 'current', 'mfd.colCurrent'); if (ti >= 0) g += colLabel(ti, 'trial', 'mfd.colTrial'); }
   g += efforts.map((l, i) => box(L + i * bw, 0, bw, H, 'pc-hit', ` data-mfd="try:${esc(l)}" data-hover="${esc(l)}"`)).join('');

@@ -134,3 +134,11 @@ test('C8 the order uses TOTAL 7-day tokens (cost rows: priced + unpriced), not o
  const {faders}=publicationFaders({contractVersion:1,models:[model('out-heavy',90),model('cache-heavy',10)]},[],[],[],{now:Date.now(),usage});
  assert.deepEqual(faders.map(f=>f.id),['cache-heavy','out-heavy']);
 });
+
+test('the D337 card readout is set small so "能100 费100" stays inside the card slot (click-walk clipped it at 10 px)',()=>{
+ const f={id:'m',name:'GPT-6.1 Sol',short:'Sol 6.1',rec:'Med',e:[['Low',40,.2,60],['Med',50,.4,120],['Max',52,1,200]],current:null,currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:['a'],sessions:[]};
+ const ch=faderModel({faders:[f],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews:{m:'Max'},view:null}).channels[0];
+ setLanguage('zh-CN');assert.equal(ch.card.eff.note,'能100 费100');assert.equal(ch.card.eff.share,true);
+ const fad=readFileSync(new URL('../../../cockpit/prototype/prototype-faders.css',import.meta.url),'utf8');
+ assert.match(fad,/\.cd-eff\.cd-share\{font-size:8\.5px/);
+});

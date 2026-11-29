@@ -145,8 +145,9 @@ test('CKP-MFD-65 the Models page follows the header range: its title, rows and s
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  await expect(page.locator('.mfd-page .md-h')).toHaveText('30d · 2 models');
- expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-terra','gpt-6.1-sol']);
- await expect(rows.nth(0).locator('.md-s')).toHaveText('80%');
+ // C8 (owner 11-29): the row ORDER is the shared 7-day order whatever the range; the shares and the title follow the range.
+ expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
+ await expect(rows.nth(0).locator('.md-s')).toHaveText('20%');await expect(rows.nth(1).locator('.md-s')).toHaveText('80%');
  // Today has no model ranking yet: the page says so (macrevc-1058-7).
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
  await expect(page.locator('.mfd-page .mp-empty')).toBeVisible();

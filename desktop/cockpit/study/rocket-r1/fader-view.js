@@ -158,7 +158,7 @@ export function card(c, f = {}) {
     // "能92 费55" = the tried effort's ability and cost as shares of the model's Max. The full figures stay in the strip's accessible label.
     const sh = f.e ? configShare({e: f.e, rec: f.rec}, f.tier, tr.effort, !!(tr.fast ?? c.currentFast)) : null;
     const pc = v => v == null ? '--' : String(Math.round(v * 100));
-    lines.eff = {cur: '', rec: '', note: sh ? clip(t('fad.cardTryShare', {a: pc(sh.abl), c: pc(sh.cost)})) : t('fad.cardTrying')};
+    lines.eff = {cur: '', rec: '', note: sh ? clip(t('fad.cardTryShare', {a: pc(sh.abl), c: pc(sh.cost)})) : t('fad.cardTrying'), share: !!sh};
     return lines;
   }
   if (use) {
@@ -201,7 +201,7 @@ export function lcdView(c) {
   const strip = k.state === 'unused' ? '' : `<i class="st-vend" aria-hidden="true">${c.segments.map(v => `<b style="--v:${esc(v)}"></b>`).join('')}</i>`;
   // A 9-character name ("Terra 6.1") is set 1 px smaller and tighter so it never clips on the 52 px card.
   const name = `<b class="st-name ${[...c.label].length > 8 ? 'long' : ''}">${esc(c.label)}</b>${c.pinned ? `<i class="st-pin" role="img" aria-label="${esc(t('fad.pinnedAria'))}"></i>` : ''}`;
-  const eff = !k.eff ? '' : k.eff.note ? `<span class="cd-eff cd-note">${esc(k.eff.note)}</span>`
+  const eff = !k.eff ? '' : k.eff.note ? `<span class="cd-eff cd-note${k.eff.share ? ' cd-share' : ''}">${esc(k.eff.note)}</span>`
     : `<span class="cd-eff${k.eff.cur ? '' : ' cd-follows'}">${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
   if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + (k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : '') + eff;
   const bar = k.bar == null ? '' : `<i class="cd-bar" aria-hidden="true" style="--s:${(k.bar * 100).toFixed(1)}%;--v:${esc(c.segments[0] || '')}"></i>`;
