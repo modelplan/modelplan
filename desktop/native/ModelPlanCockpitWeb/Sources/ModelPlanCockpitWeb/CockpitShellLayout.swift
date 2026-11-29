@@ -92,12 +92,23 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// Closed (shutter closed or forced closed): the window's top edge IS the slab's top edge (G3-108 cuts the porthole
     /// band above it), so the hull edge at the shoulder is 0 px below the top; the open hull's 32 px / 6 px would let
     /// the rack hang that far into empty space until the cockpit covers it.
-    public static func shoulderDrop(closed: Bool) -> CGFloat { closed ? 0 : 32 }
+    /// b7-owner-11h (owner 11-29): the closed cap art (`cap-slab.svg`, 9 px tall) starts 7 px below the window's top edge in
+    /// the graphite pack (D451/D452; the box is 17 px, the art sits at y 8 and the crown rule lifts it 1 px). The rack
+    /// must end on the art's first row, not on the window's edge, or a 7 px gap shows between boom and slab.
+    /// Pinned to the built page by b7-closed-cap-inset.spec.mjs.
+    public static let closedCapInset: CGFloat = 7
+    public static func shoulderDrop(closed: Bool) -> CGFloat { closed ? closedCapInset : 32 }
     /// `screenWidth` is the full width of the screen the cockpit opens on; it defaults to the usable width.
     /// `basis` (G3-132): the size basis of all connected displays; without it, this display alone (as before G3-132).
     /// D444: attached or detached, the layout is always the full one; only the scale and the forced close change.
+    /// `keepingScale` (b7-owner-11h, owner 11-29): a shutter toggle passes the scale the cockpit is drawn at now. The
+    /// scale is room / 1017 whenever the room is short of the chosen size (a laptop with a visible Dock), and the room
+    /// is read live from `visibleFrame`, which moves when the Dock resizes or shows without any screen-parameter
+    /// relayout. Refitting at the toggle then redrew the whole page about 0.6 % larger or smaller (853 -> 858 pt room
+    /// in the owner's shots), so the deck slid by 3 to 10 px while the shutter closed. The kept scale holds whenever its
+    /// window still fits the room in the new state; only a room too small for it rescales.
     public static func fit(usable: CGRect, anchor: CGRect, shutterClosed: Bool, size: CockpitSize = .standard, screenWidth: CGFloat? = nil,
-                           basis: CockpitSizeBasis? = nil) -> Self? {
+                           basis: CockpitSizeBasis? = nil, keepingScale: CGFloat? = nil) -> Self? {
         guard !usable.isNull, !usable.isInfinite, usable.width.isFinite, usable.height.isFinite, usable.width > 0, usable.height > 40,
               usable.origin.x.isFinite, usable.origin.y.isFinite,
               anchor.origin.x.isFinite, anchor.origin.y.isFinite else { return nil }
@@ -129,6 +140,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
         // closed window fits (at most a few steps; the open window is exact by construction).
         if forcedClosed {
             while Self.closedWindowHeight(scale: scale) > room, scale > 0 { scale = max(0, scale - 0.5 / (Self.openRoot + Self.baseReserve)) }
+        }
+        if !forcedClosed, let kept = keepingScale, kept.isFinite, kept >= Self.minimumScale, kept != scale,
+           Self.width * kept <= narrowest,
+           (shutterClosed ? Self.closedWindowHeight(scale: kept) : Self.wholePoints((Self.openRoot + Self.baseReserve) * kept)) <= room {
+            scale = kept
         }
         let fellBack = scale < chosen
         let closed = shutterClosed || forcedClosed
@@ -200,11 +216,63 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// height (slab at the top edge, line 0) and the open height (line at the hull's shoulder), so the line follows the
     /// window's own height and moves with the slab, driven by the shutter's frame animation (no separate timer).
     public func rackMaskDrop(windowHeight: CGFloat) -> CGFloat {
-        let open = Self.shoulderDrop(closed: false) * scale
+        let open = Self.shoulderDrop(closed: false) * scale, shut = Self.shoulderDrop(closed: true) * scale
         let band = Self.portholeBand(scale: scale)
         guard band > 0 else { return Self.shoulderDrop(closed: shutterClosed) * scale }
         let closedHeight = canvasHeight - band
-        return open * min(1, max(0, (windowHeight - closedHeight) / band))
+        return shut + (open - shut) * min(1, max(0, (windowHeight - closedHeight) / band))
+    }
+    /// How closed the shutter is for a window of `windowHeight` (0 open ... 1 closed), from the mask line's depth.
+    public func shutterClosure(windowHeight: CGFloat) -> CGFloat {
+        let open = Self.shoulderDrop(closed: false) * scale, shut = Self.shoulderDrop(closed: true) * scale
+        guard open > shut else { return 1 }
+        return 1 - min(1, max(0, (rackMaskDrop(windowHeight: windowHeight) - shut) / (open - shut)))
+    }
+    /// b7-owner-15 (owner 11-29): the open canopy frame's outer edge near the left shoulder, in page px: (x, depth below
+    /// the window's top edge). Left of the shoulder the frame falls away in a wide rounded corner, so a mask line flat at
+    /// the shoulder's depth hid the boom's clamp over empty space there (the tower "stopping in mid-air", its hook cut
+    /// off). Measured on the built official page (first row at alpha >= 50 %); b7-rack-hull-edge.spec.mjs reads this
+    /// table from this file and checks it against the page. Right of the last sample the edge is above the shoulder
+    /// line, so the line governs there.
+    public static let openHullEdge: [CGPoint] = [
+        CGPoint(x: 8, y: 217), CGPoint(x: 10, y: 183), CGPoint(x: 12, y: 165), CGPoint(x: 14, y: 151), CGPoint(x: 16, y: 139),
+        CGPoint(x: 18, y: 128), CGPoint(x: 20, y: 118), CGPoint(x: 22, y: 109), CGPoint(x: 24, y: 101), CGPoint(x: 28, y: 85),
+        CGPoint(x: 32, y: 72), CGPoint(x: 36, y: 61), CGPoint(x: 40, y: 53), CGPoint(x: 44, y: 47), CGPoint(x: 48, y: 43),
+        CGPoint(x: 52, y: 39), CGPoint(x: 56, y: 36), CGPoint(x: 60, y: 34), CGPoint(x: 64, y: 32),
+    ]
+    /// The open canopy edge's depth (page px) at page column `x`, linear between the samples; the last sample's depth
+    /// right of the table.
+    static func hullEdgeDepth(atPageX x: CGFloat) -> CGFloat {
+        let edge = Self.openHullEdge
+        guard let first = edge.first, let last = edge.last else { return 0 }
+        if x <= first.x { return first.y }
+        if x >= last.x { return last.y }
+        let i = edge.firstIndex { $0.x >= x } ?? edge.count - 1
+        let a = edge[i - 1], b = edge[i]
+        return a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)
+    }
+    /// b7-owner-15: where the rack's hidden region starts in page column `x`, in points below the window's top edge, for a
+    /// window of `windowHeight`. The boom is hidden only where the cockpit is drawn: at the mask line, or lower where the
+    /// open canopy frame is lower (left of the shoulder), blended with the shutter like the line; closed, the cap's flat
+    /// first row. Left of the hull (the page's 8 px margin) nothing is drawn, so nothing hides the boom (the window height).
+    public func rackMaskDepth(atPageX x: CGFloat, windowHeight: CGFloat) -> CGFloat {
+        guard let first = Self.openHullEdge.first, x >= first.x else { return windowHeight }
+        let line = rackMaskDrop(windowHeight: windowHeight), shut = Self.shoulderDrop(closed: true) * scale
+        let open = 1 - shutterClosure(windowHeight: windowHeight)
+        return min(windowHeight, max(line, shut + (Self.hullEdgeDepth(atPageX: x) * scale - shut) * open))
+    }
+    /// b7-owner-15: the region of a cockpit window `frame` (screen coordinates, y up) the rack is hidden in: a polygon
+    /// whose top follows `rackMaskDepth` across the window, from its bottom-left corner clockwise.
+    public func rackHiddenOutline(frame: CGRect) -> [CGPoint] {
+        guard let first = Self.openHullEdge.first else { return [] }
+        let h = frame.height
+        var points = [CGPoint(x: frame.minX + first.x * scale, y: frame.minY)]
+        for sample in Self.openHullEdge {
+            points.append(CGPoint(x: frame.minX + sample.x * scale, y: frame.maxY - rackMaskDepth(atPageX: sample.x, windowHeight: h)))
+        }
+        let line = frame.maxY - rackMaskDrop(windowHeight: h)
+        points += [CGPoint(x: frame.maxX, y: line), CGPoint(x: frame.maxX, y: frame.minY)]
+        return points
     }
     /// The porthole band the closed window leaves out above the slab (G3-108), in points.
     static func portholeBand(scale: CGFloat) -> CGFloat {

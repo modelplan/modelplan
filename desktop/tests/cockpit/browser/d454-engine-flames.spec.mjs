@@ -32,6 +32,7 @@ async function open(page,{reduceMotion=false,active=true,attached=true}={}){
   shell:async value=>expect(await receive(send('shell',{...shell,...value}))).toBe(true),
   ignite:async on=>expect(await receive(send('ignition',{on}))).toBe(true),
   visibility:async on=>expect(await receive(send('visibility',{visible:on,occluded:!on,key:on}))).toBe(true),
+  window:async value=>expect(await receive(send('visibility',value))).toBe(true),
   appearance:async value=>expect(await receive(send('appearance',{...appearance,...value}))).toBe(true),
  };
 }
@@ -40,7 +41,7 @@ const read=page=>page.evaluate(()=>({
  thrust:document.getElementById('cockpit').dataset.thrust,
  nozzles:[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty)')].map(b=>{const f=b.querySelector('.bz-flame'),s=b.querySelector('.bz-sheet');
   return {empty:b.classList.contains('bz-empty'),work:b.classList.contains('work'),
-   flame:f?{image:getComputedStyle(f).backgroundImage,anim:getComputedStyle(f).animationName,w:f.getBoundingClientRect().width,z:Number(getComputedStyle(f).zIndex)}:null,
+   flame:f?{image:getComputedStyle(f).backgroundImage,anim:getComputedStyle(f,'::before').animationName,breath:getComputedStyle(f).animationName,w:f.getBoundingClientRect().width,z:Number(getComputedStyle(f).zIndex)}:null,
    glow:s?{shown:getComputedStyle(s).display!=='none'&&getComputedStyle(s,'::before').display!=='none',colour:getComputedStyle(s,'::before').backgroundImage,z:Number(getComputedStyle(s).zIndex)}:null};}),
 }));
 const kind=image=>/flame-full-strip/.test(image)?'full':/flame-short/.test(image)?'short':/flame-ember/.test(image)?'ember':'none';
@@ -59,7 +60,7 @@ test('D459 docked: ember on every nozzle, the working subscriptions glow in thei
  expect(bells[0].flame.z).toBeGreaterThan(bells[0].glow.z);
 });
 
-const gone=page=>page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].every(f=>{const s=getComputedStyle(f);return s.visibility==='hidden'&&s.opacity==='0'&&f.getAnimations().length===0;}));
+const gone=page=>page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].every(f=>{const s=getComputedStyle(f);return s.visibility==='hidden'&&s.opacity==='0'&&f.getAnimations({subtree:true}).length===0;}));
 
 test('D459 launch, parked, landing: full while the host ignites, out when parked (D468), ember once docked; the glow only docked',async({page})=>{
  const host=await open(page);
@@ -99,6 +100,47 @@ test('D450 the flipbook stops under Reduce Motion and on a hidden cockpit, holdi
  await host.ignite(true);
  v=await read(page);
  expect(v.nozzles.every(n=>kind(n.flame.image)==='full'&&n.flame.anim==='none')).toBe(true);
+});
+
+// b7-owner-11i (owner 11-29): "the flames look like a still picture". The burn is host-timed (1.2 s after a detach, the whole put-back
+// flight) and the cockpit is routinely NOT the key window of the active app then (a shortcut launch, another app in front). The flipbook was
+// gated on data-active (visible AND key), so those burns showed the held middle frame. Visible is enough; hidden/occluded stays still.
+test('b7-owner-11i the burn animates on a visible cockpit that is not the key window; hidden and occluded stay still',async({page})=>{
+ const host=await open(page);
+ await host.shell({attached:false});await host.ignite(true);
+ const anim=()=>read(page).then(v=>v.nozzles.map(n=>n.flame.anim));
+ expect((await anim()).every(a=>a.startsWith('cockpit-flame-flip'))).toBe(true);
+ // Another app takes focus: visible, unoccluded, not key.
+ await host.window({visible:true,occluded:false,key:false});
+ expect(await page.evaluate(()=>document.getElementById('cockpit').dataset.active)).toBe('false');
+ expect((await anim()).every(a=>a.startsWith('cockpit-flame-flip'))).toBe(true);
+ // The frames really change over time (not a still held by a paused animation).
+ const frames=new Set();
+ for(let i=0;i<10;i++){
+  frames.add(await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const f=document.querySelector('.ck-base .bz-flame');r(getComputedStyle(f,'::before').translate+'|'+getComputedStyle(f).opacity);})))));
+  await page.waitForTimeout(120);}
+ expect(frames.size).toBeGreaterThan(1);
+ // Covered by another window: still.
+ await host.window({visible:true,occluded:true,key:false});
+ expect((await anim()).every(a=>a==='none')).toBe(true);
+ await host.window({visible:false,occluded:false,key:false});
+ expect((await anim()).every(a=>a==='none')).toBe(true);
+});
+
+// b7-owner-11i (owner 11-29, packaged app): animating the strip as a background-position showed three small jets in one nozzle (the whole
+// strip in one box) and a flame that looked twice as long. The flipbook is a translated ::before inside an overflow-hidden flame: at every
+// frame exactly one 1/3 of the strip is inside the box, and the box itself paints no background.
+test('b7-owner-11i full thrust shows one jet per nozzle: the strip is a translated layer clipped to one frame',async({page})=>{
+ const host=await open(page);await host.ignite(true);
+ const r=await page.evaluate(()=>{const f=document.querySelector('.ck-base .bz-flame'),c=getComputedStyle(f),b=getComputedStyle(f,'::before');
+  return {overflow:c.overflow,size:c.backgroundSize,w:f.getBoundingClientRect().width,bw:parseFloat(b.width),bh:parseFloat(b.height),h:parseFloat(c.height),bsize:b.backgroundSize,img:b.backgroundImage};});
+ expect(r.overflow).toBe('hidden');expect(r.size).toBe('0px 0px');
+ expect(r.bw).toBeCloseTo(3*r.w,0);expect(r.bh).toBeCloseTo(r.h,0);expect(kind(r.img)).toBe('full');
+ const seen=new Set();
+ for(let i=0;i<12;i++){seen.add(await page.evaluate(()=>new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(()=>res(getComputedStyle(document.querySelector('.ck-base .bz-flame'),'::before').translate))))));await page.waitForTimeout(70);}
+ // Every sampled offset is exactly 0, 1 or 2 frame widths to the left (never a fraction in between).
+ for(const t of seen){const x=Math.abs(parseFloat(t)||0),frames=t.includes('%')?x/(100/3):x/r.w;expect(Math.abs(frames-Math.round(frames)),t).toBeLessThan(.02);expect(Math.round(frames)).toBeLessThanOrEqual(2);}
+ expect(seen.size).toBeGreaterThan(1);
 });
 
 // macrev2-1292-3: the fade runs once per full->out transition. After it has finished, nothing may bring the flame back.
@@ -169,23 +211,24 @@ test('D468 a page opened detached has its flame out: no short flame, no ember, n
 });
 
 const timing=page=>page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].map(f=>{const s=getComputedStyle(f),p=f.parentElement.style;
- const ks=f.getAnimations().map(a=>a.effect.getKeyframes().map(k=>[k.scale,k.opacity].filter(Boolean).join('|')));
- return {names:s.animationName,dur:s.animationDuration,delay:s.animationDelay,ks,
-  props:[...new Set(f.getAnimations().flatMap(a=>a.effect.getKeyframes().flatMap(k=>Object.keys(k))).filter(k=>!['offset','easing','composite','computedOffset'].includes(k)))].sort(),
+ const ks=f.getAnimations({subtree:true}).map(a=>a.effect.getKeyframes().map(k=>[k.scale,k.opacity].filter(Boolean).join('|')));
+ return {names:s.animationName,flip:getComputedStyle(f,'::before').animationName,dur:s.animationDuration,delay:s.animationDelay,ks,
+  props:[...new Set(f.getAnimations({subtree:true}).flatMap(a=>a.effect.getKeyframes().flatMap(k=>Object.keys(k))).filter(k=>!['offset','easing','composite','computedOffset'].includes(k)))].sort(),
   fp:p.getPropertyValue('--fp'),fb:p.getPropertyValue('--fb'),fl:p.getPropertyValue('--fl')};}));
 
+// Title kept verbatim for the D493 gate: the "background frame" now moves as the strip's translate (b7-owner-11i).
 test('D454 per-nozzle dynamics: full thrust gives each nozzle its own subtle timing, moving only background frame, scale and opacity',async({page})=>{
  const host=await open(page);await host.ignite(true);
  const t=await timing(page);
  expect(t.length).toBeGreaterThanOrEqual(4);
- for(const x of t)expect(x.names).toBe('cockpit-flame-flip, cockpit-flame-breathe, cockpit-flame-flicker');
+ for(const x of t){expect(x.names).toBe('cockpit-flame-breathe, cockpit-flame-flicker');expect(x.flip).toBe('cockpit-flame-flip');}
  for(const k of ['dur','delay','fp','fb','fl'])expect(new Set(t.map(x=>x[k])).size,k).toBeGreaterThan(Math.min(t.length,4)-1);
  for(const x of t){
-  const fps=4/parseFloat(x.fp);expect(fps).toBeGreaterThan(6.9);expect(fps).toBeLessThan(11.1);
+  const fps=4/parseFloat(x.fp);expect(fps).toBeGreaterThan(8.9);expect(fps).toBeLessThan(11.1);
   expect(parseFloat(x.fb)).toBeGreaterThanOrEqual(1.1);expect(parseFloat(x.fb)).toBeLessThanOrEqual(1.9);
-  expect(x.props.filter(p=>!['backgroundPositionX','scale','opacity'].includes(p))).toEqual([]);
+  expect(x.props.filter(p=>!['translate','scale','opacity'].includes(p))).toEqual([]);
   // Amplitude from the keyframe definitions (not live values, which depend on the animation phase).
-  expect(x.ks.flat()).toEqual(expect.arrayContaining(['1 0.9','1 1.1','1']));
+  expect(x.ks.flat()).toEqual(expect.arrayContaining(['1 0.965','1 1.035','1']));
  }
  if(process.env.FLAME_FRAMES){const r=await page.evaluate(()=>{const b=document.querySelector('.ck-base').getBoundingClientRect();return {y:b.top};});
   for(let i=0;i<30;i++){await page.evaluate(t=>document.getAnimations().forEach(a=>{a.pause();a.currentTime=t;}),i*100);

@@ -302,8 +302,9 @@ import XCTest
     XCTAssertTrue(samples.contains { $0.slide < 1 }, "\(label): then the boom left", file: file, line: line)
   }
 
-  /// Owner 11-18: with the shutter closed, the rack must not show below the closed cockpit's top edge at any frame of the
-  /// open (it used to hang 27-32 pt into empty space from ~83 ms until the cockpit covered it at ~364 ms).
+  /// Owner 11-18: with the shutter closed, the rack must not show below the closed cockpit's cap at any frame of the
+  /// open (it used to hang 27-32 pt into empty space from ~83 ms until the cockpit covered it at ~364 ms). b7-owner-16
+  /// (#1328): the rack now ends on the cap art, `closedCapInset` page px below the closed top edge, and never beyond.
   func testClosedShutterIconOpenNeverShowsRackBelowTheClosedTopEdge() async throws {
     let fixture = try make()
     defer { fixture.page.discard() }
@@ -314,7 +315,8 @@ import XCTest
     for _ in 0..<30 {
       if let mask = fixture.page.verificationRackMask, let panel = fixture.page.verificationRack.panel {
         let maskTop = panel.maxY - mask.minY
-        XCTAssertEqual(maskTop, home.maxY, accuracy: 0.5, "rack mask line is the closed slab's top edge")
+        let scale = try XCTUnwrap(fixture.page.verificationLayout).scale
+        XCTAssertEqual(maskTop, home.maxY - CockpitShellLayout.closedCapInset * scale, accuracy: 0.5, "rack mask line is the cap's first row, closedCapInset below the closed slab's top edge")
         sampled += 1
       }
       try await wait(20)
@@ -323,7 +325,28 @@ import XCTest
     try await until("the open is settled at the closed home") { window.frame == home && !fixture.page.verificationRack.moving }
     XCTAssertEqual(window.frame, home)
     let layout = try XCTUnwrap(fixture.page.verificationLayout)
-    XCTAssertEqual(layout.rackMaskDrop, 0)
+    XCTAssertEqual(layout.rackMaskDrop, CockpitShellLayout.closedCapInset * layout.scale)
+    XCTAssertEqual(failures, [])
+  }
+
+  /// b7-owner-14 (owner 11-29): the boom had one width with the cockpit open and another closed. Through the real
+  /// controller: open from the icon (a 28 pt status item, narrower than the old closed clamp-only width), settle, close
+  /// the shutter, settle: the rack's panel keeps its width and its place under the icon.
+  func testB7Owner14TheBoomKeepsItsWidthAcrossAShutterToggle() async throws {
+    let fixture = try make(reduceMotion: true)
+    defer { fixture.page.discard() }
+    let window = try open(fixture)
+    try await until("the attached entrance is settled") { self.settledAtHome(fixture, window) }
+    let open = try XCTUnwrap(fixture.page.verificationRack.panel)
+    XCTAssertEqual(open.width, CockpitDockingBoom.drawnWidth(widest: CockpitLaunchRack.statusWidths.width))
+    fixture.page.toggleShutter()
+    try await until("the shutter is closed and the rack still") {
+      fixture.page.verificationLayout?.shutterClosed == true && !fixture.page.shutterMoving && !fixture.page.verificationRack.moving
+        && fixture.page.verificationRack.panel != nil
+    }
+    let closed = try XCTUnwrap(fixture.page.verificationRack.panel)
+    XCTAssertEqual(closed.width, open.width, "one piece, one width open and closed")
+    XCTAssertEqual(closed.minX, open.minX); XCTAssertEqual(closed.maxY, open.maxY)
     XCTAssertEqual(failures, [])
   }
 
@@ -376,7 +399,7 @@ import XCTest
     XCTAssertTrue(seen.contains { $0.height < openHeight - 0.5 && $0.height > closedLayout.frame.height + 0.5 },
                   "the window passes through in-between heights")
     XCTAssertTrue(seen.contains { $0.line > 0.1 && $0.line < total - 0.1 }, "and so does the line")
-    XCTAssertEqual(try XCTUnwrap(line()), 0, accuracy: 0.5, "closed: the line ends at the slab's top edge")
+    XCTAssertEqual(try XCTUnwrap(line()), closedLayout.rackMaskDrop, accuracy: 0.5, "closed: the line ends on the cap art's first row")
     XCTAssertEqual(failures, [])
   }
 

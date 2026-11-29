@@ -162,7 +162,8 @@ import ModelPlanWire
                 if native {
                     let panel = try XCTUnwrap(dock.nativePanel)
                     XCTAssertTrue(panel.isVisible)
-                    XCTAssertLessThan(panel.level.rawValue, CockpitWindowController.panelLevel.rawValue, "The cockpit opens above the widget")
+                    XCTAssertEqual(panel.level, CockpitWindowController.widgetLevel, "D49: the widget stays above the open cockpit")
+                    XCTAssertGreaterThan(panel.level.rawValue, CockpitWindowController.panelLevel.rawValue, "never covered by the cockpit")
                 }
                 cockpit.requestClose()
                 XCTAssertFalse(page.visible)

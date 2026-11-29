@@ -31,6 +31,43 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(shell.profile, .open); XCTAssertEqual(shell.tier, .tall); XCTAssertFalse(shell.forcedClosed)
         assertHoldsThePage(value, "700 pt")
     }
+    func fit(_ height: CGFloat, closed: Bool, keeping scale: CGFloat?) throws -> CockpitShellLayout {
+        try XCTUnwrap(CockpitShellLayout.fit(usable: .init(x: 100, y: 50, width: 1400, height: height),
+            anchor: .init(x: 800, y: height + 50, width: 20, height: 22), shutterClosed: closed, keepingScale: scale))
+    }
+    /// b7-owner-11h (owner 11-29, badcase/1128): closing the shutter moved the lower cockpit by a few pixels. The owner's
+    /// laptop (Auto 85 %, Dock shown) has less room than 0.85 x 1017 = 864.45 pt, so the scale is room / 1017, and the
+    /// room is read live from the visible frame. His open shot is drawn at 853 / 1017 (0.8387, a 534 pt hull), the closing
+    /// and closed shots at 858 / 1017 (0.8437, 537 pt): 1.0059 larger in x and y alike. A toggle refitted on the moved
+    /// room and redrew the page at the new scale while the porthole closed. The toggle now keeps the scale it is drawn at.
+    func testB7Owner11hShutterToggleKeepsTheDrawnScale() throws {
+        let open = try fit(863) // 853 pt of room
+        XCTAssertEqual(open.scale, 853 / 1017, accuracy: 1e-9); XCTAssertEqual(open.frame.width, 534)
+        // The room grew by 5 pt between the open and the toggle (the Dock shrank or hid): a fresh fit draws larger.
+        let refit = try fit(868, closed: true, keeping: nil)
+        XCTAssertEqual(refit.scale, 858 / 1017, accuracy: 1e-9); XCTAssertEqual(refit.frame.width, 537)
+        XCTAssertEqual(refit.scale / open.scale, 1.00586, accuracy: 5e-5, "the 0.6 % the owner's shots show")
+        // The toggle keeps the drawn scale: same zoom, same canvas, same width, same top edge; only the porthole goes.
+        let closed = try fit(868, closed: true, keeping: open.scale)
+        XCTAssertEqual(closed.scale, open.scale); XCTAssertEqual(closed.canvasHeight, open.canvasHeight)
+        XCTAssertEqual(closed.frame.width, open.frame.width); XCTAssertEqual(closed.frame.minX, open.frame.minX)
+        XCTAssertEqual(closed.frame.height, open.canvasHeight - CockpitShellLayout.portholeBand(scale: open.scale))
+        XCTAssertEqual(closed.windowRect(page: closed.titleDragFrame), open.windowRect(page: open.titleDragFrame),
+                       "the strip is at the same place on the canvas")
+        assertHoldsThePage(closed, "kept closed")
+        // And back open: still the same scale.
+        let reopened = try fit(868, closed: false, keeping: closed.scale)
+        XCTAssertEqual(reopened.scale, open.scale); XCTAssertEqual(reopened.frame, open.frame.offsetBy(dx: 0, dy: 5))
+        // A room that shrank below the kept open window refits: the open cockpit is never cut.
+        let shrunk = try fit(858, closed: false, keeping: open.scale)
+        XCTAssertEqual(shrunk.scale, 848 / 1017, accuracy: 1e-9)
+        assertHoldsThePage(shrunk, "shrunk open")
+        // Closing into that shrunk room still keeps the scale: the closed window is far inside it.
+        XCTAssertEqual(try fit(858, closed: true, keeping: open.scale).scale, open.scale)
+        // A forced close and a kept scale under the floor never keep.
+        XCTAssertEqual(try fit(518, closed: true, keeping: 0.6).scale, CockpitShellLayout.minimumScale)
+        XCTAssertEqual(try fit(863, closed: true, keeping: 0.4).scale, 853 / 1017, accuracy: 1e-9)
+    }
     /// D444: the open cockpit is never under the 0.5 floor. One point shorter, it opens forced closed at the floor.
     func testD444FloorBoundaryForcesTheShutterClosed() throws {
         let open = try fit(519) // 509 pt of room / 1017 px (D454: the canvas holds the whole flame)
@@ -446,7 +483,7 @@ final class ShellLayoutTests: XCTestCase {
         // the shutter open or closed and its left side stays on the edge.
         XCTAssertEqual(CockpitDockingBoom.edgeAnchorWidth, 42)
         for closed in [CGFloat(0), 0.5, 1] {
-            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width, line: CockpitShellLayout.menuBarGap, closed: closed).rounded(.up), notch.width)
+            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width), notch.width, "closed \(closed): one width")
             XCTAssertEqual(CockpitLaunchRack.frame(icon: notch, width: notch.width).minX, 851, "the boom's left side on the edge")
         }
         let plain = CockpitShellLayout.menuBarEdgeAnchor(screen: CockpitScreen(frame: frame, visibleFrame: usable))
@@ -538,5 +575,64 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertThrowsError(try state.setAppearance(.init(theme: .night, locale: .en, profile: .full)))
         state.dispose()
         XCTAssertThrowsError(try state.setAppearance(.init(theme: .night, locale: .en, profile: .full)))
+    }
+    /// b7-owner-15 (owner 11-29): with the cockpit open the boom stopped in mid-air, its lower part and hook cut off. The
+    /// rack's mask was a rectangle under the shoulder line across the whole window, but left of the shoulder the canopy
+    /// frame falls away in a wide rounded corner, so the mask hid the hook over empty space. The boom is hidden only where
+    /// the cockpit is drawn: never above the canopy frame's edge, and no column of the boom at rest is cut above it.
+    @MainActor func testB7Owner15TheRackIsHiddenOnlyUnderTheCanopyFrameNeverOverEmptySpace() throws {
+        let usable = CGRect(x: 0, y: 0, width: 1470, height: 919)
+        let icon = CGRect(x: 760, y: 919, width: 46, height: 37)
+        for size in [CockpitSize.percent80, .percent85, .percent100] {
+            let open = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: false, size: size, screenWidth: 1470))
+            let closed = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: true, size: size, screenWidth: 1470))
+            let s = open.scale, h = open.frame.height, line = open.rackMaskDrop, label = "\(size)"
+            // Right of the shoulder the frame is above the line: the line hides the boom there, as before.
+            for x in stride(from: 64 as CGFloat, through: 636, by: 4) {
+                XCTAssertEqual(open.rackMaskDepth(atPageX: x, windowHeight: h), line, accuracy: 1e-6, label)
+            }
+            // Left of it the hidden region starts at the frame's edge, never above it and never above the line.
+            var last = CGFloat.infinity
+            for x in stride(from: 8 as CGFloat, through: 64, by: 1) {
+                let depth = open.rackMaskDepth(atPageX: x, windowHeight: h)
+                XCTAssertGreaterThanOrEqual(depth, line - 1e-9, label)
+                XCTAssertGreaterThanOrEqual(depth, CockpitShellLayout.hullEdgeDepth(atPageX: x) * s - 1e-9, "\(label) x \(x): not above the frame")
+                XCTAssertLessThanOrEqual(depth, last + 1e-9, "\(label): the corner rises toward the shoulder"); last = depth
+            }
+            XCTAssertEqual(open.rackMaskDepth(atPageX: 36, windowHeight: h), 61 * s, accuracy: 1e-6, label)
+            XCTAssertGreaterThan(open.rackMaskDepth(atPageX: 36, windowHeight: h), line + 20 * s, "\(label): well below the flat line")
+            XCTAssertEqual(open.rackMaskDepth(atPageX: 4, windowHeight: h), h, "\(label): the page margin hides nothing")
+            // Closed: the cap's flat first row across the slab (#1328, b7-owner-16).
+            for x in stride(from: 8 as CGFloat, through: 628, by: 4) {
+                XCTAssertEqual(closed.rackMaskDepth(atPageX: x, windowHeight: closed.frame.height), CockpitShellLayout.closedCapInset * closed.scale,
+                               accuracy: 1e-6, label)
+            }
+            // The outline the rack clips with: its top edge is this depth across the window.
+            let outline = open.rackHiddenOutline(frame: open.frame)
+            XCTAssertEqual(outline.first?.y, open.frame.minY); XCTAssertEqual(outline.last, CGPoint(x: open.frame.maxX, y: open.frame.minY))
+            XCTAssertEqual(outline[outline.count - 2].y, open.frame.maxY - line, accuracy: 1e-6)
+            XCTAssertEqual(outline.count, CockpitShellLayout.openHullEdge.count + 3)
+            for (point, sample) in zip(outline.dropFirst(), CockpitShellLayout.openHullEdge) {
+                XCTAssertEqual(point.x, open.frame.minX + sample.x * s, accuracy: 1e-6)
+                XCTAssertEqual(point.y, open.frame.maxY - open.rackMaskDepth(atPageX: sample.x, windowHeight: h), accuracy: 1e-6)
+            }
+            // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
+            // where the frame is below the boom's lowest point the column is drawn whole, hook included.
+            let below = icon.minY - open.frame.maxY, boomLine = icon.minY - open.shoulder.y
+            for widest in [CGFloat(24), 46, 62, 96] {
+                let width = CockpitDockingBoom.drawnWidth(widest: widest), panel = CockpitLaunchRack.frame(icon: icon, width: width)
+                let pose = CockpitDockingBoom.pose(width: width, line: boomLine, slide: 1, closure: 1, lugShown: true)
+                var whole = 0
+                for column in stride(from: panel.minX + 0.5, to: panel.maxX, by: 1) {
+                    let pageX = (column - open.frame.minX) / s
+                    guard pageX >= 8 else { continue }
+                    let hiddenFrom = below + open.rackMaskDepth(atPageX: pageX, windowHeight: h)
+                    let frameEdge = below + CockpitShellLayout.hullEdgeDepth(atPageX: pageX) * s
+                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(widest) pt: never hidden above the frame")
+                    if frameEdge > pose.boom.maxY { XCTAssertGreaterThanOrEqual(hiddenFrom, pose.boom.maxY); whole += 1 }
+                }
+                XCTAssertGreaterThan(whole, 0, "\(label) \(widest) pt: left of the shoulder the hook hangs whole over empty space")
+            }
+        }
     }
 }
