@@ -82,8 +82,8 @@ final class CockpitLaunchRackTests: XCTestCase {
     }
   }
 
-  /// Owner 11-18: the rack's mask line follows the shutter. Closed, the window's top edge is the slab's top edge, so the
-  /// line is 0 pt below it; open, it is the hull's shoulder depth. A toggle while attached moves only the line (the
+  /// Owner 11-18: the rack's mask line follows the shutter. Closed, the cap art's first row is `closedCapInset` page px
+  /// below the window's top edge (b7-owner-11h: a line at the edge left a gap above the slab); open, it is the hull's shoulder depth. A toggle while attached moves only the line (the
   /// window top stays), so the mask's top edge is the same y apart from that depth.
   func testTheRackMaskLineFollowsTheShutterState() throws {
     let usable = CGRect(x: 0, y: 0, width: 1728, height: 1080)
@@ -94,15 +94,19 @@ final class CockpitLaunchRackTests: XCTestCase {
       let closed = try XCTUnwrap(CockpitShellLayout.fit(usable: room, anchor: at, shutterClosed: true, screenWidth: 1728))
       XCTAssertEqual(open.rackMaskDrop, CockpitShellLayout.shoulderDrop(closed: false) * open.scale)
       XCTAssertGreaterThan(open.rackMaskDrop, 0, "open: the rack meets the canopy shoulder")
-      XCTAssertEqual(closed.rackMaskDrop, 0, "closed: the rack ends at the slab's top edge, nothing hangs in empty space")
-      XCTAssertEqual(closed.shoulder.y, closed.frame.maxY)
+      XCTAssertEqual(closed.rackMaskDrop, CockpitShellLayout.closedCapInset * closed.scale,
+                     "closed: the rack ends on the cap art's first row (no gap above the slab, nothing hangs in empty space)")
+      XCTAssertGreaterThan(closed.rackMaskDrop, 0, "b7-owner-11h: the closed line is below the window's top edge")
+      XCTAssertEqual(closed.shoulder.y, closed.frame.maxY - closed.rackMaskDrop)
+      XCTAssertEqual(closed.shutterClosure(windowHeight: closed.frame.height), 1, accuracy: 1e-9)
+      XCTAssertEqual(open.shutterClosure(windowHeight: open.frame.height), 0, accuracy: 1e-9)
       XCTAssertEqual(open.shoulder.y, open.frame.maxY - open.rackMaskDrop)
       XCTAssertEqual(open.frame.maxY, closed.frame.maxY, "attached, the top edge stays when the shutter toggles")
       XCTAssertEqual(open.shoulder.x, closed.shoulder.x, "the icon stays over the same shoulder")
     }
     let forced = try XCTUnwrap(CockpitShellLayout.fit(usable: CGRect(x: 0, y: 0, width: 1728, height: 400), anchor: icon.offsetBy(dx: 0, dy: -680), shutterClosed: false, screenWidth: 1728))
     XCTAssertTrue(forced.forcedClosed, "D444: under the 0.5 floor")
-    XCTAssertEqual(forced.rackMaskDrop, 0, "a forced-closed cockpit is closed too")
+    XCTAssertEqual(forced.rackMaskDrop, CockpitShellLayout.closedCapInset * forced.scale, "a forced-closed cockpit is closed too")
   }
 
   /// D158/D178: attached, the window top is 10 pt under the menu bar and the icon sits above the left canopy shoulder.
@@ -190,35 +194,25 @@ final class CockpitLaunchRackTests: XCTestCase {
     }
   }
 
-  /// Decision C / macrev2-1207-2: with the shutter closed only the clamp shows, at every width: no shaft ink below the
-  /// menu bar, the 10 pt gap and the pin in the grip. Open, the boom is the widest status width (D447); the shutter's
-  /// travel changes the drawn width continuously.
-  func testClosedShutterShowsOnlyTheClampAtEveryWidth() throws {
+  /// b7-owner-14 (owner 11-29; build 6 audit1127-03 "open too small, closed too big"): one piece has ONE width (D447):
+  /// the widest status width, open or closed, at every width. Supersedes decision C's closed-only widening to the
+  /// clamp-only width (macrev2-1207-2), so a narrow boom may show a little shaft below the menu bar on a closed shell.
+  /// b7-owner-16: closed, the lug stands on the cap's first row (gap + closedCapInset) with the pin in the grip, and the
+  /// hook's lower jaw reaches that row (it tucks behind the cap, never stops above it).
+  @MainActor func testB7Owner14And16TheBoomHasOneWidthAndTheClosedHookReachesTheCap() throws {
     let m = CockpitDockingBoom.metrics, gap = CockpitShellLayout.menuBarGap
-    for widest in [CGFloat(24), 28, 32, 40, 58, 96] {
-      // The width production draws: rounded up to whole points (CockpitLaunchRack.update).
-      let width = CockpitDockingBoom.drawnWidth(widest: widest, line: gap, closed: 1).rounded(.up)
-      XCTAssertGreaterThanOrEqual(width, widest, "never narrower than the widest status width")
-      // Round 3 (macrev2-1207-2): the whole clamp travel, not only the rest pose: the settle dip never shows shaft.
-      for step in 0...100 {
-        let closure = CGFloat(step) / 100
-        let moving = CockpitDockingBoom.pose(width: width, line: gap, slide: 1, closure: closure, lugShown: true, closed: 1)
-        XCTAssertLessThanOrEqual(moving.boom.minY + moving.boom.height * m.clampTop, 1e-9,
-                                 "\(widest) pt, closure \(closure): no shaft below the menu bar")
-      }
-      let pose = CockpitDockingBoom.pose(width: width, line: gap, slide: 1, closure: 1, lugShown: true, closed: 1)
-      let clampTop = pose.boom.minY + pose.boom.height * m.clampTop
-      XCTAssertLessThanOrEqual(clampTop, 1e-9, "\(widest) pt: no shaft below the menu bar")
-      let lug = try XCTUnwrap(pose.lug)
-      XCTAssertEqual(lug.maxY, gap, accuracy: 1e-9, "\(widest) pt: the lug on the closed shell's top edge, 10 pt down")
-      XCTAssertEqual(pose.boom.minY + pose.boom.height * m.gripY, lug.minY + lug.height * m.lugPinY, accuracy: 1e-9, "pin in the grip")
-      XCTAssertEqual(pose.boom.minX + width * m.gripX, lug.minX + lug.width * m.lugPinTip, accuracy: 1e-9)
-      XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: widest, line: 35, closed: 0), widest, "open: the widest status width")
-      var last = CockpitDockingBoom.drawnWidth(widest: widest, line: gap, closed: 0)
-      for step in 1...20 {
-        let next = CockpitDockingBoom.drawnWidth(widest: widest, line: gap, closed: CGFloat(step) / 20)
-        XCTAssertGreaterThanOrEqual(next, last - 1e-9); XCTAssertLessThanOrEqual(next - last, 2.5, "no jump while the shutter moves")
-        last = next
+    for scale in [CGFloat(0.825), 0.85, 1] {
+      let line = gap + CockpitShellLayout.closedCapInset * scale
+      for widest in [CGFloat(24), 28, 32, 40, 58, 96] {
+        let width = CockpitDockingBoom.drawnWidth(widest: widest)
+        XCTAssertEqual(width, widest.rounded(.up), "\(widest) pt: the widest status width, on whole points")
+        XCTAssertEqual(CockpitLaunchRack.frame(icon: CGRect(x: 900, y: 1080, width: widest, height: 37), width: width).width, width)
+        let rest = CockpitDockingBoom.pose(width: width, line: line, slide: 1, closure: 1, lugShown: true, closed: 1)
+        let lug = try XCTUnwrap(rest.lug)
+        XCTAssertEqual(lug.maxY, line, accuracy: 1e-9, "\(widest) pt: the lug on the cap's first row")
+        XCTAssertEqual(rest.boom.minY + rest.boom.height * m.gripY, lug.minY + lug.height * m.lugPinY, accuracy: 1e-9, "pin in the grip")
+        XCTAssertEqual(rest.boom.minX + width * m.gripX, lug.minX + lug.width * m.lugPinTip, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(rest.boom.maxY, line - 1, "\(widest) pt at \(scale): the hook reaches the cap (within 1 pt)")
       }
     }
   }

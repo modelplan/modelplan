@@ -42,7 +42,11 @@
   pointer-events:none;z-index:4;background:no-repeat 0 0/100% 100%;background-image:url('./assets/bells/flame-short-2x.png');background-image:image-set(url('./assets/bells/flame-short-1x.png') 1x,url('./assets/bells/flame-short-2x.png') 2x)}
 #cockpit[data-thrust="ember"] .ck-base .bz-flame{background-image:url('./assets/bells/flame-ember-2x.png');background-image:image-set(url('./assets/bells/flame-ember-1x.png') 1x,url('./assets/bells/flame-ember-2x.png') 2x)}
 /* Full thrust: a 3-frame strip; the still frame (reduced motion, hidden cockpit, low power) is the middle one. */
-#cockpit[data-thrust="full"] .ck-base .bz-flame{background-size:300% 100%;background-position:50% 0;background-image:url('./assets/bells/flame-full-strip-2x.png');background-image:image-set(url('./assets/bells/flame-full-strip-1x.png') 1x,url('./assets/bells/flame-full-strip-2x.png') 2x)}
+#cockpit[data-thrust="full"] .ck-base .bz-flame{overflow:hidden;background-size:0 0;background-image:url('./assets/bells/flame-full-strip-2x.png');background-image:image-set(url('./assets/bells/flame-full-strip-1x.png') 1x,url('./assets/bells/flame-full-strip-2x.png') 2x)}
+/* b7-owner-11i (owner 11-29, packaged app): animating the strip's background-position-x showed all three frames at once (three small jets in
+   one nozzle, the flame looking twice as long). The element itself now paints nothing (background-size 0); its ::before is the 300 % wide strip
+   (same image, inherited) and the flipbook moves that layer with `translate` (a share of its own width: one frame = 33.333 %). Held frame = the middle one. */
+#cockpit[data-thrust="full"] .ck-base .bz-flame::before{content:"";position:absolute;left:0;top:0;width:300%;height:100%;background-image:inherit;background-repeat:no-repeat;background-position:0 0;background-size:100% 100%;translate:-33.3333% 0}
 /* D468: out keeps the full strip's middle frame (no jump from the burn) and fades it; the end state is hidden, no ember. */
 #cockpit[data-thrust="out"] .ck-base .bz-flame{background-size:300% 100%;background-position:50% 0;background-image:url('./assets/bells/flame-full-strip-2x.png');background-image:image-set(url('./assets/bells/flame-full-strip-1x.png') 1x,url('./assets/bells/flame-full-strip-2x.png') 2x);
   opacity:0;visibility:hidden}
@@ -54,13 +58,17 @@ html:not([data-reduce-motion="true"]) #cockpit[data-thrust="out"][data-fade="tru
 }
 /* Flipbook: frames 1-2-3-2 at 9 fps (a ping-pong, so no jump from the last frame to the first), a negative per-bell delay so
    the nozzles never flip together. Only on an active, open page without Reduce Motion (D450); everything else holds the still. */
-@keyframes cockpit-flame-flip{0%{background-position-x:0}25%{background-position-x:50%}50%{background-position-x:100%}75%{background-position-x:50%}}
-/* Per-nozzle dynamics (owner: subtle, never very different), full thrust only: same frame order everywhere; each bell gets its own
+@keyframes cockpit-flame-flip{0%{translate:0 0}25%{translate:-33.3333% 0}50%{translate:-66.6667% 0}75%{translate:-33.3333% 0}}
+/* Per-nozzle dynamics (owner: subtle, never very different), full thrust only: same frame order everywhere; b7-owner-11i (owner 11-29): the burn runs while the page is VISIBLE, not only while it is the key
+   window of the active app: cockpit.css switches every animation off while data-active is not true, so this one rule is !important and
+   more specific than that switch (the launch burn is host-timed and short, and a launch from the shortcut or while another app has focus left the
+   flames a still picture); each bell gets its own
    flip period (8.4-9.6 fps), a phase offset, a length breath (scaleY about the root, 1.2-1.8 s) and a brightness flicker
    (opacity 0.95-1), set deterministically per bell index by prototype-base.ts. Transform (scale) and opacity only. */
 #cockpit[data-thrust="full"] .ck-base .bz-flame{transform-origin:50% 0}
-@keyframes cockpit-flame-breathe{0%{scale:1 .9}100%{scale:1 1.1}}
+@keyframes cockpit-flame-breathe{0%{scale:1 .965}100%{scale:1 1.035}}
 @keyframes cockpit-flame-flicker{0%{opacity:var(--fmin,.88)}100%{opacity:1}}
 @media (prefers-reduced-motion:no-preference){
-html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite,cockpit-flame-breathe calc(var(--fb,1.5s) / 2) ease-in-out var(--fbo,0s) infinite alternate,cockpit-flame-flicker calc(var(--fl,1s) / 2) ease-in-out var(--flo,0s) infinite alternate}
+html:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame{animation:cockpit-flame-breathe calc(var(--fb,1.5s) / 2) ease-in-out var(--fbo,0s) infinite alternate,cockpit-flame-flicker calc(var(--fl,1s) / 2) ease-in-out var(--flo,0s) infinite alternate!important}
+html:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame::before{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite!important}
 }

@@ -100,7 +100,8 @@ public enum CockpitDetachLanding {
 /// menu bar with its clamp open, and when the cockpit is home the clamp closes on the lug on the canopy frame with a small
 /// settle; a put back or detach runs the reverse. Its upper part, mount plate included, stays tucked behind the menu bar
 /// (coordinator decision C, 11-25: the 10 pt gap is unchanged, so only the lower shaft and the clamp show; with the
-/// shutter closed only the clamp shows, closed on the lug on the shell's top edge). Nothing animates at rest.
+/// shutter closed mostly the clamp shows, closed on the lug on the cap's first row; b7-owner-14: at the open width). Nothing
+/// animates at rest.
 public enum CockpitDockingBoom {
   /// The art's anchor points as fractions of the cut boom art (the open and closed poses share one frame, plate edge to
   /// plate edge and plate top to clamp bottom) and of the lug art.
@@ -161,13 +162,11 @@ public enum CockpitDockingBoom {
   /// clamp alone fills the gap down to `line` at rest (its shaft stays behind the menu bar; the clamp's settle is capped
   /// to the headroom that leaves, so the travel never shows shaft either, D449's ~41.5 pt).
   public static func clampOnlyWidth(line: CGFloat) -> CGFloat { max(0, line) / clampRise() }
-  /// The width the boom is drawn at: the widest status width (D447), and while the shutter closes (`closed` 0 open ... 1
-  /// closed, following the slab) at least `clampOnlyWidth`, so a narrow item's boom shows no shaft on the closed shell.
-  /// Continuous in `closed`, so a shutter toggle never jumps.
-  public static func drawnWidth(widest: CGFloat, line: CGFloat, closed: CGFloat) -> CGFloat {
-    let c = max(0, min(1, closed.isFinite ? closed : 1))
-    return widest + c * max(0, clampOnlyWidth(line: line) - widest)
-  }
+  /// The width the boom is drawn at, on whole points: the widest status width (D447), open or closed. b7-owner-14 (owner
+  /// 11-29, and build 6's audit1127-03 "open too small, closed too big"): the closed shell no longer widens a narrow
+  /// item's boom to `clampOnlyWidth` (decision C's clamp-only look), which drew a visibly different tower open and
+  /// closed; one piece has one width (D447). A narrow boom on the closed shell shows a little shaft under the menu bar.
+  public static func drawnWidth(widest: CGFloat) -> CGFloat { widest.rounded(.up) }
 
   public enum Clamp: Equatable, Sendable { case open, closing, closed, opening }
   /// D439 (macrev2-1207-1): a departure (key detach, the icon close) first opens the clamp and holds the cockpit and the
@@ -234,13 +233,19 @@ struct CockpitRackArt {
   var pose: CockpitDockingBoom.Pose? { didSet { if pose != oldValue { needsDisplay = true } } }
   /// In this view's coordinates: the part of the cockpit below its shoulder line. Nothing of the boom is drawn there.
   var maskedOut: CGRect? { didSet { if maskedOut != oldValue { needsDisplay = true } } }
+  /// b7-owner-15: the region the boom is actually hidden in (this view's coordinates), when known: `maskedOut` less the
+  /// empty space left of the shoulder where the canopy frame falls away (`CockpitShellLayout.rackHiddenOutline`).
+  var maskedOutline: [CGPoint]? { didSet { if maskedOutline != oldValue { needsDisplay = true } } }
   override var isFlipped: Bool { true }
   override func draw(_ dirtyRect: NSRect) {
     // The packaged app ships the official cockpit bundle with the approved art (owner 11-01); a bundle without it draws
     // no boom rather than a stand-in.
     guard let context = NSGraphicsContext.current?.cgContext, let pose, let open = art.open else { return }
     context.saveGState(); defer { context.restoreGState() }
-    if let maskedOut, !maskedOut.isEmpty {
+    if let maskedOutline, maskedOutline.count > 2 {
+      context.addRect(bounds); context.addLines(between: maskedOutline); context.closePath()
+      context.clip(using: .evenOdd)
+    } else if let maskedOut, !maskedOut.isEmpty {
       context.addRect(bounds); context.addRect(maskedOut)
       context.clip(using: .evenOdd)
     }
@@ -291,13 +296,14 @@ struct CockpitRackArt {
   /// Places the boom under `icon` and below `cockpit`, hidden inside `cockpitHidden` below its shoulder line. `line` is
   /// the attached cockpit's canopy line (screen y) when known; `slide`, `closure` and `lugShown` set the pose.
   /// `width` overrides the widest status width (D378: the menu-bar edge anchor of a hidden item uses its own width).
-  func update(icon: CGRect?, width own: CGFloat? = nil, cockpit: NSWindow?, hidden cockpitHidden: CGRect?, line canopy: (y: CGFloat, closed: CGFloat)?,
-              slide value: CGFloat, closure: CGFloat, lugShown: Bool) {
+  /// `outline` (b7-owner-15): the hidden region's polygon in screen coordinates, following the canopy frame's edge.
+  func update(icon: CGRect?, width own: CGFloat? = nil, cockpit: NSWindow?, hidden cockpitHidden: CGRect?, outline: [CGPoint]? = nil,
+              line canopy: (y: CGFloat, closed: CGFloat)?, slide value: CGFloat, closure: CGFloat, lugShown: Bool) {
     self.icon = icon
     if let icon, let canopy, canopy.y.isFinite { line = max(0, icon.minY - canopy.y); closed = canopy.closed }
     guard let icon, let cockpit, value > 0 || closure > 0 else { panel?.orderOut(nil); orderedBelow = nil; view.pose = nil; return }
     let widest = own ?? (Self.statusWidths.widest > 0 ? Self.statusWidths.width : CockpitDockingBoom.width(for: icon.width))
-    let frame = Self.frame(icon: icon, width: CockpitDockingBoom.drawnWidth(widest: widest, line: line, closed: closed).rounded(.up))
+    let frame = Self.frame(icon: icon, width: CockpitDockingBoom.drawnWidth(widest: widest))
     if panel == nil {
       let made = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
       made.isOpaque = false; made.backgroundColor = .clear; made.hasShadow = false
@@ -313,6 +319,7 @@ struct CockpitRackArt {
     view.pose = CockpitDockingBoom.pose(width: frame.width, line: line, slide: value, closure: closure, lugShown: lugShown, closed: closed)
     // Screen rect -> the flipped view's coordinates (y down from the menu bar edge).
     view.maskedOut = cockpitHidden.map { CGRect(x: $0.minX - frame.minX, y: frame.maxY - $0.maxY, width: $0.width, height: $0.height) }
+    view.maskedOutline = outline.map { $0.map { CGPoint(x: $0.x - frame.minX, y: frame.maxY - $0.y) } }
     // G3-156 (owner, build 2): the rack is ALWAYS behind the cockpit. Ordering below another window does not change a
     // window's level, so the rack takes the cockpit's level first: a detaching or flying cockpit is at `.normal`
     // (G3-102) and a rack left at the attached level drew over its canopy for the whole detach and put back. Then just

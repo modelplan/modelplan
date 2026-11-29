@@ -43,16 +43,16 @@ import XCTest
     return (Fixture(page: page, session: session, usable: usable), window)
   }
   private func web(_ window: NSWindow) throws -> WKWebView { try XCTUnwrap(window.contentView?.subviews.first as? WKWebView) }
-  private struct Sample { let frame: CGRect, bounds: CGSize, web: CGRect }
+  private struct Sample { let frame: CGRect, bounds: CGSize, web: CGRect, zoom: CGFloat }
   /// Samples the window every 5 ms from the toggle until it has held its final frame for 100 ms (at most 2 s).
   private func toggleAndSample(_ fixture: Fixture, _ window: NSWindow) async throws -> [Sample] {
     let content = try XCTUnwrap(window.contentView), view = try web(window)
-    var samples = [Sample(frame: window.frame, bounds: content.bounds.size, web: view.frame)]
+    var samples = [Sample(frame: window.frame, bounds: content.bounds.size, web: view.frame, zoom: view.pageZoom)]
     fixture.page.toggleShutter()
     let deadline = ContinuousClock.now + .seconds(2)
     var still = 0
     while ContinuousClock.now < deadline, still < 20 {
-      samples.append(.init(frame: window.frame, bounds: content.bounds.size, web: view.frame))
+      samples.append(.init(frame: window.frame, bounds: content.bounds.size, web: view.frame, zoom: view.pageZoom))
       still = samples.count > 1 && samples[samples.count - 2].frame == window.frame && !fixture.page.shutterMoving && !fixture.page.shutterPending ? still + 1 : 0
       try await Task.sleep(for: .milliseconds(5))
     }
@@ -64,6 +64,8 @@ import XCTest
       XCTAssertEqual(sample.bounds.height, sample.frame.height, accuracy: 0.5, "the content is never stretched", file: file, line: line)
       XCTAssertEqual(sample.web.minY, 0, "the web view stands on the bottom edge", file: file, line: line)
       XCTAssertEqual(sample.web.size, samples[0].web.size, "the page canvas never changes", file: file, line: line)
+      // b7-owner-11h: the page is never redrawn at another scale while the shutter moves.
+      XCTAssertEqual(sample.zoom, samples[0].zoom, "the page zoom never changes", file: file, line: line)
     }
   }
 
@@ -141,14 +143,16 @@ import XCTest
   func testG3_108ReduceMotionTogglesAtOnce() throws {
     let (fixture, window) = try open(reduceMotion: true)
     defer { fixture.page.discard() }
-    let start = window.frame, view = try web(window), canvas = view.frame
+    let start = window.frame, view = try web(window), canvas = view.frame, zoom = view.pageZoom
     fixture.page.toggleShutter()
+    // b7-owner-11h: the toggle keeps the scale the page is drawn at (the room is not refitted under it).
+    XCTAssertEqual(view.pageZoom, zoom); XCTAssertEqual(fixture.page.shutterScale, zoom)
     let band = ((253 - CockpitShellLayout.closedSlabBand) * view.pageZoom).rounded(.down)
     XCTAssertEqual(window.frame.maxY, start.maxY); XCTAssertEqual(window.frame.minY - start.minY, band, accuracy: 0.5)
     XCTAssertEqual(view.frame, canvas, "the page canvas never changes")
     XCTAssertEqual(window.contentView?.bounds.size, window.frame.size)
     fixture.page.toggleShutter()
-    XCTAssertEqual(window.frame, start)
+    XCTAssertEqual(window.frame, start); XCTAssertEqual(view.pageZoom, zoom)
     XCTAssertEqual(failures, [])
   }
 }

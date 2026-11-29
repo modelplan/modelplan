@@ -202,6 +202,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// G3-108: true while the shutter moves the window's bottom edge; the content then keeps the live window size, so
   /// nothing is rescaled (the D88 grow and shrink keep the layout size and scale with the frame).
   private(set) var shutterMoving = false
+  /// b7-owner-11h (owner 11-29): the scale a shutter toggle kept (`CockpitShellLayout.fit(keepingScale:)`), so the
+  /// attached fit the rack, the catch zone and the put back read matches the window until the next full relayout
+  /// (open, display change, size setting), which fits afresh and clears it.
+  private(set) var shutterScale: CGFloat?
   /// G3-108: a later toggle's motion owns `shutterMoving`; an earlier motion's completion leaves it alone.
   private var shutterGeneration = 0
   /// G3-108: a detached close lowers the top edge once the page has closed its porthole.
@@ -703,6 +707,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     /// The rack clipping rectangle in its flipped view coordinates.
     public var verificationRackMask: CGRect? { (rack.panel?.contentView as? CockpitRackView)?.maskedOut }
+    /// b7-owner-15: the rack's hidden-region polygon in its flipped view coordinates.
+    public var verificationRackMaskOutline: [CGPoint]? { (rack.panel?.contentView as? CockpitRackView)?.maskedOutline }
     /// D430/D439/D447: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
     public var verificationBoom: (pose: CockpitDockingBoom.Pose?, clampTarget: CGFloat) { (rack.pose, clampTarget()) }
     /// Every ignition change sent to the page, in order.
@@ -1915,7 +1921,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shellSession.detached = false; defer { shellSession.detached = detached }
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
-                                           screenWidth: screenWidth(usable), basis: sizeBasis()) else { return nil }
+                                           screenWidth: screenWidth(usable), basis: sizeBasis(), keepingScale: shutterScale) else { return nil }
     return (fit, usable, icon)
   }
   /// CKP-SHELL-33: the menu bar icon the rack hangs from, only while it is a real icon on the attached cockpit's display.
@@ -1948,10 +1954,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The fit and the window frame an open or a relayout uses. Build 14c (G3-79): a detached cockpit's remembered
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
   /// the display `environment()` chose (attached: the icon's, G3-128; detached: the click's).
-  func placement() -> (fit: CockpitShellLayout, frame: CGRect)? {
+  func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size, screenWidth: screenWidth(usable),
-                                           basis: sizeBasis()) else { return nil }
+                                           basis: sizeBasis(), keepingScale: keepingScale) else { return nil }
     guard shellSession.detached else { return (fit, fit.frame) }
     #if MODELPLAN_TEST_ONLY_SPI
     if verificationPlacement != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
@@ -1963,9 +1969,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D88: a closing cockpit keeps its close animation. A relayout then (a screen-parameter change, a resize from
     // Settings) set the frame back to the layout frame and cut the shrink into the icon; a re-open cancels the close
     // first and lays out again.
-    guard closeTask == nil, let window, let (fit, frame) = placement() else { return }
+    // b7-owner-11h: a shutter toggle keeps the scale the page is drawn at; the room under a visible Dock can have
+    // moved since the open, and a refit here redrew the deck 0.6 % off while the shutter closed. Every other relayout
+    // fits afresh.
+    guard closeTask == nil, let window, let (fit, frame) = placement(keepingScale: shutter ? layout?.scale : nil) else { return }
     shutterTask?.cancel(); shutterTask = nil
     layout = fit
+    shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
       reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers)
@@ -2721,11 +2731,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// frame while the open or close runs), so nothing of it shows through the window (D175).
   private func refreshRack() {
     guard let window, !ending else { return }
-    var hidden: CGRect?
+    var hidden: CGRect?, outline: [CGPoint]?
     if let layout {
       let frame = rackHidesInHome ? layout.frame : window.frame
       let drop = layout.rackMaskDrop(windowHeight: frame.height)
       hidden = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(0, frame.height - drop))
+      // b7-owner-15: the boom is hidden only where the cockpit is drawn; left of the shoulder the canopy frame falls away
+      // and the clamp hangs over empty space, whole.
+      outline = layout.rackHiddenOutline(frame: frame)
     }
     // The canopy line the clamp meets: the attached frame's shoulder, known while the cockpit is home or the rack hides
     // in it (an open or close); otherwise the rack keeps the last one.
@@ -2733,9 +2746,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if cockpitHome || rackHidesInHome || clampReleasing, let hidden, let layout {
       // How closed the shutter is (0 open ... 1 closed), from the mask line's depth, which follows the slab.
       let frame = rackHidesInHome ? layout.frame : window.frame
-      let open = CockpitShellLayout.shoulderDrop(closed: false) * layout.scale
-      let drop = layout.rackMaskDrop(windowHeight: frame.height)
-      line = (hidden.maxY, open > 0 ? 1 - min(1, max(0, drop / open)) : 1)
+      line = (hidden.maxY, layout.shutterClosure(windowHeight: frame.height))
     }
     let home = cockpitHome || clampReleasing
     if appearance.reduceMotion { clampClosure = clampTarget() }
@@ -2747,7 +2758,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D378: under a hidden status item the boom hangs from the menu-bar edge anchor at that anchor's own width, so its
     // left side stays on the notch's right edge (the widest real status width, D447, is for a visible item).
     let icon = (rackExtension > 0 || clampClosure > 0) && shown ? rackIcon() : nil
-    rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, line: line,
+    rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, outline: outline, line: line,
                 slide: rackExtension, closure: clampClosure, lugShown: home)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationRackDrawn?()
