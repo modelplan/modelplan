@@ -25,10 +25,13 @@ export function alertList(d, {max = 3} = {}) {
   // Three or more subscriptions that cannot be read merge into one grey line (V1-FINAL §8.1). A retained (stale) reading is
   // not unreadable: it keeps its own line with the reading's age.
   const grey = a.filter(x => x.level === 'grey' && x.kind === 'unreadable');
-  if (grey.length >= 3) a = [...a.filter(x => !grey.includes(x)), {level: 'grey', kind: 'unreadable', text: t('mfd.ovUnreadN', {n: grey.length})}];
+  // b7-owner-11j: the merged line names the subscriptions it stands for (its hover) and, like every unreadable row, opens
+  // Settings › Subscriptions on a press (the deck answers [data-settings]).
+  if (grey.length >= 3) a = [...a.filter(x => !grey.includes(x)), {level: 'grey', kind: 'unreadable', settings: true, text: t('mfd.ovUnreadN', {n: grey.length}), tip: t('mfd.ovUnreadTip', {names: grey.map(x => x.name).filter(Boolean).join(' · ')})}];
   if (!a.length) return '';
   const shown = a.length > max ? a.slice(0, max - 1) : a;
-  return `<ul class="mfd-alerts">${shown.map(x => statusRow(x)||`<li class="al-${x.level}"${x.news ? ` data-news="${esc(x.news)}"` : ''} data-tip="${esc(x.text)}">${bullet(x)}<span>${esc(x.text)}</span></li>`).join('')}${
+  const row = x => `<li class="al-${x.level}${x.settings ? ' al-go' : ''}"${x.news ? ` data-news="${esc(x.news)}"` : ''}${x.settings ? ' data-settings=""' : ''} data-tip="${esc(x.tip || x.text)}">${bullet(x)}<span>${esc(x.text)}</span></li>`;
+  return `<ul class="mfd-alerts">${shown.map(x => statusRow(x) || row(x)).join('')}${
     a.length > shown.length ? `<li class="al-more"><button data-mfd="alerts">${t('mfd.moreAlerts', {n: a.length - shown.length})}</button></li>` : ''}</ul>`;
 }
 
@@ -75,7 +78,8 @@ function totals(d, ui, list, costs) {
   const covered = since == null ? n : Math.max(1, Math.round((startOfDay(d.now) - since) / 864e5) + 1);
   if (money == null && tokens == null) return '';
   const label = since != null ? t('mfd.ovSince', {d: mmdd(since)}) : t(today ? 'mfd.ovToday' : n === 7 ? 'mfd.ov7d' : 'mfd.ov30d');
-  return `<div class="ov-top"><span class="lbl">${esc(label)}</span><b class="ov-total">${esc(money != null ? usd(money) : tok(tokens))}</b>${money != null && tokens != null ? `<span class="ov-tok">${tok(tokens)}</span>` : ''}<span class="sp"></span>${
+  // D464/D474 (b7-owner-5): tokens are the headline, ≈$ is the small figure beside it; ≈$ leads only when no token count exists.
+  return `<div class="ov-top"><span class="lbl">${esc(label)}</span><b class="ov-total">${esc(tokens != null ? tok(tokens) : usd(money))}</b>${money != null && tokens != null ? `<span class="ov-usd">${usd(money)}</span>` : ''}<span class="sp"></span>${
     money != null && !today ? `<span class="ov-per">${t('mfd.ovPerDay', {c: usd(money / covered)})}</span>` : ''}</div>`;
 }
 
@@ -123,6 +127,18 @@ const importNote=(imp,v)=>imp>0&&imp<v?` · ${t('mfd.importedPart',{v:tok(imp)})
    colour in a subscription scope. Hover: the day, the hours and the tokens per subscription. */
 const BAND = 4;
 const hourlySeries = (d, ui) => accountsIn(d, ui).map(a => ({a, h: (d.hourlyLong || d.hourly || []).find(x => x.accountId === a.id)})).filter(x => x.h).map(x => ({a: x.a, instants: x.h.instants, values: x.h.values}));
+// The selected subscriptions' tokens of the day `back` days ago: the daily token series, else the cost series' token count
+// (priced + unpriced). A subscription with no record that day is left out; an unknown day is not a zero.
+function dailyTokens(d, ui, back) {
+  const out = [];
+  for (const a of accountsIn(d, ui)) {
+    const own = d.daily?.find(x => x.accountId === a.id)?.values, at = own ? own.length - 1 - back : -1;
+    let v = at >= 0 ? own[at] : null;
+    if (v == null) { const c = d.cost?.daily?.find(x => x.accountId === a.id), ci = c ? c.values.length - 1 - back : -1; if (ci >= 0 && c.values[ci] != null) v = (c.priced?.[ci] ?? 0) + (c.unpriced?.[ci] ?? 0); }
+    if (v != null) out.push({a, v});
+  }
+  return out;
+}
 export function heatCells(d, ui, list = hourlySeries(d, ui)) {
   const today = ui.days === 24, cols = today ? 24 : ui.days, rows = today ? 1 : 24 / BAND, t0 = startOfDay(d.now);
   const days = Array.from({length: cols}, (_, k) => today ? t0 : daysBefore(t0, cols - 1 - k));
@@ -137,6 +153,15 @@ export function heatCells(d, ui, list = hourlySeries(d, ui)) {
     c.recorded = true; c.total += v;
     const p = c.per.find(q => q.a.id === s.a.id) || (c.per.push({a: s.a, v: 0}), c.per.at(-1)); p.v += v;
   });
+  // b7-owner-5: a day the hourly series has no row for is drawn from its daily total as a day band (every band of the day
+  // lit alike, the total spread over the bands so it scales against the hourly cells beside it); never an empty day while
+  // the bars have data. A day with any hourly cell keeps its hourly cells. Today's one-row grid is hourly only.
+  if (!today) for (let col = 0; col < cols; col++) {
+    if (cells.some(c => c.col === col && c.recorded)) continue;
+    const back = cols - 1 - col, per = dailyTokens(d, ui, back); if (!per.length) continue;
+    const total = per.reduce((s, x) => s + x.v, 0);
+    for (const c of cells.filter(c => c.col === col)) Object.assign(c, {recorded: true, band: true, total: total / rows, dayTotal: total, per});
+  }
   // Four linear steps of the busiest cell (the busiest is always the darkest); a recorded zero is step 0.
   const max = Math.max(0, ...cells.filter(c => c.recorded).map(c => c.total));
   for (const c of cells) c.step = !c.recorded ? null : c.total <= 0 ? 0 : Math.min(4, Math.ceil(c.total / max * 4));
@@ -153,6 +178,10 @@ function heatmap(d, ui) {
   const rects = g.cells.map(x => {
     if (x.step == null) return '';
     const day = md(g.days[x.col], ui), hours = g.today ? `${p2(x.from)}:00` : `${p2(x.from)}:00-${p2(x.to)}:00`;
+    if (x.band) {
+      if (x.row) return '';
+      return `<rect class="hm band s${x.step}" x="${lab + x.col * (cw + gap)}" y="${top}" width="${cw}" height="${g.rows * (ch + gap) - gap}" rx="1.2" data-tip="${tip([`${day} · ${t('mfd.heatDay')}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`), t('mfd.heatDayNote')])}"/>`;
+    }
     return `<rect class="hm s${x.step} ${x.col === g.cols - 1 && x.from <= nowHour && nowHour < x.to ? 'today' : ''}" x="${lab + x.col * (cw + gap)}" y="${top + x.row * (ch + gap)}" width="${cw}" height="${ch}" rx="1.2" data-tip="${tip([`${day} ${hours}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`)])}"/>`;
   }).join('');
   const label = (i, anchor) => `<text class="hm-m" x="${lab + i * (cw + gap) + (anchor === 'end' ? cw : 0)}" y="9" text-anchor="${anchor}">${esc(g.today ? `${p2(i)}h` : md(g.days[i], ui))}</text>`;

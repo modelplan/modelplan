@@ -43,6 +43,15 @@ export function itemTime(x:CalItem):string {
 const marked=(e:HTMLElement,x:CalItem)=>{if(x.news&&x.mark)e.dataset.news=x.mark;return e;};
 const tone=(x:CalItem)=>x.kind==='peak'?'peak':x.kind==='runout'?'warn':x.kind==='official'||x.kind==='credit'?(x.news?'news':'past'):x.kind==='reserve'?'reserve':'reset';
 
+/** b7-owner-11b: the hover tip of a drawn mark: what it is (first line, the heading), then whose and when. */
+const markTip=(model:CalModel,x:CalItem,locale:Locale)=>`${itemWords(x,locale)}\n${nameOf(model,x.sub,locale)} · ${x.allDay?monthDay(x.at):itemTime(x)}`;
+/** b7-owner-11b: the compact legend of the marks the 今天 and 7天 views draw. */
+function legend(locale:Locale):HTMLElement {
+ const box=el('p','cal-legend');box.setAttribute('aria-label',t('cal.legend'));
+ for(const [cls,key] of [['lg-pk','cal.legPeak'],['lg-rc','cal.legReset'],['lg-run','cal.legRun'],['lg-off','cal.legOfficial'],['lg-chip','cal.legChip']] as const){const g=el('span','lg');g.append(el('i',cls),el('em','',t(key)));box.append(g);}
+ void locale;return box;
+}
+
 // --- the 24 h strip ------------------------------------------------------------------------------------------------
 /** §5.3: strip marks sit on a 10-minute grid, so the strip redraws only when a mark would move (the host's deadline scheduler). */
 export const STRIP_STEP=10*60_000;
@@ -113,6 +122,7 @@ export function paintCalendarPage(page:HTMLElement,model:CalModel,o:CalendarPage
  else head.append(el('span','cal-chip',t('cal.all')));
  box.append(head);
  if(o.range==='today')agenda(box,head,model,o);else if(o.range==='7d')week(box,head,model,o);else list(box,head,model,o);
+ if(o.range!=='30d')box.append(legend(o.locale));
 }
 function newsLine(box:HTMLElement,model:CalModel,o:CalendarPageOptions){
  const news=model.items.filter(x=>x.news);if(!news.length)return;
@@ -129,7 +139,7 @@ function agenda(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOp
  model.subs.forEach((s,i)=>{const lane=el('div','ag-lane');lane.dataset.sub=String(i);lane.title=nameOf(model,i,o.locale);
   for(const x of within(model.items,span.from,span.to).filter(x=>x.sub===i&&!x.allDay)){
    const m=marked(el('i',x.kind==='peak'?'st-peak':x.kind==='runout'?'st-run':x.kind==='official'||x.kind==='credit'?'st-off':'st-reset'),x);
-   m.style.top=pct(Y(Math.max(x.at,span.from)));if(x.kind==='peak'){m.style.height=pct(Y(Math.min(x.end??span.to,span.to))-Y(Math.max(x.at,span.from)));m.style.setProperty('--c',s.colour);}lane.append(m);
+   m.dataset.tip=markTip(model,x,o.locale);m.style.top=pct(Y(Math.max(x.at,span.from)));if(x.kind==='peak'){m.style.height=pct(Y(Math.min(x.end??span.to,span.to))-Y(Math.max(x.at,span.from)));m.style.setProperty('--c',s.colour);}lane.append(m);
   }
   const nowBar=el('i','st-now');nowBar.style.top='0%';lane.append(nowBar);lanes.append(lane);});
  const many=model.subs.length>1;
@@ -186,11 +196,11 @@ function week(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOpti
   shown.forEach((x,lane)=>{
    const chip=el('span','w7-chip '+x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':''),x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):t('cal.officialChip'));
    marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);place(chip,i);if(lane)chip.style.top=`${1+lane*13}px`;
-   chip.title=`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)}`;allDay.append(chip);
+   chip.dataset.tip=markTip(model,x,o.locale);allDay.append(chip);
   });
   if(xs.length>2){
    const more=el('button','w7-chip w7-more',`+${xs.length-1}`);more.type='button';more.dataset.day=String(i);place(more,i);more.style.top='14px';
-   more.title=xs.slice(1).map(x=>`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)}`).join('\n');more.onclick=e=>{if(e.isTrusted)o.pickDay(i);};allDay.append(more);
+   more.dataset.tip=xs.map(x=>`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)}`).join('\n');more.onclick=e=>{if(e.isTrusted)o.pickDay(i);};allDay.append(more);
   }
   lanes=Math.max(lanes,Math.min(2,xs.length));
  }
@@ -201,17 +211,17 @@ function week(box:HTMLElement,head:HTMLElement,model:CalModel,o:CalendarPageOpti
   const b=el('i','w7-pk'+(x.tentative?' tent':''));b.style.setProperty('--c',model.subs[x.sub]!.colour);b.style.top=pct(piece.start/24);b.style.height=pct((piece.end-piece.start)/24);
   const share=model.subs.length>1?model.subs.length:1;
   b.style.left=`calc(${col(piece.day)} + 2px + (${colW} - 4px) * ${x.sub/share})`;b.style.width=`calc((${colW} - 4px) / ${share})`;
-  b.title=`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)} ${itemTime(x)}`;body.append(b);
+  b.dataset.tip=markTip(model,x,o.locale);body.append(b);
  }
  // Resets: small rounded chips with a maker bar ("13:04", "每周"); today's next 5-hour reset only. Run-out: amber dashed line.
  const next5=new Set<string>();
  for(const x of inWeek.filter(x=>!x.allDay&&x.kind!=='peak')){
   const i=dayOffset(now,x.at);if(i<0||i>=DAYS)continue;
   if(x.kind==='reset5h'){if(i!==0||next5.has(String(x.sub)))continue;next5.add(String(x.sub));}
-  if(x.kind==='runout'){const line=el('i','w7-run');line.style.top=pct(wallHours(x.at)/24);place(line,i);line.title=`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)} ${hhmm(x.at)}`;body.append(line);continue;}
+  if(x.kind==='runout'){const line=el('i','w7-run');line.style.top=pct(wallHours(x.at)/24);place(line,i);line.dataset.tip=markTip(model,x,o.locale);body.append(line);continue;}
   const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):''),x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(o.locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):hhmm(x.at));
   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);chip.style.top=pct(wallHours(x.at)/24);chip.style.left=`calc(${col(i)} + 2px)`;chip.style.maxWidth=`calc(${colW} - 4px)`;
-  chip.title=`${nameOf(model,x.sub,o.locale)} ${itemWords(x,o.locale)} ${hhmm(x.at)}`;body.append(chip);
+  chip.dataset.tip=markTip(model,x,o.locale);body.append(chip);
  }
  const nowLine=el('i','w7-now');nowLine.style.top=pct(wallHours(now)/24);place(nowLine,0);body.append(nowLine);
  grid.append(days,allDay,body);box.append(grid);
