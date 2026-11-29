@@ -101,8 +101,14 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// `screenWidth` is the full width of the screen the cockpit opens on; it defaults to the usable width.
     /// `basis` (G3-132): the size basis of all connected displays; without it, this display alone (as before G3-132).
     /// D444: attached or detached, the layout is always the full one; only the scale and the forced close change.
+    /// `keepingScale` (b7-owner-11h, owner 11-29): a shutter toggle passes the scale the cockpit is drawn at now. The
+    /// scale is room / 1017 whenever the room is short of the chosen size (a laptop with a visible Dock), and the room
+    /// is read live from `visibleFrame`, which moves when the Dock resizes or shows without any screen-parameter
+    /// relayout. Refitting at the toggle then redrew the whole page about 0.6 % larger or smaller (853 -> 858 pt room
+    /// in the owner's shots), so the deck slid by 3 to 10 px while the shutter closed. The kept scale holds whenever its
+    /// window still fits the room in the new state; only a room too small for it rescales.
     public static func fit(usable: CGRect, anchor: CGRect, shutterClosed: Bool, size: CockpitSize = .standard, screenWidth: CGFloat? = nil,
-                           basis: CockpitSizeBasis? = nil) -> Self? {
+                           basis: CockpitSizeBasis? = nil, keepingScale: CGFloat? = nil) -> Self? {
         guard !usable.isNull, !usable.isInfinite, usable.width.isFinite, usable.height.isFinite, usable.width > 0, usable.height > 40,
               usable.origin.x.isFinite, usable.origin.y.isFinite,
               anchor.origin.x.isFinite, anchor.origin.y.isFinite else { return nil }
@@ -134,6 +140,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
         // closed window fits (at most a few steps; the open window is exact by construction).
         if forcedClosed {
             while Self.closedWindowHeight(scale: scale) > room, scale > 0 { scale = max(0, scale - 0.5 / (Self.openRoot + Self.baseReserve)) }
+        }
+        if !forcedClosed, let kept = keepingScale, kept.isFinite, kept >= Self.minimumScale, kept != scale,
+           Self.width * kept <= narrowest,
+           (shutterClosed ? Self.closedWindowHeight(scale: kept) : Self.wholePoints((Self.openRoot + Self.baseReserve) * kept)) <= room {
+            scale = kept
         }
         let fellBack = scale < chosen
         let closed = shutterClosed || forcedClosed
