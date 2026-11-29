@@ -7,6 +7,7 @@
 import {shortLabel} from './short-label.js';
 import {t} from './i18n.js';
 import {tokShort, approxCost} from './mfd-pages/fmt.js';
+import {configShare} from './mfd-pages/views.js';
 import './strings/faders.js';
 
 export const LADDER = ['Low', 'Med', 'High', 'XHigh', 'Max'];
@@ -150,12 +151,23 @@ export function card(c, f = {}) {
     const tr = c.trial, fastOnly = tr.fast != null && tr.effort === c.base;
     lines.state = 'try';
     lines.tryLine = t('fad.cardTry', {e: fastOnly ? t(tr.fast ? 'fad.tryFast' : 'fad.tryStd') : tr.effort});
-    // G3-182 (owner row 35, build 2): the trial line names the effort being tried; with no reported current tier a
-    // "档位未报告" line under it read as a contradiction, so the second line is simply left out.
-    lines.nowLine = c.cur ? t('fad.cardNow', {e: c.cur}) : '';
-    // D444: the short cockpit's share line (D337, "A92 C55") is retired with the short layout; the full figures stay
-    // in the strip's accessible label.
-    lines.eff = {cur: '', rec: '', note: t('fad.cardTrying')};
+    // Owner choice 11-29 (option B, v9 symbols; supersedes D337's "能97 费60"): the reference line ("当前 High", or a gold "比 ★Med" when
+    // the current effort is unreported), then ONE line: an arrow for the direction, the ability change in % with no symbol, then "$" and
+    // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
+    // both move the same way, one arrow per value when they do not.
+    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur});
+    else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
+    const baseE = c.cur || c.rec, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
+    const from = share(baseE, c.currentFast), to = share(tr.effort, tr.fast ?? c.currentFast);
+    const rel = (x, y) => typeof x === 'number' && typeof y === 'number' && y > 0 ? Math.round((x / y - 1) * 100) : null;
+    const val = v => ({v: v == null ? null : Math.abs(v), dir: v == null || v === 0 ? '' : v > 0 ? 'up' : 'down'});
+    if (from && to) {
+      const a = val(rel(to.abl, from.abl)), k = val(rel(to.cost, from.cost));
+      const glyph = x => x.dir === 'up' ? '↑' : x.dir === 'down' ? '↓' : x.v === 0 ? '±' : '', num = x => x.v == null ? '--' : String(x.v);
+      // one text line per value (also what cardText counts): "↑7%" and "$↑68%"; a value of 0 reads "±0%"
+      const rows = [`${glyph(a)}${num(a)}%`, `$${glyph(k)}${num(k)}%`];
+      lines.eff = {cur: '', rec: '', note: rows.join(' '), rb: {a, c: k, rows}};
+    } else lines.eff = {cur: '', rec: '', note: t('fad.cardTrying')};
     return lines;
   }
   if (use) {
@@ -182,7 +194,7 @@ export function card(c, f = {}) {
 /** Every visible text line of a card, for the 9-character rule (★ counts as one character). */
 export function cardText(k) {
   const eff = !k.eff ? '' : k.eff.note || [k.eff.cur, k.eff.rec ? '★' + k.eff.rec : ''].filter(Boolean).join(' ');
-  return [k.name, k.big, k.use ? k.use.join(' ') : '', k.tryLine, k.nowLine, eff].filter(Boolean);
+  return [k.name, k.big, k.use ? k.use.join(' ') : '', k.tryLine, k.nowLine, ...(k.eff && k.eff.rb ? k.eff.rb.rows : [eff])].filter(Boolean);
 }
 
 /* ---------- views ---------- */
@@ -190,6 +202,17 @@ export function cardText(k) {
 // (tokens when there is no public price), a share bar in the subscription colour, "212M 17%", and a small effort line
 // "High ★Med". A trial swaps the middle for blue "试 XHigh / 当前 High". The five ability bars are gone (CKP-FAD-04).
 const STAR_TEXT = rec => `<span class="cd-rec">${STAR}${esc(rec)}</span>`;
+// The option B readout (owner choice 11-29): arrows are drawn (SVG), so their width is the same on every platform; % is a small sign.
+// CARD_READOUT_LAYOUT is the one switch for the line layout: 'lines' = one value per line (the owner's refined B, both values signed,
+// cost with a $ prefix); 'row' = both values on one line (the first B).
+const CARD_READOUT_LAYOUT = 'lines';
+const ARROW = up => `<svg class="cd-arw" viewBox="0 0 5 8" aria-hidden="true"><path d="${up ? 'M2.5 7.5V1M.4 3.1 2.5 1l2.1 2.1' : 'M2.5 .5V7M.4 4.9 2.5 7l2.1-2.1'}"/></svg>`;
+const signedValue = (x, cost) => `${cost ? '<i class="cd-usd">$</i>' : ''}${x.v === 0 ? '±0' : (x.dir ? ARROW(x.dir === 'up') : '') + (x.v == null ? '--' : x.v)}<small>%</small>`;
+const sizeOf = x => String(x.v ?? '--').length >= 4 ? ' long' : '';
+function readoutView({a, c}) {
+  if (CARD_READOUT_LAYOUT === 'row') return `<span class="cd-rb row"><span>${signedValue(a, false)}</span><span>${signedValue(c, true)}</span></span>`;
+  return `<span class="cd-rb${sizeOf(a)}">${signedValue(a, false)}</span><span class="cd-rb${sizeOf(c)}">${signedValue(c, true)}</span>`;
+}
 export function lcdView(c) {
   if (!c) return '';
   const k = c.card;
@@ -198,9 +221,9 @@ export function lcdView(c) {
   const strip = k.state === 'unused' ? '' : `<i class="st-vend" aria-hidden="true">${c.segments.map(v => `<b style="--v:${esc(v)}"></b>`).join('')}</i>`;
   // A 9-character name ("Terra 6.1") is set 1 px smaller and tighter so it never clips on the 52 px card.
   const name = `<b class="st-name ${[...c.label].length > 8 ? 'long' : ''}">${esc(c.label)}</b>${c.pinned ? `<i class="st-pin" role="img" aria-label="${esc(t('fad.pinnedAria'))}"></i>` : ''}`;
-  const eff = !k.eff ? '' : k.eff.note ? `<span class="cd-eff cd-note">${esc(k.eff.note)}</span>`
+  const eff = !k.eff ? '' : k.eff.rb ? '' : k.eff.note ? `<span class="cd-eff cd-note">${esc(k.eff.note)}</span>`
     : `<span class="cd-eff${k.eff.cur ? '' : ' cd-follows'}">${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
-  if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + (k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : '') + eff;
+  if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + `<span class="cd-foot">${k.nowRec ? `<span class="cd-now">${esc(t('fad.cardVsRec'))} ${STAR_TEXT(k.nowRec)}</span>` : k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : ''}${k.eff && k.eff.rb ? readoutView(k.eff.rb) : ''}</span>` + eff;
   const bar = k.bar == null ? '' : `<i class="cd-bar" aria-hidden="true" style="--s:${(k.bar * 100).toFixed(1)}%;--v:${esc(c.segments[0] || '')}"></i>`;
   const use = k.use ? `<span class="cd-use"><b class="cd-tok">${esc(k.use[0])}</b>${k.use[1] ? ` <span class="cd-pct">${esc(k.use[1])}</span>` : ''}</span>` : '';
   return strip + name + `<span class="cd-big ${k.bigKind}">${esc(k.big)}</span>` + bar + use + eff;

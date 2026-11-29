@@ -94,17 +94,11 @@ extension CommunityCockpitEntryTests {
             let readings = entry.composition.dock.dockView.presentedReadingsForChecks
             XCTAssertFalse(readings.keys.contains { $0 == "plugin:calendar" || $0 == "calendar" }, "no calendar dial on the widget: \(readings.keys.sorted())")
             XCTAssertFalse(readings.values.contains { $0.pluginRing != nil && $0.subscriptionID.hasSuffix("calendar") })
-            await entry.settingsHost.present(paneID: "plugins")
-            let pane = try XCTUnwrap(entry.settingsHost.cockpitPluginsViewForChecks, "the normal entry attaches the Plugins pane")
-            pane.layoutSubtreeIfNeeded()
-            func node(_ root: NSView, _ id: String) -> NSView? {
-                if root.accessibilityIdentifier() == id { return root }
-                for child in root.subviews { if let found = node(child, id) { return found } }
-                return nil
-            }
-            XCTAssertNotNil(node(pane, "settings.cockpitPlugins.resources.enabled"), "the pane lists the user-facing plugins")
-            XCTAssertNil(node(pane, "settings.cockpitPlugins.calendar.enabled"), "no calendar control in Settings")
-            XCTAssertNil(node(pane, "settings.cockpitPlugins.calendar.name"))
+            // The normal entry builds no native panels (createsNativePanels: false), so there is no Plugins pane view to walk;
+            // the pane lists exactly CockpitPluginCatalogue.listed (its row layout is covered in CockpitPluginPreferencesTests).
+            let listed = CockpitPluginCatalogue.listed().map(\.id)
+            XCTAssertFalse(listed.contains("calendar"), "no calendar control in Settings: \(listed)")
+            XCTAssertTrue(listed.contains("resources"), "Settings still lists the user-facing plugins")
         }
     }
 

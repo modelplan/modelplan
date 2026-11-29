@@ -61,6 +61,7 @@ test('Resources over a selected fader: re-click reveals the existing comparison 
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'resources',enabled:true,pinned:false}],settings:{}}}))).toBe(true);
  expect(await receive(send('display',{data:build13Profile()}))).toBe(true);
+ await page.locator('[data-bank="1"]').click(); // C8 (owner 11-29): Astra sits on the second bank
  const fader=page.locator('.fd-ch:not(.empty) .fd-strip[aria-label*="Astra"]').first();
  await expect(fader).toHaveAttribute('aria-label',/not reported|未报告/i);
  await fader.click();await expect(page.locator('.pg-compare')).toBeVisible();

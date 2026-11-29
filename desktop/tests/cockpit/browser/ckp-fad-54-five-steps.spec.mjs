@@ -14,7 +14,7 @@ const effort=(e,ability,cost,star=false)=>({effort:e,label:e,star,ability,cost,t
 function throttleData(){
  const data=visualFixture().data;
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-11-12T00:00:00Z',source:'client',truncated:false,models:[
-  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',33.9,.13),effort('medium',39.8,.25,true),effort('high',42.8,.38),effort('xhigh',46,.63),effort('max',47.5,1.06)]},
+  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',63.9,.13),effort('medium',69.8,.25,true),effort('high',72.8,.38),effort('xhigh',76,.63),effort('max',77.5,1.06)]},
   {id:'opus',name:'Opus 5.5',developerId:'anthropic',recommended:'medium',efforts:[effort('low',45.6,1.2),effort('medium',55.4,2.9,true),effort('high',58.1,3.95),effort('xhigh',60.1,7.5),effort('max',62.4,13)]},
   {id:'glm',name:'GLM-5.3',developerId:'zhipu',recommended:'max',efforts:[effort('max',40,1,true)]},
  ]};
@@ -185,11 +185,12 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  // macrevb-1052-4: with the pointer still down the card already shows the tentative effort.
  await page.mouse.move(t.x,xhigh,{steps:2});
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','Trying']);
+ // owner choice 11-29 (option B): the card's foot is the reference line, then one signed value per line (the arrows are drawn, so only the digits show): ability 4 %, cost $66 %
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  await page.mouse.move(t.x,xhigh+2,{steps:2});await page.mouse.up(); // released near XHigh: snaps to it
  await expect(travel).toHaveAttribute('data-trial','XHigh');
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','Trying']);
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  expect(await lever.getAttribute('data-frame')).toBe(frame);
  // 4 release: nothing changes; the trial stays.
  await page.waitForTimeout(400);

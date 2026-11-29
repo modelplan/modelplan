@@ -7,11 +7,12 @@ import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixtur
 import {visualFixture} from '../visual-fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
-const model=(id,developerId,rec='medium')=>({id,name:'Synthetic '+id,developerId,recommended:rec,efforts:[{effort:'low',label:'Low',star:rec==='low',ability:30,cost:1,time:null},{effort:'medium',label:'Med',star:rec==='medium',ability:40,cost:2,time:null},{effort:'high',label:'High',star:rec==='high',ability:50,cost:3,time:null}]});
+// C8 (owner 11-29): the order is 7-day tokens, then ability at ★; `shift` lifts a model's abilities so the order stays claude-a, gpt-a, gpt-b, then the rest.
+const model=(id,developerId,rec='medium',shift=0)=>({id,name:'Synthetic '+id,developerId,recommended:rec,efforts:[{effort:'low',label:'Low',star:rec==='low',ability:30+shift,cost:1,time:null},{effort:'medium',label:'Med',star:rec==='medium',ability:40+shift,cost:2,time:null},{effort:'high',label:'High',star:rec==='high',ability:50+shift,cost:3,time:null}]});
 const CODEX='0000000000000001',CLAUDE='0000000000000002',CURSOR='0000000000000003';
 function fixture(){
  const data=visualFixture().data;
- const publication=[model('gpt-a','openai'),model('claude-a','anthropic','high'),model('gpt-b','openai','low')];
+ const publication=[model('gpt-a','openai','medium',8),model('claude-a','anthropic','high'),model('gpt-b','openai','low',15)];
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-10-24T12:00:00Z',source:'client',truncated:true,models:publication};
  data.details.publishedModels=[...publication,model('claude-b','anthropic'),model('gemini-a','google'),model('gpt-c','openai'),model('gpt-d','openai')];
  data.details.sessions=[{sessionRef:'00000000000000a1',source:'claude',subscriptionRef:null,model:'claude-a',effort:'high',projectLabel:null,lastObservedAt:new Date().toISOString(),state:'running',rate:null}];
