@@ -26,5 +26,9 @@ register('mfd', {
   wuCutScope: ['text', '只列出全部订阅前列的行；其余计入"其他"，不按订阅区分', 'Only the top rows of all subscriptions are listed; the rest are in "other", not split by subscription'],
   wuMoreBelow: ['line', '另有 {n} 个会话不在列表中', {one: '{n} more session not listed', other: '{n} more sessions not listed'}],
   wuScopedTop: ['text', '仅列出本订阅排名靠前的会话', "Only this subscription's top-ranked sessions are listed"],
+  wuScopeNote: ['text', '「全部」另含{what}：{n} 行 · {t} token（不在这个订阅的视图里）', 'All also holds {what}: {n} rows · {t} tokens (not in this subscription\'s view)'],
+  wuScopeOtherSubs: ['text', '其他订阅', 'other subscriptions'],
+  wuScopeReview: ['text', '自动审查', 'Auto Review'],
+  wuScopeJoin: ['text', '{a}和{b}', '{a} and {b}'],
   wuCombined: ['aria', '全部订阅的项目合计', 'Project total across subscriptions'],
 });

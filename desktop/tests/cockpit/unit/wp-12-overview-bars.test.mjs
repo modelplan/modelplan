@@ -67,11 +67,11 @@ test('WP-12 axis names the two ends only (7 days), plus the middle at 30 days, 2
  assert.deepEqual([...month.matchAll(/class="ov-ax"[^>]*>([^<]*)</g)].map(m=>m[1]),['−29d','−14d','Today']);
  assert.match(month,/data-buckets="30"/);
 });
-test('WP-12 totals row: ≈cost large, tokens beside it, "per day" on the right, no bars without price data',()=>{
+test('WP-12 totals row: tokens large (D464), ≈cost small beside it, "per day" on the right, no bars without price data',()=>{
  const withCost={now,accounts:[A],daily:[dailyOf(A,[10,0,0,0,0,0,0])],alerts:[],
   cost:{daily:[{...dailyOf(A,[100,50,50,0,0,0,183]),unpriced:days([0,0,0,0,0,0,167])}],hourly:[]}};
  const html=overview.render(withCost,ui);
- assert.match(html,/class="ov-total">≈\$383</);assert.match(html,/class="ov-per">≈\$55\/day</);
+ assert.match(html,/class="ov-usd">≈\$383</);assert.doesNotMatch(html,/class="ov-total">≈/);assert.match(html,/class="ov-per">≈\$55\/day</);
  assert.match(html,/4% of use has no public price/);
  const noPrice=overview.render({...withCost,cost:null},ui);
  assert.doesNotMatch(noPrice,/ov-chart|≈/);assert.match(noPrice,/class="ov-total">10</);
@@ -79,7 +79,7 @@ test('WP-12 totals row: ≈cost large, tokens beside it, "per day" on the right,
 test('WP-12 a selected subscription counts only itself in totals and bars',()=>{
  const d={now,accounts:[A,B],daily:[dailyOf(A,[1]),dailyOf(B,[1])],alerts:[],cost:{daily:[dailyOf(A,[10]),dailyOf(B,[90])],hourly:[]}};
  const html=overview.render(d,{...ui,scope:'A'});
- assert.match(html,/class="ov-total">≈\$10</);assert.doesNotMatch(html,/data-sub="B"/);
+ assert.match(html,/class="ov-usd">≈\$10</);assert.doesNotMatch(html,/data-sub="B"/);
 });
 test('WP-12 alert rows: three or more unreadable subscriptions merge into one grey line; at most four lines',()=>{
  const grey=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'unreadable',text:'S'+i+' not read'}));
@@ -150,15 +150,15 @@ test('macrevc-1057-4 the unpriced note is calculated for the selected subscripti
 test('macrevc-1057-5 Today is the local calendar day\'s daily cost, whatever the hourly buckets say',()=>{
  const yesterday=new Date(2026,10,3,13).toISOString();
  const a=overview.render(viewData(wireOf({daily:[bucket(1,'codex',9,10,0),bucket(0,'codex',1,10,0)],hourly:[{at:yesterday,source:'codex',estimatedUsd:9,pricedTokens:10,unpricedTokens:0},{at:new Date(2026,10,4,11).toISOString(),source:'codex',estimatedUsd:1,pricedTokens:10,unpricedTokens:0}]})),{...ui,days:24});
- assert.match(a,/class="ov-total">≈\$1</,'$9 yesterday and $1 today');
+ assert.match(a,/class="ov-usd">≈\$1</,'$9 yesterday and $1 today');
  const b=overview.render(viewData(wireOf({daily:[bucket(0,'codex',9,10,0),bucket(3,'codex',1,10,0)]})),{...ui,days:24});
- assert.match(b,/class="ov-total">≈\$9</,'a daily-only cost still counts');
+ assert.match(b,/class="ov-usd">≈\$9</,'a daily-only cost still counts');
 });
 
 test('macrevc-1057-6 the period token total counts every token the cost counts, priced or not',()=>{
  const wire=wireOf({daily:[bucket(1,'codex',1,9000,1000),bucket(0,'codex',0,0,0)]});
  const d=viewData(wire);d.daily=[{...dailyOf(A,[1200]),}];
- assert.match(overview.render(d,ui),/class="ov-tok">10k</);
+ assert.match(overview.render(d,ui),/class="ov-total">10k</);
 });
 
 test('macrevc-1057-7 a range with no priced usage shows no cost, only its tokens and the unpriced note',()=>{

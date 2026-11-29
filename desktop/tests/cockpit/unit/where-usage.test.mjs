@@ -65,9 +65,9 @@ test('§7.2 a project row opens its sessions; sessions rank by tokens, a running
  assert.deepEqual(rows(where.render(data(),ui({where:'time',project:'unattributed'}))).map(x=>x.ref),['2222222222222222']);
 });
 
-test('a session without a title or project reads its bucket, never a path',()=>{
+test('a session without a title or project reads tool, bucket and start time (b7-owner-3), never a path',()=>{
  const html=where.render(data(),ui({where:'time'}));
- assert.match(html,/Untitled session/);assert.match(html,/codex · Independent chats/);
+ assert.doesNotMatch(html,/Untitled session/);assert.match(html,/Codex · Independent chats · \d\d:\d\d/);assert.match(html,/codex · Independent chats/);
 });
 
 test('a subscription scope keeps its own rows and drops the global Auto Review and other rows',()=>{

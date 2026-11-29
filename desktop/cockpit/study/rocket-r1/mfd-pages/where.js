@@ -8,6 +8,7 @@ import {scopedProject} from '../project-attribution.js';
 import {esc, tok, dhm, stamp, chip, bolt, approxCost, when} from './fmt.js';
 import {accountOf, modelOf, poolsIn, sessionsIn, accountsIn, rangeOf} from './scope.js';
 import {rangeWord} from './page-range.js';
+import {toolName} from '../session-line.js';
 
 // TODO(#1050, WP-06): the ≈cost cell stays empty until the client-v1.6 price data (~11-21) reaches this page.
 // 项目 (CKP-MFD-67): one row per project: colour chip, name, model and effort, ≈cost (empty until WP-06's prices reach
@@ -55,6 +56,27 @@ export function projectName(p) {
   if (kindWord(p.kind)) return t(kindWord(p.kind));
   return p.label || t(p.hidden ? 'mfd.wuHidden' : 'mfd.wuUnnamed');
 }
+// b7-owner-11k: the producer keys the "no project" bucket per source and rule, so one range can list the same bucket
+// twice. Rows of the same bucket kind (none, home, independent) are one row: tokens, cost, share and sessions added, every
+// project reference kept (`refs`) so the row opens the sessions of all of them. A named project is never folded into a bucket.
+const add = (a, b) => a == null || b == null ? null : a + b;
+function mergeBuckets(list) {
+  const out = [], at = new Map();
+  for (const p of list) {
+    if (!kindWord(p.kind)) { out.push(p); continue; }
+    const first = at.get(p.kind);
+    if (!first) { const row = {...p, refs: [p.ref]}; at.set(p.kind, row); out.push(row); continue; }
+    first.refs.push(p.ref);
+    first.sessions += p.sessions; first.share += p.share; first.running = first.running || p.running;
+    first.cost = first.cost == null && p.cost == null ? null : (first.cost ?? 0) + (p.cost ?? 0);
+    first.tokens = {total: first.tokens.total + p.tokens.total, input: add(first.tokens.input, p.tokens.input), output: add(first.tokens.output, p.tokens.output), cacheRead: add(first.tokens.cacheRead, p.tokens.cacheRead), cacheWrite: add(first.tokens.cacheWrite, p.tokens.cacheWrite), complete: first.tokens.complete && p.tokens.complete};
+    first.firstAt = first.firstAt == null ? p.firstAt : p.firstAt == null ? first.firstAt : Math.min(first.firstAt, p.firstAt);
+    first.lastAt = first.lastAt == null ? p.lastAt : p.lastAt == null ? first.lastAt : Math.max(first.lastAt, p.lastAt);
+    first.subs = [...new Set([...first.subs, ...p.subs])];
+  }
+  return out;
+}
+const refsOf = p => p.refs ?? [p.ref];
 export function sessionProject(x) {
   if (kindWord(x.projectKind) || x.projectState === 'none') return t(kindWord(x.projectKind) || 'mfd.wuNone');
   if (x.projectState === 'hidden') return t('mfd.wuHidden');
@@ -87,6 +109,15 @@ function otherRow(o, ui) {
   const name = t('mfd.wuOther', {n: o.count});
   return `<div class="wd wu wu-other" data-tip="${esc(rowTip(name, o, ui))}"><i class="chip" data-v="var(--lcd-ghost)"></i><span class="wd-n">${esc(name)}</span>${cells(o)}</div>`;
 }
+// b7-owner-3/11k: 全部 holds rows a scoped view cannot show: other subscriptions' use (and tools with no readable
+// subscription) and the Auto Review row, which has no per-subscription split. The scoped page says so and how much.
+function scopeNote(hidden, w, ui) {
+  if (!ui.scope) return '';
+  const review = w.review?.tokens.total ?? 0, tokens = hidden.reduce((s, r) => s + r.tokens.total, 0) + review, n = hidden.length + (w.review ? 1 : 0);
+  if (!n || !(tokens > 0)) return '';
+  const what = hidden.length && w.review ? t('mfd.wuScopeJoin', {a: t('mfd.wuScopeOtherSubs'), b: t('mfd.wuScopeReview')}) : t(hidden.length ? 'mfd.wuScopeOtherSubs' : 'mfd.wuScopeReview');
+  return `<p class="wu-cut wu-scope">${esc(t('mfd.wuScopeNote', {what, n, t: tok(tokens)}))}</p>`;
+}
 const byTokens = (a, b) => b.tokens.total - a.tokens.total;
 // The range header with its measured total (board ①): "7d · 12 projects · 1.2B · ≈$310"; scoped, the count only, since
 // the window total is all subscriptions'.
@@ -102,21 +133,21 @@ const cutNote = (count, ui) => ui.scope && count > 0 ? `<p class="wu-cut">${esc(
 const barColour = (d, subs, bucket) => !bucket && subs.length === 1 ? accountOf(d, subs[0])?.colour ?? null : null;
 const withBar = (html, colour) => colour ? html.replace('<i class="wu-bar"', `<i class="wu-bar" data-v="${esc(colour)}"`) : html;
 function usageProjects(d, ui, w) {
-  const rows = w.projects.filter(p => !ui.scope || p.subs.includes(ui.scope));
+  const all = mergeBuckets(w.projects), rows = all.filter(p => !ui.scope || p.subs.includes(ui.scope));
   const list = [...rows, ...extras(w, ui)].sort(byTokens);
-  if (!list.length) return `<p class="mp-empty">${t('mfd.noSessions')}</p>${cutNote(w.otherProjects.count, ui)}`;
-  const n = ui.scope ? rows.length : w.projectCount;
+  if (!list.length) return `<p class="mp-empty">${t('mfd.noSessions')}</p>${cutNote(w.otherProjects.count, ui)}${scopeNote(all.filter(r => !rows.includes(r)), w, ui)}`;
+  const n = ui.scope ? rows.length : w.projectCount - (w.projects.length - all.length);
   return `${header(t('mfd.whProjTitle', {r: rangeWord({range: rangeOf(ui)}), n}), w, ui)}<div class="wd-list wu-list" tabindex="0">${list.map(p => {
     if (p.review) return reviewRow(d, p, ui);
     const bucket = !!kindWord(p.kind), name = projectName(p), colour = bucket ? 'var(--lcd-muted)' : accountOf(d, p.subs[0])?.colour || 'var(--lcd-muted)';
     const meta = [t('mfd.wuSessions', {n: p.sessions}), modelName(d, p.model, p.modelApprox) + (p.effort ? ' ' + p.effort : ''), ui.scope ? t('mfd.wuCombined') : ''].filter(Boolean);
     return `<button class="wd wu${bucket ? ' wu-bucket' : ''}" type="button" data-mfd="proj:${esc(p.ref)}" data-tip="${esc(rowTip(name, p, ui, meta))}"><i class="chip" data-v="${esc(colour)}"></i><span class="wd-n">${runMark(p.running)}${esc(name)}</span>${withBar(cells(p), barColour(d, p.subs, bucket))}</button>`;
-  }).join('')}${otherRow(w.otherProjects, ui)}</div>${cutNote(w.otherProjects.count, ui)}`;
+  }).join('')}${otherRow(w.otherProjects, ui)}</div>${cutNote(w.otherProjects.count, ui)}${scopeNote(all.filter(r => !rows.includes(r)), w, ui)}`;
 }
 function usageSessions(d, ui, w) {
   let rows = w.sessions.filter(x => !ui.scope || x.sub === ui.scope);
-  const project = ui.project ? w.projects.find(p => p.ref === ui.project) : null;
-  if (ui.project) rows = rows.filter(x => (x.projectRef ?? 'unattributed') === ui.project);
+  const project = ui.project ? mergeBuckets(w.projects).find(p => refsOf(p).includes(ui.project)) : null;
+  if (ui.project) rows = rows.filter(x => (project ? refsOf(project) : [ui.project]).includes(x.projectRef ?? 'unattributed'));
   const back = ui.project ? `<button class="wu-back" type="button" data-mfd="where:all">${esc(t('mfd.wuAllSessions'))}</button>` : '';
   // macrevb-1303-7: the Auto Review row joins before the empty test, so a range with only background runs shows them.
   // D470 (recommendation 4): sorted by tokens; a running session is marked ▶, not pinned.
@@ -130,16 +161,17 @@ function usageSessions(d, ui, w) {
     const tokens = Math.max(0, project.tokens.total - rows.reduce((s, x) => s + x.tokens.total, 0));
     more = {count: project.sessions - rows.length, tokens: {...project.tokens, total: tokens, complete: false}, share: Math.max(0, project.share - rows.reduce((s, x) => s + x.share, 0)), cost: null};
   }
+  const scopeSess = ui.project ? '' : scopeNote(w.sessions.filter(x => x.sub !== ui.scope), w, ui);
   const scopedNote = scopedCut ? `<p class="wu-cut">${esc(t('mfd.wuScopedTop'))}</p>` : '';
   if (!list.length && !more && !scopedCut) return `${back}<p class="mp-empty">${t('mfd.noSessions')}</p>${cutNote(w.otherSessions.count, ui)}`;
   const title = project ? t('mfd.wuProjSess', {p: projectName(project), n: ui.scope ? rows.length : project.sessions}) : t('mfd.whSessTitle', {r: rangeWord({range: rangeOf(ui)}), n: ui.scope ? rows.length : w.sessionCount});
   const moreRow = more ? `<div class="wd wu wu-other" data-tip="${esc(t('mfd.wuMoreBelow', {n: more.count}))}"><i class="chip" data-v="var(--lcd-ghost)"></i><span class="wd-n">${esc(t('mfd.wuMoreBelow', {n: more.count}))}</span>${cells(more)}</div>` : '';
   return `${back}${project ? `<div class="wd-h">${esc(title)}</div>` : header(title, w, ui)}<div class="wd-list wu-list wu-sess" tabindex="0">${list.map(x => {
     if (x.review) return reviewRow(d, x, ui);
-    const a = accountOf(d, x.sub), name = x.title || t('mfd.wuUntitled'), where = sessionProject(x);
+    const a = accountOf(d, x.sub), where = sessionProject(x), name = x.title || `${toolName(x.tool)} · ${where} · ${stamp(x.firstAt ?? x.lastAt, ui)}`;
     const meta = `${x.tool} · ${where} · ${modelName(d, x.model, x.modelApprox)}${x.effort ? ' ' + x.effort : ''} · ${x.running ? '▶' : stamp(x.lastAt, ui)}`;
     return `<div class="wd wu wu-s${x.running ? ' run' : ''}" data-session="${esc(x.ref)}" data-tip="${esc(rowTip(name, x, ui, [`${x.tool} · ${where}`, modelName(d, x.model, x.modelApprox)]))}"><i class="chip" data-v="${esc(a?.colour || 'var(--lcd-muted)')}"></i><span class="wd-n">${runMark(x.running)}${esc(name)}<small class="wu-meta">${esc(meta)}</small></span>${withBar(cells(x), a?.colour ?? null)}</div>`;
-  }).join('')}${moreRow}${ui.project ? '' : otherRow(w.otherSessions, ui)}</div>${ui.project ? scopedNote : cutNote(w.otherSessions.count, ui)}`;
+  }).join('')}${moreRow}${ui.project ? '' : otherRow(w.otherSessions, ui)}</div>${ui.project ? scopedNote : cutNote(w.otherSessions.count, ui)}${scopeSess}`;
 }
 
 export const where = {
