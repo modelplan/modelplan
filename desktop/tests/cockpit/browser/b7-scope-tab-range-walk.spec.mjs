@@ -8,7 +8,14 @@ import {appearance,commands,pageId,shell,currentSample,excludePortholeFlicker} f
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 test.use({timezoneId:'UTC'});
 
-for(const scenario of walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoading)&&s.name!=='empty'))test(`b7-owner-19 scope x tab x range walk: ${scenario.name}`,async({page})=>{
+// b7-owner-19 data shape: ONE readable subscription plus FIVE unreadable ones (not signed in / not recognised).
+function oneReadableFiveUnreadable(){
+ const base=walkScenarios(WALK_CLOCK).find(s=>s.name==='zcode-unreadable'),data=structuredClone(base.data);
+ const unreadable=data.projection.rows.at(-1);unreadable.surfaces=['dock','menu','settings'];
+ for(let i=1;i<5;i++){const row=structuredClone(unreadable);row.id='unread'+i;row.name={en:'Tool '+i,zh:'工具'+i};data.projection.rows.push(row);}
+ return [{name:'one-readable-five-unreadable-seen',data,plugins:base.plugins,seen:[]},{name:'one-readable-five-unreadable-listed',data:structuredClone(data),plugins:base.plugins}];
+}
+for(const scenario of [...walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoading)&&s.name!=='empty'),...oneReadableFiveUnreadable()])test(`b7-owner-19 scope x tab x range walk: ${scenario.name}`,async({page})=>{
  test.setTimeout(120000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
@@ -16,6 +23,7 @@ for(const scenario of walkScenarios(WALK_CLOCK).filter(s=>(s.data??s.afterLoadin
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,locale:'zh-CN'},shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ if(scenario.seen)expect(await receive(send('seen',{ids:scenario.seen}))).toBe(true);
  expect(await receive(send('plugins',{plugins:scenario.plugins}))).toBe(true);
  expect(await receive(send('display',{data:scenario.data??scenario.afterLoading}))).toBe(true);
  const scopes=[...(await page.locator('.eng-krow [data-all]').count()?['all']:[]),...await page.locator('.eng-keys .ek[data-sub]').evaluateAll(k=>k.map(b=>b.dataset.sub))];
