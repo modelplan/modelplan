@@ -177,6 +177,14 @@ extension ReaderCauseTable {
             }
             return .init(reason: .init("Reading permission needed", "需要读取授权"),
                          action: .init("Review permission in Settings", "在设置检查授权"), target: .openSettings)
+        case "consent_denied":
+            // b7-owner-11g: a refused scope offers the way back, never a bare explanation.
+            if rowIsGLM(tool) {
+                return .init(reason: .init("ZCode sign-in found; reading it was not allowed", "已找到 ZCode 登录，但未允许读取"),
+                             action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
+            }
+            return .init(reason: .init("Reading was not allowed", "未允许读取"),
+                         action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
         default:
             return nil
         }
