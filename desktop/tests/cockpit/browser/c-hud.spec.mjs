@@ -36,8 +36,8 @@ test('CKP-PORT-03 G3-202 the tall HUD axis starts at 11 px, below the plot top i
  const box=await axis.evaluate(p=>{const b=p.getBBox();return [b.x,b.y,b.width,b.height];});
  expect(box).toEqual([8,11,145,54]);
 });
-test('CKP-PORT-03 HUD B sits at window-local (76,24)',async({page})=>{
- await open(page);expect(await local(page)).toEqual([76,24,180,160]);
+test('CKP-PORT-03 HUD B sits at window-local (76,34) (b7-owner-1: 10 px lower than (76,24))',async({page})=>{
+ await open(page);expect(await local(page)).toEqual([76,34,180,160]);
 });
 // D371 B2 option A (owner 11-21): no panel, one edge-fading scrim, a 1 px dark text outline, inside the safe area, whole rows only.
 test('CKP-PORT-03 D371 the HUD has no panel: transparent box, no border, no shadow, one scrim fading to nothing at its edge',async({page})=>{

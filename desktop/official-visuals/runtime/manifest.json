@@ -459,7 +459,7 @@
     {
       "file": "porthole-stills/manifest.json",
       "kind": "porthole-manifest",
-      "sha256": "f158602583a29288c62f41fc5701ba5880ec3e08c35d0fb1616b36a5d30c7db0",
+      "sha256": "eb4decb181897a0c27c7cfddacd8a54d09816afb1546fed7e74c59f5f751f7a2",
       "bytes": 634895,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": null
@@ -467,7 +467,7 @@
     {
       "file": "porthole-stills/SHA256SUMS",
       "kind": "porthole-checksums",
-      "sha256": "a894240a12bc76944c5f3147dddda73ad9c422474b34821ae78aa7065126589b",
+      "sha256": "719a47bb2758296a83c0d66f611f7af6fe9bcd2efd5334b4dec90687f475984b",
       "bytes": 108292,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": null
@@ -4599,8 +4599,8 @@
     {
       "file": "porthole-stills/assets/projected/306bdee30163-background.png",
       "kind": "porthole-background",
-      "sha256": "2e7c3e6a99d3e6a02a5e752cce0428028a4c0055d3ebdcd0e78d54b8277a7544",
-      "bytes": 142122,
+      "sha256": "2c3d49e283a9a1e171ff6b1a9678d8dc4d2085e49a2b9f019ff2c17cb59feea0",
+      "bytes": 145276,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -4846,8 +4846,8 @@
     {
       "file": "porthole-stills/assets/projected/3486f2a61abe-background.png",
       "kind": "porthole-background",
-      "sha256": "eded260023501f76d13031fc117d66b7731fc93277ec88809f5f986a4df95857",
-      "bytes": 137965,
+      "sha256": "66ffbc75ec463c330d323638c11e853ac694971487755fce3955439e3c9752ec",
+      "bytes": 143281,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -5249,8 +5249,8 @@
     {
       "file": "porthole-stills/assets/projected/3918fdc04666-background.png",
       "kind": "porthole-background",
-      "sha256": "e6a31f20eddcf861dba6638045b858eb12df77adc8e1259c15197ea48c53b951",
-      "bytes": 139027,
+      "sha256": "b676c6d1a5498d7b0fbad8e41a95b1651d69fa4e3b42ba2d34ebfc652a33b478",
+      "bytes": 142628,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -5743,8 +5743,8 @@
     {
       "file": "porthole-stills/assets/projected/4996478d09de-background.png",
       "kind": "porthole-background",
-      "sha256": "4fd202c10a497d4f5968b939cdf958ec5fc2c9ae23ffb64a09b8cfede195835b",
-      "bytes": 155237,
+      "sha256": "973a85f439789c995e19760cb21fba5c96761e9c5f4a4fba21da5292fe706d3f",
+      "bytes": 167001,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -6237,8 +6237,8 @@
     {
       "file": "porthole-stills/assets/projected/4ff2bad27654-background.png",
       "kind": "porthole-background",
-      "sha256": "e2a945f88b016ded2ce78517a399ef12c81e03a46734aa5bfc3ddd2989dbf534",
-      "bytes": 138099,
+      "sha256": "f89b907f0e4368723c873194fa8fd114b8fb8019c005e8693b747b102b263e67",
+      "bytes": 142307,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -9136,8 +9136,8 @@
     {
       "file": "porthole-stills/assets/projected/9b5c04263dca-background.png",
       "kind": "porthole-background",
-      "sha256": "ae6efc34d92eb4b3020b79da53e7e6af56fda6ea480f8a1c71691ff15d43a5af",
-      "bytes": 139253,
+      "sha256": "65078de074d8cb8922f81d126b48cdeffbe27a6125cb3a6f5962dce78bfee13f",
+      "bytes": 140397,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,
@@ -11580,8 +11580,8 @@
     {
       "file": "porthole-stills/assets/projected/f87e4058a747-background.png",
       "kind": "porthole-background",
-      "sha256": "20a34cf5fc6a08af01097828bffc489bcb1fc8d7cebbc11f5851edaf7f3a7a61",
-      "bytes": 139228,
+      "sha256": "0fc26fe3b7c3a924ee7707d56a10b67daf0831682113b22f8d4c105693e89e03",
+      "bytes": 143999,
       "license": "LicenseRef-ModelPlan-Visuals-1.0",
       "size": {
         "width": 1272,

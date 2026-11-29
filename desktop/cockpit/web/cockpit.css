@@ -137,8 +137,8 @@ html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="o
 #cockpit[data-layout] .hud.hud-b{position:absolute;right:auto;bottom:auto;min-width:0;max-width:none;min-height:0;padding:0;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;cursor:default}
 /* D371 B2 option A (owner 11-21, CKP-PORT-03): no panel. One scrim that fades to nothing at every edge sits behind the
    text, and every letter carries a 1 px dark outline so it reads on the bright earth limb. The HUD block itself stays at
-   (76,24) 180x160, inside the safe area (10 px in from the glass's curved edge); the scrim never grows past the port. */
-#cockpit[data-layout] .hud.hud-b{left:58px;top:10px;width:180px;height:160px;display:block;background:none;border-radius:0}
+   (76,34) 180x160 (b7-owner-1: 10 px lower than the first (76,24)), inside the safe area (10 px in from the glass's curved edge); the scrim never grows past the port. */
+#cockpit[data-layout] .hud.hud-b{left:58px;top:20px;width:180px;height:160px;display:block;background:none;border-radius:0}
 #cockpit .hud::before{content:"";position:absolute;inset:-16px -48px;z-index:-1;pointer-events:none;background:radial-gradient(ellipse closest-side at 50% 50%,rgba(0,0,0,.25) 0,rgba(0,0,0,.16) 65%,rgba(0,0,0,0) 100%)}
 #cockpit .hud{isolation:isolate}
 #cockpit .hud .hp,#cockpit .hud .hp b,#cockpit .hud .hp-n,#cockpit .hud .hp-rec,#cockpit .hud .hud-axis-label,#cockpit .hud .hud-rank{-webkit-text-stroke:1px rgba(0,0,0,.6);paint-order:stroke fill}

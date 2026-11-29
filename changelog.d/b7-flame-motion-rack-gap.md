@@ -1,1 +1,2 @@
 Cockpit: the engine flames now animate whenever the cockpit is visible (not only while it is the key window), so a burn started from the shortcut or with another app in front is no longer a still picture; the closed cockpit's launch rack now ends on the cap art instead of hanging 7 px above it.
+Cockpit: the porthole's night plates are re-baked at k=0.9 (D461 recipe), the glass-edge pane is at half strength and the HUD sits 10 px lower; the flame flipbook is a translated layer so the full-thrust flame stays one jet of its approved length while it moves.
