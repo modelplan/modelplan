@@ -207,7 +207,9 @@ for(const theme of ['night','day'])for(const dsf of [1,2])for(const [tier,height
     expect(Math.abs((down?rod.bottom:rod.top)-rows[to]),'rod ends on the ghost detent').toBeLessThanOrEqual(.6);
     expect(Math.abs(await grip(ch)-rows[from]),'lever grip on its own detent row').toBeLessThanOrEqual(.6);
     // D405: every part sits on the (tilted-face) slot line at its own row
-    for(const [name,x,y] of [['ghost',ghost.x,ghost.y],['rod',rod.x,rod.y],['lever',lever.x,await grip(ch)]])expect(Math.abs(x-await slotLine(ch,y)),name+' on the slot line').toBeLessThanOrEqual(.5);
+    for(const [name,x,y] of [['ghost',ghost.x,ghost.y],['lever',lever.x,await grip(ch)]])expect(Math.abs(x-await slotLine(ch,y)),name+' on the slot line').toBeLessThanOrEqual(.5);
+    // B7: the rod is vertical like the baked arm and carried by the ghost's own x translate
+    expect(Math.abs(rod.x-ghost.x),'rod x follows the ghost').toBeLessThanOrEqual(.5);expect(Math.abs(rod.width-5*TALL_U),'rod unskewed width').toBeLessThanOrEqual(.5);
     // the rod is faint but visible; in the day theme it is the dark blue
     // the ghost rod is as wide as the real lever's rod (5 u)
     // the rod's own width (its box, before the skew along the tilted slot line: macrevb-1229-2)

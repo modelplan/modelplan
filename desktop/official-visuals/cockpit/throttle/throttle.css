@@ -26,16 +26,18 @@
 .dk-fad .fd-tline{--rod:var(--trial);display:block;position:absolute;z-index:2;left:50%;width:calc(5 * var(--u));margin-left:calc(-2.5 * var(--u));border-radius:1px;background:color-mix(in srgb,var(--rod) 25%,transparent);box-shadow:0 0 3px color-mix(in srgb,var(--rod) 15%,transparent);pointer-events:none;
   top:calc(var(--fd-pad) + (100% - 2 * var(--fd-pad)) * min(var(--k0,0),var(--k1,0)));height:calc((100% - 2 * var(--fd-pad)) * max(var(--k0,0) - var(--k1,0),var(--k1,0) - var(--k0,0)))}
 .dk-fad .fd-tline[hidden]{display:none}
+/* B7 ghost lever (owner 11-28): the ghost grip is the W74 grip (74x21 px = 37 x 10.5 u, the real grip's size) tinted blue, and its rod follows the baked perspective: the real lever's arm is a vertical stick carried to the lever's row by the cap's x translate only (no skew), so the ghost rod is vertical and takes the translate of the ghost's own row (k1) instead of leaning with the slot. */
+.dk-fad .fd-tline{transform:none;translate:calc(var(--ch-off,0) * var(--fd-pitch) * (var(--tq,1) + (1 - var(--tq,1)) * var(--k1,0) - 1)) 0}
 /* G3-92 (owner 11-12): the ghost rod is as wide as the real lever's rod (5 u = 10 px of the baked arm) and only more transparent. The lever pivots about the slot centre (k .5), so the ghost's rod runs from that pivot to the ghost grip, like the real lever's own stick; drawn over the baked stick. */
-.dk-fad .fd-ghost{left:50%;width:calc(26 * var(--u));height:calc(10.5 * var(--u));margin:calc(-5.25 * var(--u)) 0 0 calc(-13 * var(--u));border:0;border-radius:0;box-shadow:none;
+.dk-fad .fd-ghost{left:50%;width:calc(37 * var(--u));height:calc(10.5 * var(--u));margin:calc(-5.25 * var(--u)) 0 0 calc(-18.5 * var(--u));border:0;border-radius:0;box-shadow:none;
   background:url('./assets/throttle/ghost-night.png') 0 0/100% 100% no-repeat;filter:drop-shadow(0 0 1px var(--trial)) drop-shadow(0 0 4px color-mix(in srgb,var(--trial) 55%,transparent))}
 .dk-fad .fd-ghost::after{content:none}
-.dk-fad .fd-peek{left:50%;width:calc(26 * var(--u));height:calc(10.5 * var(--u));margin:calc(-5.25 * var(--u)) 0 0 calc(-13 * var(--u));border-radius:calc(5 * var(--u))}
+.dk-fad .fd-peek{left:50%;width:calc(37 * var(--u));height:calc(10.5 * var(--u));margin:calc(-5.25 * var(--u)) 0 0 calc(-18.5 * var(--u));border-radius:calc(5 * var(--u))}
 /* D405: the ★ tick sits just right of the grip so the effort names in the gap beside it stay clear. */
 .dk-fad .fd-rec{left:calc(50% + 14 * var(--u));width:calc(3 * var(--u));height:max(1px,var(--u));margin-top:calc(-.5 * var(--u));border-radius:.5px;background:var(--gold-metal);box-shadow:none}
 .dk-fad .fd-rec .g-star{left:calc(3.5 * var(--u));top:calc(.5 * var(--u) - 4.25 * var(--u));width:calc(8.5 * var(--u));height:calc(8.5 * var(--u));fill:var(--gold-metal)}
 :root[data-theme="day"] .dk-fad .fd-slot{background-image:url('./assets/throttle/ghost-day.png')}
-:root[data-theme="day"] .dk-fad .fd-ghost{height:calc(10.25 * var(--u));margin-top:calc(-5.125 * var(--u));background-image:url('./assets/throttle/ghost-day.png')}
+:root[data-theme="day"] .dk-fad .fd-ghost{background-image:url('./assets/throttle/ghost-day.png')}
 body.reduced #cockpit .dk-fad .fd-cap{transition:none}
 @media(prefers-reduced-motion:reduce){#cockpit .dk-fad .fd-cap{transition:none}}
 :root[data-theme="day"] .dk-fad .fd-tline{--rod:#2a6fbf;background:color-mix(in srgb,var(--rod) 55%,transparent);box-shadow:0 0 3px color-mix(in srgb,var(--rod) 25%,transparent)} /* the day slot is dark: a dark blue needs more opacity to read */
