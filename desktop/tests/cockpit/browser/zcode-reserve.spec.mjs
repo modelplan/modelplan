@@ -47,6 +47,8 @@ for(const [locale,count,expiry] of [['en',/^3 resets$/,/20h/],['zh-CN',/^(重置
 
 test('a non-ZCode account with no reference shows no reserve from foreign facts',async({page})=>{
  await open(page,'en');
+ // The English page holds five columns (§3.1), so with the fixture's sixth account "other" sits on page 2.
+ await page.locator('.eng-pk[data-bpage="1"]').click();
  await expect(page.locator('.u11-engine-table .ec[data-col^="other#"]')).toHaveCount(1);
  await expect(reserve(page,'other').locator('.qrv-c')).toHaveCount(0);
  await expect(reserve(page,'other').locator('.qrv-p')).toHaveCount(0);
