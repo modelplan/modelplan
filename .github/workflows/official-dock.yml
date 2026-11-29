@@ -18,6 +18,8 @@ on:
       - 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/S1GalleryTests.swift'
       - 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DockContentProviderTests.swift'
       - 'desktop/native/ModelPlanDock/Native/DockInstrumentView.swift'
+      - 'desktop/native/ModelPlanDock/Native/DockCardView.swift'
+      - 'desktop/native/ModelPlanDock/Logic/**'
       - '.github/workflows/official-dock.yml'
       - '!**/*.md'
   push:
@@ -38,6 +40,8 @@ on:
       - 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/S1GalleryTests.swift'
       - 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DockContentProviderTests.swift'
       - 'desktop/native/ModelPlanDock/Native/DockInstrumentView.swift'
+      - 'desktop/native/ModelPlanDock/Native/DockCardView.swift'
+      - 'desktop/native/ModelPlanDock/Logic/**'
       - '.github/workflows/official-dock.yml'
 permissions:
   contents: read
