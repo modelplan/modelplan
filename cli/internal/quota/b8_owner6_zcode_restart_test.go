@@ -233,7 +233,16 @@ func TestB8Owner6IncompleteProviderRewriteKeepsTheSignIn(t *testing.T) {
 		t.Fatalf("the kept verdict was dropped without a key being found: %v", err)
 	}
 
-	// 3. ZCode finishes with a file that selects a key: the route moves, with no request sent first.
+	// 3. A complete revision that selects a rule with an empty key on an unsupported endpoint selects no key
+	// (macrev2-1348-1, round 2): the sign-in route and the reading stay.
+	time.Sleep(10 * time.Millisecond)
+	writeZCodeProviders(t, home, `{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"relay","config":{"access":{"type":"api-key","apiKey":""},"api":{"baseUrl":"https://relay.example.test/v1"}}}]},"defaultModelSelection":{"providerId":"relay"}}}`)
+	if err := refresh("empty key on a refused endpoint", now.Add(60*time.Minute)); errors.Is(err, consent.ErrReaderBusy) {
+		t.Fatalf("an empty key on a refused endpoint moved the route: %v", err)
+	}
+	kept("empty key on a refused endpoint", now.Add(61*time.Minute))
+
+	// 4. ZCode finishes with a file that selects a key: the route moves, with no request sent first.
 	time.Sleep(10 * time.Millisecond)
 	writeZCodeProviders(t, home, zcodeTemplateProvider)
 	before := z.calls.Load()

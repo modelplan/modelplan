@@ -937,6 +937,38 @@ const (
 	zcodeProviderKeyed                        // the file selects a key (usable or not, e.g. a refused relay endpoint)
 )
 
+// zcodeSelectedKeyText: the provider ZCode selected (config.defaultModelSelection.providerId) has a rule whose API-key
+// field holds text, whatever its endpoint. The key is only tested for presence and never kept.
+func zcodeSelectedKeyText(b []byte) bool {
+	var cfg struct {
+		Config struct {
+			ProviderConfigRules struct {
+				ProviderRules []struct {
+					ProviderID string `json:"providerId"`
+					Config     struct {
+						Access *struct {
+							APIKey *string `json:"apiKey"`
+						} `json:"access"`
+					} `json:"config"`
+				} `json:"providerRules"`
+			} `json:"providerConfigRules"`
+			DefaultModelSelection *struct {
+				ProviderID string `json:"providerId"`
+			} `json:"defaultModelSelection"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(b, &cfg) != nil || cfg.Config.DefaultModelSelection == nil {
+		return false
+	}
+	for _, rule := range cfg.Config.ProviderConfigRules.ProviderRules {
+		if rule.ProviderID == cfg.Config.DefaultModelSelection.ProviderID && rule.Config.Access != nil &&
+			rule.Config.Access.APIKey != nil && strings.TrimSpace(*rule.Config.Access.APIKey) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func zcodeProviderFileKeyless(path string) bool {
 	return zcodeProviderClassify(path) == zcodeProviderKeyless
 }
@@ -967,7 +999,10 @@ func zcodeProviderClassify(path string) zcodeProviderVerdict {
 		// macrev2-1348-1: ZCode rewrites the file in place; a read caught mid-write is not a classification.
 		return zcodeProviderUnknown
 	}
-	keyless := (state != "" && (code == "unsupported_login" || code == "no_key")) || (state == "" && strings.TrimSpace(key) == "")
+	// macrev2-1348-1 (round 2): a refused endpoint is a selected key only when the rule carries key text; a selected
+	// rule with an empty key selects no key, wherever it points.
+	keyless := (state != "" && (code == "unsupported_login" || code == "no_key")) || (state == "" && strings.TrimSpace(key) == "") ||
+		(code == "region_refused" && !zcodeSelectedKeyText(b))
 	zcodeKeylessMemo[path] = zcodeKeylessEntry{stamp, keyless}
 	if keyless {
 		return zcodeProviderKeyless
