@@ -241,6 +241,7 @@ actor EntrySyntheticClient: EngineClient {
         let application = app.settingsHost.application
         let dock = app.composition.dock, view = dock.dockView
         let first = "aaaaaaaaaaaaaaaa", second = "bbbbbbbbbbbbbbbb"
+        for _ in 0..<200 where application.editor.isSaving { try await Task.sleep(for: .milliseconds(10)) }
         var environment = application.editor.environment
         func optionArrow(keyCode: UInt16, order: [String], announcement: String) async throws {
             XCTAssertTrue(dock.interactionEnvironment().reducedMotion)
@@ -268,6 +269,8 @@ actor EntrySyntheticClient: EngineClient {
 
         environment.reduceMotion = false
         application.update(environment: environment)
+        // The previous reorder keeps the editor busy until its commit observers acknowledge; never start over it.
+        for _ in 0..<200 where application.editor.isSaving { try await Task.sleep(for: .milliseconds(10)) }
         _ = try await application.editor.commit(SettingsB20Edit.motion(.on))
         try await optionArrow(keyCode: 126, order: [first, second], announcement: "position 1 of 2")
     }
