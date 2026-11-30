@@ -96,12 +96,14 @@ final class SubscriptionRowModelTests: XCTestCase {
         var p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
         p.subscriptions = .init(order: ["a", "b"], hiddenIDs: ["b"])
         p.subscriptionSettings["a"] = .init()
-        let before = p
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let before = try encoder.encode(p)
         try SettingsB20Edit.showAllModels(true).apply(to: &p)
         XCTAssertTrue(p.showAllModels)
-        XCTAssertEqual(p.subscriptions, before.subscriptions); XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
+        XCTAssertEqual(p.subscriptions.order, ["a", "b"]); XCTAssertEqual(p.subscriptions.hiddenIDs, ["b"])
+        XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
         try SettingsB20Edit.showAllModels(false).apply(to: &p)
-        XCTAssertEqual(p, before)
+        XCTAssertEqual(try encoder.encode(p), before, "the whole document is unchanged after on then off")
     }
 
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
