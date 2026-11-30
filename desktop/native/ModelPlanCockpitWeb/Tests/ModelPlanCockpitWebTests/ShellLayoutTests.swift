@@ -161,7 +161,8 @@ final class ShellLayoutTests: XCTestCase {
             for closed in [false, true] {
                 let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1300, y: 1415, width: 20, height: 22), shutterClosed: closed, basis: basis))
                 assertNeverClipped(value, usable: usable, "basis \(small) closed \(closed)")
-                XCTAssertLessThanOrEqual(value.frame.height, (small - CockpitShellLayout.menuBarGap).rounded(.down), "fits the smallest display")
+                // D500: the body (the window less its flame-only strip and the closed porthole band) fits the smallest display's room.
+                XCTAssertLessThanOrEqual(CockpitShellLayout.fitBody * value.scale - value.portholeHeight, (small - CockpitShellLayout.menuBarGap).rounded(.down) + 1e-9, "fits the smallest display")
             }
         }
     }
@@ -291,7 +292,7 @@ final class ShellLayoutTests: XCTestCase {
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
         let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
-        XCTAssertEqual(rootBottom, usable.minY, accuracy: 1, "the hull's bottom on the visible frame's bottom edge")
+        XCTAssertEqual(rootBottom, usable.minY, accuracy: 2, "the hull's bottom on the visible frame's bottom edge (whole-point rounding of the canvas and the overhang)")
         XCTAssertGreaterThanOrEqual(rootBottom, usable.minY - 1e-9, "the hull itself never goes off screen")
         XCTAssertLessThan(moved.minY, usable.minY, "the flame runs off the bottom")
         XCTAssertEqual(moved.size, value.frame.size)

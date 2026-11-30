@@ -171,7 +171,8 @@ import XCTest
     page.titleDrag(.moved, point: CGPoint(x: 2800, y: 900))
     page.titleDrag(.ended, point: CGPoint(x: 2800, y: 900))
     XCTAssertFalse(page.isAttached, "a drag detaches")
-    assertInside(window.frame, b.visibleFrame, "the window followed the pointer onto B")
+    let reserve = try XCTUnwrap(page.placement()).fit.hullBottomInset
+    assertInside(hull(window.frame, reserve: reserve), b.visibleFrame, "the window followed the pointer onto B (a drag may hang the base reserve below the frame)")
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place on B is remembered")
   }
 
@@ -295,7 +296,9 @@ import XCTest
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement())
-    XCTAssertEqual(placed.frame.origin, origin, "replayed where it was left")
+    // D500: the cockpit is taller than A's room (its flame hangs below), so the top rule pulls the bottom-flush origin down.
+    XCTAssertEqual(placed.frame.origin.x, origin.x, "replayed where it was left")
+    XCTAssertEqual(placed.frame.maxY, a.visibleFrame.maxY, "under the menu bar, its flame below the visible frame")
     // Partly off A's bottom: pulled back inside A rather than dropped.
     let clamped = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 1300, y: -100), size: CGSize(width: 400, height: 300), screens: [a, b]))
     assertInside(clamped, a.visibleFrame, "clamped into the display it overlaps most")

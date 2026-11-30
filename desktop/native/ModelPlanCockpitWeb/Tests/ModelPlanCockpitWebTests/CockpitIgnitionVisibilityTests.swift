@@ -176,6 +176,9 @@ import XCTest
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, origin, "at its last position")
+    // D500: the cockpit is taller than A's room (its flame hangs below), so the top rule pulls the remembered bottom-flush origin down.
+    let placed = try XCTUnwrap(page.placement()).frame
+    XCTAssertEqual(placed.origin.x, origin.x, "at its last position")
+    XCTAssertEqual(placed.maxY, a.visibleFrame.maxY, "under the menu bar, its flame below the visible frame")
   }
 }

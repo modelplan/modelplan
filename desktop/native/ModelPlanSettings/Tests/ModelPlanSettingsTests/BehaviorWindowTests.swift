@@ -89,6 +89,7 @@ import XCTest
         controller.selectPane("cockpit")
         let popup = try XCTUnwrap(controller.choice(key: .cockpitSize))
         XCTAssertEqual(popup.itemArray.map(\.title), ["Auto (96 % on this screen)", "100 % (96 % on this screen)", "90 %", "85 %", "80 %"])
+        controller.selectPane("general")
         try await choose("zh-CN", key: .language, controller: controller)
         controller.selectPane("cockpit")
         let zh = try XCTUnwrap(controller.choice(key: .cockpitSize))
