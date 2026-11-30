@@ -8,7 +8,6 @@ export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && i
 // select these runners directly. Other triggers, OR bypasses and constructed
 // selectors fail; escaped YAML spellings are checked too.
 export const ALLOWED_ROUTES = new Set();
-export const OWNER_SWITCH_TERM = "vars.MAC_CI_RUNNER_V2 == 'self-hosted'";
 
 // The workflow reviewer (owner 2026-11-15 pilot). Only pr-review.yml may name the review runner, with exactly
 // this line, and it may start only from workflow_run or workflow_dispatch: both run main's definition, so a PR
@@ -392,10 +391,7 @@ function lineProblems(raw, problems, path = "") {
   if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
   if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
   if (/^runs-on:.*\b(format|join)\(/.test(line)) problems.add("dynamically constructed runner label");
-  // D512: an owner-only caller job must decline when the owner pool is not switched on, so its if: may read the switch.
-  // That comparison alone is allowed there; it names no route, and every other self-hosted mention stays refused.
-  const routeLine = /^if:/.test(line) ? line.split(OWNER_SWITCH_TERM).join("") : line;
-  if ((routeLine.includes("self-hosted") || routeLine.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
+  if ((line.includes("self-hosted") || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
     problems.add("non-canonical self-hosted route or pull_request_target");
 }
 

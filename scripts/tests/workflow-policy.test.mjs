@@ -11,16 +11,6 @@ import { spawnSync } from "node:child_process";
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
-test("D512: an if: may read the owner-pool switch, nothing else may name a self-hosted route", () => {
-  const term = "vars.MAC_CI_RUNNER_V2 == 'self-hosted'";
-  const wf = (job) => "on: push\njobs:\n  a:\n" + job + "\n";
-  const msg = "non-canonical self-hosted route or pull_request_target";
-  assert.ok(!workflowProblems(wf("    if: ${{ x && " + term + " }}\n    runs-on: ubuntu-latest")).includes(msg));
-  assert.ok(workflowProblems(wf("    runs-on: ${{ " + term + " && 'self-hosted' }}")).includes(msg));
-  assert.ok(workflowProblems(wf("    if: ${{ x && " + term + " && 'self-hosted' }}\n    runs-on: ubuntu-latest")).includes(msg));
-  assert.ok(workflowProblems(wf("    if: ${{ vars.OTHER == 'self-hosted' }}\n    runs-on: ubuntu-latest")).includes(msg));
-});
-
 test("trusted Mac route is confined to the reviewed reusable workflow path", () => {
   const text = `jobs:\n  check:\n    ${TRUSTED_MAC_ROUTE}\n`;
   assert.deepEqual(workflowProblems(text, ".github/workflows/trusted-mac.yml"), []);
