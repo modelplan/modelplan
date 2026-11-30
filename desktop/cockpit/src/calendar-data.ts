@@ -110,7 +110,8 @@ export function cardFacts(data:WireCockpitData,m:Member,now:number):{count:numbe
 }
 /** Shape the calendar from the cockpit display data at `now`. Only the user's own subscriptions (the engine's members)
  *  appear; a peak, reset event or banked reset of a row the user does not have is left out. */
-export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true):CalendarData {
+/** `keepFrom`: a peak that ended before it is dropped (the day view of the 日历 page keeps today's earlier peaks, so it passes today's midnight). */
+export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true,keepFrom=now):CalendarData {
  // `bounded` is the plugin seam's transport cap (16 subscriptions, 64 peaks, ...). The fixed 日历 page and the strips read
  // the whole display (macrev2-1291-7), so the band's last bank still has its strip.
  const members=bounded?cockpitMembers(data).slice(0,LIMITS.subs):cockpitMembers(data);
@@ -122,7 +123,7 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  const peaks:CalendarPeak[]=[];
  for(const p of wirePeaks(data)){
   const from=ms(p.startsAt),to=ms(p.endsAt);
-  if(from===null||to!==null&&(to<=from||to<=now))continue;
+  if(from===null||to!==null&&(to<=from||to<=keepFrom))continue;
   for(const sub of subsOfRow(p.rowId)){
    if(peaks.some(x=>x.sub===sub&&x.from===from))continue;
    peaks.push({sub,from,to,tentative:p.status!=='confirmed'});
