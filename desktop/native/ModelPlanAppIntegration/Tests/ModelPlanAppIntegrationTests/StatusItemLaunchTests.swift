@@ -244,7 +244,7 @@ import XCTest
         app.installStatusItem(); app.renderMenu()
         func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == "Attach to Menu Bar" } }
         XCTAssertNil(item(), "closed: no attach item")
-        console.show(fromStatusItem: true); app.renderMenu()
+        app.showConsole(); app.renderMenu() // the normal entry installs the console and its change callback
         XCTAssertEqual(try XCTUnwrap(item()).state, .on, "attached cockpit: checked")
         let entry = try XCTUnwrap(item())
         _ = (entry.target as? NSObject)?.perform(try XCTUnwrap(entry.action), with: entry)
