@@ -1644,12 +1644,12 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
 
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
   const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
-  const ui = [file("desktop/cockpit/src/calendar-page.ts"), file("desktop/cockpit/web/app.css")];
+  const ui = [file("desktop/cockpit/study/rocket-r1/strings/calendar.js"), file("desktop/cockpit/web/cockpit.css")];
   const u = evalPr({ p: led, files: ui, comments: [comment(v("merge", H, "ghglm"))] });
   assert.equal(u.state, R.SUCCESS); assert.equal(u.review, R.NORMAL); assert.equal(u.tier >= 1, true, "still tier 1 or more: a verdict is needed");
   assert.equal(evalPr({ p: led, files: ui, comments: [] }).state, R.PENDING, "no verdict, no merge");
   assert.equal(evalPr({ p: led, files: ui, comments: [comment(v("block", H, "ghglm"))] }).state, R.FAILURE);
-  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/src/calendar-page.ts"), file("cli/internal/localusage/codex.go")]]) {
+  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/web/cockpit.css"), file("cli/internal/localusage/codex.go")]]) {
     const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
     assert.equal(r.state, R.PENDING, files[0].filename); assert.equal(r.review, R.IMPORTANT);
     assert.equal(evalPr({ p: led, files, comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "Sol lands it");
@@ -1658,16 +1658,16 @@ test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader a
 
 test("D520 macrevb-1367-1: owner PRs on bridge, validation, admission, clock and navigation files stay IMPORTANT, alone or mixed with UI", () => {
   const led = pr({ body: "Ledger: G3-130\nScenarios: none" });
-  const hot = ["desktop/cockpit/src/main.ts", "desktop/cockpit/src/schema.ts", "desktop/cockpit/src/session-binding.ts", "desktop/cockpit/src/news-clock.ts", "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWebView.swift"];
-  for (const f of hot) for (const files of [[file(f)], [file("desktop/cockpit/src/calendar-page.ts"), file(f)]]) {
+  const hot = ["desktop/cockpit/src/main.ts", "desktop/cockpit/src/schema.ts", "desktop/cockpit/src/session-binding.ts", "desktop/cockpit/src/news-clock.ts", "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWebView.swift", "desktop/cockpit/web/index.html", "desktop/cockpit/web/field.html", "desktop/cockpit/src/field-page.ts", "desktop/cockpit/src/calendar-page.ts", "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsProviderHostText.swift"];
+  for (const f of hot) for (const files of [[file(f)], [file("desktop/cockpit/web/cockpit.css"), file(f)]]) {
     const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
     assert.equal(r.state, R.PENDING, f); assert.equal(r.review, R.IMPORTANT, f);
   }
-  assert.equal(evalPr({ p: led, files: [file("desktop/cockpit/src/calendar-page.ts")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS, "calendar-page positive control");
+  assert.equal(evalPr({ p: led, files: [file("desktop/cockpit/study/rocket-r1/strings/calendar.js")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS, "strings positive control");
 });
 
 test("D520 macrevb-1367-2: a table missing or emptying either pattern keeps ledger PRs IMPORTANT", () => {
-  const t = R.REVIEW_ROUTING, p = ["desktop/cockpit/src/calendar-page.ts"];
+  const t = R.REVIEW_ROUTING, p = ["desktop/cockpit/web/cockpit.css"];
   assert.equal(R.ledgerUiOnlyWith(t, p), true);
   assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerUiOnly: undefined }, ["scripts/unknown.mjs"]), false);
   assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerUiOnly: "" }, ["scripts/unknown.mjs"]), false);
