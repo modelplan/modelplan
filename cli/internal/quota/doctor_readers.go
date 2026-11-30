@@ -399,12 +399,16 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	rows = append(rows, row)
 	// D506 backstop: a subscription read under the same consent that the report no longer joins is a
 	// diagnostic event, not "not read yet".
-	for _, source := range ReadPermitted(p, now).Sources {
-		if source.Reason != readingLostReason {
-			continue
-		}
+	// Cache-only (macrevb-1356-2): the same join the report applies, on the cached aggregate entries;
+	// no report is built, so no tool-owned history is opened.
+	if selectionErr == nil {
 		for i := range rows {
-			if "native:"+rows[i].Provider == source.Source {
+			x, chosen := selected[rows[i].Provider]
+			e, cached := old[rows[i].Provider]
+			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
+				continue
+			}
+			if _, joined := nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
 				rows[i].State = readingLostState
 			}
 		}

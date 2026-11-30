@@ -41,7 +41,20 @@ const (
 	lcRPCError lcFault = "rpc_error"
 	lcNetwork  lcFault = "network"
 	lcHTTP401  lcFault = "http_401" // the provider rejects the credential (D507: re-auth, account unresolved)
+	lcCutBody  lcFault = "cut_body" // HTTP 200 whose body ends early (macrevb-1356-4)
+	lcNoPlan   lcFault = "no_plan"  // GLM's definitive "this key has no Coding Plan" answer
 )
+
+// lcCutReader yields part of a body, then the connection ends.
+type lcCutReader struct{ sent bool }
+
+func (r *lcCutReader) Read(p []byte) (int, error) {
+	if r.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+	r.sent = true
+	return copy(p, `{"data":`), nil
+}
 
 // lcDriver is one arranged shape. fault switches the tool's answers to a transient failure; ""
 // heals it. Every function runs on the test's goroutine.
@@ -86,6 +99,10 @@ func lcHTTPFaults(t *testing.T) func(lcFault) {
 			return nil, fmt.Errorf("lifecycle fixture: %w", context.DeadlineExceeded)
 		case lcNetwork:
 			return nil, errors.New("lifecycle fixture: connection reset")
+		case lcCutBody:
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(&lcCutReader{}), Request: r}, nil
+		case lcNoPlan:
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"code":500,"msg":"no coding plan"}`)), Request: r}, nil
 		case lcHTTP401:
 			return &http.Response{StatusCode: 401, Status: "401 Unauthorized", Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 		case lcHTTP5xx:
@@ -564,6 +581,8 @@ func lcCheck(o lcObserve, wantStale bool) []string {
 	switch {
 	case a == nil || len(a.Windows) == 0:
 		out = append(out, fmt.Sprintf("the subscription disappeared from the report (sources %+v)", o.sources))
+	case wantStale && !a.Stale && !a.retained:
+		out = append(out, "after a failed read the reading is not marked stale")
 	case !wantStale && (a.Stale || a.retained):
 		out = append(out, "a current reading is marked stale")
 	}
@@ -577,6 +596,9 @@ func lcCheck(o lcObserve, wantStale bool) []string {
 	}
 	if o.row == nil {
 		return append(out, "no row for the tool")
+	}
+	if wantStale && o.row.State == rows.StateFresh {
+		out = append(out, "after a failed read the row says fresh")
 	}
 	if o.row.Reason.Code == rows.CodeNotReadYet {
 		out = append(out, "row reason is not_read_yet (\"Waiting for the first reading\") after a reading")

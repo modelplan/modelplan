@@ -902,6 +902,8 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
+			a.retained = e.Status != "ok" && e.Status != "busy"
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve

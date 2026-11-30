@@ -425,8 +425,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if e.Status != "ok" && !loginRoute && !hasManual && !legacyConfigRoute(p, x.Provider) {
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key) {
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
-				e.Admission, e.SubscriptionRef = old.Admission, old.SubscriptionRef
+				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
 			}
+		}
+		if e.Status == "ok" {
+			e.ReadingGeneration = legacyReadingGeneration(p, x.Provider)
 		}
 		if e.Status == "ok" && e.Admission == nil {
 			e.Admission = state.CaptureStamp(captureScope(p, x.Provider, false))
@@ -569,8 +572,12 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(httpErrorCode(resp.StatusCode), "HTTP "+strconv.Itoa(resp.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, nativeMaxBody+1))
-	if err != nil || len(b) > nativeMaxBody {
-		return codeError("schema_changed", "response too large or cut off")
+	if err != nil {
+		// macrevb-1356-4: a body that ends early is a transport failure, not a changed format.
+		return codeError(transportErrorCode(err), "response cut off")
+	}
+	if len(b) > nativeMaxBody {
+		return codeError("schema_changed", "response too large")
 	}
 	if json.Unmarshal(b, v) != nil {
 		return codeError("parse_error", "unreadable response")
@@ -654,35 +661,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		}
 		st := SourceStatus{Source: "native:" + x.Provider}
 		e, ok := by[x.Provider]
-		if x.Provider == "zai" {
-			g, granted := p.ReaderAccessGrant(x.Provider)
-			login := zcodeLoginRoute(p, x.Provider)
-			_, pasted, err := loadManualKeyChecked(p.Cache, x.Provider)
-			switch {
-			case login:
-				if ok && (e.Status == "ok" || len(e.Windows) != 0) {
-					ctx := productionReaderContext(context.Background(), p, x.Provider)
-					access, blocked := zaiConfigAdmission(ctx)
-					// Saved-login results become visible only after the aggregate write.
-					ok = blocked == "" && e.ZCodeLoginGeneration != "" && e.ZCodeLoginGeneration == access.LoginGeneration
-				}
-			case err != nil || pasted:
-				ok = err == nil && ok && glmEntryOfPastedKey(p.Cache, e)
-			case granted && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode":
-				// The typed cache carries the exact credential generation. An aggregate
-				// capture can lag behind a provider-file change or a concurrent refresh.
-				ctx := productionReaderContext(context.Background(), p, x.Provider)
-				access, blocked := zaiConfigAdmission(ctx)
-				state := loadZaiConfigState(p.Cache)
-				ok = blocked == "" && state.LoginGeneration == access.LoginGeneration
-				if ok {
-					e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
-				}
-			}
-		}
-		if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
-			ok = false
-		}
+		e, ok = nativeJoin(p, x, e, ok, now)
 		if ok && x.Provider == "zai" {
 			account := Account{Windows: append([]Window(nil), e.Windows...)}
 			pruneReaderWindows(&account, now)
@@ -723,7 +702,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
-			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 {
+			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
 					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true}
@@ -763,8 +742,11 @@ func kimiCacheMatches(cache string, x Selection, e codexbarEntry) bool {
 	if e.Region != x.Region || e.KeyEnv != x.KeyEnv {
 		return false
 	}
-	if e.Status != "ok" || IdentityOff() {
+	if e.Status != "ok" && len(e.Windows) == 0 {
 		return true
+	}
+	if IdentityOff() {
+		return e.Status == "ok" // a reading kept after a failure needs its key's binding (macrevb-1356-1)
 	}
 	ref := lookupSubscription(cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
 	return ref != "" && ref == e.SubscriptionRef
@@ -797,12 +779,80 @@ func readingSurvivesFailure(code string) bool {
 	return true
 }
 
+// nativeJoin decides whether the cached aggregate entry belongs to the selected route and the current
+// admission (cache-only: no tool file is opened). ok is whether an entry exists; the result says
+// whether it may be projected, with the typed cache's entry for ZCode's provider-file route.
+func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (codexbarEntry, bool) {
+	if x.Provider == "zai" {
+		g, granted := p.ReaderAccessGrant(x.Provider)
+		login := zcodeLoginRoute(p, x.Provider)
+		_, pasted, err := loadManualKeyChecked(p.Cache, x.Provider)
+		switch {
+		case login:
+			if ok && (e.Status == "ok" || len(e.Windows) != 0) {
+				ctx := productionReaderContext(context.Background(), p, x.Provider)
+				access, blocked := zaiConfigAdmission(ctx)
+				// Saved-login results become visible only after the aggregate write.
+				ok = blocked == "" && e.ZCodeLoginGeneration != "" && e.ZCodeLoginGeneration == access.LoginGeneration
+			}
+		case err != nil || pasted:
+			ok = err == nil && ok && glmEntryOfPastedKey(p.Cache, e)
+		case granted && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode":
+			// The typed cache carries the exact credential generation. An aggregate
+			// capture can lag behind a provider-file change or a concurrent refresh.
+			ctx := productionReaderContext(context.Background(), p, x.Provider)
+			access, blocked := zaiConfigAdmission(ctx)
+			state := loadZaiConfigState(p.Cache)
+			ok = blocked == "" && state.LoginGeneration == access.LoginGeneration
+			if ok {
+				e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
+			}
+		}
+	}
+	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
+		ok = false
+	}
+	return e, ok
+}
+
 // readingLostReason marks the backstop's source status; ReaderDiagnostics turns it into a doctor cause.
 const readingLostReason = "reading lost: read before under the same consent, not joined now"
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
 	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+}
+
+// legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the
+// typed caches (Antigravity, Copilot, ZCode) apply. A reading kept across a failure belongs to it; after the
+// reading key moves, an earlier generation's reading is never carried or shown.
+func legacyReadingGeneration(p Paths, provider string) string {
+	g, ok := p.ReaderAccessGrant(provider)
+	if !ok || g.Generation == "" {
+		return ""
+	}
+	return readerGenerationID(g.Generation)
+}
+
+// retainedReadingShown (macrevb-1356-1, -3): a reading kept after a failure is shown only while it still
+// belongs to the current consent generation and, for a detected key, to the key selected now (looked up,
+// never allocated). The sign-in, provider-file and pasted-key routes are joined by nativeJoin instead.
+func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
+	if zcodeLoginRoute(p, x.Provider) || legacyConfigRoute(p, x.Provider) {
+		return true
+	}
+	if _, pasted, err := loadManualKeyChecked(p.Cache, x.Provider); err != nil || pasted {
+		return err == nil
+	}
+	if e.ReadingGeneration != legacyReadingGeneration(p, x.Provider) {
+		return false
+	}
+	if x.KeyEnv != "" {
+		if key := os.Getenv(x.KeyEnv); key != "" {
+			return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
+		}
+	}
+	return true
 }
 
 // legacyConfigRoute: GLM read through ZCode's provider file, whose typed cache keeps its own reading.
@@ -815,7 +865,8 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // admission may show, and for a detected key the reference of the key sent now must be the reading's own
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
 func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key string) bool {
-	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) {
+	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
+		old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) {
 		return false
 	}
 	if key != "" {
