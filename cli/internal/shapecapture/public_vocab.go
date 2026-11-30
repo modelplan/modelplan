@@ -3,6 +3,7 @@ package shapecapture
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -26,54 +27,38 @@ var refParts = words(`builtin preset custom coding plan start team individual ac
 	moonshot moonshotai cn deepseek openrouter minimax qwen alibaba dashscope xai grok github copilot amazon bedrock
 	azure ollama lmstudio claude gpt weekly session five hour 5h 5 argon pro flash models model other default`)
 
-// modelFamilies: the vendor families a model id may start with; modelWords: the words that may
-// follow (tiers, modes, sizes). Anything else in an id makes it <string>.
-var modelFamilies = words(`claude gpt chatgpt o1 o3 o4 codex gemini gemma glm chatglm kimi moonshot deepseek qwen qwq
-	minimax abab grok llama mistral mixtral codestral devstral magistral kat doubao ernie phi sonnet opus haiku model
-	big gpt-oss`)
-var modelWords = words(`pro flash lite high low medium mini nano max turbo preview latest exp experimental thinking
-	think fast coder code instruct chat air airx plus ultra opus sonnet haiku codex spark reasoner reasoning vision
-	oss placeholder base it x v m k r a b free beta long context fp8 int4 omni audio realtime search image edge
-	plan tools tool agent ai standard pickle default auto`)
-var modelVendors = words(`anthropic openai google gemini vertex zai zhipuai bigmodel moonshotai deepseek openrouter
-	minimax qwen alibaba xai grok meta mistral github copilot amazon bedrock azure opencode models`)
+// publicModelIDs: the reviewed public vendor model ids a shape may keep (R11 ruling on #914, round
+// 3). A model id is kept only when it equals one of these, or a published catalog id or alias
+// (Env.ModelIDs), ignoring case; there is no partial, prefix or glued-token matching, so any
+// other id, including an alias that starts like a public one, is <string>.
+var publicModelIDs = func() map[string]bool {
+	m := words(`claude-opus-4-5 claude-opus-4-5-20251101 claude-opus-4-5[1m] claude-sonnet-4-5 claude-sonnet-4-5-20250929
+	claude-sonnet-4-5[1m] claude-haiku-4-5 claude-haiku-4-5-20251001 claude-opus-4-1 claude-opus-4-1-20250805 claude-opus-4
+	claude-opus-4-20250514 claude-sonnet-4 claude-sonnet-4-20250514 claude-sonnet-4@20250514 claude-3-7-sonnet-20250219
+	claude-3-5-haiku-20241022 opus sonnet haiku opus[1m] sonnet[1m] opusplan default
+	gpt-5 gpt-5-codex gpt-5-mini gpt-5-nano gpt-5.1 gpt-5.1-codex gpt-5.1-codex-max gpt-5.1-codex-mini gpt-5.2 gpt-5.2-codex
+	gpt-5.5 gpt-4.1 gpt-4.1-mini gpt-4o gpt-4o-mini o3 o3-mini o4-mini codex-mini-latest gpt-oss-120b gpt-oss-20b
+	gemini-2.5-pro gemini-2.5-flash gemini-2.5-flash-lite gemini-3-pro gemini-3-pro-preview gemini-3-pro-high gemini-3-pro-low
+	gemini-3-flash gemini-3-flash-preview
+	glm-4.5 glm-4.5-air glm-4.5-flash glm-4.6 glm-4.6v glm-4.7 glm-5 glm-5.1 glm-5.3 glm-5.3-flash glm4.5 glm4.6
+	zai/glm-4.5 zai/glm-4.6 zai/glm-4.7 zai-coding-plan/glm-4.6 zai-coding-plan/glm-4.7 zhipuai/glm-4.6
+	kimi-k2 kimi-k2-thinking kimi-k2-turbo-preview kimi-for-coding deepseek-chat deepseek-reasoner deepseek-v3.1 deepseek-v3.2
+	qwen3-coder qwen3-coder-plus qwen3-max minimax-m2 minimax-m2.1 grok-4 grok-4-fast grok-4.1-fast grok-code-fast-1`)
+	// Antigravity reports its models as numbered vendor placeholders.
+	for i := 0; i < 100; i++ {
+		m["model_placeholder_m"+strconv.Itoa(i)] = true
+	}
+	return m
+}()
 
-// versionToken: 4, 4.5, 20251101, 4o, k2, m26, r1, a35b, 480b, v3p1, 1m.
-var versionToken = regexp.MustCompile(`^[a-z]{0,2}[0-9]{1,8}([a-z]{1,2}[0-9]{0,4})?$`)
-
-var modelSplit = regexp.MustCompile(`[-_.:@\[\]]+`)
-
-func modelPublic(s string) bool {
+// modelPublic: exact (case-insensitive) membership in the fixed list or the published catalog.
+func modelPublic(s string, published map[string]bool) bool {
 	low := strings.ToLower(s)
-	parts := strings.Split(low, "/")
-	for _, v := range parts[:len(parts)-1] {
-		if !modelVendors[v] {
-			return false
-		}
-	}
-	id := parts[len(parts)-1]
-	toks := []string{}
-	for _, t := range modelSplit.Split(id, -1) {
-		if t != "" {
-			toks = append(toks, t)
-		}
-	}
-	if len(toks) == 0 {
-		return false
-	}
-	if !modelFamilies[toks[0]] && !(len(toks) > 1 && modelFamilies[toks[0]+"-"+toks[1]]) {
-		// a family glued to its version (glm4, gpt4o, o3mini) counts too
-		if m := regexp.MustCompile(`^([a-z]+)([0-9].*)$`).FindStringSubmatch(toks[0]); m == nil || !modelFamilies[m[1]] {
-			return false
-		}
-	}
-	for _, t := range toks[1:] {
-		if !modelWords[t] && !modelFamilies[t] && !versionToken.MatchString(t) {
-			return false
-		}
-	}
-	return true
+	return publicModelIDs[low] || published[low]
 }
+
+// versionToken: a version number in a label or selector part (4, 4.5, 5h, k2, m26).
+var versionToken = regexp.MustCompile(`^[a-z]{0,2}[0-9]{1,8}([a-z]{1,2}[0-9]{0,4})?$`)
 
 // labelWords: the words of vendor quota group, model and plan names (Antigravity
 // RetrieveUserQuotaSummary groups, clientModelConfigs labels, plan names).

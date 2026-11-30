@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/shapecapture"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -68,6 +69,28 @@ var shapesLive = func(cache string) func([]string) map[string][]byte {
 	}
 }
 
+// publishedModelIDs: the verified publication's model ids and harness aliases, lowercased (cache
+// only; nothing is fetched). A model id in a sample is kept only on an exact match with these or
+// the fixed public list.
+func publishedModelIDs(st *store.Store) map[string]bool {
+	d, _, err := publication.Load(st)
+	if err != nil || d == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, m := range d.Models {
+		if m.ID != "" {
+			out[strings.ToLower(m.ID)] = true
+		}
+		for _, ids := range m.HarnessIDs {
+			for _, id := range ids {
+				out[strings.ToLower(id)] = true
+			}
+		}
+	}
+	return out
+}
+
 // defaultShapesOut: a new folder on the Desktop (or in the home folder without one).
 func defaultShapesOut(home string, now time.Time) string {
 	base := filepath.Join(home, "Desktop")
@@ -106,6 +129,7 @@ func doctorShapes(stdin io.Reader, stdout, stderr io.Writer, tool, out string, y
 	env := shapecapture.Env{Home: home}
 	if st, err := store.Locate(); err == nil {
 		env.CacheDir = st.Dir
+		env.ModelIDs = publishedModelIDs(st)
 	}
 	env.Live = shapesLive(env.CacheDir)
 	if yes {

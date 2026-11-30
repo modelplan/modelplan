@@ -333,7 +333,7 @@ func TestLiveResponsesRequestedOnlyWhenApproved(t *testing.T) {
 		var requested [][]string
 		env := Env{CacheDir: t.TempDir(), Home: t.TempDir(),
 			Confirm: func(_ string, s Source) bool {
-				return (s.Label == "quota-summary" && c.summary) || (s.Label == "user-status" && c.status)
+				return s.Label == "hub-descriptor" || (s.Label == "quota-summary" && c.summary) || (s.Label == "user-status" && c.status)
 			},
 			Live: func(ms []string) map[string][]byte {
 				requested = append(requested, append([]string(nil), ms...))
@@ -402,6 +402,102 @@ func TestProjectMarkersNeverSurvive(t *testing.T) {
 	} {
 		if got := shape(t, a, in); got != want {
 			t.Errorf("%s: got %s want %s", in, got, want)
+		}
+	}
+}
+
+// R11 ruling on #914 (round 3): the hub descriptor is asked first. With No, no live prompt is
+// asked, the reader never runs (so it opens no descriptor and sends no RPC), the descriptor file
+// is never opened, and both live responses are recorded as skipped (descriptor declined). With
+// Yes, the descriptor prompt precedes every read and only approved responses are requested.
+func TestDescriptorGatesLiveResponses(t *testing.T) {
+	home := t.TempDir()
+	daemon := filepath.Join(home, ".gemini", "antigravity", "daemon")
+	if err := os.MkdirAll(daemon, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	desc := filepath.Join(daemon, "hub_4242.json")
+	if err := os.WriteFile(desc, []byte(`{"pid":7,"httpPort":4242,"csrfToken":"CANARYTOKEN"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, liveYes := range [][2]bool{{true, false}, {false, true}, {true, true}, {false, false}} {
+		// descriptor No; the file is unreadable, so an open would show as "unreadable"
+		if err := os.Chmod(desc, 0); err != nil {
+			t.Fatal(err)
+		}
+		var events []string
+		env := Env{CacheDir: t.TempDir(), Home: home,
+			Confirm: func(_ string, s Source) bool {
+				events = append(events, "ask:"+s.Label)
+				return (s.Label == "quota-summary" && liveYes[0]) || (s.Label == "user-status" && liveYes[1])
+			},
+			Live: func(ms []string) map[string][]byte { events = append(events, "live"); return nil }}
+		m, err := Capture(toolByName(t, "antigravity"), env, t.TempDir(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(events, ",") != "ask:hub-descriptor" {
+			t.Errorf("descriptor No %v: events %v", liveYes, events)
+		}
+		for _, f := range m.Files {
+			want := map[string]string{"hub-descriptor": SkippedByUser, "quota-summary": SkippedGateDeclined, "user-status": SkippedGateDeclined}[f.Source]
+			if want != "" && (f.Skipped != want || f.Output != "" || f.Withheld != "") {
+				t.Errorf("descriptor No %v: %+v", liveYes, f)
+			}
+		}
+		_ = os.Chmod(desc, 0o600)
+		// descriptor Yes: asked first, then the live prompts, then one reader run with the approved methods
+		events = nil
+		var requested []string
+		env.Confirm = func(_ string, s Source) bool {
+			events = append(events, "ask:"+s.Label)
+			return s.Label == "hub-descriptor" || (s.Label == "quota-summary" && liveYes[0]) || (s.Label == "user-status" && liveYes[1])
+		}
+		env.Live = func(ms []string) map[string][]byte { events = append(events, "live"); requested = ms; return nil }
+		out := t.TempDir()
+		if _, err := Capture(toolByName(t, "antigravity"), env, out, now); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"ask:hub-descriptor", "ask:quota-summary", "ask:user-status"}
+		var methods []string
+		if liveYes[0] {
+			methods = append(methods, "RetrieveUserQuotaSummary")
+		}
+		if liveYes[1] {
+			methods = append(methods, "GetUserStatus")
+		}
+		if len(methods) > 0 {
+			want = append(want, "live")
+		}
+		if strings.Join(events, ",") != strings.Join(want, ",") || strings.Join(requested, ",") != strings.Join(methods, ",") {
+			t.Errorf("descriptor Yes %v: events %v requested %v", liveYes, events, requested)
+		}
+		if got := readAll(t, out); !strings.Contains(got, `"csrfToken": "<string>"`) || strings.Contains(got, "CANARY") {
+			t.Errorf("descriptor sample: %s", got)
+		}
+	}
+}
+
+// R11 ruling (round 3) on macrev2-914-1: model ids are kept only on an exact match with the fixed
+// public list or the published catalog; glued or partial aliases carrying project text never are.
+func TestModelIDsExactMatchOnly(t *testing.T) {
+	a := Allow{"modelId": Model}
+	for _, bad := range []string{"glm4acme", "glm4.6acme", "gpt5acme-launch", "qwen3acme", "claude-opus-4-5-acme", "gemini-3-pro-acmelaunch", "glm-5.3-flash-acme", "opusacme", "acme"} {
+		if got := shape(t, a, `{"modelId":"`+bad+`"}`); got != `{"modelId":"<string>"}` {
+			t.Errorf("%s kept: %s", bad, got)
+		}
+	}
+	for _, ok := range []string{"GLM-5.3-Flash", "glm4.6", "glm-4.6", "gpt-5.1-codex-max", "claude-opus-4-5[1m]", "MODEL_PLACEHOLDER_M26", "zai/glm-4.6", "o4-mini"} {
+		if got := shape(t, a, `{"modelId":"`+ok+`"}`); got != `{"modelId":"`+ok+`"}` {
+			t.Errorf("%s lost: %s", ok, got)
+		}
+	}
+	// a published catalog id or alias counts, exactly
+	r := NewRedactor(a, now)
+	r.Models = map[string]bool{"glm-6-preview": true}
+	for in, want := range map[string]string{"GLM-6-Preview": "GLM-6-Preview", "glm-6-preview-acme": "<string>"} {
+		if got := r.Shape(map[string]any{"modelId": in}).(map[string]any)["modelId"]; got != want {
+			t.Errorf("published %s: got %v", in, got)
 		}
 	}
 }

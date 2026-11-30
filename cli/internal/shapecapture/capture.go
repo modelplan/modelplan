@@ -65,13 +65,35 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	if t.Root != nil {
 		toolRoot = t.Root(env)
 	}
+	// Gates (R11 ruling on #914, round 3): a live source with Gate set depends on that source (the
+	// Antigravity hub descriptor). The gate's prompt is asked first, before any file is opened or
+	// any reader runs. A No skips every dependent live source without asking and the reader never
+	// runs; only after a Yes are the live prompts asked.
+	gateYes := map[string]bool{}
+	gateAsked := map[string]bool{}
+	if env.Live != nil {
+		for _, s := range t.Sources {
+			if s.Format != "live" || s.Gate == "" || gateAsked[s.Gate] {
+				continue
+			}
+			gateAsked[s.Gate] = true
+			for _, g := range t.Sources {
+				if g.Label == s.Gate {
+					gateYes[s.Gate] = confirmed(t.Name, g, env)
+				}
+			}
+		}
+	}
 	// Live sources: every prompt is answered first, then only the approved responses are
 	// requested, in one reader run (#914 review macrev2-914-3: a declined response is never fetched).
 	approved := map[string]bool{}
 	var methods []string
 	if env.Live != nil {
 		for _, s := range t.Sources {
-			if s.Format == "live" && s.Live != "" && safeLabel.MatchString(s.Label) && confirmed(t.Name, s, env) {
+			if s.Format != "live" || s.Live == "" || !safeLabel.MatchString(s.Label) || (s.Gate != "" && !gateYes[s.Gate]) {
+				continue
+			}
+			if confirmed(t.Name, s, env) {
 				approved[s.Label] = true
 				methods = append(methods, s.Live)
 			}
@@ -89,11 +111,15 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			if env.Live == nil {
 				continue
 			}
+			if s.Gate != "" && !gateYes[s.Gate] {
+				m.Files = append(m.Files, ManifestFile{Source: s.Label, Skipped: SkippedGateDeclined, Kept: []ManifestField{}})
+				continue
+			}
 			if !approved[s.Label] {
 				m.Files = append(m.Files, skipped(s))
 				continue
 			}
-			mf, err := captureLive(s, live, dir, t.Name, now)
+			mf, err := captureLive(s, live, env.ModelIDs, dir, t.Name, now)
 			if err != nil {
 				return m, err
 			}
@@ -116,7 +142,15 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			}
 			continue
 		}
-		if len(paths) > 0 && !confirmed(t.Name, s, env) {
+		if gateAsked[s.Label] {
+			// already answered as a gate, before anything was opened; not asked again
+			if !gateYes[s.Label] {
+				if len(paths) > 0 {
+					m.Files = append(m.Files, skipped(s))
+				}
+				continue
+			}
+		} else if len(paths) > 0 && !confirmed(t.Name, s, env) {
 			// nothing of the file is opened: only its existence (already known) is recorded
 			m.Files = append(m.Files, skipped(s))
 			continue
@@ -131,6 +165,7 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 		}
 		for i, path := range paths {
 			r := NewRedactor(s.Allow, now)
+			r.Models = env.ModelIDs
 			var doc []byte
 			var records int
 			var err error
@@ -176,6 +211,10 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 // SkippedByUser marks a source whose prompt was declined (or not answered).
 const SkippedByUser = "skipped by user"
 
+// SkippedGateDeclined marks a live response not asked for because its gate source (the
+// Antigravity hub descriptor) was declined.
+const SkippedGateDeclined = "skipped (descriptor declined)"
+
 // confirmed: a source the app reads only after a consent or Keychain step is read only after an
 // explicit yes; without a prompt (Env.Confirm nil) the answer is no.
 func confirmed(tool string, s Source, env Env) bool {
@@ -215,12 +254,13 @@ func decode(b []byte) (any, error) {
 }
 
 // captureLive shapes one in-memory reader response; nil when the reader gave none.
-func captureLive(s Source, live map[string][]byte, dir, tool string, now time.Time) (*ManifestFile, error) {
+func captureLive(s Source, live map[string][]byte, models map[string]bool, dir, tool string, now time.Time) (*ManifestFile, error) {
 	b, ok := live[s.Live]
 	if !ok || s.Live == "" {
 		return nil, nil
 	}
 	r := NewRedactor(s.Allow, now)
+	r.Models = models
 	mf := ManifestFile{Source: s.Label, Kept: []ManifestField{}}
 	var doc []byte
 	v, err := decode(b)

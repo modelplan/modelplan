@@ -26,6 +26,9 @@ type Source struct {
 	// Confirm, when set, says why the app itself reads this source only after a consent or
 	// Keychain step; the capture then reads it only after an explicit yes (Env.Confirm).
 	Confirm string
+	// Gate (live sources): the label of the source this one depends on; its prompt is asked
+	// first and a No skips this source without asking or running the reader.
+	Gate string
 	// Live (format "live") names the in-memory response Env.Live returns for this source; no
 	// file is read. Format "presence" records only whether the file exists; nothing is opened.
 	Live string
@@ -48,6 +51,9 @@ type Env struct {
 	// in-memory bodies; doctor shapes wires the Antigravity reader here, under that reader's
 	// consent. It is called only with methods whose prompts were answered yes; nil skips them.
 	Live func(methods []string) map[string][]byte
+	// ModelIDs: the published catalog's model ids and harness aliases, lowercased; a model id is
+	// kept when it equals one of them or the fixed public list (exact match only).
+	ModelIDs map[string]bool
 	// Confirm asks before a Source with Confirm set is read; nil or false skips it unread.
 	Confirm func(tool string, s Source) bool
 }
@@ -175,9 +181,9 @@ func Tools() []Tool {
 			}},
 			// The reader's own RetrieveUserQuotaSummary response (hub mode), as Token Monitor's
 			// quotaSummaryWindows reads it: groups, bucket windows, remaining fractions, resets.
-			{Label: "quota-summary", Confirm: "Ask the running Antigravity app for its quota summary through the admitted reader", Format: "live", Live: "RetrieveUserQuotaSummary", Allow: antigravitySummary},
+			{Label: "quota-summary", Gate: "hub-descriptor", Confirm: "Ask the running Antigravity app for its quota summary through the admitted reader", Format: "live", Live: "RetrieveUserQuotaSummary", Allow: antigravitySummary},
 			// The reader's own GetUserStatus response: per-model quota and the models listed.
-			{Label: "user-status", Confirm: "Ask the running Antigravity app for its user status through the admitted reader (account fields dropped)", Format: "live", Live: "GetUserStatus", Allow: Allow{
+			{Label: "user-status", Gate: "hub-descriptor", Confirm: "Ask the running Antigravity app for its user status through the admitted reader (account fields dropped)", Format: "live", Live: "GetUserStatus", Allow: Allow{
 				"userStatus": Struct, "cascadeModelConfigData": Struct, "clientModelConfigs": Struct,
 				"modelOrAlias": Struct, "model": Model, "label": Label, "quotaInfo": Struct,
 				"remainingFraction": Struct, "resetTime": Time, "seconds": Time, "isRecommended": Struct,

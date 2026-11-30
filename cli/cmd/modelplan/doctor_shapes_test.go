@@ -177,7 +177,7 @@ func TestDoctorShapesZipHasNoProjectMarkers(t *testing.T) {
 		"defaultModelSelection":{"providerId":"custom:acme-launch","modelId":"acme-launch-model"},
 		"providerConfigRules":{"providerRules":[
 		{"providerId":"custom:acme-launch","templateId":"acme","config":{"access":{"type":"api-key","apiKey":"k"},"api":{"baseUrl":"https://api.openai.com/v1/projects/acme-launch"}}},
-		{"providerId":"builtin:zai-coding-plan","config":{"access":{"type":"zhipu-coding-plan-api-key"},"api":{"baseUrl":"https://api.z.ai/api/anthropic"}},"models":[{"modelId":"GLM-5.3-Flash"}]}]}}}`), 0o600); err != nil {
+		{"providerId":"builtin:zai-coding-plan","config":{"access":{"type":"zhipu-coding-plan-api-key"},"api":{"baseUrl":"https://api.z.ai/api/anthropic"}},"models":[{"modelId":"GLM-5.3-Flash"},{"modelId":"glm4acme"},{"modelId":"gpt5launch-acme"}]}]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := shapesLive
@@ -234,7 +234,8 @@ func TestDoctorShapesLivePromptsMixedAnswers(t *testing.T) {
 	old := shapesLive
 	defer func() { shapesLive = old }()
 	for _, c := range []struct{ answers, want string }{
-		{"y\nn\n", "RetrieveUserQuotaSummary"}, {"n\ny\n", "GetUserStatus"}, {"n\nn\n", ""}, {"y\ny\n", "RetrieveUserQuotaSummary,GetUserStatus"},
+		// the first answer is the hub descriptor (R11 ruling, round 3)
+		{"y\ny\nn\n", "RetrieveUserQuotaSummary"}, {"y\nn\ny\n", "GetUserStatus"}, {"y\nn\nn\n", ""}, {"y\ny\ny\n", "RetrieveUserQuotaSummary,GetUserStatus"},
 	} {
 		shapesPromptHome(t)
 		var calls []string
@@ -262,6 +263,34 @@ func TestDoctorShapesLivePromptsMixedAnswers(t *testing.T) {
 		wantSkips := 2 - len(strings.FieldsFunc(c.want, func(r rune) bool { return r == ',' }))
 		if skips != wantSkips {
 			t.Errorf("answers %q: %d skipped, want %d: %s", c.answers, skips, wantSkips, m)
+		}
+	}
+}
+
+// R11 ruling (round 3), through the ordinary entry: descriptor No asks nothing more and never
+// runs the reader, whatever the live answers would have been.
+func TestDoctorShapesDescriptorNoRunsNoReader(t *testing.T) {
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	for _, answers := range []string{"n\ny\ny\n", "n\n", "\n", ""} {
+		shapesPromptHome(t)
+		calls := 0
+		shapesLive = func(string) func([]string) map[string][]byte {
+			return func([]string) map[string][]byte { calls++; return nil }
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(answers), &o, &e, "antigravity", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if calls != 0 {
+			t.Errorf("answers %q: reader ran %d times", answers, calls)
+		}
+		if n := strings.Count(o.String(), "[y/N]"); n != 1 || !strings.Contains(o.String(), "[antigravity] hub-descriptor") {
+			t.Errorf("answers %q: %d prompts: %s", answers, n, o.String())
+		}
+		if m := shapesManifest(t, out); strings.Count(m, `"skipped": "skipped (descriptor declined)"`) != 2 {
+			t.Errorf("answers %q: manifest %s", answers, m)
 		}
 	}
 }

@@ -112,6 +112,8 @@ type Redactor struct {
 	Allow Allow
 	Now   time.Time
 	rep   *Report
+	// Models: published catalog ids and aliases (lowercased) a model id may also equal.
+	Models map[string]bool
 }
 
 // NewRedactor builds a redactor; Report accumulates over every Shape call.
@@ -365,7 +367,7 @@ func (r *Redactor) str(s string, kind Kind) any {
 			}
 		}
 	case Model:
-		if modelShape.MatchString(s) && !digitRun.MatchString(s) && !GuardHit(s) && modelPublic(s) {
+		if modelShape.MatchString(s) && !digitRun.MatchString(s) && !GuardHit(s) && modelPublic(s, r.Models) {
 			return s
 		}
 	case Ref:
