@@ -355,6 +355,16 @@ test('D466 calendarModel: peaks, own resets (weekly projected), timed announceme
  assert.equal(filterModel(m,null),m);
  assert.ok(within(m.items,NOW,NOW+24*HOUR).some(x=>x.kind==='peak'&&x.sub===2));
 });
+test('D501 the model keeps a peak that ended earlier today (the day view draws it); the plugin seam and yesterday\'s peaks do not',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const {data}=display(),first=data.details.peaks[0],iso=at=>new Date(at).toISOString();
+ data.details.peaks=[{...first,startsAt:iso(local(2026,11,10,22)),endsAt:iso(local(2026,11,11,2))}];
+ const peaks=calendarModel(data,NOW).items.filter(x=>x.kind==='peak');
+ assert.equal(peaks.length,1);assert.equal(peaks[0].end,local(2026,11,11,2));
+ assert.equal(calendarFromCockpit(data,NOW).peaks.length,0,'the plugin seam keeps only peaks that have not ended');
+ data.details.peaks=[{...first,startsAt:iso(local(2026,11,10,20)),endsAt:iso(local(2026,11,10,23))}];
+ assert.equal(calendarModel(data,NOW).items.some(x=>x.kind==='peak'),false,'a peak that ended yesterday is gone');
+});
 test('D466 the strip hover card: the next 24 h, else "nothing" and the next two items after it, with peak state for a rules plan',async()=>{
  globalThis.document??={documentElement:{}};
  // macrev2-1291-1: tsc emits only src/, but calendar-page.ts imports the study i18n tables. A clean checkout has no
