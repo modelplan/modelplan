@@ -78,6 +78,8 @@ test('D501 今天 is the Apple day view with the next 24 hours on its right, fil
  await expect(cal.locator('.ag-now-pill')).toContainText(locale==='en'?'Now 09:02':'现在 09:02');
  await expect(cal.locator('.ag-w').first().locator('b')).toHaveText('10:00');await expect(cal.locator('.ag-w').first().locator('em')).toContainText(locale==='en'?'in 58m':'58m 后');
  await expect(cal.locator('.cal-more')).toHaveText(locale==='en'?'7d ›':'7天 ›');
+ // Nothing of the state pill, the list rows or the later line is cut (they wrap rather than ellipsize).
+ expect(await cal.locator('.ag-now-pill,.ag-w .aw-w,.cal-later span,.ag-w .aw-t').evaluateAll(es=>es.filter(e=>e.scrollWidth>e.clientWidth+1).length)).toBe(0);
  // Pointing at a chip opens its popover, leaving it closes it.
  await cal.locator('.ag-rc').first().hover();
  const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5-hour reset':'5 小时额度重置');
