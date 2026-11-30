@@ -162,20 +162,20 @@ img.mg{object-fit:contain;background:none}
 
 
 .dk-mfd .fc-ax{fill:none;stroke:var(--lcd-rule);stroke-width:.8}
-.dk-mfd .fc-al{font:10px var(--f-silk);fill:var(--muted)}
+.dk-mfd .fc-al{font:10px var(--f-lcd);fill:var(--lcd-muted)}
 .dk-mfd .fc-m{fill:none;stroke:color-mix(in srgb,var(--lcd-ink) 30%,transparent);stroke-width:1;stroke-linejoin:round;stroke-linecap:round}
 .dk-mfd .fc-pt{fill:color-mix(in srgb,var(--lcd-ink) 38%,transparent)}
 .dk-mfd .fc-hit{fill:none;stroke:transparent;stroke-width:9;pointer-events:stroke}
 .dk-mfd .fc-g:hover .fc-m,.dk-mfd .fc-g.focus .fc-m{stroke:var(--lcd-ink);stroke-width:1.5}
 .dk-mfd .fc-g:hover .fc-pt,.dk-mfd .fc-g.focus .fc-pt{fill:var(--lcd-ink)}
-.dk-mfd .fc-tk{stroke:var(--lcd-rule);stroke-width:.8}.dk-mfd .fc-tl{font:8.5px var(--f-lcd);fill:var(--muted);font-variant-numeric:tabular-nums}
-.dk-mfd .fc-lead{stroke:color-mix(in srgb,var(--lcd-ink) 40%,transparent);stroke-width:.7}
+.dk-mfd .fc-gr{stroke:color-mix(in srgb,var(--lcd-ink) 5%,transparent);stroke-width:1}.dk-mfd .fc-tl{font:10px var(--f-lcd);fill:var(--lcd-muted);font-variant-numeric:tabular-nums}
+.dk-mfd .fc-lead{stroke:color-mix(in srgb,var(--lcd-ink) 35%,transparent);stroke-width:.7}
 .dk-mfd .fc-m.old{stroke-dasharray:2 2}
 .dk-mfd .fc-front{fill:none;stroke:var(--gold);stroke-width:1.8;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--gold) 40%,transparent))}
 .dk-mfd .fc-star{fill:var(--gold)}.dk-mfd .fc-star.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}
 .dk-mfd .fc-cur{fill:var(--lcd-ink);stroke:var(--slot-deep);stroke-width:1}
 .dk-mfd .fc-try{fill:none;stroke:var(--blue);stroke-width:1.4}
-.dk-mfd .fc-l{font:10px var(--f-silk);fill:var(--text)}.dk-mfd .fc-l.dim{fill:var(--muted)}.dk-mfd .fc-l.old{font-style:italic}
+.dk-mfd .fc-l{font:10px var(--f-lcd);fill:color-mix(in srgb,var(--lcd-ink) 80%,transparent);paint-order:stroke;stroke:#05080f;stroke-width:3px;stroke-linejoin:round}.dk-mfd .fc-l.dim{fill:var(--lcd-muted)}.dk-mfd .fc-l.sel{font-weight:500;fill:var(--lcd-ink)}.dk-mfd .fc-l.old{font-style:italic}
 
 .mfd-page.is-view.own-title{padding-top:6px}
 .cmp-h{display:flex;align-items:baseline;flex-wrap:nowrap;column-gap:6px;min-width:0;height:14px}
@@ -357,41 +357,44 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .md-row.idle{opacity:.55}
 .md-row.sel{outline:1px solid var(--lcd-ink);outline-offset:-1px}
 .md-row:hover{background-color:var(--lcd-ghost)}
-/* D405: the wider big screen gives the Models list real columns instead of one stretched name: name, current effort and ★
-   in their own aligned columns, the share as a bar in the free width, then ≈cost and the share figure. */
-.md-row{grid-template-columns:6px minmax(0,88px) 86px minmax(16px,1fr) 44px 32px;background:none}
-.md-e{display:grid;grid-template-columns:40px auto;align-items:baseline;overflow:hidden}
-.md-e .md-cur{overflow:hidden;text-overflow:ellipsis}.md-e .md-star{margin-left:0}
-.md-bar{height:4px;border-radius:2px;background:linear-gradient(90deg,color-mix(in srgb,var(--lcd-ink) 55%,transparent) var(--p,0%),var(--lcd-rule) var(--p,0%))}
-.md-list[data-usage="false"] .md-bar,.md-row.idle .md-bar{visibility:hidden}
-/* D515 (owner 11-30, b8-owner-21): the Models list in columns, built for the cockpit's fixed ~340 px panel. Maker chip | name | current and ★
-   effort | ability number and white bar | cost per task and grey bar (the Effort page's two bar colours) | my use: share, ≈cost, and the
-   share as a thin line under the row. Numbers right-aligned in the tabular mono face, every bar starts on one x, rows share the
-   panel's height. */
-.md-list{padding-right:2px}
-.md-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
+/* D515 (owner 11-30, b8-owner-21), DESIGN.md: the Models list for the ~340 px panel. Chip | name | ★ effort | ability number + bar | cost number + bar | share.
+   One grid for header and rows; numbers left-aligned (tabular), every bar starts on one x; rows share the panel's height; the title line and the
+   website links are the same frame in the list and the chart. */
+.md-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px;flex:none;border:0;font:10px/20px var(--f-lcd);color:var(--lcd-muted)}
+.md-h b,.md-h .md-tot{color:var(--lcd-ink)}
 .md-seg{position:relative;display:inline-flex;flex:none;padding:1px;border-radius:7px;background:color-mix(in srgb,var(--lcd-ink) 8%,transparent);box-shadow:inset 0 0 0 1px var(--lcd-rule)}
-.md-seg button{font:500 10px/14px var(--f-silk);padding:0 9px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
+.md-seg button{font:500 10px/14px var(--f-lcd);padding:0 9px;border:0;border-radius:6px;background:none;color:var(--lcd-muted);cursor:pointer}
 .md-seg button.on{background:color-mix(in srgb,var(--lcd-ink) 22%,transparent);color:var(--lcd-ink);box-shadow:0 0 0 1px color-mix(in srgb,var(--lcd-ink) 35%,transparent)}
 .md-seg button:not(.on):hover{color:var(--lcd-ink)}
-.mfd-fill[data-fill="fc"]{position:relative}
-.mfd-page>.md-seg{position:absolute;z-index:3;top:2px;right:2px}
-.md-hd{display:grid;align-items:center;width:100%;white-space:nowrap;flex:none;column-gap:5px;min-height:16px;max-height:16px;font:9px/16px var(--f-lcd);color:var(--lcd-muted);letter-spacing:.02em;border-bottom:1px solid var(--lcd-rule);pointer-events:none;position:sticky;top:0;background:var(--lcd-glass);z-index:1}
-.md-row,.md-hd{grid-template-columns:7px minmax(72px,1.2fr) 54px 26px minmax(12px,.5fr) 34px minmax(12px,.5fr) 24px 36px}
-.md-row{column-gap:5px;min-height:24px;max-height:38px;flex:1 1 0;font-variant-numeric:tabular-nums;overflow:hidden}
+.md-foot{flex:none;margin-top:auto;display:flex;gap:10px;min-height:16px;align-items:center;font:10px/16px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
+.md-foot a{color:inherit}.md-foot a:hover{color:var(--lcd-ink)}
+.md-list{padding-right:0;font-variant-numeric:tabular-nums}
+.md-hd,.md-row{display:grid;align-items:center;width:100%;grid-template-columns:4px minmax(60px,1fr) 40px 34px 30px 40px 30px 34px;column-gap:5px;text-align:left}
+.md-hd{position:sticky;top:0;z-index:1;flex:none;min-height:18px;max-height:18px;font:10px/18px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;border-bottom:1px solid var(--lcd-rule);background:var(--lcd-glass);pointer-events:none}
+.md-hd[data-lang="en"]{text-transform:uppercase;letter-spacing:.04em}
+.md-hd .md-hn{display:block;overflow:hidden;text-overflow:clip;text-align:left}
+.md-hd .md-h2{grid-column:span 2}.md-hd .md-hr{text-align:right}
+.md-row{position:relative;flex:1 1 0;min-height:26px;max-height:32px;overflow:hidden;background:none;border-top:0}
 .md-row+.md-row{border-top:1px solid color-mix(in srgb,var(--lcd-rule) 55%,transparent)}
-.md-row .md-n{font-weight:500;color:var(--lcd-ink)}
-.md-row .md-e{grid-template-columns:24px auto;overflow:visible}.md-row .md-c{font-size:9.5px;overflow:hidden}
-.md-hd .md-n,.md-hd .md-e,.md-hd .md-hn{display:block;font:inherit;font-weight:400;color:inherit;overflow:hidden;text-overflow:ellipsis;text-align:left}
-.md-hd .md-h2{grid-column:span 2}
-.md-an,.md-cn{font:500 11px/1 var(--f-lcd);text-align:right;color:var(--lcd-ink)}
-.md-cn{color:color-mix(in srgb,var(--lcd-ink) 78%,transparent)}
-.md-ab,.md-cb{display:block;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--bc) var(--p,0%),var(--lcd-rule) var(--p,0%));min-width:0}
-.md-ab{--bc:var(--lcd-ink)}.md-cb{--bc:#8d97a1}
-.md-bar{position:absolute;left:0;bottom:0;height:2px;width:var(--p,0%);border-radius:1px;background:color-mix(in srgb,var(--lcd-ink) 55%,transparent);pointer-events:none}
-.md-s{font-size:10.5px;color:var(--lcd-ink)}
-.md-c{font-size:10px}
-.md-row.idle{opacity:1}.md-row.idle .md-n,.md-row.idle .md-e,.md-row.idle .md-an,.md-row.idle .md-cn{opacity:.6}
+.md-row:hover{background:var(--lcd-ghost)}
+.md-row.sel{outline:0;background:color-mix(in srgb,var(--lcd-ink) 9%,transparent);box-shadow:inset 2px 0 0 var(--lcd-ink)}
+.md-row:focus-visible{outline:0;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--lcd-ink) 50%,transparent)}
+.md-row .chip{width:4px;height:12px;border-radius:1.5px;justify-self:center}
+.md-n{display:flex;align-items:center;gap:5px;min-width:0;font:500 11px/1 var(--f-lcd);color:var(--lcd-ink)}
+.md-n b{font-weight:500;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.md-live{flex:none;width:5px;height:5px;border-radius:50%;background:var(--st-ok);box-shadow:0 0 4px color-mix(in srgb,var(--st-ok) 60%,transparent)}
+.md-e{font:500 10px/1 var(--f-lcd);color:var(--gold);white-space:nowrap}
+.md-star{font-style:normal;color:var(--gold);margin:0}
+.md-an,.md-cn,.md-s{font:500 11px/1 var(--f-lcd);text-align:left;color:var(--lcd-ink);white-space:nowrap}
+.md-cn{font-weight:400;color:color-mix(in srgb,var(--lcd-ink) 80%,transparent)}
+.md-s{text-align:right}
+.md-ab,.md-cb{display:block;position:relative;height:4px;border-radius:2px;background:color-mix(in srgb,var(--lcd-ink) 10%,transparent)}
+.md-ab:empty,.md-cb:empty{background:none}
+.md-ab b,.md-cb b{display:block;height:100%;width:var(--p,0%);min-width:3px;border-radius:2px;background:color-mix(in srgb,var(--lcd-ink) 85%,transparent)}
+.md-cb b{background:var(--pc-cost)}
+.md-row.idle{opacity:1}
+.md-row.idle .md-n,.md-row.idle .md-an,.md-row.idle .md-cn,.md-row.idle .md-s,.md-row.idle .md-e{color:var(--lcd-muted);opacity:1}
+.md-row.idle .md-ab b,.md-row.idle .md-cb b{opacity:.45}
 /* D470 去向 on history.usage (master spec §2.3, §6.1): tokens the big figure, ≈$ small, share as a 2 pt bar under the row.
    Project rows 22.5 pt (7 visible), session rows 30 pt with a meta line (6 visible); the list scrolls (CKP-MFD-68). */
 .wd.wu{grid-template-columns:6px minmax(0,1fr) auto 40px 30px;min-height:22.5px;background:none;border:0;padding:0;cursor:default}

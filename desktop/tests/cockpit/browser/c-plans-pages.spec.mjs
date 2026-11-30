@@ -69,15 +69,16 @@ function withHistory(used=true,priced=false){
 test('CKP-MFD-65 the Models rows fill the ≈cost cell from the price data and the title carries the total',async({page})=>{
  await open(page,withHistory(true,true));await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');
- await expect(rows.nth(0).locator('.md-c')).toHaveText('≈$12');await expect(rows.nth(1).locator('.md-c')).toHaveText('≈$3');
- await expect(rows.last().locator('.md-c')).toHaveText('');
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 models · ≈$15');
+ // DESIGN.md: the per-row ≈cost moved into the row's tooltip and the title total.
+ await expect(rows.nth(0)).toHaveAttribute('title',/≈\$12/);await expect(rows.nth(1)).toHaveAttribute('title',/≈\$3/);
+ await expect(rows.last()).not.toHaveAttribute('title',/≈/);
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 in use · ≈$15');
 });
 
 test('CKP-MFD-65 without price data the Models cost cells and title stay free of ≈$',async({page})=>{
  await open(page,withHistory(true,false));await page.locator('[data-mfd="page:tune"]').click();
- expect((await page.locator('.mfd-page .md-c').allTextContents()).join('')).toBe('');
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 models');
+ expect((await page.locator('.mfd-page .md-row').evaluateAll(r=>r.map(x=>x.title)))).not.toContain('≈');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 in use');
 });
 
 // macrevc-1058-10: ≈cost reads the price rows themselves, not only models the output-token ranking lists (input-only use).
@@ -85,8 +86,8 @@ test('CKP-MFD-65 a priced model with no output-token ranking shows its ≈cost, 
  const data=withHistory(true,true);data.history.models.recent7d=ranking([entity('gpt-6.1-sol',900)]);
  data.history.cost.models.recent7d.push({model:'gpt-6-luna',source:'codex',estimatedUsd:0,pricedTokens:50,unpricedTokens:0});
  await open(page,data);await page.locator('[data-mfd="page:tune"]').click();
- const cell=id=>page.locator(`.mfd-page .md-row[data-model="${id}"] .md-c`);
- await expect(cell('gpt-6.1-terra')).toHaveText('≈$3');await expect(cell('gpt-6-luna')).toHaveText('≈$0');await expect(cell('gpt-6-astra')).toHaveText('');
+ const cell=id=>page.locator(`.mfd-page .md-row[data-model="${id}"]`);
+ await expect(cell('gpt-6.1-terra')).toHaveAttribute('title',/≈\$3/);await expect(cell('gpt-6-luna')).toHaveAttribute('title',/≈\$0/);await expect(cell('gpt-6-astra')).not.toHaveAttribute('title',/≈/);
 });
 
 // b8-owner-21 (supersedes macrevc-1058-3): a subscription scope reads that subscription's own cost rows (rows of its sources), so the
@@ -95,7 +96,7 @@ test('CKP-MFD-65 under a selected subscription the Models shares and ≈cost com
  const {send,receive}=await open(page,withHistory(true,true));await page.locator('[data-mfd="page:tune"]').click();
  expect(await receive(send('shell',{...shell,scope:CODEX_REF}))).toBe(true);
  await expect(page.locator('.mfd-page .md-row').first()).toBeVisible();
- await expect(page.locator('.mfd-page .md-row[data-model="gpt-6.1-sol"] .md-c')).toHaveText('≈$12');
+ await expect(page.locator('.mfd-page .md-row[data-model="gpt-6.1-sol"]')).toHaveAttribute('title',/≈\$12/);
  await expect(page.locator('.mfd-page .md-row[data-model="gpt-6.1-sol"] .md-s')).toHaveText(/\d+%/);
  await expect(page.locator('.mfd-page .md-h > span:first-child')).toContainText('≈$15');
 });
@@ -135,24 +136,25 @@ test('CKP-MFD-67 ten projects give ten rows',async({page})=>{
 test('CKP-MFD-65 the Models list says Today has no statistics yet',async({page})=>{
  const {send,receive}=await open(page,withHistory());await page.locator('[data-mfd="page:tune"]').click();
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
- await expect(page.locator('.mfd-page .mp-empty',{hasText:/No statistics for today/})).toBeVisible();
- await expect(page.locator('.mfd-page .md-row')).toHaveCount(0);
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('Today · no per-model use yet');
+ // DESIGN.md: the list stays (ability and cost need no history), the share cells read —.
+ expect(await page.locator('.mfd-page .md-s').allTextContents()).toEqual(Array(await page.locator('.mfd-page .md-row').count()).fill('—'));
 });
 
 test('CKP-MFD-65 the Models page follows the header range: its title, rows and shares change with it',async({page})=>{
  const data=withHistory();data.history.models.recent30d=ranking([entity('gpt-6.1-terra',800),entity('gpt-6.1-sol',200)]);
  const {send,receive}=await open(page,data);await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 models');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 in use');
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('30d · 2 models');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('30d · 2 in use');
  // C8 (owner 11-29): the row ORDER is the shared 7-day order whatever the range; the shares and the title follow the range.
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  await expect(rows.nth(0).locator('.md-s')).toHaveText('20%');await expect(rows.nth(1).locator('.md-s')).toHaveText('80%');
  // Today has no model ranking yet: the page says so (macrevc-1058-7).
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
- await expect(page.locator('.mfd-page .mp-empty')).toBeVisible();
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('Today · no per-model use yet');
 });
 
 test('CKP-MFD-65 the Models page lists models by usage with a share each, and a row selects the model',async({page})=>{
@@ -160,15 +162,15 @@ test('CKP-MFD-65 the Models page lists models by usage with a share each, and a 
  const rows=page.locator('.mfd-page .md-list .md-row');
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  await expect(rows.nth(0).locator('.md-s')).toHaveText('90%');await expect(rows.nth(1).locator('.md-s')).toHaveText('10%');
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 models');
- const last=rows.last();await expect(last).toHaveClass(/\bidle\b/);await expect(last.locator('.md-s')).toHaveText('');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('7d · 2 in use');
+ const last=rows.last();await expect(last).toHaveClass(/\bidle\b/);await expect(last.locator('.md-s')).toHaveText('—');
  await rows.nth(1).click();await expect(page.locator('.mfd-page .md-row.sel')).toHaveAttribute('data-model','gpt-6.1-terra');
 });
 
 test('CKP-MFD-65 without a usage record the Models list keeps the published order and leaves share empty',async({page})=>{
  await open(page,withHistory(false));await page.locator('[data-mfd="page:tune"]').click();
  await expect(page.locator('.mfd-page .md-row').first()).toBeVisible();
- expect(await page.locator('.mfd-page .md-s').allTextContents()).toEqual(Array(await page.locator('.mfd-page .md-row').count()).fill(''));
+ expect(await page.locator('.mfd-page .md-s').allTextContents()).toEqual(Array(await page.locator('.mfd-page .md-row').count()).fill('—'));
  await expect(page.locator('.mfd-page .md-row.idle')).toHaveCount(0);
 });
 
@@ -237,20 +239,20 @@ for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+'): ability 
  for(let i=0;i<n;i++){
   expect(await rows.nth(i).locator('.md-an').textContent()).toMatch(/^\d+\.\d$/);
   expect(await rows.nth(i).locator('.md-cn').textContent()).toMatch(/^\$\d/);
-  expect(await rows.nth(i).locator('.md-ab').evaluate(e=>getComputedStyle(e).getPropertyValue('--p'))).toMatch(/^\d+%$/);
+  expect(await rows.nth(i).locator('.md-ab b').evaluate(e=>getComputedStyle(e).getPropertyValue('--p'))).toMatch(/^\d+%$/);
+  expect(await rows.nth(i).locator('.md-cb b').evaluate(e=>getComputedStyle(e).getPropertyValue('--p'))).toMatch(/^\d+%$/);
+  expect(await rows.nth(i).locator('.chip').evaluate(e=>getComputedStyle(e).backgroundColor),'maker chip is coloured, not grey').not.toBe('rgb(135, 147, 158)');
  }
  const tag=locale==='zh-CN'?'zh':'en';
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-'+tag+'.png'});
- await page.setViewportSize({width:1100,height:900});await page.waitForTimeout(400);
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-wide-'+tag+'.png'});
- await page.setViewportSize({width:636,height:890});await page.waitForTimeout(400);
+ await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-'+tag+'-v2.png'});
  await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
- await expect(page.locator('.mfd-page svg.fc .fc-tl')).toHaveCount(4);
+ expect(await page.locator('.mfd-page svg.fc .fc-tl').count(),'nice scale marks on both axes').toBeGreaterThanOrEqual(3);
+ await expect(page.locator('.mfd-page svg.fc .fc-gr').first()).toBeAttached();
  await expect(page.locator('.mfd-page svg.fc .fc-cur')).toHaveCount(0);
  await expect(page.locator('.mfd-page .md-seg button.on')).toHaveAttribute('data-mfd','mview:chart');
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/chart-'+tag+'.png'});
- await page.screenshot({path:SHOTS+'/chart-full-'+tag+'.png'});
+ await page.locator('.mfd-page').screenshot({path:SHOTS+'/chart-'+tag+'-v2.png'});
+ await page.screenshot({path:SHOTS+'/chart-full-'+tag+'-v2.png'});
  // the choice stays when the page is left and opened again
  await page.locator('[data-mfd="page:overview"]').click();await page.locator('[data-mfd="page:tune"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
@@ -260,6 +262,6 @@ for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+'): ability 
 for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+') with usage: share and ≈cost on every priced row; screenshot',async({page})=>{
  await open(page,withHistory(true,true),locale);await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
- await expect(rows.first().locator('.md-s')).toHaveText(/\d+%/);await expect(rows.first().locator('.md-c')).toHaveText(/^≈\$/);
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-usage-'+(locale==='zh-CN'?'zh':'en')+'.png'});
+ await expect(rows.first().locator('.md-s')).toHaveText(/\d+%/);await expect(rows.first()).toHaveAttribute('title',/≈\$/);
+ await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-usage-'+(locale==='zh-CN'?'zh':'en')+'-v2.png'});
 });

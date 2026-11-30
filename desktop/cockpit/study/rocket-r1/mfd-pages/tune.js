@@ -4,7 +4,7 @@ import {secondaryLink} from './public-helpers.js';
 // The HUD opens this page as a view
 // (return rule). Pure view (spec 2.6).
 import {t} from '../i18n.js';
-import {fill, esc, approxCost} from './fmt.js';
+import {fill, esc, approxCost, tokShort} from './fmt.js';
 import {chartModels, currentOf, accountsIn} from './scope.js';
 import {pageRange, rangeWord, pct} from './page-range.js';
 import {frontierSvg} from './frontier.js';
@@ -55,23 +55,34 @@ export const starRow = m => { const r = (m.e ?? []).find(x => x[0] === m.rec) ??
 // $/task as the website table: cents below $10, one decimal below $100.
 const taskCost = v => '$' + (v >= 100 ? Math.round(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
 // b8-owner-22: 列表 | 图 as a visible segmented control on the page itself (the bottom key stays as the second way); the choice is kept for the session.
-const segment = (ui, on) => `<span class="md-seg" role="group" aria-label="${esc(t('mfd.oList'))} | ${esc(t('mfd.oChart'))}"><button type="button" data-mfd="mview:list" class="${on === 'list' ? 'on' : ''}" aria-pressed="${on === 'list'}">${esc(t('mfd.oList'))}</button><button type="button" data-mfd="mview:chart" class="${on === 'chart' ? 'on' : ''}" aria-pressed="${on === 'chart'}">${esc(t('mfd.oChart'))}</button></span>`;
+const segment = (on) => `<span class="md-seg" role="group" aria-label="${esc(t('mfd.oList'))} | ${esc(t('mfd.oChart'))}"><button type="button" data-mfd="mview:list" class="${on === 'list' ? 'on' : ''}" aria-pressed="${on === 'list'}">${esc(t('mfd.oList'))}</button><button type="button" data-mfd="mview:chart" class="${on === 'chart' ? 'on' : ''}" aria-pressed="${on === 'chart'}">${esc(t('mfd.oChart'))}</button></span>`;
+// DESIGN.md 1: the one frame of both views: title line with the segmented control, content, and the website links pinned to the bottom.
+const titleLine = (text, on) => `<div class="md-h"><span>${text}</span>${segment(on)}</div>`;
+const footer = (ui, id) => `<div class="md-foot">${secondaryLink(modelUrl(id), websiteWords(ui.lang).compare)} ${secondaryLink(methodologyUrl('effort-ladder'), websiteWords(ui.lang).how)}</div>`;
+// Cost bar: log scale across the listed ★ costs, like the chart's x axis (a linear bar made $0.08 a 1 px dot next to $2.90).
+const costFill = (c, lo, hi) => c == null ? 0 : hi > lo ? Math.round((0.15 + 0.85 * (Math.log(c) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * 100) : 100;
+const shareText = (tokens, total) => { const p = pct(tokens, total); return p == null ? '—' : p < 1 && tokens > 0 ? '<1%' : p + '%'; };
 function list(d, ui) {
-  if (pageRange(ui) === 'today') return `<p class="mp-empty period">${t('mfd.rangeNoToday')}</p>`; // no per-model ranking for Today yet (macrevc-1058-7)
+  const today = pageRange(ui) === 'today';
   const {rows, total, hasUsage} = usageRows(d, ui);
   if (!rows.length) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
   const inUse = rows.filter(r => r.tokens != null).length, accounts = accountsIn(d, ui);
-  // D515 (owner 11-30, option 1): ability and cost per task come from the model's ★-effort row, so they show without any history; the bars are
-  // scaled across the listed models (the best listed model fills its bar).
-  const stars = rows.map(({m}) => starRow(m)), maxA = Math.max(0, ...stars.map(s => s.ability ?? 0)), maxC = Math.max(0, ...stars.map(s => s.cost ?? 0));
-  const head = `<div class="md-hd" aria-hidden="true"><i></i><span class="md-n">${esc(t('mfd.mdHModel'))}</span><span class="md-e">${esc(t('mfd.mdHEffort'))}</span><span class="md-hn md-h2">${esc(t('mfd.ability'))}</span><span class="md-hn md-h2">${esc(t('mfd.mdHCost'))}</span><span class="md-hn md-h2 md-uh">${esc(t('mfd.mdHUse'))}</span></div>`;
+  // D515 (owner 11-30, option 1): ability and cost per task come from the model's ★-effort row, so they show without any history. Ability bars are
+  // linear from 0 to the best listed model; cost bars are log across the listed models.
+  const stars = rows.map(({m}) => starRow(m)), maxA = Math.max(0, ...stars.map(s => s.ability ?? 0));
+  const costs = stars.map(s => s.cost).filter(c => c != null && c > 0), lo = Math.min(...costs), hi = Math.max(...costs);
+  const head = `<div class="md-hd" data-lang="${esc(ui.lang)}" aria-hidden="true"><i></i><span class="md-hn">${esc(t('mfd.mdHModel'))}</span><span class="md-hn">${esc(t('mfd.mdHEffort'))}</span><span class="md-hn md-h2">${esc(t('mfd.ability'))}</span><span class="md-hn md-h2">${esc(t('mfd.mdHCost'))}</span><span class="md-hn md-hr">${esc(t('mfd.mdHUse'))}</span></div>`;
   const body = rows.map(({m, tokens}, i) => {
-    const cur = currentLabel(d, ui, m), share = pct(tokens, total), colour = accounts.find(a => a.pool && a.pool === m.pool)?.colour || 'var(--lcd-muted)';
-    const idle = hasUsage && tokens == null, cost = costOf(d, ui)?.[m.id], s = stars[i];
-    const aPct = s.ability != null && maxA > 0 ? Math.round(s.ability / maxA * 100) : 0, cPct = s.cost != null && maxC > 0 ? Math.round(s.cost / maxC * 100) : 0;
-    return `<button type="button" data-p="${share ?? 0}" class="md-row ${idle ? 'idle' : ''} ${ui.selModel === m.id ? 'sel' : ''}" data-mfd="model:${esc(m.id)}" data-model="${esc(m.id)}" aria-label="${esc(t('mfd.mdRowAria', {m: m.name}))}"${idle ? ` title="${esc(t('mfd.mdUnused'))}"` : ''}><i class="chip" data-v="${esc(colour)}"></i><b class="md-n">${esc(m.short || m.name)}</b><span class="md-e"><span class="md-cur">${cur ? esc(cur) : ''}</span>${m.rec ? `<i class="md-star">★${esc(m.rec)}</i>` : ''}</span><b class="md-an">${s.ability == null ? '—' : s.ability.toFixed(1)}</b><i class="md-ab" data-p="${aPct}" aria-hidden="true"></i><b class="md-cn">${s.cost == null ? '—' : taskCost(s.cost)}</b><i class="md-cb" data-p="${cPct}" aria-hidden="true"></i><i class="md-bar" data-p="${share ?? 0}" aria-hidden="true"></i><span class="md-s">${share == null ? '' : share + '%'}</span><span class="md-c" data-cost>${esc(cost == null ? '' : costText(cost) ?? '')}</span></button>`;
+    const cur = currentLabel(d, ui, m), colour = m.accent || accounts.find(a => a.id === (m.accounts ?? [])[0])?.colour || 'var(--lcd-muted)';
+    const idle = hasUsage && tokens == null, cost = costOf(d, ui)?.[m.id], s = stars[i], share = today ? '—' : shareText(tokens, total);
+    const aPct = s.ability != null && maxA > 0 ? Math.max(3, Math.round(s.ability / maxA * 100)) : 0, cPct = costFill(s.cost > 0 ? s.cost : null, lo, hi);
+    const tip = [m.name, cur && t('mfd.mdTipNow', {e: cur}), m.rec && '★' + m.rec, s.ability != null && t('mfd.mdTipAbility', {a: s.ability.toFixed(1)}), s.cost != null && t('mfd.mdTipCost', {c: taskCost(s.cost)}),
+      tokens != null && [t('mfd.mdTipUse', {r: rangeWord(ui), n: tokShort(tokens)}), cost != null && costText(cost)].filter(Boolean).join(' '), share !== '—' && tokens != null && share, s.cost != null && t('mfd.mdTipLog')].filter(Boolean).join(' · ');
+    const bar = (cls, p) => `<i class="${cls}" aria-hidden="true">${p > 0 ? `<b data-p="${p}"></b>` : ''}</i>`;
+    return `<button type="button" class="md-row ${idle ? 'idle' : ''} ${ui.selModel === m.id ? 'sel' : ''}" data-mfd="model:${esc(m.id)}" data-model="${esc(m.id)}" aria-label="${esc(t('mfd.mdRowAria', {m: m.name}))}" title="${esc(tip)}"><i class="chip" data-v="${esc(colour)}"></i><span class="md-n"><b>${esc(m.short || m.name)}</b>${m.running ? `<i class="md-live" title="${esc(t('mfd.mdLive'))}"></i>` : ''}</span><span class="md-e">${m.rec ? `<i class="md-star">★${esc(m.rec)}</i>` : '—'}</span><b class="md-an">${s.ability == null ? '—' : s.ability.toFixed(1)}</b>${s.ability == null ? '<i class="md-ab"></i>' : bar('md-ab', aPct)}<b class="md-cn">${s.cost == null ? '—' : taskCost(s.cost)}</b>${s.cost == null ? '<i class="md-cb"></i>' : bar('md-cb', cPct)}<span class="md-s">${esc(share)}</span></button>`;
   }).join('');
-  return `<div class="md-h"><span>${esc(t('mfd.mdTitle', {r: rangeWord(ui), n: hasUsage ? inUse : rows.length}))}${totalCost(d, ui)}</span>${segment(ui, 'list')}</div><div class="md-list" data-usage="${hasUsage}">${head}${body}</div>`;
+  const title = today ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: inUse})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: rows.length})) + totalCost(d, ui);
+  return `${titleLine(title, 'list')}<div class="md-list" data-usage="${hasUsage}">${head}${body}</div>${footer(ui, rows[0].m.id)}`;
 }
 
 // 图 (CKP-MFD-66, amended by G3-168): the ability-cost frontier of the user's models. Every model carries its name on the
@@ -82,10 +93,11 @@ function chart(d, ui) {
   const extra = (d.listModels ?? []).filter(m => (m.id === ui.selModel || m.id === first) && !field.some(f => f.id === m.id));
   const ms = [...field, ...extra].map(m => withOlderLabel(m, t('mfd.olderBadge')));
   if (!ms.length) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
-  const {w, h} = fill(ui, 'fc', {w: 260, h: 180});
+  const {w, h} = fill(ui, 'fc', {w: 260, h: 180}), {rows, hasUsage} = usageRows(d, ui), today = pageRange(ui) === 'today';
+  const title = today ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: rows.filter(r => r.tokens != null).length})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: ms.length})) + totalCost(d, ui);
   // b8-owner-22: no unlabelled white "seen" dot on this chart; the current effort is in the list and on the lever cards.
-  return `${segment(ui, 'chart')}<div class="mfd-fill" data-fill="fc" data-models="${ms.map(m => m.id).join(' ')}">${frontierSvg(ms, {w, h, trial: ui.trials, selected: ui.selModel,
-    axis: {ability: t('mfd.ability'), cost: t('mfd.cost')}, aria: t('mfd.frontierAria')})}<span class="tune-links">${secondaryLink(modelUrl(ms.find(m => m.id === ui.selModel)?.id || ms[0].id), websiteWords(ui.lang).compare)} ${secondaryLink(methodologyUrl('effort-ladder'), websiteWords(ui.lang).how)}</span></div>`;
+  return `${titleLine(title, 'chart')}<div class="mfd-fill" data-fill="fc" data-models="${ms.map(m => m.id).join(' ')}">${frontierSvg(ms, {w, h, trial: ui.trials, selected: ui.selModel,
+    axis: {ability: t('mfd.ability'), cost: t('mfd.cost')}, aria: t('mfd.frontierAria')})}</div>${footer(ui, ms.find(m => m.id === ui.selModel)?.id || ms[0].id)}`;
 }
 
 export const tune = {

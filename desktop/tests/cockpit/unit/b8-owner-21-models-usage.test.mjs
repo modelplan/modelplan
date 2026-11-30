@@ -31,8 +31,9 @@ const models=OWNER.map(o=>({id:o[0],name:o[1],short:o[1],rec:'Med',e,pool:'codex
 const sess=(id,effort)=>({model:id,effort,fast:false,tool:'codex',sub:'acc',running:false,startedAt:now-36e5,endedAt:now-30e5});
 const view=(more={})=>({now,accounts:[{id:'acc',pool:'codex',colour:'#6aa8ff'}],models,listModels:models,sessionRanking:[sess('gpt-6.2-sol','medium'),sess('gpt-6.1-sol','medium'),sess('gpt-6.1-terra','medium'),sess('gpt-6.2-astra','high'),sess('gpt-6-astra','low'),sess('gpt-6-luna','high')],...hv,...more});
 const html=(ui)=>page.render(view(),{range:'30d',lang:'zh-CN',now,tab:'list',...ui});
-const cells=h=>[...h.matchAll(/<button[^>]*data-model="([^"]+)"[^>]*>(.*?)<\/button>/g)].map(m=>{const g=c=>new RegExp('class="'+c+'"[^>]*>([^<]*)<').exec(m[2])?.[1]??'';
- return {id:m[1],cur:g('md-cur'),ability:g('md-an'),cost:/class="md-c" data-cost>([^<]*)</.exec(m[2])?.[1]??'',taskCost:g('md-cn'),share:g('md-s'),bars:[...m[2].matchAll(/class="md-(ab|cb)" data-p="(\d+)"/g)].map(b=>+b[2])};});
+const cells=h=>[...h.matchAll(/<button[^>]*data-model="([^"]+)"[^>]*title="([^"]*)"[^>]*>(.*?)<\/button>/g)].map(m=>{const g=c=>new RegExp('class="'+c+'"[^>]*>([^<]*)<').exec(m[3])?.[1]??'';
+ return {id:m[1],tip:m[2],cur:/(?:现在|now) (\w+)/.exec(m[2])?.[1]??'',ability:g('md-an'),cost:/≈\$[\d.k]+/.exec(m[2])?.[0]??'',taskCost:g('md-cn'),share:g('md-s'),
+  bars:[...m[3].matchAll(/class="md-(?:ab|cb)"[^>]*><b data-p="(\d+)"/g)].map(b=>+b[1])};});
 
 test('b8-owner-21 the page reads the lever cards\' tokens for every model (same cardUsage)',()=>{
  const cards=cardUsage(wire(),'30d');
@@ -45,7 +46,7 @@ for(const scope of [null,'acc'])test('b8-owner-21 every row shows ≈cost and sh
  assert.ok(rows.every(r=>r.tokens>0),'every row has tokens');
  const c=cells(html({scope}));
  assert.equal(c.length,6);
- for(const r of c){assert.match(r.cost,/^≈\$/,r.id+' cost');assert.match(r.share,/^\d+%$/,r.id+' share');assert.ok(r.cur,r.id+' current effort');}
+ for(const r of c){assert.match(r.cost,/^≈\$/,r.id+' cost');assert.match(r.share,/^(\d+|&lt;1)%$/,r.id+' share');assert.ok(r.cur,r.id+' current effort');}
  assert.deepEqual(c.map(r=>r.cur),['Med','Med','Med','High','Low','High']);
  assertChartOrder(c.map((r,i)=>({id:r.id,pos:i})),OWNER.map(o=>o[0]),'models page row order');
 });
@@ -63,7 +64,7 @@ test('D515 every row shows an ability bar and a cost bar from its ★ row even w
  const m2=OWNER.map((o,i)=>({id:o[0],name:o[1],short:o[1],rec:'Med',e:[['Low',40,.2,60],['Med',40+i*4,.4+i*.3,120]],pool:'codex'}));
  const c=cells(page.render({...view(),...empty,models:m2,listModels:m2},{range:'30d',lang:'zh-CN',now,scope:null}));
  assert.equal(c.length,6);
- for(const r of c){assert.match(r.ability,/^\d+\.\d$/);assert.match(r.taskCost,/^\$\d/);assert.equal(r.bars.length,2);assert.ok(r.bars.every(b=>b>0));assert.equal(r.cost,'');assert.equal(r.share,'');}
+ for(const r of c){assert.match(r.ability,/^\d+\.\d$/);assert.match(r.taskCost,/^\$\d/);assert.equal(r.bars.length,2);assert.ok(r.bars.every(b=>b>0));assert.equal(r.cost,'');assert.equal(r.share,'—');}
  assert.deepEqual(c.map(r=>r.ability),['40.0','44.0','48.0','52.0','56.0','60.0']);
  assert.equal(Math.max(...c.map(r=>r.bars[0])),100);assert.equal(Math.max(...c.map(r=>r.bars[1])),100);
  assertChartOrder(c.map((r,i)=>({id:r.id,pos:r.bars[0]})),['gpt-6.2-sol','gpt-6.1-sol','gpt-6.1-terra','gpt-6.2-astra','gpt-6-astra','gpt-6-luna'],'ability bars grow with ability');
