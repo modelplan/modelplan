@@ -147,14 +147,12 @@
       "want": {
         "role": "weekly"
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "every summary group reaches rows as limit key other, so no window is plan-wide and the ring shows --"
     },
     {
       "id": "ag-hub-distinct-labels",
       "step": "read",
       "check": "distinct_labels",
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "both groups reach rows as limit key other with the same label (Other limit); the widget card labels such windows by role, hence two rows headed 每周 (Weekly)"
     },
     {
@@ -167,7 +165,6 @@
           "main"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "the reviewed group name Claude/GPT collapses to other"
     }
   ]
