@@ -312,9 +312,25 @@ final class D466CalendarWidgetTests: XCTestCase {
                      DockNextFact(kind: .fiveHourReset, at: at("2026-11-27T05:00:00Z"))]
         let peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来 · 高峰中 · 02:00 结束", "明天 01:30 预估用完", "明天 05:00 5 小时额度重置"])
+        XCTAssertEqual(zh, ["接下来 · 高峰中 · 02:00 结束", "明天 01:30 预计用完", "明天 05:00 5 小时额度重置"])
         let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc).map(\.value)
         XCTAssertEqual(en, ["Next · In peak · ends 02:00", "Tomorrow 01:30 est. run-out", "Tomorrow 05:00 5-hour reset"])
+    }
+
+    /// D514: the calendar (接下来) says a run-out in its clock-time form, "明天 09:00 预计用完", in the one run-out red, and
+    /// never in the relative form; the other lines stay uncoloured.
+    func testD514NextBlockRunOutIsTheClockFormInRed() {
+        let now = at("2026-11-26T23:00:00Z")
+        let facts = [DockNextFact(kind: .runOut, at: at("2026-11-27T09:00:00Z")),
+                     DockNextFact(kind: .fiveHourReset, at: at("2026-11-27T10:00:00Z"))]
+        for english in [false, true] {
+            let rows = DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: english, calendar: utc)
+            let runOut = rows.filter { $0.tone == RunOutWording.tone }
+            XCTAssertEqual(runOut.count, 1, "the run-out line is the only red line")
+            XCTAssertEqual(runOut.first?.value, english ? "Tomorrow 09:00 est. run-out" : "明天 09:00 预计用完")
+            XCTAssertFalse(rows.contains { $0.value.contains("后用完") || $0.value.contains("out in ~") }, "never the relative form here")
+            XCTAssertFalse(rows.contains { $0.value.contains("预" + "估") })
+        }
     }
 
     func testNextBlockWithNothingIn24HoursListsTheNextTwoAfter() {
@@ -338,7 +354,7 @@ final class D466CalendarWidgetTests: XCTestCase {
                      DockNextFact(kind: .weeklyReset, at: at("2026-11-26T23:00:00Z")),
                      DockNextFact(kind: .monthlyReset, at: at("2026-11-27T01:00:00Z"))]
         let zh = DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: false, inAlert: true, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来", "21:00 5 小时额度重置", "22:00 预估用完", "23:00 每周额度重置"])
+        XCTAssertEqual(zh, ["接下来", "21:00 5 小时额度重置", "22:00 预计用完", "23:00 每周额度重置"])
     }
 
     /// macrev2-1289-6 (§3.2, approved): a normal card with no known reset, run-out or peak rule still says
@@ -363,7 +379,7 @@ final class D466CalendarWidgetTests: XCTestCase {
         row.peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         row.hasPeakRules = true
         let values = row.cardNextRows(at: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰", "23:30 预估用完"])
+        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰", "23:30 预计用完"])
         XCTAssertTrue(row.cardNextRows(at: now, english: false, calendar: utc).allSatisfy { $0.kind == .event })
     }
 

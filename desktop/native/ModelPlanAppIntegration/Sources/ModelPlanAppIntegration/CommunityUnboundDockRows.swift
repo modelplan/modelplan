@@ -104,7 +104,7 @@ public struct DockContentRow: Sendable {
         return ceil(seconds / 60)
     }
     /// Master spec S4 / decision 1 (D474): a quota row's line 2, for a current reading only. Used up: "已用完". An estimate
-    /// before the reset: "预估 40m 用完" (the projection colours it amber, or red at the red line). Otherwise, with a reset
+    /// before the reset: "约 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
     /// ahead: "够用到重置" in ink-3. A kept or failing reading says nothing here.
     public func cardRowSecondLines(at now: Date, language: SettingsLanguage) -> [String: DockCardSecondLine] {
         guard cardReadingState == .ok else { return [:] }

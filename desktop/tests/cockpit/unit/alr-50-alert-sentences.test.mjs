@@ -17,12 +17,12 @@ for(const c of fixture.cases)test(`ALR-50 shared sentence: ${c.name}`,()=>{
  assert.deepEqual({text:s.text.zh,short:s.short.zh},c.zh);
 });
 
-test('D474 §3.2: every form keeps the reset time and says 预估, never 约',()=>{
+test('D474 §3.2: every form keeps the reset time (D514: the run-out is the relative 约 … 后用完 form)',()=>{
  for(const c of fixture.cases.filter(c=>c.input.kind==='quota'&&c.input.resetMinutes>0)){
   const t=/(\d+d\d+h|\d+h\d\d|\d+m)$/.exec(c.en.text)[1];
   for(const s of [c.en.text,c.en.short,c.zh.text,c.zh.short])assert.ok(s.includes(t),`${c.name}: ${s}`);
  }
- assert.ok(fixture.cases.every(c=>!c.zh.text.includes('约')&&!c.zh.short.includes('约')));
+ assert.ok(fixture.cases.filter(c=>c.input.kind==='quota'&&c.input.runOutMinutes!=null&&c.input.remaining>0).every(c=>c.zh.text.includes('约')&&c.zh.text.includes('后用完')));
  assert.ok(fixture.cases.some(c=>c.form==='usedUp')&&fixture.cases.some(c=>c.form==='quota'));
 });
 

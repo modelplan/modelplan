@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import enum ModelPlanDock.RunOutWording
 
 public struct EngineTableIdentity: Equatable, Sendable {
     public let name: String
@@ -141,10 +142,10 @@ public struct EngineTablePresentation: Equatable, Sendable {
                     }
                 } else if valid, remaining != nil, let runout = value.runsOutAt {
                     let m = runout.timeIntervalSince(now) / 60
-                    noteTone = .warning
-                    // D474 §3.2 (CKP-ENG-26): 预估 is our forecast; the narrow form is the time plus a one-word cue.
-                    note = chinese ? "预估 \(format.duration(minutes: m)) 用完" : "est. out in \(format.duration(minutes: m))"
-                    specialBrief = chinese ? "\(format.duration(minutes: m))完" : "out \(format.duration(minutes: m))"
+                    // D514: the one run-out wording and colour (`RunOutWording`); the narrow form is the time plus a one-word cue.
+                    noteTone = .critical
+                    note = RunOutWording.relative(format.duration(minutes: m), english: !chinese)
+                    specialBrief = RunOutWording.narrow(format.duration(minutes: m), english: !chinese)
                 }
                 let more = row == 2 && column.quotas.otherOverflow > 0 ? "+\(column.quotas.otherOverflow)" : ""
                 let full = [tag, note, more].filter { !$0.isEmpty }.joined(separator: " ")
@@ -175,7 +176,7 @@ public struct EngineTablePresentation: Equatable, Sendable {
                             facts[index] += " · " + detail
                         } else if extra.remaining != nil, let runout = extra.runsOutAt {
                             let time = format.duration(minutes: runout.timeIntervalSince(now) / 60)
-                            facts[index] += " · " + (chinese ? "预估 \(time) 用完" : "est. out in \(time)")
+                            facts[index] += " · " + RunOutWording.relative(time, english: !chinese)
                         }
                     }
                 }

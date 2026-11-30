@@ -1,6 +1,7 @@
 // Engine table strings (P2 owns this file). [class, zh-CN, en]
 // Times inside the values use the fixed d/h/m forms (45m, 2h14, 3d5h) in both languages (spec 2.2).
 import {register} from '../i18n.js';
+import {RUN_OUT} from './run-out-words.js';
 
 register('eng', {
   // D474 §3.1: columns per page by language (zh 6, en 5); the pseudo-long test locale overrides it to 4.
@@ -68,15 +69,15 @@ register('eng', {
   // the text under (or beside) each quota bar
   resetIn: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
-  // D474 §3.2 (CKP-ENG-26, LBL-2.2-51): 预估 is our forecast; 约 is only for ≈$ and published approximations.
-  runOut: ['lcd', '预估 {t} 用完', 'est. out in {t}'], // the hover and the timeline: the window runs out before it resets
-  runOutC: ['lcd', '预估 {t} 用完', 'est. out in {t}'],
+  // D514: one run-out wording (run-out-words.js), the relative form "约 20h35 后用完".
+  runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // the hover and the timeline: the window runs out before it resets
+  runOutC: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   // D474 §3.2: every quota cell has two lines. Line 1 = the real reset (ink-3, never coloured); line 2 = the estimate
   // (amber or red only when it runs out before the reset), else faint 够用到重置. Narrow cells use the short forms.
   resetLine: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetNarrow: ['lcd', '{t}后', 'in {t}'],
-  estLine: ['lcd', '预估 {t} 用完', 'est. out in {t}'],
-  estNarrow: ['lcd', '{t}完', 'out {t}'],
+  estLine: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
+  estNarrow: ['lcd', RUN_OUT.narrow.zh, RUN_OUT.narrow.en],
   lasts: ['lcd', '够用到重置', 'lasts to reset'],
   lastsNarrow: ['lcd', '够用', 'lasts'],
   lastTry: ['aria', '上次尝试 {at}', 'Last attempt {at}'], // §3.4 lapse: a lapsed kept reading's hover

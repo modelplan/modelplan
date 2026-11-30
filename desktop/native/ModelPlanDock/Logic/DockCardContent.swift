@@ -18,7 +18,7 @@ public struct DockCardRow:Equatable,Sendable {
     /// A plugin row (D327 variant A, see DockCardPluginStyle); nil for every quota row.
     public var plugin:DockCardPluginStyle?=nil
     /// Master spec S4 / decision 1 (D474): a quota row's second line under its reset (`detail`): the estimate
-    /// ("预估 2d16h 用完", amber or red), "够用到重置" in ink-3, or "已用完" in red. Empty for every other row.
+    /// ("约 2d16h 后用完", always red), "够用到重置" in ink-3, or "已用完" in red. Empty for every other row.
     public var secondLine:String=""
     public var secondLineTone:DockQuotaStatus = .unknown
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
@@ -74,11 +74,11 @@ public enum DockCardProjection {
             scoped.windows=[cardWindow];scoped.selectedWindowID=window.id
             let reading=try DockInstrumentProjection.evaluate(scoped,now:now,redBelow:redBelow)
             var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,label:window.label,value:reading.readout,detail:windowDetails[window.id] ?? "",remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(reading.outer?.fraction),tone:reading.status,emphasised:window.id == selectedWindowID)
-            // Decision 1 / 2 (D474): the estimate is amber, or red at the red line; "lasts" is ink-3; used up is red.
+            // Decision 1 / 2 (D474), D514: the run-out estimate is always the one run-out red (`RunOutWording.tone`); "lasts" is ink-3; used up is red.
             if let second=windowSecondLines[window.id], reading.remainingPercent != nil {
                 row.secondLine=second.text
                 switch second.kind {
-                case .estimate: row.secondLineTone = reading.status == .critical ? .critical : .warning
+                case .estimate: row.secondLineTone = RunOutWording.tone
                 case .usedUp: row.secondLineTone = .critical
                 case .lasts: row.secondLineTone = .unknown
                 }

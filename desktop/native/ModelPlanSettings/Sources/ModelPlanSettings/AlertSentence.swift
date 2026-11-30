@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// ALR-50 (WP-11, V1-FINAL §0, §8.1, §11): the one sentence an alert has, for the native surfaces (the menu line and the
 /// Quota Widget card footer). The cockpit page builds the same words (`desktop/cockpit/study/rocket-r1/alert-sentence.js`);
 /// `desktop/tests/shared/alert-sentences.json` holds both tables to the same cases, so the lamp, the column wash, the
 /// overview, the alert list, the menu and the widget card can never say it differently.
 /// D474 §3.2, three forms, each keeping the reset time when it is known:
-/// long (`text`) "Codex 每周 53% · 预估 2d16h 用完 · 4d14h 后重置" (card footer, alert list, lamp tooltip);
-/// `short` "Codex 每周 53% · 预估2d16h · 4d14h后重置" (menu line, 总览); used up "Codex 5小时 已用完 · 3h18 后重置" (all).
+/// long (`text`) "Codex 每周 53% · 约 2d16h 后用完 · 4d14h 后重置" (alert list, lamp tooltip);
+/// `short` "Codex 每周 53% · 约2d16h后用完 · 4d14h后重置" (menu line, 总览); used up "Codex 5小时 已用完 · 3h18 后重置" (all).
 /// A form that does not fit fades the subscription name; the time is never cut.
 public struct AlertSentenceText: Equatable, Sendable {
     /// Which form the sentence is (`tests/shared/alert-sentences.json` `form`).
@@ -39,7 +40,9 @@ public enum AlertSentence {
         var out: SettingsText?, outShort: SettingsText?
         if !usedUp, let m = runOutMinutes, m.isFinite {
             let t = duration(minutes: m)
-            out = SettingsText("est. out in \(t)", "预估 \(t) 用完"); outShort = SettingsText("est. \(t)", "预估\(t)")
+            // D514: the one run-out wording (`RunOutWording`), the relative form.
+            out = SettingsText(RunOutWording.relative(t, english: true), RunOutWording.relative(t, english: false))
+            outShort = SettingsText(RunOutWording.short(t, english: true), RunOutWording.short(t, english: false))
         }
         var reset: SettingsText?, resetShort: SettingsText?
         if let m = resetMinutes, m.isFinite, m > 0 {

@@ -45,8 +45,8 @@ const cell=(page,i,row)=>page.locator('.eng-cols > .ec[data-col]').nth(i).locato
 const colour=(locator,css)=>locator.evaluate((e,css)=>{const p=document.createElement('i');p.style.color=css;e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;},css);
 
 for(const [locale,cols,l1,est,lasts] of [
- ['zh-CN',3,'4d14h 后重置','预估 2d16h 用完','够用到重置'],['zh-CN',6,'4d14h后','2d16h完','够用'],
- ['en',3,'resets in 4d14h','est. out in 2d16h','lasts to reset'],['en',6,'in 4d14h','out 2d16h','lasts']])
+ ['zh-CN',3,'4d14h 后重置','约 2d16h 后用完','够用到重置'],['zh-CN',6,'4d14h后','2d16h完','够用'],
+ ['en',3,'resets in 4d14h','out in ~2d16h','lasts to reset'],['en',6,'in 4d14h','out 2d16h','lasts']])
  test(`decision 1: two lines per cell, ${cols} columns (${locale})`,async({page})=>{
   const {data,forecast,sync}=fixture(cols);
   forecast(0,1,3840);forecast(0,0,null);sync();// weekly runs out in 2d16h, before its 4d14h reset; 5h lasts

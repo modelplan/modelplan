@@ -1,0 +1,71 @@
+{
+  "note": "D514: the one run-out wording, held by tests/cockpit/unit/d514-run-out.test.mjs and ModelPlanDock RunOutWordingTests (LogicChecks). tone is the one colour.",
+  "tone": "critical",
+  "relative": [
+    {
+      "duration": "20h35",
+      "en": {
+        "relative": "out in ~20h35",
+        "short": "out ~20h35",
+        "narrow": "out 20h35"
+      },
+      "zh": {
+        "relative": "约 20h35 后用完",
+        "short": "约20h35后用完",
+        "narrow": "20h35完"
+      }
+    },
+    {
+      "duration": "40m",
+      "en": {
+        "relative": "out in ~40m",
+        "short": "out ~40m",
+        "narrow": "out 40m"
+      },
+      "zh": {
+        "relative": "约 40m 后用完",
+        "short": "约40m后用完",
+        "narrow": "40m完"
+      }
+    },
+    {
+      "duration": "2d16h",
+      "en": {
+        "relative": "out in ~2d16h",
+        "short": "out ~2d16h",
+        "narrow": "out 2d16h"
+      },
+      "zh": {
+        "relative": "约 2d16h 后用完",
+        "short": "约2d16h后用完",
+        "narrow": "2d16h完"
+      }
+    }
+  ],
+  "clock": [
+    {
+      "stamp": {
+        "en": "Tomorrow 09:00",
+        "zh": "明天 09:00"
+      },
+      "en": "Tomorrow 09:00 est. run-out",
+      "zh": "明天 09:00 预计用完"
+    },
+    {
+      "stamp": {
+        "en": "22:00",
+        "zh": "22:00"
+      },
+      "en": "22:00 est. run-out",
+      "zh": "22:00 预计用完"
+    },
+    {
+      "stamp": {
+        "en": "Wed 05:42",
+        "zh": "周三 05:42"
+      },
+      "en": "Wed 05:42 est. run-out",
+      "zh": "周三 05:42 预计用完"
+    }
+  ]
+}

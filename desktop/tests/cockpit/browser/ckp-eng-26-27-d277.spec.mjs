@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Owner decision D277 (2026-11-16) on the built page through its normal bridge, synthetic data only.
-// CKP-ENG-26: no repeated "reset ?" on the engine table; the cell that will run out says "est. out in 40m" (D474: line 2) in its alert
+// CKP-ENG-26: no repeated "reset ?" on the engine table; the cell that will run out says "out in ~40m" (D474: line 2) in its alert
 // colour even when its reset time is unknown. CKP-ENG-27: the key carries the plan the reader knows, and one quiet line
 // says when the readings were taken with a Refresh that posts one typed bridge action.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
@@ -31,7 +31,7 @@ function fixture({remaining=60,plan={en:'Pro 200',zh:'Pro 200'}}={}) {
  return {data,row,account};
 }
 
-for(const [locale,unknown,out] of [['en','reset ?',/^(est\. out in|out) 40m$/],['zh-CN','重置未知',/^(预估 40m 用完|40m完)$/]])
+for(const [locale,unknown,out] of [['en','reset ?',/^(out in ~|out )40m$/],['zh-CN','重置未知',/^(约 40m 后用完|40m完)$/]])
  test(`CKP-ENG-26 no repeated unknown reset; the cell that runs out says so (${locale})`,async({page})=>{
   await open(page,fixture().data,locale);
   const lines=page.locator('.ck-eng .qtxt');

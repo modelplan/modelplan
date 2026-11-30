@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// D514 (owner 2026-11-30): the run-out estimate is said once per surface, one form per role, one colour.
+// The words live in cockpit/study/rocket-r1/strings/run-out-words.js (native: ModelPlanDock RunOutWording.swift); both are held to
+// tests/shared/run-out-wording.json. Synthetic data only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
+import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
+import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {alertSentence} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {RUN_OUT_TONE,runOutRelative,runOutClock} from '../../../cockpit/study/rocket-r1/strings/run-out-words.js';
+
+globalThis.document??={documentElement:{}};
+const fixture=JSON.parse(readFileSync(new URL('../../shared/run-out-wording.json',import.meta.url),'utf8'));
+const NOW=Date.UTC(2026,10,30,12);
+const win=(kind,remaining,resetIn,extra={})=>({kind,remaining,resetIn,resetAt:null,resetText:null,elapsed:null,trend:null,runOutMin:null,durationMinutes:null,...extra});
+const account=(id,windows,forecast=null)=>({id,name:id,short:id,alias:id,colour:'#888888',logo:'x.svg',state:'ok',support:'quota-only',todayTokens:null,windows,extras:[],forecast});
+const view=(accounts,lang)=>{setLanguage(lang);return engineView(engineModel({accounts,alerts:[],now:NOW},{few:'c3',page:0,scope:null,tint:true,pctMode:'left',redAt:25,ack:null,lang,now:NOW}),{changed:new Set(),lang,now:NOW});};
+const estimateLines=html=>[...html.matchAll(/<em class="qtxt([^"]*)" data-full="([^"]*)" data-short="([^"]*)"/g)].map(m=>({cls:m[1].trim(),full:m[2],short:m[3]})).filter(l=>/\bql2\b/.test(l.cls));
+
+test('D514 the relative form (weekly row, alert sentence): long, short and narrow, zh and en',()=>{
+ for(const c of fixture.relative)for(const form of ['relative','short','narrow']){
+  assert.equal(runOutRelative(c.duration,'en',form),c.en[form],c.duration+' en '+form);
+  assert.equal(runOutRelative(c.duration,'zh',form),c.zh[form],c.duration+' zh '+form);
+ }
+});
+
+test('D514 the clock form (接下来, the calendar): a time of day, zh and en',()=>{
+ for(const c of fixture.clock){
+  assert.equal(runOutClock(c.stamp.en,'en'),c.en);
+  assert.equal(runOutClock(c.stamp.zh,'zh'),c.zh);
+ }
+ assert.equal(runOutClock('明天 09:00','zh'),'明天 09:00 预计用完');
+});
+
+test('D514 one colour: the tone is the red status ink, the same as the native critical tone',()=>{
+ assert.equal(RUN_OUT_TONE,'crit');
+ assert.equal(fixture.tone,'critical');
+});
+
+test('D514 the tables, the alert sentence and the cell hover all take the words from the one formatter',()=>{
+ for(const [lang,key] of [['en','en'],['zh-CN','zh']]){
+  for(const k of ['eng.estLine','eng.runOut','eng.runOutC','mfd.runOut','alert.out'])assert.equal(tables[lang][k],runOutRelative('{t}',key),k+' '+lang);
+  assert.equal(tables[lang]['eng.estNarrow'],runOutRelative('{t}',key,'narrow'));
+  assert.equal(tables[lang]['alert.outShort'],runOutRelative('{t}',key,'short'));
+ }
+ const s=alertSentence({kind:'quota',subscription:{en:'Codex',zh:'Codex'},window:{en:'Weekly',zh:'每周'},remaining:14,runOutMinutes:1235,resetMinutes:2460});
+ assert.equal(s.text.zh,'Codex 每周 14% · 约 20h35 后用完 · 1d17h 后重置');
+ assert.equal(s.text.en,'Codex Weekly 14% · out in ~20h35 · resets in 1d17h');
+});
+
+for(const [lang,text] of [['en','out in ~20h35'],['zh-CN','约 20h35 后用完']])test('D514 the cell says the estimate exactly once, in red, and only when it runs out before the reset ('+lang+')',()=>{
+ const out=view([account('a',[win('5h',60,null),win('week',60,2460,{trend:-1,runOutMin:1235})],{runOutMin:1235})],lang);
+ const est=estimateLines(out).filter(l=>l.full===text);
+ assert.equal(est.length,1,'once');
+ assert.match(est[0].cls,/\bcrit\b/);assert.doesNotMatch(est[0].cls,/\bwarn\b/);
+ // no run-out (the window lasts to the reset): no estimate line at all
+ const calm=view([account('a',[win('5h',60,null),win('week',60,2460,{lasts:true})])],lang);
+ assert.equal(estimateLines(calm).filter(l=>l.full===text).length,0);
+});
+
+// Guard: the older word 预估 (and the older English "est. out in") must not come back in any source or test string.
+test('D514 guard: no source string still says 预估 (e.g. 预估用完) or "est. out in"',()=>{
+ const word='预'+'估',oldEn='est. out '+'in';
+ const files=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','desktop','clients','docs','README.md','README.zh-CN.md','CHANGELOG.md'],{cwd:new URL('../../../../',import.meta.url),encoding:'utf8'}).split('\n')
+  .filter(f=>f&&!/\.(png|jpg|jpeg|gif|webp|ico|icns|woff2?|ttf|otf|pdf|zip|gz|wasm|svg|mp4|mov|lock)$/i.test(f)&&!/(^|\/)package-lock\.json$/.test(f));
+ const hits=[];
+ for(const f of files){let s;try{s=readFileSync(new URL('../../../../'+f,import.meta.url),'utf8');}catch{continue;}
+  if(f.endsWith('d514-run-out.test.mjs'))continue;
+  if(s.includes(word)||s.includes(oldEn))hits.push(f);}
+ assert.deepEqual(hits,[],'the run-out estimate is worded by run-out-words.js / RunOutWording.swift only');
+});

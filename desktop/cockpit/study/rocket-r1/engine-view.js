@@ -3,6 +3,7 @@ import {t,has,formatCredits} from './i18n.js';
 import {esc, dhm, tok, hm, approxCost, countdown} from './mfd-pages/engine-fmt.js';
 import {fillColour, numberColour} from './colour-mode.js';
 import {emptyKey, emptyColumn} from './empty-bays.js';
+import {RUN_OUT_TONE} from './strings/run-out-words.js';
 import './strings/engine.js';
 import './strings/common.js';
 import './strings/review49.js';
@@ -32,7 +33,7 @@ const fitsNarrow = c => [...narrowName(c)].length <= (c.named ? NAME_MAX : 3);
 const extraShort = c => fitsNarrow(c) ? narrowName(c) : extraPer(c) ? t('extra.nameShort',{n:[...extraName(c)][0],p:extraPer(c)}) : t('eng.other');
 const ageText = m => m >= 60 ? t('age.hoursShort',{h:Math.floor(m/60)}) : t('age.minutesShort',{m:Math.floor(m)});
 // D474 §3.2 / decision 1 (C26): a quota cell has two lines beside its number. Line 1 = the real reset ("4d14h 后重置",
-// narrow "4d14h后"), ink-3 and never coloured. Line 2 = the estimate: "预估 2d16h 用完" (narrow "2d16h完") in amber or red
+// narrow "4d14h后"), ink-3 and never coloured. Line 2 = the estimate: "约 2d16h 后用完" (narrow "2d16h完"), always red (D514),
 // only when it runs out before the reset, else a faint "够用到重置" ("够用"); used up "已用完" and drawing "扣点中" in red.
 // Each line is {full, short}; a narrow cell starts at its narrow form, a wide one falls back to it (host fit()).
 // §3.4 失败·2h: the age of the kept reading in whole units (45m, 2h, 3d).
@@ -51,7 +52,7 @@ function lines(col,c,m,row,lead,named){
   // CKP-ENG-26: an unknown reset time leaves line 1 empty (no "reset ?" in every cell); the hover still says it.
   const reset=c.resetIn==null?NONE:pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
   const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),'crit')
-    :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),c.level==='low'?'crit':'warn')
+    :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),RUN_OUT_TONE)
     :c.lasts?pick(t('eng.lasts'),t('eng.lastsNarrow')):NONE;
   const more=c.more?` +${c.more}`:'';
   const join=(...p)=>p.filter(Boolean).join(' ');

@@ -2580,13 +2580,8 @@ struct DockHelpInteraction: Equatable {
         if !loading, !unreadable, !kept {
             additional.append(contentsOf: row.cardNextRows(at: now, english: english, inAlert: footerAlert != nil))
         }
-        // Master spec C2 (D474; DOCK-3.8-52, DOCK-3.3-13, ALR-50): amber, red and used-up states end with the LONG alert
-        // sentence; the normal state has no footer. A used-up footer says what the D65 line said, so that line goes.
-        if let alert = footerAlert {
-            if alert.usedUp { additional.removeAll { $0.id == "usedUp:" + alert.windowID } }
-            additional.append(.init(id: "alert", kind: .alert, label: "", value: Self.cardAlertSentence(alert, name: projected.name, now: now, language: language),
-                                    tone: alert.severity == .critical ? .critical : .warning))
-        }
+        // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
+        // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
         let readAgain = WidgetCardText.readAgain.value(language)
         var action = row.actionLabel
@@ -2613,18 +2608,6 @@ struct DockHelpInteraction: Equatable {
                                sourceAndAge: content.sourceAndAge, stateLabel: content.stateLabel, rows: placeholders, links: content.links,
                                enterLabel: content.enterLabel, dismissLabel: content.dismissLabel, actionLabel: content.actionLabel,
                                cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
-    }
-    /// DOCK-3.8-52: the footer is the shared alert sentence (ALR-50, WP-11 `AlertSentence`, long form), the same words as
-    /// the lamp tooltip and the alert list: "Claude 5h 9% · est. out in 40m · resets in 2h00".
-    static func cardAlertSentence(_ alert: DockCardAlert, name: String, now: Date, language: SettingsLanguage) -> String {
-        func minutes(_ date: Date?) -> Double? {
-            guard let date else { return nil }
-            let seconds = date.timeIntervalSince(now)
-            return seconds.isFinite && seconds > 0 ? ceil(seconds / 60) : nil
-        }
-        return AlertSentence.quota(subscription: SettingsText(name, name), window: SettingsText(alert.label, alert.label),
-                                   remaining: alert.remaining, runOutMinutes: minutes(alert.runOutAt),
-                                   resetMinutes: minutes(alert.resetsAt)).text.value(language)
     }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.

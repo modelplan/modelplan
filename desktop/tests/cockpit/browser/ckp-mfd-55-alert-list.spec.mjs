@@ -59,7 +59,7 @@ test('CKP-MFD-55 / ALR-50 / ALR-51 the list: title, order, two lines, the shared
  expect(await rows(page).evaluateAll(li=>li.map(x=>x.className.split(' ')[0]))).toEqual(['al-red','al-red','al-amber','al-blue','al-grey']);
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Claude Code 5h 10% · resets in 1h00');
  await expect(rows(page).nth(1).locator('.al-l1')).toHaveText('Codex 5h 20% · resets in 3h30');
- await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5h 60% · est. out in 40m · resets in 5h00');
+ await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5h 60% · out in ~40m · resets in 5h00');
  await expect(rows(page).nth(4).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');
  await expect(rows(page).nth(4).locator('.al-l2')).toHaveText('Open Settings ›');
 });
@@ -69,7 +69,7 @@ test('CKP-MFD-55 the Chinese list uses the same words as the shared table',async
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .al-head')).toHaveText('提醒 · 3');
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Claude Code 5小时 10% · 1h00 后重置');
- await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5小时 60% · 预估 40m 用完 · 5h00 后重置');
+ await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5小时 60% · 约 40m 后用完 · 5h00 后重置');
  await expect(rows(page).nth(4).locator('.al-l1')).toHaveText('Cursor 读不到 · 未登录');
  await expect(rows(page).nth(4).locator('.al-l2')).toHaveText('去设置 ›');
 });

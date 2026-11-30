@@ -1,5 +1,6 @@
 // Main screen (MFD) strings (P4 owns this file). [class, zh-CN, en]
 import {register} from '../i18n.js';
+import {RUN_OUT} from './run-out-words.js';
 
 register('mfd', {
   // page keys (top bezel) and the return line (spec 6, 2.5)
@@ -79,7 +80,7 @@ register('mfd', {
   ageNow: ['lcd', '刚刚', 'just now'],
   ageMin: ['lcd', '{m} 分钟前', '{m} min ago'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
-  runOut: ['lcd', '预估 {t} 用完', 'est. out in {t}'], // D474 §3.2 (CKP-ENG-26): 预估 for our forecast
+  runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // D514: the one run-out wording
   cards: ["silk", "重置次数", "Resets"],
   cardsN: ["lcd", "可用 {n} 次", "{n} ready"],
   cardExp: ["line", "{d}到期", "Expires {d}"],
