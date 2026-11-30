@@ -131,7 +131,10 @@ import XCTest
             XCTAssertEqual(item.request(enabled: true, origin: .firstRunCompletion), .unsupported)
             XCTAssertEqual(service.registers, 0)
             service.value = .on
-            XCTAssertEqual(item.state, .on); XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.off))
+            XCTAssertEqual(item.state, .on)
+            // Switched off, an outside copy reads as unavailable again (not switchable back on).
+            XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.unavailable))
+            XCTAssertEqual(service.unregisters, 1); XCTAssertEqual(service.registers, 0)
         }
     }
     func testLoginFailureReportsObservedStateAndOnStateIsNotRegisteredAgain() {
