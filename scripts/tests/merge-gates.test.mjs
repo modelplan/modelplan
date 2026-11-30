@@ -756,8 +756,13 @@ test("merge-group evaluation: the group's own CI replaces any stale-base rule", 
   const step = (o = {}) => ({ pr: 7, prResult: ok, mergeProof: { ok: true }, ...o });
   const qci = greenQueue;
   assert.ok(R.QUEUE_WORKFLOWS.includes(".github/workflows/desktop.yml"), "the queue must test the Mac build class");
-  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/official-visuals.yml",
-    ".github/workflows/transport-fuzz.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-harness.yml"], "queue membership is pinned");
+  // D508: every workflow that runs on a push to main is in the queue (scripts/tests/queue-parity.test.mjs enforces the parity).
+  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/dock-host-port.yml",
+    ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml", ".github/workflows/official-visuals.yml", ".github/workflows/repo-checks.yml",
+    ".github/workflows/transport-fuzz.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11-native.yml",
+    ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-harness.yml", ".github/workflows/u14-macos.yml",
+    ".github/workflows/u4-swift-wire.yml", ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+    ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml", ".github/workflows/verification-pointer-helper.yml"], "queue membership is pinned");
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: qci }).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [], queueRuns: qci }).state, R.FAILURE);
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: [] }).state, R.PENDING, "queue CI not started yet");
@@ -957,12 +962,17 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   assert.doesNotMatch("docs/mac-ci.md", scope);
   assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope\])/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
-  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop)\.yml$/.test(p))) {
+  // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
+  // repo-checks has no path filter at all (it runs in full on every push, so in every group).
+  const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
+  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
-    assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
-    const block = /^  pull_request:\n    paths:\n((?:      - .*\n)+)/m.exec(text);
+    if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
+    // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
+    const section = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
+    const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
-    const list = block[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
+    const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
     const re = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]);
     for (const p of list) assert.match(p.replace(/\*\*$/, "x"), re, `${path}: queue-scope misses ${p}`);
     assert.doesNotMatch("docs/unrelated.md", re, `${path}: queue-scope is too wide`);
@@ -971,7 +981,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     assert.ok(names.includes("queue-scope") && names.length >= 2, `${path}: queue-scope plus the checked job(s)`);
     for (const job of names.filter((n) => n !== "queue-scope")) {
       const body = new RegExp(`^  ${job}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)[1];
-      assert.match(body, /needs: queue-scope/, `${path}: ${job} must wait for queue-scope`);
+      assert.match(body, /needs: (queue-scope|\[queue-scope, [\w-]+\])/, `${path}: ${job} must wait for queue-scope`);
       // D489 (macrevb-1320-3): U11's visual job follows queue-scope's own `visual` output, which never reuses the PR head's run.
       const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'/;
       assert.match(body, gate, `${path}: ${job} must follow queue-scope`);

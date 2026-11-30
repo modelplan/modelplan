@@ -140,11 +140,11 @@ jobs:
       - name: "skill: evals"
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
-  # macOS leg of the claude-code tests. Draft PRs and merge-queue groups run Linux only; a ready PR runs it
-  # when mac-scope finds a relevant change (macOS runners are scarce); pushes to main always run it.
+  # macOS leg of the claude-code tests. PRs never run it (macOS runners are scarce); merge-queue groups and pushes to main always
+  # run it (D508: no check may be post-merge only).
   claude-code-macos:
     needs: checks
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

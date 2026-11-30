@@ -116,7 +116,7 @@ test("an unfinished run whose only visible pending job is not a hosted leg keeps
   assert.equal(r.state, R.PENDING);
 });
 
-test("merge group: hosted legs never gate; self-hosted legs and workflow changes do", () => {
+test("merge group (D508): hosted legs gate the group like every other leg", () => {
   const qrun = (path, conclusion, jobs, id) => run(path, conclusion, jobs, { id, head_branch: `gh-readonly-queue/main/pr-7-${BASE}`, event: "merge_group", pull_requests: [] });
   const gui = { name: "queue-scope", steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }] };
   const smoke = (c, s) => job("app-smoke", c, HOSTED, s);
@@ -132,15 +132,16 @@ test("merge group: hosted legs never gate; self-hosted legs and workflow changes
     return R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns, queueCheckRuns, desktopJobs: d.jobs, now: Date.parse("2026-11-19T00:00:00Z") });
   };
   const ok = { state: R.SUCCESS, why: "ok", hostedExempt: true };
-  assert.equal(group(smoke("failure"), nh("success"), ok).state, R.SUCCESS, "hosted red");
-  assert.equal(group(smoke(null, "queued"), nh("success"), ok).state, R.SUCCESS, "hosted waiting for a runner");
-  assert.equal(group(smoke("cancelled"), nh("success"), ok).state, R.SUCCESS, "hosted cancelled");
+  assert.equal(group(smoke("failure"), nh("success"), ok).state, R.FAILURE, "hosted red");
+  assert.equal(group(smoke(null, "queued"), nh("success"), ok).state, R.PENDING, "hosted waiting for a runner");
+  assert.equal(group(smoke("cancelled"), nh("success"), ok).state, R.FAILURE, "hosted cancelled");
+  assert.equal(group(smoke("success"), nh("success"), ok).state, R.SUCCESS, "hosted green");
   assert.equal(group(smoke("success"), nh("failure"), ok).state, R.FAILURE, "self-hosted red");
   assert.equal(group(smoke("failure"), nh("success"), { ...ok, hostedExempt: false }).state, R.FAILURE, "a member changed a workflow");
   assert.equal(group(smoke("failure"), nh("success"), { state: R.SUCCESS, why: "ok" }).state, R.FAILURE, "unknown = not exempt");
   // The real PR result carries the flag through.
   const head = evalPr([greenCi(), desktop(smoke("failure"))]);
-  assert.equal(group(smoke("failure"), nh("success"), head).state, R.SUCCESS);
+  assert.equal(group(smoke("failure"), nh("success"), head).state, R.FAILURE, "the PR's exemption does not carry into the group");
 });
 
 // Events that start a GitHub Actions workflow (docs: "Events that trigger workflows"). Webhook-only events such as
@@ -178,7 +179,7 @@ test("every workflow triggers only on events GitHub Actions supports (no webhook
   assert.deepEqual(unsupported("'on':\n  push:\n"), []);
 });
 
-test("hosted legs never start on pull_request or merge_group, so no PR or group run waits for a hosted Mac", () => {
+test("hosted legs never start on pull_request (D508: they run in merge groups), so no PR run waits for a hosted Mac", () => {
   // Any run the gate reads then completes when its required jobs do, and its workflow_run re-evaluates the gate.
   // Callers of trusted-mac.yml keep a pre-merge macOS leg only where the owner's variable routes it to a self-hosted Mac.
   const routed = {
@@ -187,8 +188,9 @@ test("hosted legs never start on pull_request or merge_group, so no PR or group 
     transport: `os: \${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}`,
     sequences: `os: \${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}`,
   };
+  // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
-    assert.ok(!onEvents(wfText(`.github/workflows/${f}`)).includes("merge_group"), `${f}: a routed PR leg must not join merge groups`);
+    assert.ok(onEvents(wfText(`.github/workflows/${f}`)).includes("merge_group"), `${f}: joins merge groups`);
   for (const leg of Hs.HOSTED_MAC_LEGS) {
     const lines = jobBlocks(wfText(leg.workflow)).get(leg.key);
     assert.ok(lines, `${leg.workflow}: job ${leg.key}`);

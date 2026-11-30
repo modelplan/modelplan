@@ -217,7 +217,8 @@ test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owne
   assert.match(caller, /uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}\n/);
   assert.match(caller, /task: u11-native\n/);
   assert.match(caller, /os: macos-15\n/);
-  assert.doesNotMatch(caller, /runs-on:/);
+  // The caller names no runner of its own; the only runs-on is the Linux queue-scope job (D508), never a Mac.
+  assert.deepEqual([...caller.matchAll(/runs-on:\s*(.*)/g)].map((m) => m[1].trim()), ["ubuntu-latest"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const job = reusable.split("\n  u11-native:\n")[1].split("\n  probe:\n")[0];
   assert.match(job, /\*gui\*\) echo "::error::/, "the job refuses a GUI runner even if a label is misassigned");

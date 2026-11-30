@@ -25,6 +25,9 @@ on:
       - schema/app-cli/captures/**
       - clients/swift/ModelPlanWire/**
       - .github/workflows/u4-swift-wire.yml
+  # Merge queue (D508): merge_group has no paths filter; queue-scope applies the push list above.
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -32,7 +35,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Merge queue only (D508): run this workflow's jobs on the group commit ("PR + latest main") when the group changes a path
+  # from the push list above. No tree-reuse shortcut: the hosted macOS legs never run on a pull request, so the PR head's
+  # run proves nothing about them. Always produces a run, so no group can finish before it has started.
+  queue-scope:
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - id: scope
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_PATHS: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
+        run: |
+          set -eu
+          if git diff --no-renames --name-only -z "$BASE" HEAD | grep -qzE "$QUEUE_PATHS"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
+          fi
+
   generated-contract:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +94,8 @@ jobs:
           node-version: '24'
       - run: node scripts/check-source-policy.mjs
   swift-decoder:
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) }}
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
