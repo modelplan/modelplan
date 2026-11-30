@@ -132,3 +132,28 @@ func TestKiroInsideAppBundleIsNeverRun(t *testing.T) {
 		t.Fatalf("the in-bundle kiro-cli ran: %v", err)
 	}
 }
+
+// b8-owner-26: a newer kiro-cli reply must still read. Missing "success", a top-level payload, numbers
+// as strings, a timestamp reset and unnamed pools are all accepted; unnamed pools get a readable name.
+func TestParseKiroCurrentShapes(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	for name, raw := range map[string]string{
+		"no success": `{"data":{"planName":"KIRO PRO","billingCycleReset":"2026-12-01","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":"250","limit":"1000"}]}}`,
+		"top level":  `{"planName":"KIRO PRO","billingCycleReset":"2026-12-01T00:00:00Z","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":250,"limit":1000}]}`,
+		"unix reset": `{"success":true,"data":{"billingCycleReset":1796083200,"usageBreakdownList":[{"resourceType":"CREDIT","used":250,"limit":1000}]}}`,
+	} {
+		e := parseKiro(json.RawMessage(raw), now)
+		if e.Status != "ok" || len(e.Windows) != 1 || *e.Windows[0].UsedPercent != 25 || e.Windows[0].ResetsAt == nil {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+	e := parseKiro(json.RawMessage(`{"success":true,"data":{"billingCycleReset":"2026-12-01","usageBreakdowns":[
+		{"resourceType":"CREDIT","used":1,"limit":10},{"resourceType":"AGENTIC_REQUEST","used":2,"limit":10},{"used":3,"limit":10},{"used":4,"limit":10}]}}`), now)
+	got := []string{}
+	for _, w := range e.Windows {
+		got = append(got, w.Limit)
+	}
+	if want := "Credit,Agentic request,Usage,Usage 2"; strings.Join(got, ",") != want {
+		t.Fatalf("names = %v, want %s", got, want)
+	}
+}

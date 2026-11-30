@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -121,7 +122,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if malformed {
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
-		return nil, codeError("schema_changed", "kiro-cli closed")
+		return nil, codeError("closed", "kiro-cli closed")
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
 		"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "modelplan", "version": "1"}}}); err != nil {
@@ -148,21 +149,95 @@ func kiroReason(msg string) string {
 	return "other"
 }
 
+// kiroNum reads a JSON number or a numeric string; anything else is "not given".
+type kiroNum struct{ v *float64 }
+
+func (n *kiroNum) UnmarshalJSON(b []byte) error {
+	var x any
+	if json.Unmarshal(b, &x) != nil {
+		return nil
+	}
+	switch t := x.(type) {
+	case float64:
+		n.v = &t
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(t), 64); err == nil {
+			n.v = &f
+		}
+	}
+	return nil
+}
+
+type kiroBreakdown struct {
+	ResourceType string  `json:"resourceType"`
+	DisplayName  string  `json:"displayName"`
+	Used         kiroNum `json:"used"`
+	Limit        kiroNum `json:"limit"`
+	Percentage   kiroNum `json:"percentage"`
+	HasLimit     *bool   `json:"hasLimit"`
+}
+
+type kiroPayload struct {
+	PlanName          string          `json:"planName"`
+	BillingCycleReset json.RawMessage `json:"billingCycleReset"` // yyyy-mm-dd, a timestamp or Unix seconds
+	UsageBreakdowns   []kiroBreakdown `json:"usageBreakdowns"`
+	UsageBreakdownLst []kiroBreakdown `json:"usageBreakdownList"`
+}
+
+func (p *kiroPayload) breakdowns() []kiroBreakdown {
+	if len(p.UsageBreakdowns) > 0 {
+		return p.UsageBreakdowns
+	}
+	return p.UsageBreakdownLst
+}
+
+// kiroResult: the reply is {success, message, data:{...}}; a newer CLI may omit "success" or put
+// the payload at the top level, so neither is required.
 type kiroResult struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Data    *struct {
-		PlanName          string `json:"planName"`
-		BillingCycleReset string `json:"billingCycleReset"` // yyyy-mm-dd
-		UsageBreakdowns   []struct {
-			ResourceType string   `json:"resourceType"`
-			DisplayName  string   `json:"displayName"`
-			Used         *float64 `json:"used"`
-			Limit        *float64 `json:"limit"`
-			Percentage   *float64 `json:"percentage"`
-			HasLimit     *bool    `json:"hasLimit"`
-		} `json:"usageBreakdowns"`
-	} `json:"data"`
+	Success *bool        `json:"success"`
+	Message string       `json:"message"`
+	Data    *kiroPayload `json:"data"`
+	kiroPayload
+}
+
+func kiroReset(raw json.RawMessage) *time.Time {
+	var x any
+	if json.Unmarshal(raw, &x) != nil {
+		return nil
+	}
+	switch t := x.(type) {
+	case string:
+		t = strings.TrimSpace(t)
+		for _, layout := range []string{"2006-01-02", time.RFC3339} {
+			if v, err := time.Parse(layout, t); err == nil {
+				v = v.UTC()
+				return &v
+			}
+		}
+	case float64:
+		if t > 1e12 {
+			t /= 1000
+		}
+		if t > 1e9 && t < 4.2e9 {
+			v := time.Unix(int64(t), 0).UTC()
+			return &v
+		}
+	}
+	return nil
+}
+
+// kiroPoolName: the display name, else the resource type made readable ("AGENTIC_REQUEST" becomes
+// "Agentic request"), else "Usage"; a repeated name gets a number so no two windows are unnamed twins.
+func kiroPoolName(b kiroBreakdown) string {
+	if n := label(b.DisplayName); n != "" {
+		return n
+	}
+	if r := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(b.ResourceType, "_", " "))); r != "" {
+		if n := label(strings.ToUpper(r[:1]) + r[1:]); n != "" {
+			return n
+		}
+	}
+	return "Usage"
 }
 
 func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
@@ -173,7 +248,11 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		e.Error = "unreadable reply"
 		return e
 	}
-	if !r.Success || r.Data == nil {
+	payload := r.Data
+	if payload == nil && len(r.kiroPayload.breakdowns()) > 0 {
+		payload = &r.kiroPayload
+	}
+	if r.Success != nil && !*r.Success || payload == nil {
 		e.Error = "no usage"
 		e.ErrorCode = "schema_changed"
 		if r.Message != "" {
@@ -182,27 +261,27 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		}
 		return e
 	}
-	var reset *time.Time
-	if t, err := time.Parse("2006-01-02", strings.TrimSpace(r.Data.BillingCycleReset)); err == nil {
-		reset = &t
-	}
-	for _, b := range r.Data.UsageBreakdowns {
-		if b.HasLimit != nil && !*b.HasLimit || b.Limit == nil || !finiteF(*b.Limit) || *b.Limit <= 0 {
+	reset := kiroReset(payload.BillingCycleReset)
+	seen := map[string]int{}
+	for _, b := range payload.breakdowns() {
+		if b.HasLimit != nil && !*b.HasLimit || b.Limit.v == nil || !finiteF(*b.Limit.v) || *b.Limit.v <= 0 {
 			continue // no bounded pool: no share to show
 		}
+		limit := *b.Limit.v
 		var used float64
 		switch {
-		case b.Used != nil && finiteF(*b.Used):
-			used = *b.Used
-		case b.Percentage != nil && finiteF(*b.Percentage):
-			used = *b.Percentage / 100 * *b.Limit
+		case b.Used.v != nil && finiteF(*b.Used.v):
+			used = *b.Used.v
+		case b.Percentage.v != nil && finiteF(*b.Percentage.v):
+			used = *b.Percentage.v / 100 * limit
 		default:
 			continue
 		}
-		pct := math.Round(math.Max(0, math.Min(1, used / *b.Limit))*1000) / 10
-		name := label(b.DisplayName)
-		if name == "" {
-			name = label(b.ResourceType)
+		pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
+		name := kiroPoolName(b)
+		seen[name]++
+		if seen[name] > 1 {
+			name = name + " " + strconv.Itoa(seen[name])
 		}
 		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
 	}
@@ -210,7 +289,7 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		e.Error = "no limits reported"
 		return e
 	}
-	e.Plan = label(r.Data.PlanName)
+	e.Plan = label(payload.PlanName)
 	e.Status = "ok"
 	e.ErrorCode = ""
 	return e
