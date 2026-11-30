@@ -139,14 +139,22 @@ jobs:
           QUEUE_PATHS: ^(desktop/|codex/ui/|codex/lib/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
         run: |
           set -eu
+          # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
+          # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
+          queue_paths_changed() {
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
+            return "$rc"
+          }
           # D508: the hosted macOS legs (cockpit-spi-tests, app-smoke) never run on a pull request, so the tree-reuse
           # shortcut below does not apply to them: they run whenever the group changes a watched path.
-          if git diff --no-renames --name-only -z "$BASE" HEAD | grep -qzE "$QUEUE_PATHS"; then
+          if queue_paths_changed; then
             echo "hosted=true" >> "$GITHUB_OUTPUT"
           else
             echo "hosted=false" >> "$GITHUB_OUTPUT"
           fi
-          if git diff --no-renames --name-only -z "$BASE" HEAD | grep -qzE "$QUEUE_PATHS"; then
+          if queue_paths_changed; then
             echo "gui=true" >> "$GITHUB_OUTPUT"; echo "group changes desktop paths: the full GUI share runs on the group commit"
           else
             echo "gui=false" >> "$GITHUB_OUTPUT"
@@ -155,7 +163,7 @@ jobs:
           if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
             && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-          elif git diff --no-renames --name-only -z "$BASE" HEAD | grep -qzE "$QUEUE_PATHS"; then
+          elif queue_paths_changed; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes desktop paths: running checks on the group commit"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no desktop path"

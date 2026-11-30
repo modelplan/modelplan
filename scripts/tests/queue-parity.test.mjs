@@ -6,10 +6,12 @@
 // trigger on main needs a merge_group trigger and an entry in QUEUE_WORKFLOWS, so the queue gate waits for its run.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
+import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -36,10 +38,14 @@ export function evalIf(expr, eventName) {
     if (!m) { i = src.length; return undefined; }
     i += m[0].length;
     if (m[0] === "github.event_name") return eventName;
+    // The ref differs by event (Actions docs, merge_group): a push to main runs on refs/heads/main, a group on its queue branch.
+    if (m[0] === "github.ref") return eventName === "push" ? "refs/heads/main" : eventName === "merge_group" ? "refs/heads/gh-readonly-queue/main/pr-1-0000" : undefined;
+    if (m[0] === "github.ref_name") return eventName === "push" ? "main" : eventName === "merge_group" ? "gh-readonly-queue/main/pr-1-0000" : undefined;
     if (src[i] === "(") {
       i++;
       if (m[0] === "fromJSON") { ws(); const lit = src[i] === "'" ? str() : null; eat(")"); try { return lit === null ? undefined : JSON.parse(lit); } catch { return undefined; } }
       if (m[0] === "contains") { const a = value(); eat(","); const b = value(); eat(")"); return Array.isArray(a) && typeof b === "string" ? a.includes(b) : null; }
+      if (m[0] === "startsWith" || m[0] === "endsWith") { const a = value(); eat(","); const b = value(); eat(")"); return typeof a === "string" && typeof b === "string" ? (m[0] === "startsWith" ? a.startsWith(b) : a.endsWith(b)) : null; }
       skipArgs(); return undefined;
     }
     if (m[0] === "true") return true;
@@ -116,6 +122,16 @@ export function canRun(all, name, event, seen = new Set()) {
   return own;
 }
 
+// The push trigger's path list (block or inline form), and the queue-scope step's QUEUE_PATHS regex.
+export function pushPaths(text) {
+  const m = /^ {2}push:\n((?: {4}.*\n| {0}\n)+)/m.exec(text)?.[1] ?? "";
+  const inline = /^ {4}paths: \[(.*)\]\s*$/m.exec(m);
+  const raw = inline ? inline[1].split(",") : (/^ {4}paths:\n((?: {6}- .*\n)+)/m.exec(m)?.[1] ?? "").split("\n").map((l) => l.replace(/^ {6}- /, ""));
+  return raw.map((s) => s.trim().replace(/^['"]|['"]$/g, "")).filter((s) => s && !s.startsWith("!"));
+}
+export const queuePaths = (text) => /^\s+QUEUE_PATHS: (.+)$/m.exec(text)?.[1] ?? null;
+const sample = (glob) => glob.replace(/\*\*/g, "x").replace(/\*/g, "x");
+
 // Returns the problems of one workflow text, for the file name (used by the allow-list).
 export function parityProblems(file, text) {
   const t = triggers(text);
@@ -127,6 +143,16 @@ export function parityProblems(file, text) {
   for (const k of runsOnPush) {
     if (canRun(all, k, "merge_group") === false) problems.push(`${file}:${k} runs on push to main but never in merge_group`);
     if (/!contains\(fromJSON\('\[[^\]]*"merge_group"[^\]]*\]'\), github\.event_name\)/.test(all.get(k).text)) problems.push(`${file}:${k} excludes merge_group by name`);
+  }
+  // Same paths: every push path must be selected by the queue-scope expression, or a group could skip a check main runs.
+  const paths = pushPaths(text);
+  if (paths.length) {
+    const qp = queuePaths(text);
+    if (!qp) problems.push(`${file}: push is path-filtered but the queue has no QUEUE_PATHS scope`);
+    else {
+      const re = new RegExp(qp);
+      for (const p of paths) if (!re.test(sample(p))) problems.push(`${file}: push path ${p} is missing from QUEUE_PATHS`);
+    }
   }
   if (!QUEUE_WORKFLOWS.includes(`.github/workflows/${file}`)) problems.push(`${file}: has a merge_group trigger but is not in QUEUE_WORKFLOWS, so the queue gate would not wait for it`);
   return problems;
@@ -160,4 +186,66 @@ test("the evaluator and the check catch a post-merge-only job (negative controls
   const needy = "name: x\non:\n  push:\n    branches: [main]\n" + mg + "jobs:\n  scope:\n    if: ${{ github.event_name == 'merge_group' }}\n    runs-on: ubuntu-latest\n  leg:\n    needs: scope\n    runs-on: ubuntu-latest\n";
   assert.deepEqual(parityProblems("x.yml", needy), [], "a leg that needs a merge_group-only job never runs on push, so it is not in scope");
   assert.deepEqual(parityProblems("y.yml", "name: y\non:\n  pull_request:\njobs:\n  leg:\n    runs-on: ubuntu-latest\n"), [], "no push trigger, nothing to compare");
+});
+
+// ---- D508 review fixes (macrevb-1357-1, -2) ----
+const official = readFileSync(join(dir, "official-dock.yml"), "utf8");
+
+test("a main-ref-only check or a push path missing from the queue scope fails the guard", () => {
+  assert.deepEqual(parityProblems("official-dock.yml", official), [], "control: the real workflow is green");
+  const refOnly = official.replace("    if: ${{ !cancelled() && !failure() &&", "    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && !failure() &&");
+  assert.notEqual(refOnly, official, "mutation applied");
+  assert.match(parityProblems("official-dock.yml", refOnly).join("\n"), /never in merge_group/);
+  assert.equal(evalIf("${{ github.ref == 'refs/heads/main' }}", "merge_group"), false);
+  assert.equal(evalIf("${{ github.ref == 'refs/heads/main' }}", "push"), true);
+  assert.equal(evalIf("${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue/') }}", "merge_group"), true);
+  const dropped = official.replace("^(desktop/official-visuals/dock/", "^(desktop/official-visuals/never-matches/");
+  assert.notEqual(dropped, official, "mutation applied");
+  assert.match(parityProblems("official-dock.yml", dropped).join("\n"), /missing from QUEUE_PATHS/);
+  const unknown = official.replace("    if: ${{ !cancelled() && !failure() &&", "    if: ${{ inputs.anything == 'x' && !cancelled() && !failure() &&");
+  assert.deepEqual(parityProblems("official-dock.yml", unknown), [], "control: an unknown input stays green");
+});
+
+// The real scope steps, run with bash against a scratch repository.
+function scopeScript(text) {
+  const lines = text.split("\n"), q = lines.findIndex((l) => /^\s+QUEUE_PATHS: /.test(l));
+  const r = lines.findIndex((l, i) => i > q && /^ {8}run: \|$/.test(l));
+  const body = [];
+  for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  return body.join("\n");
+}
+const sh = (cwd, ...args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8" });
+test("scope steps: watched diff runs, unwatched diff skips, an unreadable base fails the job (never a silent skip)", () => {
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
+    const text = readFileSync(join(dir, f), "utf8");
+    const qp = queuePaths(text), paths = pushPaths(text);
+    if (!qp || !paths.length) continue;
+    const repo = mkdtempSync(join(tmpdir(), "scope-"));
+    sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
+    writeFileSync(join(repo, "base.txt"), "a");
+    sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "base");
+    const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    const script = scopeScript(text);
+    const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
+    commit("docs/unwatched-note.txt");
+    const unwatched = run(base);
+    assert.equal(unwatched.status, 0, `${f}: unwatched diff succeeds`);
+    assert.match(unwatched.out, /(run|hosted)=false/, `${f}: unwatched diff skips`);
+    assert.doesNotMatch(unwatched.out, /(run|hosted)=true/, `${f}: unwatched diff does not run`);
+    commit(sample(paths[0]));
+    const watched = run(base);
+    assert.equal(watched.status, 0, `${f}: watched diff succeeds`);
+    assert.match(watched.out, /run=true/, `${f}: watched diff runs`);
+    const bad = run("deadbeef".repeat(5));
+    assert.notEqual(bad.status, 0, `${f}: an unreadable base fails the step`);
+    assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
+  }
+});
+
+test("gate replay: a failed scope job fails the run, so the queue gate cannot pass it", () => {
+  const path = ".github/workflows/official-dock.yml";
+  const run = (conclusion) => ({ id: 1, workflow_id: 7, path, name: "Official Dock geometry", status: "completed", conclusion, event: "merge_group" });
+  assert.equal(ciState([run("failure")], [], { required: [path] }).state, FAILURE);
+  assert.notEqual(ciState([run("success")], [], { required: [path] }).state, FAILURE);
 });

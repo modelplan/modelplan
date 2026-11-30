@@ -919,7 +919,8 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   // desktop/ prefix from the anchored match and let a group skip its Mac checks. Runs the shipped command.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
-  const command = /^\s+elif (git diff .+); then$/m.exec(desktop)[1];
+  // The shipped comparison function (D508: fail closed), then a call to it.
+  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -931,7 +932,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
