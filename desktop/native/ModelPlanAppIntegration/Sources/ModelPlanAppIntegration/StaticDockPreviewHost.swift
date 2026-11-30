@@ -1137,7 +1137,8 @@ struct DockHelpInteraction: Equatable {
     static func cardMark(_ resource: String, zaiMarkEnabled: Bool) -> NSImage? {
         let side = cardMarkSize
         guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
-              let glyph = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let fitted = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let glyph = DockWhiteMark.whitened(fitted), // b8-owner-10: the card shows the ring's white mark
               glyph.width > 0, glyph.height > 0 else { return nil }
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))

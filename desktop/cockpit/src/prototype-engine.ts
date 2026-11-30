@@ -23,6 +23,7 @@ import {mountHoverCards} from './hover-card.js';
 import {pageOfSubscription,type LayoutPage} from './plugin-layout.js';
 import {engineView,rowsTemplate,numInk} from '../study/rocket-r1/engine-view.js';
 import {setLanguage,t} from '../study/rocket-r1/i18n.js';
+import {keyMonogram} from './key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
 // b8-owner-1: a catalogue row without a vendor key (Antigravity) is named by its tool ID, as the widget's mark is.
@@ -141,7 +142,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
   hideCard();
   plugins?.hold();// D323: a focused drawn plugin control is taken back by its new column
-  host.innerHTML=engineView(model,{changed:new Set(),lang:locale,now}).replace(/ style="/g,' data-study-style="').replaceAll('<img class="lamp" src="assets/brands/../../neutral.png" alt="">','');
+  host.innerHTML=engineView(model,{changed:new Set(),lang:locale,now}).replace(/ style="/g,' data-study-style="').replaceAll('<img class="lamp" src="assets/brands/../../neutral.png" alt="">','<span class="lamp mono" aria-hidden="true"></span>');
   if(plugins&&pluginPage)plugins.decorate(host,pluginPage,locale);
   // D466: every subscription column carries its 24 h strip at the right edge (always, even when empty: it is the way
   // into the calendar). A click opens the big screen's 日历 tab for that subscription.
@@ -170,6 +171,8 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   for(const image of host.querySelectorAll<HTMLImageElement>('.ek img.lamp'))image.classList.add('vendor-mark');
   // Unknown vendors have no mark; never turn their input into an image URL.
   for(const image of host.querySelectorAll<HTMLImageElement>('img[src="assets/brands/../../neutral.png"]'))image.remove();
+  // b8-owner-11: a key without a vendor mark shows a white monogram in the mark's box, never a blank (the Dock's rule).
+  for(const mono of host.querySelectorAll<HTMLElement>('.ek .lamp.mono'))mono.textContent=keyMonogram(mono.closest('.ek')?.querySelector<HTMLElement>('.ek-name')?.dataset.full??'');
   for(const b of host.querySelectorAll<HTMLButtonElement>('.ek[data-sub]')){const member=seen.get(b.dataset.sub??'');if(member){b.dataset.scope=member.key;b.dataset.unstable=String(member.unstable);const name=locale==='en'?member.row.name.en:member.row.name.zh;const digit=b.querySelector('.ki')?.textContent??'';const shortcut=ht(locale,'host.shortcutKey',{digit});// The key's accessible NAME stays "name · shortcut" (stable for assistive tech and the native host); the card's facts ride as its description.
    b.setAttribute('aria-description',[b.dataset.hcFacts?.split('\n').join(' · '),b.dataset.hcBasis].filter(Boolean).join(' · '));b.setAttribute('aria-label',`${name} · ${shortcut}`);b.dataset.hcFacts=[b.dataset.hcFacts,shortcut].filter(Boolean).join('\n');const label=b.querySelector<HTMLElement>('.ek-name');label?.removeAttribute('title');/* the shared hover card replaces the native tooltip */}}
   const all=host.querySelector<HTMLButtonElement>('.ek[data-all]');if(all){all.dataset.scope='';const shortcut=ht(locale,'host.shortcutKey',{digit:0});all.setAttribute('aria-label',`${ht(locale,'host.allScope')} · ${shortcut}`);all.title=shortcut;}

@@ -9,7 +9,7 @@
     {
       "area": "dock-ring-presentation",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockWhiteMark,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling}.swift",
         "desktop/native/ModelPlanDock/Logic/DockInstrumentModel.swift"
       ],
       "classes": {
@@ -38,6 +38,7 @@
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
           "ResourceDockBridgeTests",
+          "SubscriptionMarksAreWhiteTests",
           "V13MarkProvenanceTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
