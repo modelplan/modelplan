@@ -6,7 +6,7 @@
   "ledger": "^[ \\t>*-]*Ledger:.*\\bG3-[0-9]+",
   "overrideTier": 2,
   "ledgerMinTier": 1,
-  "ledgerUiOnly": "^desktop/cockpit/(src|web|prototype)/.*\\.(ts|css|html|svg)$|\\.(css|html)$|^docs/.*\\.md$|(^|/)Localizable[^/]*\\.(strings|xcstrings)$|^desktop/native/.*(View|Views|Text|Label|Strings|Copy)[A-Za-z0-9_]*\\.swift$|(^|/)host-text\\.ts$",
+  "ledgerUiOnly": "^desktop/cockpit/web/[^/]+\\.(css|html)$|^desktop/cockpit/src/(calendar-page|field-page|hover-card|model-card|host-text)\\.ts$|^docs/.*\\.md$|^desktop/native/ModelPlanDock/Native/Dock(Card|Instrument)View\\.swift$|^desktop/native/ModelPlanInstruments/Sources/ModelPlanInstruments/(EngineTable|FaderBank|InstrumentSurface|MainScreen)View\\.swift$|^desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsDiagramView\\.swift$",
   "ledgerHard": "reader|adapter|status[-_ ]?item|placement|anchor|(^|/)bridge[./]|(^|/)host\\.ts$|DockReveal|ScreenFrame|DisplayPlacement|timer|scheduler|concurren",
   "importantMinTier": 1,
   "areas": [
@@ -18,8 +18,16 @@
     { "area": "release", "re": "release|notari[sz]|codesign|signing|sparkle|cliupdate|(^|/)update\\.go$|install|\\.entitlements$|(^|/)Info\\.plist$" }
   ],
   "examples": [
-    { "paths": ["desktop/cockpit/src/calendar-page.ts", "desktop/cockpit/web/app.css"], "body": "Ledger: G3-130", "cls": "normal", "why": "ledger UI only (D520)" },
-    { "paths": ["desktop/native/ModelPlanDock/Sources/ModelPlanDock/PlanRowView.swift", "desktop/cockpit/src/host-text.ts"], "body": "Ledger: G3-131", "cls": "normal", "why": "ledger UI only (D520)" },
+    { "paths": ["desktop/cockpit/src/main.ts"], "body": "Ledger: G3-150", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/schema.ts"], "body": "Ledger: G3-151", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/session-binding.ts"], "body": "Ledger: G3-152", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/news-clock.ts"], "body": "Ledger: G3-153", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWebView.swift"], "body": "Ledger: G3-154", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/calendar-page.ts", "desktop/cockpit/src/main.ts"], "body": "Ledger: G3-155", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/web/cockpit.css", "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWebView.swift"], "body": "Ledger: G3-156", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/unknown-new.ts"], "body": "Ledger: G3-157", "cls": "important", "why": "ledger PR (R13)" },
+    { "paths": ["desktop/cockpit/src/calendar-page.ts", "desktop/cockpit/web/cockpit.css"], "body": "Ledger: G3-130", "cls": "normal", "why": "ledger UI only (D520)" },
+    { "paths": ["desktop/native/ModelPlanDock/Native/DockCardView.swift", "desktop/cockpit/src/host-text.ts"], "body": "Ledger: G3-131", "cls": "normal", "why": "ledger UI only (D520)" },
     { "paths": ["desktop/cockpit/src/calendar-page.ts", "desktop/tests/cockpit/calendar.spec.mjs"], "body": "Ledger: G3-132", "cls": "normal", "why": "ledger UI only (D520)" },
     { "paths": ["cli/internal/readers/transport.go"], "body": "Ledger: G3-133", "cls": "important", "why": "ledger PR (R13)" },
     { "paths": ["desktop/cockpit/src/calendar-page.ts", "cli/internal/localusage/codex.go"], "body": "Ledger: G3-134", "cls": "important", "why": "ledger PR (R13)" },

@@ -231,9 +231,15 @@ export function parseGlmTiers(value) {
 // The coordinator classifies with the same file from main (decide.py review_class) and tests the same "examples", so the two
 // gates agree.
 export const REVIEW_ROUTING = reviewRouting;
-const LEDGER_UI_RE = new RegExp(reviewRouting.ledgerUiOnly, "i");
-const LEDGER_HARD_RE = new RegExp(reviewRouting.ledgerHard, "i");
-const ledgerUiOnly = (paths) => { const src = paths.filter((x) => !TEST_RE.test(x)); return src.every((p) => LEDGER_UI_RE.test(p) && !LEDGER_HARD_RE.test(p)); };
+// macrevb-1367-2: the exception needs BOTH patterns as non-empty strings; a table missing either keeps every ledger PR IMPORTANT
+// (an empty JS regex would match every path).
+export function ledgerUiOnlyWith(table, paths) {
+  const ok = (s) => typeof s === "string" && s.length > 0;
+  if (!ok(table?.ledgerUiOnly) || !ok(table?.ledgerHard)) return false;
+  const ui = new RegExp(table.ledgerUiOnly, "i"), hard = new RegExp(table.ledgerHard, "i");
+  return paths.filter((x) => !TEST_RE.test(x)).every((p) => ui.test(p) && !hard.test(p));
+}
+const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
