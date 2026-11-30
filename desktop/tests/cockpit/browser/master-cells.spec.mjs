@@ -138,3 +138,23 @@ test('macrevb-1290-7 a direct reset retires only when the window restarted after
  await expect(dot).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);
 });
+
+// D504: weekly window resetting within 12 h with 25 % or more left and no run-out forecast: line 2 is the teal hint, on that
+// window only (the 5h cell keeps its own line); a forecast before the reset or under 25 % left brings the old lines back.
+for(const [locale,cols,hint] of [['zh-CN',3,'临近重置，余量充足'],['zh-CN',6,'余量足'],['en',3,'Resets soon · plenty left'],['en',6,'plenty']])
+ test(`D504 plenty-left hint on the weekly cell, ${cols} columns (${locale})`,async({page})=>{
+  const {data,account,forecast,sync}=fixture(cols);
+  Object.assign(account(0).windows[1],{resetsAt:iso(11*60+59),remainingPercent:53});
+  forecast(0,0,null);forecast(0,1,null);sync();
+  await open(page,data,locale);
+  const weekly=cell(page,0,'second').locator('.ql2');
+  await expect(weekly).toHaveText(hint);await expect(weekly).toHaveClass(/\bplenty\b/);
+  const [ink,teal]=await colour(weekly,'var(--st-ok)');expect(ink,'cockpit teal, never red, amber or blue').toBe(teal);
+  await expect(cell(page,0,'first').locator('.ql2'),'the 5h window never gets the hint').not.toHaveText(hint);
+  // Outside the rule the hint is gone: reset after 12 h, then under 25 % left.
+  for(const patch of [{resetsAt:iso(12*60+1),remainingPercent:53},{resetsAt:iso(300),remainingPercent:24.9}]){
+   const again=fixture(cols);Object.assign(again.account(0).windows[1],patch);again.forecast(0,0,null);again.forecast(0,1,null);again.sync();
+   await open(page,again.data,locale);
+   await expect(cell(page,0,'second').locator('.ql2')).not.toHaveText(hint);
+  }
+ });

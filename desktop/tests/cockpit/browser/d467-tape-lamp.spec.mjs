@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D467 (master spec §6.1 tape, C10 help map): the record strip with nothing running reads the header "Nothing running · recent"
-// over the last-seen sessions in ink-3; the Option help map names the lamp. Both languages, the 636x890 layout, built page.
+// over the last-seen sessions in ink-3; the Option help map names the lamp. D505 (2026-11-30): the live fader lamp is the pale LCD ink
+// (white-cyan) again, not teal and never a subscription brand colour. Both languages, the 636x890 layout, built page.
 // Owner decision D277 (2026-11-16): CKP-STRIP-09 / CKP-STRIP-16 / CKP-STRIP-17 on the built page through its normal
 // bridge, with synthetic data only. A strip line reads chip · tool · project · model + effort · elapsed · tokens · right
 // end; the right end is "● 58 t/s" with the cursor while running, "6m ago" when idle. The strip is "now".
@@ -51,4 +52,14 @@ test(`D467 tape: idle header over last-seen sessions in ink-3, running sessions 
  expect(await receive(send('display',{data:run}))).toBe(true);
  await expect(tape.locator('.t-head')).toHaveCount(0);
  await expect(tape.locator('.t-observed').first()).toHaveAttribute('data-state','running');
+});
+
+test('D505 the live fader lamp is the pale LCD ink, not teal and not a subscription colour',async({page})=>{
+ await page.setViewportSize({width:636,height:890});
+ const {receive,send}=await open(page,stripData());
+ expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);
+ const live=page.locator('.dk-fad .fd-indicator.live').first();
+ await expect(live).toBeVisible();
+ const [lit,ink]=await live.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
+ expect(lit).toBe(ink);expect(lit).not.toBe('rgb(79, 209, 165)');
 });

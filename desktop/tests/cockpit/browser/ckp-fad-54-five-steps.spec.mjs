@@ -102,7 +102,9 @@ test('CKP-FAD-55 the lamp reads every verified session: a running session at pos
  await open(page,{sol:many});
  const lamp=card(page,'Sol 6.1').locator('.fd-indicator');
  await expect(lamp).toHaveAttribute('data-state','live');
- expect(await lamp.evaluate(e=>getComputedStyle(e).color),'D467/C10: the live lamp is teal #4fd1a5, not the subscription colour').toBe('rgb(79, 209, 165)');
+ const [live,ink]=await lamp.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
+ expect(live,'D505: the live lamp is the pale LCD ink (white-cyan), never a subscription brand colour').toBe(ink);
+ expect(live).not.toBe('rgb(79, 209, 165)');
  await open(page,{sol:[solSession(1,'high',null,'idle')]});
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('data-state','used');
 });

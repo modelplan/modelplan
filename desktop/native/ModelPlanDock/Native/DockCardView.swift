@@ -67,6 +67,8 @@ import CryptoKit
     public var quota:[DockQuotaStatus:NSColor]=[.normal:.controlAccentColor,.warning:.systemOrange,.critical:.systemRed,.unknown:.secondaryLabelColor]
     /// Announced-reset ink (the card's ↺ section title).
     public var notice:NSColor = .systemBlue
+    /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
+    public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -384,7 +386,7 @@ import CryptoKit
             var secondBelow:NSTextField?
             if isReading, !row.secondLine.isEmpty{
                 let toned=row.secondLineTone == .warning || row.secondLineTone == .critical
-                let ink=toned ? (style.quota[row.secondLineTone] ?? style.ink) : style.muted
+                let ink=row.secondLinePlenty ? style.plenty : toned ? (style.quota[row.secondLineTone] ?? style.ink) : style.muted
                 let d2=label(rowID+".detail2",row.secondLine,font:readoutSmall,color:ink,alignment:.right);place(d2,in:rowView)
                 let timeX=c0+c[1]+c2+3*g,timeWidth=max(0,rowWidth-timeX)
                 let w2=ceil(natural(d2).width)
