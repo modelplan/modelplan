@@ -55,6 +55,10 @@ import ModelPlanSettings
         Task { [weak self] in
             guard let self, self.active, self.generation == token else { return }
             let editor = self.application.editor
+            // Invariant: a user's reorder is never dropped because an unrelated save is still in flight
+            // (the editor refuses overlapping saves with editInProgress). Wait for it, then validate.
+            for _ in 0..<200 where editor.isSaving { try? await Task.sleep(for: .milliseconds(10)) }
+            guard self.active, self.generation == token else { return }
             guard let snapshot = editor.snapshot,
                   snapshot.preferences.subscriptions == request.expected,
                   editor.context.subscriptions.map(\.id).filter(request.catalogue.contains) == request.catalogue,
