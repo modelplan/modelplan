@@ -96,12 +96,19 @@ export function frontierSvg(models, {w: width, h: height, current = {}, axis = {
   const leaders = new Set(models.filter(m => {const row = starRow(m);return row && front.some(p => p.row[1] === row[1] && p.row[2] === row[2]);}).map(m => m.id));
   // b8-owner-22: each model's ladder is ONE thin line through its own effort points (a small dot each); the chosen or hovered model is
   // bright, the others dimmed, and only the gold frontier stays bold. A line never leaves its plotted points.
-  const curves = models.map(m => { const pts = plotted(m).map(at); if (!pts.length) return '';
-    return `<g class="fc-g ${m.id === selected ? 'focus' : ''}" data-model="${esc(m.id)}"><polyline class="fc-m" points="${pts.join(' ')}"/>${plotted(m).filter(row => row[0] !== m.rec).map(row => `<circle class="fc-pt" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="1.6"/>`).join('')}<polyline class="fc-hit" points="${pts.join(' ')}"/></g>`; }).join('');
+  const curvesOf = () => models.map(m => { const pts = plotted(m).map(at); if (!pts.length) return '';
+    return `<g class="fc-g ${m.id === selected ? 'focus' : ''}" data-model="${esc(m.id)}"><polyline class="fc-m" points="${pts.join(' ')}"/>${plotted(m).filter(row => row[0] !== m.rec).map(row => `<circle class="fc-pt" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="1.6"/>`).join('')}<polyline class="fc-hit" points="${pts.join(' ')}"/>${plotted(m).map(row => inspectOf(m, row)).join('')}</g>`; }).join('');
   // A session reports the wire key ("high"), a row names its label ("High"): the model's labels map one to the other
   // (audit F 4); a study model without them already reports labels.
   const isCurrent = (m, row) => !!current[m.id] && row[0] === (m.labels?.[current[m.id]] ?? current[m.id]);
   const seen = m => m.e.find(row => isCurrent(m, row)) ?? null;
+  // Each point's inspect target lives INSIDE its model's group, so hovering a point also brightens that model's ladder (macrevb-1364-4).
+  const inspectOf = (m, row) => {
+    const roles = [isCurrent(m, row) && t('rev49.current'), m.rec === row[0] && t('rev49.recommended')].filter(Boolean).join(' · ') || t('rev49.published');
+    const label = t('rev49.point', {m: m.name, e: row[0], a: row[1], c: row[2], s: roles});
+    return `<circle class="fc-inspect" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="5" fill="transparent" stroke="none" role="img" aria-label="${esc(label)}" data-tip="${esc(label)}"/>`;
+  };
+  const curves = curvesOf();
   // Scale marks and light gridlines at nice values inside the padded domain.
   const aMin = minAbility, aMax = minAbility + spanAbility, cMin = 10 ** minCost, cMax = 10 ** (minCost + spanCost);
   const yTicks = niceY(aMin, aMax), xTicks = niceX(cMin, cMax, X), plotR = width - 2;
@@ -123,10 +130,5 @@ export function frontierSvg(models, {w: width, h: height, current = {}, axis = {
     for (let k = 0; k <= n; k++) { const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n; line.push({x0: x - 2, x1: x + 2, y0: y - 2, y1: y + 2}); }
   }
   const names = nameLabels(models.flatMap((m, order) => { const star = starRow(m);return star && (!named || named.has(m.id)) ? [{text: m.short, sx: X(star[2]), sy: Y(star[1]), dim: !leaders.has(m.id), sel: m.id === selected, order}] : []; }), width, height, taken, {stackRight: plotR, stackBottom: height - bottom - 6, line});
-  const points = all.map(({m, row}) => {
-    const roles = [isCurrent(m, row) && t('rev49.current'), m.rec === row[0] && t('rev49.recommended')].filter(Boolean).join(' · ') || t('rev49.published');
-    const label = t('rev49.point', {m: m.name, e: row[0], a: row[1], c: row[2], s: roles});
-    return `<circle class="fc-inspect" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="5" fill="transparent" stroke="none" role="img" aria-label="${esc(label)}" data-tip="${esc(label)}"/>`;
-  }).join('');
-  return `<svg class="fc" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="group" aria-label="${esc(aria)}">${grid}<path class="fc-ax" d="M${left} ${top}V${height - bottom}H${plotR}"/><text class="fc-al" x="${left + 4}" y="${top + 8}">${esc(axis.ability || '')}</text>${costTitle}${curves}<polyline class="fc-front" points="${front.map(p => at(p.row)).join(' ')}"/>${marks}${names}${points}</svg>`;
+  return `<svg class="fc" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="group" aria-label="${esc(aria)}">${grid}<path class="fc-ax" d="M${left} ${top}V${height - bottom}H${plotR}"/><text class="fc-al" x="${left + 4}" y="${top + 8}">${esc(axis.ability || '')}</text>${costTitle}${curves}<polyline class="fc-front" points="${front.map(p => at(p.row)).join(' ')}"/>${marks}${names}</svg>`;
 }

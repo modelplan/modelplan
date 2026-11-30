@@ -69,3 +69,23 @@ test('D515 every row shows an ability bar and a cost bar from its ★ row even w
  assert.equal(Math.max(...c.map(r=>r.bars[0])),100);assert.equal(Math.max(...c.map(r=>r.bars[1])),100);
  assertChartOrder(c.map((r,i)=>({id:r.id,pos:r.bars[0]})),['gpt-6.2-sol','gpt-6.1-sol','gpt-6.1-terra','gpt-6.2-astra','gpt-6-astra','gpt-6-luna'],'ability bars grow with ability');
 });
+
+const costless=()=>({...wire(),cost:undefined,models:{recent7d:{top:[{name:'gpt-6.2-sol',observedOutputTokens:100}],totalObservedOutputTokens:200},recent30d:{top:[{name:'gpt-6.2-sol',observedOutputTokens:100}],totalObservedOutputTokens:200}}});
+test('macrevb-1364-3 a share divides by the range\'s whole tokens: 100 known + 100 unattributed reads 50 %, in the card, all-scope and subscription scope',()=>{
+ const w=wire();w.cost.models.recent30d=[row('gpt-6.2-sol',100,1),{...row('mystery-model',100,0),pricedTokens:0,unpricedTokens:100},{...row('gpt-6.1-sol',900,9),source:'zcode'}];
+ const h2=historyView({subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:w},ids,now,'zh-CN');
+ assert.equal(h2.modelUseBySub.acc.recent30d.tokens,200,'the second source stays out of the denominator');
+ const scoped=usageRows({...view(),...h2,models,listModels:models},{range:'30d',scope:'acc'});
+ assert.equal(Math.round(100*scoped.rows.find(r=>r.m.id==='gpt-6.2-sol').tokens/scoped.total),50);
+ const all=usageRows({...view(),...h2,models,listModels:models},{range:'30d',scope:null});
+ assert.equal(h2.modelRanking.recent30d.tokens,1100);
+ assert.ok(all.total>=1100);
+ const html=page.render({...view(),...h2,models,listModels:models},{range:'30d',lang:'zh-CN',now,scope:'acc'});
+ assert.match(html,/data-model="gpt-6.2-sol"[^>]*>(?:(?!<\/button>).)*<span class="md-s">50%</);
+});
+test('macrevb-1364-2 without a cost section the one subscription keeps the ranking; two subscriptions never borrow each other\'s use',()=>{
+ const one=historyView({subscriptions:[{subscriptionRef:'ref1'}],history:{...costless(),subscriptions:[wire().subscriptions[0]]}},ids,now,'zh-CN');
+ assert.equal(one.modelUseBySub.acc.recent30d.top[0].name,'gpt-6.2-sol');assert.equal(one.modelUseBySub.acc.recent30d.tokens,200);assert.deepEqual(one.modelUseBySub.acc.recent30d.cost,{});
+ const two=historyView({subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:costless()},ids,now,'zh-CN');
+ assert.equal(two.modelUseBySub.acc,undefined);assert.equal(two.modelUseBySub.acc2,undefined);
+});

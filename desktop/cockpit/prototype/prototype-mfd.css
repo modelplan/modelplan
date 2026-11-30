@@ -164,6 +164,7 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd .fc-ax{fill:none;stroke:var(--lcd-rule);stroke-width:.8}
 .dk-mfd .fc-al{font:10px var(--f-lcd);fill:var(--lcd-muted)}
 .dk-mfd .fc-m{fill:none;stroke:color-mix(in srgb,var(--lcd-ink) 30%,transparent);stroke-width:1;stroke-linejoin:round;stroke-linecap:round}
+.dk-mfd .fc-star,.dk-mfd .fc-cur,.dk-mfd .fc-front,.dk-mfd .fc-l,.dk-mfd .fc-lead{pointer-events:none}
 .dk-mfd .fc-pt{fill:color-mix(in srgb,var(--lcd-ink) 38%,transparent)}
 .dk-mfd .fc-hit{fill:none;stroke:transparent;stroke-width:9;pointer-events:stroke}
 .dk-mfd .fc-g:hover .fc-m,.dk-mfd .fc-g.focus .fc-m{stroke:var(--lcd-ink);stroke-width:1.5}

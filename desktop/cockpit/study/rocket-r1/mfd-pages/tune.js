@@ -34,7 +34,8 @@ export function usageRows(d, ui) {
   const rank = new Map((d.listModels ?? []).map((m, i) => [m.id, i]));
   rows.sort((a, b) => (rank.get(a.m.id) ?? Infinity) - (rank.get(b.m.id) ?? Infinity));
   // The share's whole is every known model's tokens, so the shares of the rows shown add up.
-  const total = rows.reduce((sum, r) => sum + (r.tokens ?? 0), 0);
+  // The share's whole is the range's whole tokens, unattributed use included (the card's denominator), never just the models listed.
+  const listed = rows.reduce((sum, r) => sum + (r.tokens ?? 0), 0), total = Math.max(listed, ranking?.tokens ?? 0);
   return {rows, total, hasUsage: rows.some(r => r.tokens != null)};
 }
 // The price data has 7- and 30-day model rows; Today has none on this page yet, so it shows no ≈$ rather than another range's.

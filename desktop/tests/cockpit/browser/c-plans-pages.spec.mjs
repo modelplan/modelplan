@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // WP-13 (V1-FINAL 8.2-8.4, 14): the page keys, the Subscription page and the Models and Where pages, on the built page
 // through its normal bridge. Synthetic data only.
+import {mkdirSync} from 'node:fs';
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell,currentSample,excludePortholeFlicker} from '../fixture.mjs';
 import {build13Profile,CODEX_REF} from '../build13-fixture.mjs';
@@ -231,8 +232,10 @@ test('CKP-MFD-68 the Models and Breakdown lists scroll inside the page, so a sho
 
 // b8-owner-21 / b8-owner-22 (D515): the Models page lists ability and cost bars on every row even without history; 列表 | 图 is a visible
 // segmented control; the chart carries scale marks and one thin ladder per model. Screenshots go to the designer's exchange directory.
-const SHOTS='/mnt/dev-data/exchange/models-page-1130';
-for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+'): ability and cost bars on every row, segmented 列表 | 图, chart scale marks; screenshots',async({page})=>{
+// Captures go to Playwright's per-test output; MODELPLAN_SHOT_DIR (a designer's exchange folder) additionally receives a copy when set.
+const SHOTS=process.env.MODELPLAN_SHOT_DIR||null;
+async function shot(loc,testInfo,name){await loc.screenshot({path:testInfo.outputPath(name)});if(SHOTS){mkdirSync(SHOTS,{recursive:true});await loc.screenshot({path:SHOTS+'/'+name});}}
+for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+'): ability and cost bars on every row, segmented 列表 | 图, chart scale marks; screenshots',async({page},testInfo)=>{
  await open(page,withHistory(false,false),locale);await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
  const n=await rows.count();expect(n).toBeGreaterThan(1);
@@ -244,24 +247,60 @@ for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+'): ability 
   expect(await rows.nth(i).locator('.chip').evaluate(e=>getComputedStyle(e).backgroundColor),'maker chip is coloured, not grey').not.toBe('rgb(135, 147, 158)');
  }
  const tag=locale==='zh-CN'?'zh':'en';
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-'+tag+'-v2.png'});
+ await shot(page.locator('.mfd-page'),testInfo,'list-'+tag+'-v2.png');
  await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
  expect(await page.locator('.mfd-page svg.fc .fc-tl').count(),'nice scale marks on both axes').toBeGreaterThanOrEqual(3);
  await expect(page.locator('.mfd-page svg.fc .fc-gr').first()).toBeAttached();
  await expect(page.locator('.mfd-page svg.fc .fc-cur')).toHaveCount(0);
  await expect(page.locator('.mfd-page .md-seg button.on')).toHaveAttribute('data-mfd','mview:chart');
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/chart-'+tag+'-v2.png'});
- await page.screenshot({path:SHOTS+'/chart-full-'+tag+'-v2.png'});
+ await shot(page.locator('.mfd-page'),testInfo,'chart-'+tag+'-v2.png');
+ await shot(page.locator('body'),testInfo,'chart-full-'+tag+'-v2.png');
  // the choice stays when the page is left and opened again
  await page.locator('[data-mfd="page:overview"]').click();await page.locator('[data-mfd="page:tune"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
  await page.locator('.mfd-page .md-seg [data-mfd="mview:list"]').click();await expect(rows.first()).toBeVisible();
 });
 
-for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+') with usage: share and ≈cost on every priced row; screenshot',async({page})=>{
+for(const locale of ['zh-CN','en'])test('D515 Models page ('+locale+') with usage: share and ≈cost on every priced row; screenshot',async({page},testInfo)=>{
  await open(page,withHistory(true,true),locale);await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
  await expect(rows.first().locator('.md-s')).toHaveText(/\d+%/);await expect(rows.first()).toHaveAttribute('title',/≈\$/);
- await page.locator('.mfd-page').screenshot({path:SHOTS+'/list-usage-'+(locale==='zh-CN'?'zh':'en')+'-v2.png'});
+ await shot(page.locator('.mfd-page'),testInfo,'list-usage-'+(locale==='zh-CN'?'zh':'en')+'-v2.png');
+});
+
+// macrevb-1364-1: the chart keeps the measured container size through a reopen and a range change (it fell back to 260x180 and lost its scale row).
+test('CKP-MFD-66 the Models chart keeps its measured size and scale row when reopened and when the range changes',async({page})=>{
+ const {send,receive}=await open(page,withHistory(true,true));await page.locator('[data-mfd="page:tune"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
+ const check=async(what)=>{
+  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
+  const m=await page.evaluate(()=>{const a=document.querySelector('.mfd-page [data-fill="fc"]'),s=a.querySelector('svg.fc');return {aw:a.clientWidth,ah:a.clientHeight,sw:+s.getAttribute('width'),sh:+s.getAttribute('height'),ticks:[...s.querySelectorAll('.fc-tl')].map(x=>x.textContent)};});
+  expect({w:m.sw,h:m.sh},what).toEqual({w:m.aw,h:m.ah});
+  expect(m.ticks.some(x=>x.startsWith('$')),what+': cost ticks are drawn').toBe(true);
+ };
+ await check('first draw');
+ await page.locator('[data-mfd="page:overview"]').click();await page.locator('[data-mfd="page:tune"]').click();await check('reopened');
+ expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);await check('range change');
+ expect(await receive(send('display',{data:withHistory(true,true)}))).toBe(true);await check('data update');
+});
+
+// macrevb-1364-4: hovering a plotted point brightens its own ladder and keeps the point's inspect tooltip.
+test('CKP-MFD-66 hovering an effort point highlights that model\'s ladder',async({page})=>{
+ await open(page,withHistory(true,true));await page.locator('[data-mfd="page:tune"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
+ const point=page.locator('.mfd-page svg.fc .fc-inspect').first();await expect(point).toBeAttached();
+ const box=await point.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ const hovered=await page.evaluate(()=>{const g=document.querySelector('.mfd-page svg.fc .fc-g:hover');return g?{model:g.dataset.model,width:getComputedStyle(g.querySelector('.fc-m')).strokeWidth}:null;});
+ expect(hovered,'the point sits inside a hovered ladder group').not.toBeNull();expect(parseFloat(hovered.width)).toBeGreaterThan(1.2);
+ expect(await point.getAttribute('data-tip')).toBeTruthy();
+});
+
+// macrevb-1364-2: a priced-less history (no cost section) still gives the one subscription its shares.
+test('CKP-MFD-65 under the one subscription a history without a cost section keeps its shares and shows no ≈$',async({page})=>{
+ const {send,receive}=await open(page,withHistory(true,false));await page.locator('[data-mfd="page:tune"]').click();
+ expect(await receive(send('shell',{...shell,scope:CODEX_REF}))).toBe(true);
+ const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
+ await expect(rows.nth(0).locator('.md-s')).toHaveText('90%');await expect(rows.nth(1).locator('.md-s')).toHaveText('10%');
+ expect(await rows.evaluateAll(r=>r.map(x=>x.title))).not.toContain('≈');
 });
