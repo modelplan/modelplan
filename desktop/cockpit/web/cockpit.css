@@ -279,7 +279,7 @@ html[data-reduce-motion="true"] #cockpit.ck[data-shutter-motion] .ck-portrow{ani
    without a mark shows a white monogram in the same box, never a blank. Checked by subscription-marks-white.test.mjs. */
 .ck-eng .ek .ek-identity img.lamp{filter:brightness(0) invert(1)}
 :root[data-theme="day"] .ck-eng .ek .ek-identity img.lamp{filter:brightness(0) opacity(.78)}
-.ck-eng .ek .ek-identity .lamp.mono{display:inline-grid;place-items:center;width:16px;height:16px;color:#fff;font:700 9px/1 system-ui,sans-serif;letter-spacing:-.02em;overflow:hidden}
+.ck-eng .ek .ek-identity .lamp.mono{display:inline-grid;place-items:center;width:16px;height:16px;color:#fff;font:700 10px/1 system-ui,sans-serif;letter-spacing:-.04em;overflow:hidden}/* 10 px: the CKP-MOT-06 text floor */
 :root[data-theme="day"] .ck-eng .ek .ek-identity .lamp.mono{color:#000000c7}
 /* CKP-SHELL-33 (owner D178/D186/D188, D294): rack put-back and key-detach ignition. The host's `ignition` message lights every
    base bell, working or empty, with a landing burn in the demo v8 amber (#ffa02e): ::after is the plume reaching about 20 px
