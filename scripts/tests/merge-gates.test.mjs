@@ -1642,6 +1642,20 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
   }
 });
 
+test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
+  const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
+  const ui = [file("desktop/cockpit/src/calendar-page.ts"), file("desktop/cockpit/web/app.css")];
+  const u = evalPr({ p: led, files: ui, comments: [comment(v("merge", H, "ghglm"))] });
+  assert.equal(u.state, R.SUCCESS); assert.equal(u.review, R.NORMAL); assert.equal(u.tier >= 1, true, "still tier 1 or more: a verdict is needed");
+  assert.equal(evalPr({ p: led, files: ui, comments: [] }).state, R.PENDING, "no verdict, no merge");
+  assert.equal(evalPr({ p: led, files: ui, comments: [comment(v("block", H, "ghglm"))] }).state, R.FAILURE);
+  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/src/calendar-page.ts"), file("cli/internal/localusage/codex.go")]]) {
+    const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
+    assert.equal(r.state, R.PENDING, files[0].filename); assert.equal(r.review, R.IMPORTANT);
+    assert.equal(evalPr({ p: led, files, comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "Sol lands it");
+  }
+});
+
 test("D395 gate: a NORMAL PR lands on the GLM verdict; an IMPORTANT one still needs a GPT lane", () => {
   const normal = [file("scripts/tool.mjs")], important = [file("cli/cmd/modelplan/consent_scopes.go")];
   const mixed = [file("scripts/tool.mjs"), file("cli/internal/setup/oauth_flow.go")];

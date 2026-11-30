@@ -224,12 +224,16 @@ export function parseGlmTiers(value) {
 // ---- Review routing (owner D395/D396/D404, 2026-11-24; narrowed by D482, 2026-11-28) ----
 // Most PRs are reviewed by the GitHub GLM reviewer and its exact-head (ghglm) verdict counts. D482: only an IMPORTANT PR needs
 // a Sol-tier GPT lane verdict: (a) privacy, consent, credentials, tokens, security; (b) merge gates, CI workflows, release,
-// signing (the areas of review-routing.json); (c) an owner-reported fix PR (ledgerPr, R13). A review:codex or review:gpt label,
+// signing (the areas of review-routing.json); (c) an owner-reported fix PR (ledgerPr, R13), except (D520, 2026-11-30) one that
+// touches only UI/layout/copy paths (ledgerUiOnly, minus ledgerHard readers/adapters/placement): that one is NORMAL, GLM counts. A review:codex or review:gpt label,
 // a trusted "REVIEW-TIER: 2" comment, a file list of maxFiles or more (it may be cut), none at all, or a rename (fail closed)
 // make a PR important too. Path tier 2, spanning native Swift and cockpit web, and design-touching no longer do by themselves.
 // The coordinator classifies with the same file from main (decide.py review_class) and tests the same "examples", so the two
 // gates agree.
 export const REVIEW_ROUTING = reviewRouting;
+const LEDGER_UI_RE = new RegExp(reviewRouting.ledgerUiOnly, "i");
+const LEDGER_HARD_RE = new RegExp(reviewRouting.ledgerHard, "i");
+const ledgerUiOnly = (paths) => { const src = paths.filter((x) => !TEST_RE.test(x)); return src.every((p) => LEDGER_UI_RE.test(p) && !LEDGER_HARD_RE.test(p)); };
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
@@ -242,12 +246,13 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
   const names = (labels ?? []).map((l) => (typeof l === "string" ? l : l?.name));
   const lab = reviewRouting.labels.find((l) => names.includes(l));
   if (lab) return { cls: IMPORTANT, why: `label ${lab}` };
-  if (ledger) return { cls: IMPORTANT, why: "ledger PR (R13)" };
   if (override !== null && override !== undefined && Number(override) === reviewRouting.overrideTier) return { cls: IMPORTANT, why: `REVIEW-TIER: ${reviewRouting.overrideTier}` };
   if (!paths.length) return { cls: IMPORTANT, why: "no file list" };
   if (renamed) return { cls: IMPORTANT, why: "renamed file" };
   if (fileCount >= reviewRouting.maxFiles || paths.length >= reviewRouting.maxFiles) return { cls: IMPORTANT, why: `${reviewRouting.maxFiles}+ files` };
   for (const p of paths.filter((x) => !TEST_RE.test(x))) for (const a of ROUTING_AREAS) if (a.re.test(p)) return { cls: IMPORTANT, why: `${a.area}: ${p}` };
+  // D520: an owner-reported PR is IMPORTANT (R13) unless every non-test path is UI/layout/copy and none is a reader, adapter or placement path.
+  if (ledger) return ledgerUiOnly(paths) ? { cls: NORMAL, why: "ledger UI only (D520)" } : { cls: IMPORTANT, why: "ledger PR (R13)" };
   return { cls: NORMAL, why: "no important path" };
 }
 // D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
