@@ -48,6 +48,21 @@ test("the owner-route check catches hosted-task substitution, disabled admission
   assert.notDeepEqual(ownerRouteProblems(probe, p.map((l) => l.replace(" && startsWith(github.ref, 'refs/heads/')", ""))), []);
 });
 
+test("each admission term of an owner-only caller is required on its own", () => {
+  for (const e of routing.jobs.filter((x) => x.requires)) {
+    const lines = jobLines(e.workflow, e.job);
+    assert.deepEqual(ownerRouteProblems(e, lines), [], e.job);
+    for (const term of e.requires) {
+      const without = lines.map((l) => (/^\s{4}if:/.test(l) ? l.split(term).join("true") : l));
+      assert.notDeepEqual(ownerRouteProblems(e, without), [], e.job + ": dropping " + term + " must be caught");
+    }
+  }
+  for (const job of ["native", "native-owner-gui"]) {
+    const e = routing.jobs.find((x) => x.job === job);
+    for (const term of ["vars.MAC_CI_RUNNER_V2 == 'self-hosted'", "vars.MAC_CI_GUI == 'enabled'"]) assert.ok(e.requires.includes(term), job + " requires " + term);
+  }
+});
+
 test("every routed job exists and follows its declared route", () => {
   for (const e of routing.jobs) {
     const lines = jobLines(e.workflow, e.job);
@@ -60,7 +75,7 @@ test("every routed job exists and follows its declared route", () => {
       continue;
     }
     assert.match(text, /uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}/, label + ": calls the pinned trusted-mac.yml");
-    assert.doesNotMatch(text, /self-hosted|modelplan-mac/, label + ": callers never hard-code a self-hosted label");
+    assert.doesNotMatch(text.split("vars.MAC_CI_RUNNER_V2 == 'self-hosted'").join(""), /self-hosted|modelplan-mac/, label + ": callers never hard-code a self-hosted label");
     const os = osOf(lines);
     if (e.route === "self-hosted") {
       assert.deepEqual(ownerRouteProblems(e, lines), [], label);

@@ -1,5 +1,5 @@
 {
-  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = must keep the owner Mac path (never hosted); hosted = must not name a self-hosted label. requires = caller if: terms without which the pinned trusted-mac.yml falls back to a hosted Mac (owner-only jobs then decline to run instead); tasks = the only task values the pinned route sends to the owner Macs.",
+  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = must keep the owner Mac path (never hosted); hosted = must not name a self-hosted label. requires = caller if: terms without which the pinned trusted-mac.yml falls back to a hosted Mac (owner-only jobs then decline to run instead); tasks = the only task values the pinned route sends to the owner Macs. Every admission term of the pinned expression (GUI switch, runner switch, owner actor gate, branch ref) must be in the caller if:, each tested independently.",
   "jobs": [
     {
       "workflow": "desktop.yml",
@@ -9,7 +9,10 @@
       "os": "macos-latest",
       "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted. Owner route only while MAC_CI_GUI=enabled, MAC_CI_RUNNER_V2=self-hosted and the owner gate match; with MAC_CI_GUI disabled the caller skips the job",
       "requires": [
-        "vars.MAC_CI_GUI == 'enabled'"
+        "vars.MAC_CI_GUI == 'enabled'",
+        "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
+        "startsWith(github.ref, 'refs/heads/')",
+        "github.repository == 'modelplan/modelplan' && (github.event_name == 'schedule' || (github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear'))"
       ],
       "tasks": [
         "native"
@@ -23,7 +26,10 @@
       "os": "macos-latest",
       "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts). Same admission as native; skipped when MAC_CI_GUI is disabled",
       "requires": [
-        "vars.MAC_CI_GUI == 'enabled'"
+        "vars.MAC_CI_GUI == 'enabled'",
+        "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
+        "startsWith(github.ref, 'refs/heads/')",
+        "github.repository == 'modelplan/modelplan' && (github.event_name == 'schedule' || (github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear'))"
       ],
       "tasks": [
         "native-owner-gui"
@@ -37,7 +43,8 @@
       "os": "macos-latest",
       "reason": "probes the owner runners; the pinned route admits probes only from a branch ref, so the caller skips tag dispatches",
       "requires": [
-        "startsWith(github.ref, 'refs/heads/')"
+        "startsWith(github.ref, 'refs/heads/')",
+        "github.repository == 'modelplan/modelplan' && (github.event_name == 'schedule' || (github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear'))"
       ],
       "tasks": [
         "gui-probe",
