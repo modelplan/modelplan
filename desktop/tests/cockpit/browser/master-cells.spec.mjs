@@ -150,11 +150,11 @@ for(const [locale,cols,hint] of [['zh-CN',3,'临近重置，余量充足'],['zh-
   const weekly=cell(page,0,'second').locator('.ql2');
   await expect(weekly).toHaveAttribute('data-full',hint);await expect(weekly).toHaveClass(/\bplenty\b/);
   const [ink,teal]=await colour(weekly,'var(--st-ok)');expect(ink,'cockpit teal, never red, amber or blue').toBe(teal);
-  await expect(cell(page,0,'first').locator('.ql2'),'the 5h window never gets the hint').not.toHaveText(hint);
+  await expect(cell(page,0,'first').locator('.ql2'),'the 5h window never gets the hint (D522: its line 2 is empty)').toHaveCount(0);
   // Outside the rule the hint is gone: reset after 12 h, then under 25 % left.
   for(const patch of [{resetsAt:iso(12*60+1),remainingPercent:53},{resetsAt:iso(300),remainingPercent:24.9}]){
    const again=fixture(cols);Object.assign(again.account(0).windows[1],patch);again.forecast(0,0,null);again.forecast(0,1,null);again.sync();
    await open(page,again.data,locale);
-   await expect(cell(page,0,'second').locator('.ql2')).not.toHaveAttribute('data-full',hint);
+   await expect(cell(page,0,'second').locator('.ql2'),'D522: outside the rule line 2 is empty').toHaveCount(0);
   }
  });
