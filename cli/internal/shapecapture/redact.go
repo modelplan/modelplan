@@ -49,10 +49,12 @@ const (
 // valueKindKeys: the only key names the value-keeping kinds above may be used with. Anywhere else
 // the key falls back to struct, so a mistaken allow-list entry cannot keep a value.
 var valueKindKeys = map[Kind]map[string]bool{
-	Model:    {"model": true, "model_id": true, "modelId": true, "modelID": true},
+	Model: {"model": true, "model_id": true, "modelId": true, "modelID": true, "small_model": true,
+		"ANTHROPIC_MODEL": true, "ANTHROPIC_SMALL_FAST_MODEL": true, "ANTHROPIC_DEFAULT_OPUS_MODEL": true,
+		"ANTHROPIC_DEFAULT_SONNET_MODEL": true, "ANTHROPIC_DEFAULT_HAIKU_MODEL": true},
 	Ref:      {"providerId": true, "providerID": true, "templateId": true, "bucketId": true, "zai": true, "bigmodel": true},
 	Label:    {"displayName": true, "label": true, "planName": true},
-	Endpoint: {"baseUrl": true, "baseURL": true},
+	Endpoint: {"baseUrl": true, "baseURL": true, "ANTHROPIC_BASE_URL": true},
 	Envelope: {"$value": true},
 	RefMap:   {"provider": true},
 }

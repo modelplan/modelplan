@@ -3,6 +3,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,32 @@ key names, value types, model ids, relative times and vendor endpoint hosts.
 They never contain prompts, message text, file paths, project names, account names,
 emails, tokens, keys or other credential values. manifest.json lists every kept field.
 `
+
+// shapesBanner is printed when the tool starts (zh + en).
+const shapesBanner = `modelplan doctor shapes: debugging tool / 调试工具
+  Collects structure only: key names, value types, model ids, relative times, vendor hosts.
+  只收集结构：字段名、值的类型、模型 ID、相对时间、官方服务器域名。
+  Never collects prompts, message text, paths, project or account names, emails, tokens, keys or credential values.
+  绝不收集：提示词和对话内容、文件路径、项目名、账号名、邮箱、token、密钥或任何凭据的值。
+  Files the app reads only after your consent are read only if you answer y (default No).
+  只有应用本身需要你同意后才读取的文件，会逐个询问，回答 y 才读取（默认不读）。
+`
+
+// shapesAsk prompts on stdout and reads one answer line; anything but y/yes (including no input) is No.
+func shapesAsk(in *bufio.Reader, out io.Writer) func(string, shapecapture.Source) bool {
+	return func(tool string, s shapecapture.Source) bool {
+		fmt.Fprintf(out, "[%s] %s: %s\n  Read it? / 读取？ [y/N] ", tool, s.Label, s.Confirm)
+		line, _ := in.ReadString('\n')
+		a := strings.ToLower(strings.TrimSpace(line))
+		if a == "y" || a == "yes" {
+			return true
+		}
+		if line == "" || !strings.HasSuffix(line, "\n") {
+			fmt.Fprintln(out)
+		}
+		return false
+	}
+}
 
 // shapesLive is the Antigravity reader's in-memory responses, fetched at most once per run and
 // only when that reader is admitted (quota.AntigravityRawResponses).
@@ -58,7 +86,7 @@ func defaultShapesOut(home string, now time.Time) string {
 // doctorShapes writes structure-only samples (keys, value types, model ids, relative times) of
 // what the readers consume into one folder, and the same folder as a zip beside it. Files are
 // read locally; the only connection is the admitted Antigravity reader's own loopback call.
-func doctorShapes(stdout, stderr io.Writer, tool, out string) int {
+func doctorShapes(stdin io.Reader, stdout, stderr io.Writer, tool, out string, yes bool) int {
 	if tool == "" {
 		tool = "all"
 	}
@@ -66,6 +94,7 @@ func doctorShapes(stdout, stderr io.Writer, tool, out string) int {
 		fmt.Fprintln(stderr, "doctor shapes: unknown tool; one of "+fmt.Sprint(shapecapture.ToolNames())+" or all")
 		return exitUsage
 	}
+	fmt.Fprint(stdout, shapesBanner)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fmt.Fprintln(stderr, "doctor shapes: home_unavailable")
@@ -79,11 +108,17 @@ func doctorShapes(stdout, stderr io.Writer, tool, out string) int {
 		fmt.Fprintln(stderr, "doctor shapes: output directory must be empty")
 		return exitUsage
 	}
+	fmt.Fprintln(stdout, "  Output / 输出: "+out+" (+ .zip)")
 	env := shapecapture.Env{Home: home}
 	if st, err := store.Locate(); err == nil {
 		env.CacheDir = st.Dir
 	}
 	env.Live = shapesLive(env.CacheDir)
+	if yes {
+		env.Confirm = func(string, shapecapture.Source) bool { return true }
+	} else if stdin != nil {
+		env.Confirm = shapesAsk(bufio.NewReader(stdin), stdout)
+	}
 	var ms []shapecapture.Manifest
 	for _, t := range shapecapture.Tools() {
 		if tool != "all" && t.Name != tool {
@@ -101,7 +136,13 @@ func doctorShapes(stdout, stderr io.Writer, tool, out string) int {
 				written++
 			}
 		}
-		fmt.Fprintf(stdout, "%s  samples=%d  files=%d\n", t.Name, written, len(m.Files))
+		skippedN := 0
+		for _, f := range m.Files {
+			if f.Skipped != "" {
+				skippedN++
+			}
+		}
+		fmt.Fprintf(stdout, "%s  samples=%d  files=%d  skipped=%d\n", t.Name, written, len(m.Files), skippedN)
 	}
 	if err := shapecapture.WriteManifest(out, ms); err != nil {
 		fmt.Fprintln(stderr, "doctor shapes: write_failed")

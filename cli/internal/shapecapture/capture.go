@@ -42,6 +42,8 @@ type ManifestFile struct {
 	Withheld    string          `json:"withheld,omitempty"`
 	// Present: a "presence" source exists (nothing of it is opened).
 	Present bool `json:"present,omitempty"`
+	// Skipped: the source exists but was not read ("skipped by user" when the prompt was declined).
+	Skipped string `json:"skipped,omitempty"`
 }
 
 // Manifest lists exactly which fields a tool's samples kept.
@@ -59,12 +61,22 @@ var safeLabel = regexp.MustCompile(`^[a-z0-9_-]+$`)
 func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	m := Manifest{Schema: "modelplan-shape-manifest/1", Tool: t.Name, Note: t.Note, Files: []ManifestFile{}}
 	dir := filepath.Join(out, t.Name)
-	toolRoot := t.Root(env)
+	toolRoot := ""
+	if t.Root != nil {
+		toolRoot = t.Root(env)
+	}
 	for _, s := range t.Sources {
 		if !safeLabel.MatchString(s.Label) {
 			continue
 		}
 		if s.Format == "live" {
+			if env.Live == nil {
+				continue
+			}
+			if !confirmed(t.Name, s, env) {
+				m.Files = append(m.Files, skipped(s))
+				continue
+			}
 			mf, err := captureLive(s, env, dir, t.Name, now)
 			if err != nil {
 				return m, err
@@ -86,6 +98,11 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			if len(paths) > 0 {
 				m.Files = append(m.Files, ManifestFile{Source: s.Label, Present: true, Kept: []ManifestField{}})
 			}
+			continue
+		}
+		if len(paths) > 0 && !confirmed(t.Name, s, env) {
+			// nothing of the file is opened: only its existence (already known) is recorded
+			m.Files = append(m.Files, skipped(s))
 			continue
 		}
 		if s.File != nil {
@@ -138,6 +155,22 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 		}
 	}
 	return m, nil
+}
+
+// SkippedByUser marks a source whose prompt was declined (or not answered).
+const SkippedByUser = "skipped by user"
+
+// confirmed: a source the app reads only after a consent or Keychain step is read only after an
+// explicit yes; without a prompt (Env.Confirm nil) the answer is no.
+func confirmed(tool string, s Source, env Env) bool {
+	if s.Confirm == "" {
+		return true
+	}
+	return env.Confirm != nil && env.Confirm(tool, s)
+}
+
+func skipped(s Source) ManifestFile {
+	return ManifestFile{Source: s.Label, Skipped: SkippedByUser, Kept: []ManifestField{}}
 }
 
 func verifyDoc(doc []byte, format string) error {
@@ -378,7 +411,20 @@ func WriteManifest(out string, ms []Manifest) error {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return err
 	}
-	b, err := marshal(map[string]any{"schema": "modelplan-shape-capture/1", "tools": ms}, true)
+	// Tools with nothing written (not installed, declined, or no file source) are listed by name.
+	nothing := []string{}
+	for _, m := range ms {
+		wrote := false
+		for _, f := range m.Files {
+			if f.Output != "" || f.Present {
+				wrote = true
+			}
+		}
+		if !wrote {
+			nothing = append(nothing, m.Tool)
+		}
+	}
+	b, err := marshal(map[string]any{"schema": "modelplan-shape-capture/1", "tools": ms, "nothingCaptured": nothing}, true)
 	if err != nil {
 		return err
 	}

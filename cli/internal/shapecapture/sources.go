@@ -4,6 +4,7 @@ package shapecapture
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 )
 
@@ -22,6 +23,9 @@ type Source struct {
 	Root func(Env) string
 	// RootKind RefMap: the file's top level is an object keyed by selectors (a credential store).
 	RootKind Kind
+	// Confirm, when set, says why the app itself reads this source only after a consent or
+	// Keychain step; the capture then reads it only after an explicit yes (Env.Confirm).
+	Confirm string
 	// Live (format "live") names the in-memory response Env.Live returns for this source; no
 	// file is read. Format "presence" records only whether the file exists; nothing is opened.
 	Live string
@@ -43,6 +47,8 @@ type Env struct {
 	// Live returns a reader's own in-memory response by name (doctor shapes wires the Antigravity
 	// reader here, under that reader's consent); nil or false skips the live sources.
 	Live func(name string) ([]byte, bool)
+	// Confirm asks before a Source with Confirm set is read; nil or false skips it unread.
+	Confirm func(tool string, s Source) bool
 }
 
 func (e Env) env(k string) string {
@@ -90,7 +96,7 @@ func Tools() []Tool {
 				"settings": Struct, "started_at_ms": Time, "duration_ms": Struct, "item": Struct, "usage": Struct,
 				"error": Struct, "turn_id": Struct, "id": Struct,
 			})},
-			{Label: "auth", Glob: []string{"auth.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "auth", Confirm: "Codex sign-in file (auth.json): key names and value types only", Glob: []string{"auth.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"auth_mode": Enum, "tokens": Struct, "id_token": Struct, "access_token": Struct,
 				"refresh_token": Struct, "account_id": Struct, "last_refresh": Time, "OPENAI_API_KEY": Struct,
 			}},
@@ -109,9 +115,16 @@ func Tools() []Tool {
 				"cwd": Struct, "sessionId": Struct, "version": Struct, "gitBranch": Struct, "userType": Enum,
 				"uuid": Struct, "parentUuid": Struct, "id": Struct,
 			})},
-			{Label: "credentials", Glob: []string{".credentials.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "credentials", Confirm: "Claude Code sign-in file (.credentials.json): key names, plan tier and value types only", Glob: []string{".credentials.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"claudeAiOauth": Struct, "accessToken": Struct, "refreshToken": Struct, "expiresAt": Time,
 				"scopes": Struct, "subscriptionType": Enum, "rateLimitTier": Enum,
+			}},
+			// The GLM / Z.ai route through Claude Code (quota.zaiConfiguredKeyCode): endpoint host,
+			// model overrides, whether a token is set (never the token).
+			{Label: "settings", Confirm: "Claude Code settings.json (may hold a Z.ai key in env): endpoint host, model ids, key present or not", Glob: []string{"settings.json"}, Format: "json", Newest: 1, Allow: Allow{
+				"env": Struct, "ANTHROPIC_BASE_URL": Endpoint, "ANTHROPIC_AUTH_TOKEN": Struct, "ANTHROPIC_API_KEY": Struct,
+				"ANTHROPIC_MODEL": Model, "ANTHROPIC_SMALL_FAST_MODEL": Model, "ANTHROPIC_DEFAULT_OPUS_MODEL": Model,
+				"ANTHROPIC_DEFAULT_SONNET_MODEL": Model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": Model, "model": Model,
 			}},
 		}},
 		{Name: "gemini", Root: func(e Env) string {
@@ -127,7 +140,7 @@ func Tools() []Tool {
 				"candidatesTokenCount": Struct, "totalTokenCount": Struct, "cachedContentTokenCount": Struct,
 				"thoughtsTokenCount": Struct, "toolUsePromptTokenCount": Struct,
 			})},
-			{Label: "oauth", Glob: []string{"oauth_creds.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "oauth", Confirm: "Gemini sign-in file (oauth_creds.json): key names and value types only", Glob: []string{"oauth_creds.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"access_token": Struct, "refresh_token": Struct, "scope": Struct, "token_type": Enum,
 				"id_token": Struct, "expiry_date": Time,
 			}},
@@ -138,7 +151,7 @@ func Tools() []Tool {
 			}
 			return filepath.Join(e.Home, ".grok")
 		}, Sources: []Source{
-			{Label: "auth", Glob: []string{"auth.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "auth", Confirm: "Grok sign-in file (auth.json): key names and value types only", Glob: []string{"auth.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"key": Struct, "auth_mode": Enum, "user_id": Struct, "expires_at": Time, "oidc_issuer": Struct,
 				"oidc_client_id": Struct, "principal_id": Struct, "principal_type": Enum, "team_id": Struct,
 			}},
@@ -156,14 +169,14 @@ func Tools() []Tool {
 				"remainingFraction": Struct, "modelId": Model, "observedAt": Time,
 			}},
 			// Antigravity 2.34 hub descriptor: key names and value types only (the token is never kept).
-			{Label: "hub-descriptor", Root: under(".gemini", "antigravity", "daemon"), Glob: []string{"hub_*.json"}, Format: "json", Newest: 2, Allow: Allow{
+			{Label: "hub-descriptor", Confirm: "Antigravity hub descriptor (holds its local access token): key names and value types only", Root: under(".gemini", "antigravity", "daemon"), Glob: []string{"hub_*.json"}, Format: "json", Newest: 2, Allow: Allow{
 				"pid": Struct, "httpPort": Struct, "csrfToken": Struct,
 			}},
 			// The reader's own RetrieveUserQuotaSummary response (hub mode), as Token Monitor's
 			// quotaSummaryWindows reads it: groups, bucket windows, remaining fractions, resets.
-			{Label: "quota-summary", Format: "live", Live: "RetrieveUserQuotaSummary", Allow: antigravitySummary},
+			{Label: "quota-summary", Confirm: "Ask the running Antigravity app for its quota summary through the admitted reader", Format: "live", Live: "RetrieveUserQuotaSummary", Allow: antigravitySummary},
 			// The reader's own GetUserStatus response: per-model quota and the models listed.
-			{Label: "user-status", Format: "live", Live: "GetUserStatus", Allow: Allow{
+			{Label: "user-status", Confirm: "Ask the running Antigravity app for its user status through the admitted reader (account fields dropped)", Format: "live", Live: "GetUserStatus", Allow: Allow{
 				"userStatus": Struct, "cascadeModelConfigData": Struct, "clientModelConfigs": Struct,
 				"modelOrAlias": Struct, "model": Model, "label": Label, "quotaInfo": Struct,
 				"remainingFraction": Struct, "resetTime": Time, "seconds": Time, "isRecommended": Struct,
@@ -171,7 +184,7 @@ func Tools() []Tool {
 				"availablePromptCredits": Struct, "availableFlowCredits": Struct,
 			}},
 		}, Note: "Antigravity quota comes from the running app's loopback endpoint. Its two responses are captured only when the Antigravity reader is admitted, through that reader's own verified connection; group and plan names are kept as vendor labels, account fields are dropped."},
-		{Name: "kiro", Root: under(".kiro"), Note: "The Kiro reader consumes CLI output, not a file; nothing on disk is captured."},
+		{Name: "kiro", Note: "The Kiro reader consumes CLI output, not a file; nothing on disk is captured."},
 		{Name: "opencode", Root: func(e Env) string {
 			if h := e.env("XDG_DATA_HOME"); h != "" && filepath.IsAbs(h) {
 				return filepath.Join(h, "opencode")
@@ -183,7 +196,39 @@ func Tools() []Tool {
 				"input": Struct, "output": Struct, "reasoning": Struct, "cache": Struct, "read": Struct, "write": Struct,
 				"model": Struct, "id": Struct, "modelID": Model, "providerID": Ref, "role": Enum, "mode": Enum,
 			}},
+			// OpenCode's saved provider logins (the Z.ai / OpenCode Go routes): provider names,
+			// login type and expiry; never a key.
+			{Label: "auth", Confirm: "OpenCode auth.json (saved provider keys): provider names and login type only", Glob: []string{"auth.json"}, Format: "json", Newest: 1, RootKind: RefMap, Allow: Allow{
+				"type": Enum, "key": Struct, "access": Struct, "refresh": Struct, "expires": Time,
+			}},
+			// OpenCode's config (the Z.ai route): provider names, endpoint hosts, model ids.
+			{Label: "config", Confirm: "OpenCode opencode.json (may hold provider keys): provider names, endpoint hosts, model ids", Root: func(e Env) string {
+				if h := e.env("XDG_CONFIG_HOME"); h != "" && filepath.IsAbs(h) {
+					return filepath.Join(h, "opencode")
+				}
+				return filepath.Join(e.Home, ".config", "opencode")
+			}, Glob: []string{"opencode.json"}, Format: "json", Newest: 1, Allow: Allow{
+				"provider": RefMap, "options": Struct, "baseURL": Endpoint, "apiKey": Struct, "models": Struct,
+				"model": Model, "small_model": Model, "npm": Struct,
+			}},
 		}},
+		{Name: "kimi", Root: func(e Env) string {
+			if h := e.env("KIMI_CODE_HOME"); h != "" && filepath.IsAbs(h) {
+				return h
+			}
+			return filepath.Join(e.Home, ".kimi-code")
+		}, Sources: []Source{
+			{Label: "credentials", Confirm: "Kimi Code saved login (credentials/kimi-code.json): key names, expiry and value types only", Glob: []string{"credentials/kimi-code.json"}, Format: "json", Newest: 1, Allow: Allow{
+				"access_token": Struct, "refresh_token": Struct, "expires_at": Time, "token_type": Enum, "scope": Struct,
+			}},
+		}},
+		{Name: "cursor", Root: cursorRoot, Sources: []Source{
+			{Label: "state-db", Glob: []string{"state.vscdb"}, Format: "presence", Newest: 1},
+			{Label: "state-db-wal", Glob: []string{"state.vscdb-wal"}, Format: "presence", Newest: 1},
+		}, Note: "Cursor keeps its sign-in inside its editor database; only whether that database (and its write-ahead log) exists is recorded, nothing in it is opened."},
+		{Name: "copilot", Note: "The Copilot reader asks the installed Copilot CLI runtime; it reads no file, so nothing is captured."},
+		{Name: "minimax", Note: "The MiniMax reader uses an API key from the environment; it reads no file, so nothing is captured."},
+		{Name: "opencodego", Note: "The OpenCode Go reader uses an API key from the environment (or OpenCode's auth.json, captured under opencode); nothing else is captured."},
 		{Name: "zcode", Root: under(".zcode"), Sources: []Source{
 			{Label: "db", Glob: []string{"cli/db/db.sqlite"}, Format: "sqlite", Newest: 1, Tables: []string{"model_usage", "session"}, File: func(e Env) string {
 				if p := e.env("MODELPLAN_ZCODE_DB"); p != "" && filepath.IsAbs(p) {
@@ -197,26 +242,26 @@ func Tools() []Tool {
 			}},
 			// The provider file the key route reads (quota.zcodeProviderKey): which provider is
 			// selected, its access type, whether a key is there (never the key) and its endpoint host.
-			{Label: "provider-config", Glob: []string{"v2/provider_config.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "provider-config", Confirm: "ZCode provider file (may hold an API key): selected provider, key present or not, endpoint host", Glob: []string{"v2/provider_config.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"schemaVersion": Struct, "config": Struct, "providerConfigRules": Struct, "providerRules": Struct,
 				"providerId": Ref, "templateId": Ref, "enabled": Struct, "access": Struct, "type": Enum,
 				"apiKey": Struct, "api": Struct, "baseUrl": Endpoint, "defaultModelSelection": Struct,
 				"modelId": Model, "models": Struct,
 			}},
 			// The sign-in route's selection (quota.zcodeSelectedProvider).
-			{Label: "setting", Glob: []string{"v2/setting.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "setting", Confirm: "ZCode sign-in selection (read by the app only after the Keychain choice)", Glob: []string{"v2/setting.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"providerFamilyDomain": Enum, "providerFamilyConnectionSelections": Struct, "kind": Enum,
 				"modelProviderFamilySelectedKeys": Struct, "zai": Ref, "bigmodel": Ref,
 			}},
 			// The sign-in route's provider registry (quota.zcodeSelect): per provider, enabled,
 			// disabled reason, whether a key mirror is there and the endpoint host.
-			{Label: "registry", Glob: []string{"v2/config.json"}, Format: "json", Newest: 1, Allow: Allow{
+			{Label: "registry", Confirm: "ZCode sign-in provider registry (read by the app only after the Keychain choice)", Glob: []string{"v2/config.json"}, Format: "json", Newest: 1, Allow: Allow{
 				"provider": RefMap, "enabled": Struct, "systemDisabledReason": Enum, "options": Struct,
 				"apiKey": Struct, "baseURL": Endpoint,
 			}},
 			// The sign-in store: entry names (account parts become <id>) and each value's sealing
 			// format only (enc:v1, enc:v2:os); nothing is decrypted.
-			{Label: "credential-store", Glob: []string{"v2/credentials.json"}, Format: "json", Newest: 1, RootKind: RefMap, Allow: Allow{
+			{Label: "credential-store", Confirm: "ZCode sign-in store credentials.json (read by the app only after the Keychain choice): entry names and sealing format only, nothing decrypted", Glob: []string{"v2/credentials.json"}, Format: "json", Newest: 1, RootKind: RefMap, Allow: Allow{
 				"$value": Envelope,
 			}},
 			{Label: "credential-source", Glob: []string{"v2/credential-source"}, Format: "presence", Newest: 1},
@@ -228,6 +273,25 @@ var antigravitySummary = Allow{
 	"response": Struct, "summary": Struct, "groups": Struct, "displayName": Label, "buckets": Struct,
 	"bucketId": Ref, "window": Enum, "disabled": Struct, "remainingFraction": Struct, "remaining": Struct,
 	"case": Enum, "value": Struct, "resetTime": Time, "seconds": Time, "description": Struct,
+}
+
+// cursorRoot: Cursor's globalStorage folder, as quota.CursorReadPath resolves it.
+func cursorRoot(e Env) string {
+	root := filepath.Join(e.Home, ".config")
+	switch runtime.GOOS {
+	case "darwin":
+		root = filepath.Join(e.Home, "Library", "Application Support")
+	case "windows":
+		root = e.env("APPDATA")
+		if !filepath.IsAbs(root) {
+			root = filepath.Join(e.Home, "AppData", "Roaming")
+		}
+	default:
+		if x := e.env("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+			root = x
+		}
+	}
+	return filepath.Join(root, "Cursor", "User", "globalStorage")
 }
 
 // ToolNames lists the supported tool names.

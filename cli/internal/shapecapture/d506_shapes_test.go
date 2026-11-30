@@ -4,6 +4,7 @@ package shapecapture
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -156,7 +157,7 @@ func readAll(t *testing.T, dir string) string {
 func TestZCodeProviderAndSignInShapes(t *testing.T) {
 	home := zcodeHome(t)
 	out := t.TempDir()
-	m, err := Capture(toolByName(t, "zcode"), Env{Home: home, Getenv: func(string) string { return "" }}, out, now)
+	m, err := Capture(toolByName(t, "zcode"), Env{Home: home, Getenv: func(string) string { return "" }, Confirm: func(string, Source) bool { return true }}, out, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,8 @@ func TestAntigravityLiveShapes(t *testing.T) {
 		"GetUserStatus": `{"userStatus":{"name":"Alice Example","email":"alice@example.com","planStatus":{"planInfo":{"planName":"Pro","teamsTier":"teams_tier_pro"}},
 			"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini 3 Pro (High)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M26"},"quotaInfo":{"remainingFraction":0.5,"resetTime":"2026-11-12T17:00:00Z"}}]}}}`,
 	}
-	env := Env{CacheDir: t.TempDir(), Home: t.TempDir(), Live: func(n string) ([]byte, bool) { s, ok := live[n]; return []byte(s), ok }}
+	env := Env{CacheDir: t.TempDir(), Home: t.TempDir(), Live: func(n string) ([]byte, bool) { s, ok := live[n]; return []byte(s), ok },
+		Confirm: func(string, Source) bool { return true }}
 	out := t.TempDir()
 	m, err := Capture(toolByName(t, "antigravity"), env, out, now)
 	if err != nil {
@@ -227,5 +229,89 @@ func TestAntigravityLiveShapes(t *testing.T) {
 	m2, _ := Capture(toolByName(t, "antigravity"), Env{CacheDir: t.TempDir(), Home: t.TempDir()}, t.TempDir(), now)
 	if len(m2.Files) != 0 {
 		t.Fatalf("live sources ran without Env.Live: %+v", m2.Files)
+	}
+}
+
+// Owner 11-30: a source the app reads only after consent is never opened without a yes. The store
+// is made unreadable: had it been opened, the manifest would say "unreadable", not "skipped by user".
+func TestConfirmSourcesNotReadWithoutYes(t *testing.T) {
+	home := zcodeHome(t)
+	store := filepath.Join(home, ".zcode", "v2", "credentials.json")
+	if err := os.Chmod(store, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(store, 0o600)
+	asked := map[string]bool{}
+	no := func(tool string, s Source) bool { asked[s.Label] = true; return false }
+	for _, confirm := range []func(string, Source) bool{nil, no} {
+		out := t.TempDir()
+		live := 0
+		env := Env{Home: home, Getenv: func(string) string { return "" }, Confirm: confirm,
+			Live: func(string) ([]byte, bool) { live++; return nil, false }}
+		m, err := Capture(toolByName(t, "zcode"), env, out, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range m.Files {
+			switch f.Source {
+			case "provider-config", "setting", "registry", "credential-store":
+				if f.Skipped != SkippedByUser || f.Output != "" || f.Withheld != "" {
+					t.Errorf("%s: %+v", f.Source, f)
+				}
+			}
+		}
+		if got := readAll(t, out); got != "" {
+			t.Errorf("wrote %s", got)
+		}
+		ag, _ := Capture(toolByName(t, "antigravity"), env, t.TempDir(), now)
+		if live != 0 {
+			t.Errorf("live sources fetched without yes")
+		}
+		for _, f := range ag.Files {
+			if f.Output != "" {
+				t.Errorf("antigravity wrote %+v", f)
+			}
+		}
+	}
+	for _, l := range []string{"provider-config", "setting", "registry", "credential-store"} {
+		if !asked[l] {
+			t.Errorf("not asked for %s", l)
+		}
+	}
+}
+
+var secretKey = regexp.MustCompile(`(?i)(access_?token|refresh_?token|id_?token|auth_?token|api_?key|csrf|credential|^key$|^access$|^refresh$)`)
+
+// Every source holding a credential, key or sign-in selection carries a prompt.
+func TestCredentialSourcesAllPrompt(t *testing.T) {
+	for _, tl := range Tools() {
+		for _, s := range tl.Sources {
+			risky := s.Format == "live" || s.RootKind == RefMap
+			for k := range s.Allow {
+				if secretKey.MatchString(k) {
+					risky = true
+				}
+			}
+			if risky && s.Confirm == "" && s.Label != "sessions" {
+				t.Errorf("%s/%s reads credential-bearing data without a prompt", tl.Name, s.Label)
+			}
+		}
+	}
+}
+
+// The capture covers every adapter the native readers support (quota.nativeReaders), plus the
+// local-log tools; tools without a file source say why in their note.
+func TestEveryReaderHasATool(t *testing.T) {
+	names := map[string]bool{}
+	for _, tl := range Tools() {
+		names[tl.Name] = true
+		if len(tl.Sources) == 0 && tl.Note == "" {
+			t.Errorf("%s: no source and no note", tl.Name)
+		}
+	}
+	for _, id := range []string{"antigravity", "grok", "gemini", "claude", "zcode", "kimi", "cursor", "minimax", "opencodego", "kiro", "copilot", "codex", "opencode"} {
+		if !names[id] {
+			t.Errorf("no capture entry for reader %s", id)
+		}
 	}
 }

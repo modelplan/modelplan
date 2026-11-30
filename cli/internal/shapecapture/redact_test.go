@@ -185,7 +185,7 @@ func TestEndToEndNoFakeSecretsSurvive(t *testing.T) {
 	out := t.TempDir()
 	var ms []Manifest
 	for _, tool := range Tools() {
-		m, err := Capture(tool, Env{Home: home, CacheDir: filepath.Join(home, "cache"), Getenv: func(string) string { return "" }}, out, now)
+		m, err := Capture(tool, Env{Home: home, CacheDir: filepath.Join(home, "cache"), Getenv: func(string) string { return "" }, Confirm: func(string, Source) bool { return true }}, out, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ func TestReaderOverridesAreHonoured(t *testing.T) {
 	}
 	db.Close()
 	vars := map[string]string{"MODELPLAN_GEMINI_HOME": filepath.Join(alt, "g"), "MODELPLAN_ZCODE_DB": zdb}
-	env := Env{Home: home, Getenv: func(k string) string { return vars[k] }}
+	env := Env{Home: home, Getenv: func(k string) string { return vars[k] }, Confirm: func(string, Source) bool { return true }}
 	out := t.TempDir()
 	for _, tool := range Tools() {
 		if tool.Name != "gemini" && tool.Name != "zcode" {

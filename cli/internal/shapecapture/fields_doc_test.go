@@ -26,6 +26,7 @@ func TestWriteFieldList(t *testing.T) {
 	b.WriteString("- A key whose name suggests a secret, account, path, prompt or content (token, secret, email, path, cwd, text, content, account, uuid, name, user, ...) is forced to `struct` even if listed as `enum`.\n")
 	b.WriteString("- Last guard: the written sample is re-scanned, and the whole file is withheld if any key or string looks like an email, path, URL, JWT, vendor key, bearer value, uuid, PEM block or long hex/opaque string.\n")
 	b.WriteString("- Sources are logical names; real paths are never written. JSONL: up to 20 lines with distinct shapes from the first 2000 lines of the 3 newest files. SQLite: opened read-only; allow-listed tables only; column names and declared types, plus 3 newest rows of allow-listed columns only; JSON text cells are parsed and shaped by the same allow-list.\n")
+	b.WriteString("- Debugging tool: a banner says so when it starts. A source the app itself reads only after a consent or Keychain step (sign-in and key files, ZCode's sign-in files, the Antigravity live responses) is read only after an explicit `y` at its own prompt (default No; `--yes` for scripted runs); a declined source is listed in the manifest as `skipped by user`, unread. `nothingCaptured` in the manifest names the tools with nothing written.\n")
 	b.WriteString("- Output goes to an empty directory you name; `manifest.json` lists every kept field per sample.\n\n")
 	for _, t := range Tools() {
 		fmt.Fprintf(&b, "## %s\n\n", t.Name)
