@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,11 +16,22 @@ import (
 
 // Review of #1356 (macrevb, round 1). Each test is named after its finding. Synthetic fixtures only.
 
+// lcKeyedCaches: the cache folder of each running lcKeyed test.
+var lcKeyedCaches sync.Map
+
+// lcCacheOfDriver returns the cache folder lcKeyed made for this test.
+func lcCacheOfDriver(t *testing.T, _ func(time.Duration) lcObserve) string {
+	v, _ := lcKeyedCaches.Load(t.Name())
+	return v.(string)
+}
+
 // lcKeyed runs a key reader through one good read and returns its observe/refresh helpers.
 func lcKeyed(t *testing.T, id string) (lcDriver, func(time.Duration) lcObserve, func(time.Duration)) {
 	t.Helper()
 	d := lcLegacyHTTP(id)(t)
 	cache := t.TempDir()
+	lcKeyedCaches.Store(t.Name(), cache)
+	t.Cleanup(func() { lcKeyedCaches.Delete(t.Name()) })
 	observe := func(m time.Duration) lcObserve { return lcObserveAt(lcPaths(cache), id, d.source, d.at.Add(m)) }
 	refresh := func(m time.Duration) { lcElapse(); _ = d.refresh(lcPaths(cache), d.at.Add(m)) }
 	refresh(0)

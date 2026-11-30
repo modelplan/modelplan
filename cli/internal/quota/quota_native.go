@@ -844,15 +844,25 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 	if _, pasted, err := loadManualKeyChecked(p.Cache, x.Provider); err != nil || pasted {
 		return err == nil
 	}
-	if e.ReadingGeneration != legacyReadingGeneration(p, x.Provider) {
+	key := ""
+	if x.KeyEnv != "" {
+		key = os.Getenv(x.KeyEnv)
+	}
+	if !readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, key) {
 		return false
 	}
-	if x.KeyEnv != "" {
-		if key := os.Getenv(x.KeyEnv); key != "" {
-			return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
-		}
+	if key != "" {
+		return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
 	}
 	return true
+}
+
+// readingGenerationAccepted (macrevb-1356-3, -6): the kept reading's consent reading generation is the
+// current one. A reading cached before the generation was recorded (an upgrade) carries none; it may
+// stand in only for a detected key, whose verified binding the caller then requires, with its admission
+// already checked. A keyless runtime reading without a generation cannot be verified and is not kept.
+func readingGenerationAccepted(p Paths, provider, generation, key string) bool {
+	return generation == legacyReadingGeneration(p, provider) || generation == "" && key != ""
 }
 
 // legacyConfigRoute: GLM read through ZCode's provider file, whose typed cache keeps its own reading.
@@ -866,7 +876,7 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
 func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key string) bool {
 	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
-		old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) {
+		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
 	}
 	if key != "" {
