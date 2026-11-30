@@ -382,7 +382,7 @@ import CryptoKit
                 detailBelow.frame=CGRect(x:dx,y:rowHeight,width:dw,height:dh);rowHeight+=dh
             }
             // Master spec S4 / decision 1 (D474): line 2 under the reset, right-aligned in the time column when it fits,
-            // else on its own line under the bar. Estimate amber/red, "够用到重置" muted, "已用完" red.
+            // else on its own line under the bar. Estimate and "已用完" red; nothing otherwise (D522).
             var secondBelow:NSTextField?
             if isReading, !row.secondLine.isEmpty{
                 let toned=row.secondLineTone == .warning || row.secondLineTone == .critical

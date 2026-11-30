@@ -73,13 +73,11 @@ register('eng', {
   runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // the hover and the timeline: the window runs out before it resets
   runOutC: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   // D474 §3.2: every quota cell has two lines. Line 1 = the real reset (ink-3, never coloured); line 2 = the estimate
-  // (amber or red only when it runs out before the reset), else faint 够用到重置. Narrow cells use the short forms.
+  // (amber or red only when it runs out before the reset), else empty (D522). Narrow cells use the short forms.
   resetLine: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetNarrow: ['lcd', '{t}后', 'in {t}'],
   estLine: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   estNarrow: ['lcd', RUN_OUT.narrow.zh, RUN_OUT.narrow.en],
-  lasts: ['lcd', '够用到重置', 'lasts to reset'],
-  lastsNarrow: ['lcd', '够用', 'lasts'],
   lastTry: ['aria', '上次尝试 {at}', 'Last attempt {at}'], // §3.4 lapse: a lapsed kept reading's hover
   // round D2 cell states
   drawCell: ['lcd', '扣点中', 'credits'], // used up, credits being drawn (red, line 2)

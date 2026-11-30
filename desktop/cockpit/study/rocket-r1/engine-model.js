@@ -57,8 +57,7 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
     drawing, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,
-    // D474 §3.2: line 2 says 够用到重置 when the window's estimate does not run out before its reset.
-    lasts: !runOutBefore && !grey && a.state === 'ok' && r != null && r > 0 && w.resetIn != null && w.lasts === true,
+    // D522: a window that lasts to its reset has no line 2 at all (silence means fine).
     timeLeft: grey || a.state === 'loading' || a.state === 'error' ? null : timeLeft(w),
     timeLit: grey || a.state === 'loading' || a.state === 'error' ? null : litTimeDots(timeLeft(w)),
     resetIn: w.resetIn ?? null, resetAt: w.resetAt ?? null, resetText: w.resetText ?? null};

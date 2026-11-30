@@ -43,15 +43,15 @@ test('decision 2 (C9): amber only when the estimate runs out before the reset; r
  assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
 });
 
-for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预计 2d16h 后用完','2d16h用完','够用到重置','够用'],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','lasts to reset','lasts']])
+for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预计 2d16h 后用完','2d16h用完','',''],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','','']])
  test(`decision 1 (C26): two lines per cell, wide and narrow (${lang})`,()=>{
   const a=account('a',[win('5h',90,300,{lasts:true}),win('week',53,6600,{trend:-1,runOutMin:3840})],{forecast:{runOutMin:3840}});
   const wide=cellsOf(view([a],lang));
   assert.deepEqual([wide[1].l1,wide[1].l2,wide[1].l2cls],[reset,est,'crit'],'line 1 reset (never coloured), line 2 the red estimate (D514)');
-  assert.equal(wide[0].l2,lasts);assert.equal(wide[0].l2cls,'','够用 stays ink-3');
+  assert.ok(!wide[0].l2,'D522: a window that lasts to its reset has an empty line 2');
   assert.doesNotMatch(wide[1].html,/qtxt ql1 (warn|crit)/,'the reset line is never coloured');
   const narrow=cellsOf(fiveCols(a,lang));
-  assert.deepEqual([narrow[1].l1,narrow[1].l2],[resetN,estN]);assert.equal(narrow[0].l2,lastsN);
+  assert.deepEqual([narrow[1].l1,narrow[1].l2],[resetN,estN]);assert.ok(!narrow[0].l2);
   assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…/);
  });
 

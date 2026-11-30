@@ -44,7 +44,6 @@ public enum WidgetCardText {
     public static func estimateOut(_ duration: String) -> SettingsText {
         SettingsText(RunOutWording.relative(duration, english: true), RunOutWording.relative(duration, english: false))
     }
-    public static let lastsToReset = SettingsText("lasts to reset", "够用到重置")
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
     public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")

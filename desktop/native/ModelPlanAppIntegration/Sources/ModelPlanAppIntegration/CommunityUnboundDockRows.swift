@@ -105,7 +105,7 @@ public struct DockContentRow: Sendable {
     }
     /// Master spec S4 / decision 1 (D474): a quota row's line 2, for a current reading only. Used up: "已用完". An estimate
     /// before the reset: "预计 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
-    /// ahead: "够用到重置" in ink-3. A kept or failing reading says nothing here.
+    /// ahead, or a window that lasts to its reset: nothing (D522: silence means fine). A kept or failing reading says nothing here.
     public func cardRowSecondLines(at now: Date, language: SettingsLanguage) -> [String: DockCardSecondLine] {
         guard cardReadingState == .ok else { return [:] }
         return input.windows.reduce(into: [:]) { result, window in
@@ -114,8 +114,6 @@ public struct DockContentRow: Sendable {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
             } else if let runOut = runOutTimes[window.id], let m = Self.minutes(until: runOut, now: now) {
                 result[window.id] = .init(kind: .estimate, text: WidgetCardText.estimateOut(DockWidgetFigures.duration(minutes: m)).value(language))
-            } else if let reset = resetTimes[window.id] ?? window.resetsAt, Self.minutes(until: reset, now: now) != nil {
-                result[window.id] = .init(kind: .lasts, text: WidgetCardText.lastsToReset.value(language))
             }
         }
     }

@@ -61,9 +61,21 @@ for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后�
  const est=estimateLines(out).filter(l=>l.full===text);
  assert.equal(est.length,1,'once');
  assert.match(est[0].cls,/\bcrit\b/);assert.doesNotMatch(est[0].cls,/\bwarn\b/);
- // no run-out (the window lasts to the reset): no estimate line at all
+ // no run-out (the window lasts to the reset): no estimate line at all (D522)
  const calm=view([account('a',[win('5h',60,null),win('week',60,2460,{lasts:true})])],lang);
  assert.equal(estimateLines(calm).filter(l=>l.full===text).length,0);
+});
+
+// D522 guard: "lasts to reset" is gone; a window that lasts has an empty line 2 and no hover fact saying so.
+for(const lang of ['en','zh-CN'])test('D522 guard: no cell line or hover says the window lasts to its reset ('+lang+')',()=>{
+ const html=view([account('a',[win('5h',90,300,{lasts:true}),win('week',60,2460)])],lang);
+ assert.doesNotMatch(html,/够用|lasts/);
+ assert.equal(estimateLines(html).filter(l=>l.full!=='').length,0,'line 2 is empty');
+ assert.equal(tables[lang]['eng.lasts'],undefined);assert.equal(tables[lang]['eng.lastsNarrow'],undefined);
+});
+test('D522 guard: no card or cell source still carries the lasts words',()=>{
+ for(const f of ['cockpit/study/rocket-r1/strings/engine.js','cockpit/study/rocket-r1/engine-view.js','cockpit/study/rocket-r1/engine-model.js','native/ModelPlanSettings/Sources/ModelPlanSettings/WidgetCardText.swift','native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityUnboundDockRows.swift','native/ModelPlanDock/Logic/DockCardContent.swift'])
+  assert.doesNotMatch(readFileSync(new URL('../../../'+f,import.meta.url),'utf8').replace(/\/\/[^\n]*/g,''),/够用到重置|lasts to reset|lastsToReset/,f);
 });
 
 // D519 guard: the approximate marker is for cost only; no run-out string, table or fixture may use it.
