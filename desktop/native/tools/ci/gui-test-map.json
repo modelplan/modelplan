@@ -73,6 +73,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
+          "D504PlentyHintTests",
           "D65ZeroQuotaTests",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
