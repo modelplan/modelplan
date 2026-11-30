@@ -156,7 +156,7 @@ func planValue(tool, raw, declared string) Plan {
 	return Plan{ID: "unknown"}
 }
 
-var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "other": true}
+var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}
 var poolKeys = map[string]bool{"main": true, "reserve": true, "code_review": true, "premium_interactions": true, "other": true}
 
 func limitKey(raw string) string {
@@ -169,6 +169,13 @@ func limitKey(raw string) string {
 	// D417: the ZCode MCP allowance names itself; the reader reports it as "MCP".
 	if raw == "MCP" {
 		return "mcp"
+	}
+	// D507: Kiro's two monthly pools name themselves (display name or resource type, any case).
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "credit", "credits":
+		return "kiro_credits"
+	case "agentic request", "agentic requests":
+		return "kiro_agentic_requests"
 	}
 	return "other"
 }
@@ -214,6 +221,12 @@ func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	// An unreviewed model scope still names itself by its safe provider name.
 	if scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown" && key == "other" && name != "" {
 		return Text{EN: name, ZH: name}
+	}
+	switch key {
+	case "kiro_credits":
+		return Text{EN: "Credit", ZH: "积分"}
+	case "kiro_agentic_requests":
+		return Text{EN: "Agent", ZH: "智能体"}
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}

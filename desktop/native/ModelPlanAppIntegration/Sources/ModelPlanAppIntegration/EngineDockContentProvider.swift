@@ -700,7 +700,9 @@ public enum EngineDeadlineFacts {
         Self.rowLabel(role: window.role, limitKey: window.limitKey, scoped: window.modelScope != nil, name: text(window.label), english: english)
     }
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
-        if (scoped || limitKey == "mcp") && name.count <= 6 { return name }
+        // D507: Kiro's two monthly pools (Credit, Agent) name themselves too, within the same 6-character budget.
+        let named = scoped || ["mcp", "kiro_credits", "kiro_agentic_requests"].contains(limitKey)
+        if named && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
