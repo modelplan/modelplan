@@ -292,8 +292,10 @@ import XCTest
     let page = try page(session: session, click: clickOnB)
     session.detached = true
     // D204 + D500: the cockpit is taller than A's room (its flame hangs below). An origin whose body is on screen is kept.
-    let home = try XCTUnwrap(page.placement()).frame
+    // The home frame is the one on A (where the replay lands), not the open placement, which is on B (the click).
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
     let origin = CGPoint(x: 200, y: home.minY + 5)
+    XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
