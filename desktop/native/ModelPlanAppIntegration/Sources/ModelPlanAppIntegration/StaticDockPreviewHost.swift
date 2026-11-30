@@ -2501,7 +2501,8 @@ struct DockHelpInteraction: Equatable {
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
         guard let pressIgnition else { openConsole(); return }
-        closeHeldCardEverywhere(); pressIgnition(NSEvent.mouseLocation)
+        // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
+        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }
