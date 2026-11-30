@@ -37,8 +37,14 @@ struct StatusItemAnchor: Equatable {
         }
         /// `NSScreen.screens` order: the first is the primary display (the one with the menu bar in the arrangement).
         @MainActor static func system() -> [Display] {
-            NSScreen.screens.map { Display(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: notchRightEdge($0),
-                                           id: ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value) }
+            unique(NSScreen.screens.map { Display(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: notchRightEdge($0),
+                                           id: ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value) })
+        }
+        /// D518 scenario 11: mirrored displays share one frame and one menu bar; they count as one display.
+        static func unique(_ displays: [Display]) -> [Display] {
+            var seen = [CGRect](), result = [Display]()
+            for display in displays where !seen.contains(display.frame) { seen.append(display.frame); result.append(display) }
+            return result
         }
         /// The unobscured top-right area ends at the notch; measured from the right edge by that area's width, so it
         /// does not depend on the coordinate space AppKit reports the area in (same rule as `CockpitScreen`, D378).
@@ -183,7 +189,8 @@ struct StatusItemAnchor: Equatable {
     /// Supersedes build 6's "go to the display that shows the item" and its last-click and no-notch preferences.
     struct Placement: Equatable { let display: Display?; let anchor: CGRect? }
     static func placement(window: Known?, copies others: [Known] = [], click: StatusItemAnchor?, actedAt: CGPoint?,
-                          itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat, menuBarItems: () -> [CGRect] = { [] }) -> Placement {
+                          itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat, menuBarItems: () -> [CGRect] = { [] },
+                          sightings: Sightings = Sightings()) -> Placement {
         let reported = (window.map { [$0] } ?? []) + others
         let acted = actedAt.flatMap { display(at: $0, in: displays) }
         // macrev2-1362-1: a click is honoured only while it names the display acted on (a swap can hand its old rect to
@@ -206,9 +213,71 @@ struct StatusItemAnchor: Equatable {
         else { return Placement(display: nil, anchor: nil) }
         guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target }),
               own.drawn, !underNotch(own.rect, on: target) else {
+            // D518: the icon remembered on this display (a click or a drawn report there) before D513's fallback.
+            if let seen = sightings.rect(on: target, menuHeight: menuHeight) { return Placement(display: target, anchor: seen) }
             return Placement(display: target, anchor: squeezedSlot(on: target, items: target.notchRightEdge == nil ? menuBarItems() : [], itemWidth: itemWidth, displays: displays, menuHeight: menuHeight))
         }
         return Placement(display: target, anchor: own.rect)
+    }
+
+    // MARK: D518 remembered sightings
+
+    /// D518 (owner 11-30, b8-owner-24): where our icon was last seen fully shown, one rect per display. AppKit reports one
+    /// status-item window (the copy on the menu bar laid out last, normally the active one). On macOS 26 the window
+    /// server lists every menu bar's copy, hosted by Control Center (owner probe v2), and `hostedCopies` finds ours; where
+    /// that fails, the other menu bars' copies are never reported. So a display shows the icon only after we saw it
+    /// there: a click on it, or a copy reported drawn in that display's menu bar right of any notch. A later report of that display's copy undrawn or behind
+    /// the notch (full-screen app, auto-hidden or overflowing menu bar) removes it; a display change expires them all.
+    /// Never a projected copy. If the one window never moves between menu bars this degrades to clicks only.
+    struct Sightings: Equatable {
+        private(set) var rects: [String: CGRect] = [:]
+        private var displays: [String: Display] = [:]
+        init() {}
+        static func key(_ display: Display) -> String { display.id.map { "id\($0)" } ?? "f\(Int(display.frame.minX)),\(Int(display.frame.minY))" }
+        mutating func observe(_ copy: Known, displays all: [Display], menuHeight: CGFloat) {
+            guard let display = StatusItemAnchor.menuBarDisplay(of: copy.rect, displays: all, menuHeight: menuHeight) else { return }
+            let key = Self.key(display)
+            if copy.drawn && !StatusItemAnchor.underNotch(copy.rect, on: display) { rects[key] = copy.rect; displays[key] = display }
+            else { rects[key] = nil; displays[key] = nil }
+        }
+        mutating func observe(click: StatusItemAnchor, displays all: [Display], menuHeight: CGFloat) {
+            guard let display = StatusItemAnchor.clickedDisplay(click, displays: all, menuHeight: menuHeight), !StatusItemAnchor.underNotch(click.rect, on: display) else { return }
+            rects[Self.key(display)] = click.rect; displays[Self.key(display)] = display
+        }
+        mutating func expire() { rects = [:]; displays = [:] }
+        /// The remembered rect on `display`, while it is still that display's (same frame) and in its menu bar band.
+        func rect(on display: Display, menuHeight: CGFloat) -> CGRect? {
+            let key = Self.key(display)
+            guard let rect = rects[key], displays[key]?.frame == display.frame,
+                  StatusItemAnchor.menuBarDisplay(of: rect, displays: [display], menuHeight: menuHeight) != nil else { return nil }
+            return rect
+        }
+        /// For the diagnostics log: `key:x,y,w,h` per display, sorted.
+        var summary: String {
+            rects.keys.sorted().map { key in
+                let r = rects[key]!
+                return "\(key):\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))"
+            }.joined(separator: "/")
+        }
+    }
+
+    /// D518: the display an open without a click on the icon goes to. The acted-on display (widget's or pointer's) when
+    /// it shows the icon; else the display the cockpit was last attached to when it still shows it; else the display
+    /// that shows it nearest to the acted-on one (gap between frames; a tie goes to the active menu bar's display, then
+    /// the order of `displays`); with none showing it, the acted-on display (D513's fallback there).
+    static func choose(acted: Display?, lastAttached: String?, activeMenuBar: Display?, sightings: Sightings,
+                       displays: [Display], menuHeight: CGFloat) -> Display? {
+        let shown = displays.filter { sightings.rect(on: $0, menuHeight: menuHeight) != nil }
+        if let acted, shown.contains(acted) { return acted }
+        if let lastAttached, let last = shown.first(where: { Sightings.key($0) == lastAttached }) { return last }
+        guard !shown.isEmpty else { return acted ?? displays.first }
+        guard let acted else { return shown.first(where: { $0 == activeMenuBar }) ?? shown.first }
+        func gap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            hypot(max(0, max(a.minX - b.maxX, b.minX - a.maxX)), max(0, max(a.minY - b.maxY, b.minY - a.maxY)))
+        }
+        let best = shown.map { gap(acted.frame, $0.frame) }.min() ?? 0
+        let nearest = shown.filter { abs(gap(acted.frame, $0.frame) - best) < 0.5 }
+        return nearest.first(where: { $0 == activeMenuBar }) ?? nearest.first
     }
 
     /// Owner 11-30: where a squeezed-out item would sit on a display without a notch: just left of the leftmost status
@@ -223,18 +292,44 @@ struct StatusItemAnchor: Equatable {
         return menuBarDisplay(of: slot, displays: [display], menuHeight: menuHeight) == nil ? nil : slot
     }
 
-    /// Other apps' status items on screen, from the window server (status-window layer, bounds only: no Screen
-    /// Recording permission is needed for them), in AppKit's global bottom-left coordinates.
-    @MainActor static func systemMenuBarItems() -> [CGRect] {
+    /// A status-layer window as the window server lists it (bounds only: no Screen Recording permission is needed), in
+    /// AppKit's global bottom-left coordinates, with its on-screen flag.
+    struct HostedItem: Equatable { let rect: CGRect; let onscreen: Bool }
+    /// Every status-layer window, on screen or not. Owner probe v2 (macOS 26.6, three displays, separate Spaces off):
+    /// Control Center hosts every app's status item with one window per menu bar, and a copy hidden behind the notch or
+    /// squeezed out is listed with onscreen=false.
+    @MainActor static func systemHostedItems() -> [HostedItem] {
         guard let primary = NSScreen.screens.first?.frame,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+              let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         else { return [] }
-        let layer = Int(CGWindowLevelForKey(.statusWindow)), own = Int(ProcessInfo.processInfo.processIdentifier)
+        let layer = Int(CGWindowLevelForKey(.statusWindow))
         return list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? Int) == layer, (info[kCGWindowOwnerPID as String] as? Int) != own,
-                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 0, rect.height > 0 else { return nil }
-            return CGRect(x: rect.minX, y: primary.maxY - rect.maxY, width: rect.width, height: rect.height)
+            guard (info[kCGWindowLayer as String] as? Int) == layer, let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 0, rect.height > 0,
+                  rect.height <= 60, rect.width <= 400 else { return nil }
+            return HostedItem(rect: CGRect(x: rect.minX, y: primary.maxY - rect.maxY, width: rect.width, height: rect.height),
+                              onscreen: (info[kCGWindowIsOnscreen as String] as? Bool) == true)
+        }
+    }
+    /// The status items shown on screen (for D513's slot), from `systemHostedItems`.
+    @MainActor static func systemMenuBarItems() -> [CGRect] { systemHostedItems().filter(\.onscreen).map(\.rect) }
+
+    /// D518 live sightings: our item's copy on every menu bar, found among the hosted status windows. `own` is the
+    /// button's rect AppKit reports (drawn, in some display's menu bar). Status items are right-aligned in the same order
+    /// on every menu bar (probe v2: 964 pt from the right edge on both externals, 962 on the built-in), so on each
+    /// display our copy is the hosted window whose centre is the same distance (within 4 pt) from that menu bar's right
+    /// edge; neighbours are at least 28 pt apart. Its drawn state is the on-screen flag. Displays with no match get none.
+    static func hostedCopies(of own: CGRect, items: [HostedItem], displays: [Display], menuHeight: CGFloat) -> [Known] {
+        guard let home = menuBarDisplay(of: own, displays: displays, menuHeight: menuHeight) else { return [] }
+        let offset = home.frame.maxX - own.midX
+        return displays.compactMap { display in
+            let candidates = items.filter { item in
+                menuBarDisplay(of: item.rect, displays: [display], menuHeight: menuHeight) != nil
+                    && abs((display.frame.maxX - item.rect.midX) - offset) <= 4 && abs(item.rect.width - own.width) <= 16
+            }
+            guard let best = candidates.min(by: { abs((display.frame.maxX - $0.rect.midX) - offset) < abs((display.frame.maxX - $1.rect.midX) - offset) })
+            else { return nil }
+            return Known(best.rect, drawn: best.onscreen)
         }
     }
 

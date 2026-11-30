@@ -316,4 +316,152 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(StatusItemAnchor.actedPoint(StatusItemAnchor.Acted(display: 1, point: CGPoint(x: 3000, y: 700)), displays: [b2, a2], pointer: .zero),
                        CGPoint(x: 3000, y: 700))
     }
+
+    // MARK: D518 (owner 11-30, b8-owner-24): a display that shows the icon fully, remembered by sightings.
+
+    private func seen(_ copies: [StatusItemAnchor.Known], on arrangement: [Display]? = nil) -> StatusItemAnchor.Sightings {
+        var sightings = StatusItemAnchor.Sightings()
+        for copy in copies { sightings.observe(copy, displays: arrangement ?? three, menuHeight: menuHeight) }
+        return sightings
+    }
+    private func choose(_ acted: Display?, last: Display? = nil, active: Display? = nil, _ sightings: StatusItemAnchor.Sightings,
+                        on arrangement: [Display]? = nil) -> Display? {
+        StatusItemAnchor.choose(acted: acted, lastAttached: last.map(StatusItemAnchor.Sightings.key), activeMenuBar: active,
+                                sightings: sightings, displays: arrangement ?? three, menuHeight: menuHeight)
+    }
+
+    /// Scenario 2: the red button on the MacBook (icon behind the notch) while the big external display shows it: the
+    /// big display, under its icon. Scenario 4: an acted display that shows it keeps the cockpit.
+    func testD518WidgetOnTheMacBookFliesToTheDisplayThatShowsTheIcon() {
+        let sightings = seen([.init(hiddenCopy), .init(bigCopy)])
+        XCTAssertEqual(choose(laptop, sightings), big)
+        XCTAssertEqual(choose(big, sightings), big)
+        let target = choose(laptop, sightings)!
+        XCTAssertEqual(place(window: hiddenCopy, at: CGPoint(x: target.frame.midX, y: target.frame.midY), on: three).anchor, nil,
+                       "no copy reported there now and no sightings passed: D513")
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(hiddenCopy), click: nil, actedAt: CGPoint(x: big.frame.midX, y: big.frame.midY),
+            itemWidth: width, displays: three, menuHeight: menuHeight, sightings: sightings), .init(display: big, anchor: bigCopy), "under the remembered icon")
+    }
+
+    /// Scenario 3: two externals show it. Acted shows it -> acted; else the last attached one if it shows it; else the
+    /// nearest to the acted display; a tie goes to the active menu bar's display.
+    func testD518ChoiceOrderAmongDisplaysThatShowTheIcon() {
+        let crowdedCopy = CGRect(x: -300, y: 1055, width: width, height: 25)
+        let both = seen([.init(bigCopy), .init(crowdedCopy)])
+        XCTAssertEqual(choose(crowded, both), crowded, "acted shows it")
+        XCTAssertEqual(choose(laptop, last: crowded, both), crowded, "last attached still shows it")
+        // Last attached does not show it: nearest. Both touch the laptop (gap 0): the active menu bar decides.
+        XCTAssertEqual(choose(laptop, last: laptop, active: crowded, both), crowded)
+        XCTAssertEqual(choose(laptop, last: laptop, active: big, both), big)
+        // Not a tie: a display far away loses to one that touches.
+        let far = Display(frame: CGRect(x: 6000, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 6000, y: 0, width: 1920, height: 1055))
+        let nearAndFar = seen([.init(crowdedCopy), .init(CGRect(x: 7000, y: 1055, width: width, height: 25))], on: [laptop, far, crowded])
+        XCTAssertEqual(choose(laptop, active: far, nearAndFar, on: [laptop, far, crowded]), crowded)
+        // A laptop centred under both: equal gaps, the active menu bar decides.
+        let under = Display(frame: CGRect(x: 0, y: -900, width: 1512, height: 900), visibleFrame: CGRect(x: 0, y: -900, width: 1512, height: 875))
+        let left = Display(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
+        let right = Display(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055))
+        let tied = seen([.init(CGRect(x: -300, y: 1055, width: width, height: 25)), .init(CGRect(x: 3000, y: 1055, width: width, height: 25))], on: [under, left, right])
+        XCTAssertEqual(choose(under, active: right, tied, on: [under, left, right]), right)
+        XCTAssertEqual(choose(under, active: left, tied, on: [under, left, right]), left)
+    }
+
+    /// Scenario 5 and the notch rule: no display shows it fully -> the acted display (D513 there). The built-in notch
+    /// display never counts without a sighting right of the notch.
+    func testD518NoDisplayShowsItKeepsTheActedDisplayAndNotchNeedsASighting() {
+        let notchOnly = seen([.init(hiddenCopy)])
+        XCTAssertTrue(notchOnly.rects.isEmpty, "a copy behind the notch is no sighting")
+        XCTAssertEqual(choose(crowded, notchOnly), crowded)
+        XCTAssertEqual(choose(laptop, notchOnly), laptop)
+        XCTAssertEqual(choose(crowded, seen([.init(laptopCopy)])), laptop, "right of the notch: a sighting")
+    }
+
+    /// Scenarios 6 and 7: a full-screen app (no menu bar there) or an auto-hidden menu bar reports the copy undrawn:
+    /// that display does not show it, and an earlier sighting there is removed. Drawn again -> shown again.
+    func testD518UndrawnReportRemovesTheSighting() {
+        var sightings = seen([.init(bigCopy)])
+        XCTAssertEqual(choose(laptop, sightings), big)
+        sightings.observe(.init(bigCopy, drawn: false), displays: three, menuHeight: menuHeight)
+        XCTAssertNil(sightings.rect(on: big, menuHeight: menuHeight))
+        XCTAssertEqual(choose(laptop, sightings), laptop)
+        sightings.observe(.init(bigCopy), displays: three, menuHeight: menuHeight)
+        XCTAssertEqual(sightings.rect(on: big, menuHeight: menuHeight), bigCopy)
+    }
+
+    /// Scenario 8 (owner probe, macOS 26.6): separate Spaces off, yet every display has a menu bar while its
+    /// visibleFrame does not subtract it. A drawn copy at the top of such a display is still a sighting there.
+    func testD518MenuBarNotSubtractedFromVisibleFrameStillCounts() {
+        let portrait = Display(frame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), visibleFrame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), id: 2)
+        let builtIn = Display(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 56, width: 1470, height: 867),
+                              notchRightEdge: 835, id: 1)
+        let copy = CGRect(x: 2600, y: 2694, width: 22, height: 24)
+        var sightings = StatusItemAnchor.Sightings()
+        sightings.observe(.init(copy), displays: [builtIn, portrait], menuHeight: 24)
+        XCTAssertEqual(sightings.rect(on: portrait, menuHeight: 24), copy)
+        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: nil, sightings: sightings,
+                                               displays: [builtIn, portrait], menuHeight: 24), portrait)
+    }
+
+    /// Sightings expire on a display change; a sighting from another arrangement (the display's frame moved) never counts.
+    func testD518SightingsExpireWithTheArrangement() {
+        var sightings = seen([.init(bigCopy)])
+        sightings.expire()
+        XCTAssertTrue(sightings.rects.isEmpty)
+        let a = Display(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055), id: 7)
+        sightings.observe(.init(CGRect(x: 1500, y: 1055, width: width, height: 25)), displays: [a], menuHeight: menuHeight)
+        let moved = Display(frame: CGRect(x: 0, y: 200, width: 1920, height: 1080), visibleFrame: CGRect(x: 0, y: 200, width: 1920, height: 1055), id: 7)
+        XCTAssertNil(sightings.rect(on: moved, menuHeight: menuHeight))
+    }
+
+    /// Scenario 9 (pure part): while open the target is fixed; a copy that goes undrawn there changes the anchor only.
+    /// Scenario 11: mirrored displays count once. Scenario 12: the chosen display is the one the layout fits to.
+    func testD518OpenTargetMirroringAndLayoutDisplay() {
+        let sightings = seen([.init(bigCopy)])
+        let atBig = CGPoint(x: big.frame.midX, y: big.frame.midY)
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(bigCopy, drawn: false), click: nil, actedAt: atBig, itemWidth: width,
+            displays: three, menuHeight: menuHeight, sightings: StatusItemAnchor.Sightings()).display, big, "stays on big, anchor falls back")
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(bigCopy), click: nil, actedAt: atBig, itemWidth: width,
+            displays: three, menuHeight: menuHeight, sightings: sightings), .init(display: big, anchor: bigCopy))
+        let mirror = Display(frame: big.frame, visibleFrame: big.visibleFrame, id: 9)
+        XCTAssertEqual(Display.unique([laptop, big, mirror, crowded]), [laptop, big, crowded])
+        let screens = three.map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: $0.notchRightEdge) }
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: bigCopy, statusScreen: big.frame, screens: screens)?.visibleFrame, big.visibleFrame,
+                       "the fit (D500 size) is computed for the display flown to")
+    }
+
+    /// Owner probe v2 (macOS 26.6, separate Spaces off, three displays; window-server bounds converted to AppKit's
+    /// bottom-left space with the built-in's top at 956): Control Center hosts our item once per menu bar. Our copy is
+    /// found on each display by its distance from that menu bar's right edge; the built-in's copy is listed off screen
+    /// (behind the notch). The two externals become live sightings, the built-in does not; the red button on the
+    /// built-in flies to the active menu bar's display (both externals touch it).
+    func testD518HostedCopiesFromProbeV2() {
+        let builtIn = Display(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 56, width: 1470, height: 867),
+                              notchRightEdge: 840, id: 1)
+        let portrait = Display(frame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), visibleFrame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), id: 2)
+        let mate = Display(frame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), visibleFrame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), id: 3)
+        let arrangement = [builtIn, portrait, mate]
+        let own = CGRect(x: 472, y: 2633, width: 34, height: 30)
+        let items: [StatusItemAnchor.HostedItem] = [
+            .init(rect: own, onscreen: true),
+            .init(rect: CGRect(x: 474, y: 923, width: 34, height: 33), onscreen: false),
+            .init(rect: CGRect(x: 1912, y: 2688, width: 34, height: 30), onscreen: true),
+            .init(rect: CGRect(x: 506, y: 2633, width: 64, height: 30), onscreen: true),
+            .init(rect: CGRect(x: 1079, y: 2633, width: 34, height: 30), onscreen: true),
+            .init(rect: CGRect(x: 1946, y: 2688, width: 64, height: 30), onscreen: true),
+            .init(rect: CGRect(x: 1115, y: 923, width: 44, height: 33), onscreen: true),
+        ]
+        let copies = StatusItemAnchor.hostedCopies(of: own, items: items, displays: arrangement, menuHeight: 24)
+        XCTAssertEqual(copies, [.init(CGRect(x: 474, y: 923, width: 34, height: 33), drawn: false),
+                                .init(CGRect(x: 1912, y: 2688, width: 34, height: 30)), .init(own)])
+        var sightings = StatusItemAnchor.Sightings()
+        for copy in copies { sightings.observe(copy, displays: arrangement, menuHeight: 24) }
+        XCTAssertNil(sightings.rect(on: builtIn, menuHeight: 24))
+        XCTAssertEqual(sightings.rect(on: portrait, menuHeight: 24), CGRect(x: 1912, y: 2688, width: 34, height: 30))
+        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: mate, sightings: sightings,
+                                               displays: arrangement, menuHeight: 24), mate)
+        XCTAssertEqual(StatusItemAnchor.choose(acted: portrait, lastAttached: nil, activeMenuBar: mate, sightings: sightings,
+                                               displays: arrangement, menuHeight: 24), portrait)
+        XCTAssertTrue(StatusItemAnchor.hostedCopies(of: CGRect(x: 0, y: -50, width: 34, height: 30), items: items, displays: arrangement, menuHeight: 24).isEmpty,
+                      "an own rect outside every menu bar identifies nothing")
+    }
 }
