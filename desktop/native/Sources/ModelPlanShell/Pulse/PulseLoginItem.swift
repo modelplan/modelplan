@@ -85,11 +85,14 @@ public enum BundleLocation: Equatable, Sendable {
     private var observed: PulseLoginState {
         let value = service.state
         if value == .unavailable, service.isNotFound, location.isInstalledInApplications { return .off }
+        // A copy outside Applications must never be registerable, whatever the system says (.notRegistered included).
+        // An item that is already on or awaiting approval stays visible so it can still be switched off.
+        if value == .off, location.isOutsideApplications { return .unavailable }
         return value
     }
     public var state: PulseLoginState { isAppBundle ? observed : .unavailable }
     /// D87 / G3-69: the system said the app was not found, as opposed to any other unavailable cause.
-    public var isNotFound: Bool { isAppBundle && service.isNotFound && location.isOutsideApplications && location != .translocated }
+    public var isNotFound: Bool { isAppBundle && location == .elsewhere && observed == .unavailable }
     /// Launched from a quarantined copy macOS runs from a randomized read-only path.
     public var isTranslocated: Bool { isAppBundle && location == .translocated }
     public func request(enabled: Bool, origin: PulseLoginOrigin) -> PulseLoginResult {

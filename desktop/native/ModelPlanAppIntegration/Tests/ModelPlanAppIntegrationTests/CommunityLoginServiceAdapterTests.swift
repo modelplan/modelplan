@@ -17,10 +17,13 @@ import ModelPlanSettings
     /// G3-69: only SMAppService `.notFound` (service reports it) is "not in Applications"; other unavailable causes stay generic.
     func testNotFoundIsDistinguishedFromOtherUnavailableCauses() {
         let service = AdapterLoginService(); service.value = .unavailable
+        let unknown = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .unknown))
+        XCTAssertEqual(unknown.observedState, .unavailable); XCTAssertFalse(unknown.observedNotInApplications)
         let adapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .elsewhere))
-        XCTAssertEqual(adapter.observedState, .unavailable); XCTAssertFalse(adapter.observedNotInApplications)
         service.notFound = true; XCTAssertTrue(adapter.observedNotInApplications)
-        service.value = .off; XCTAssertFalse(adapter.observedNotInApplications)
+        // macrevc-1361-1: a Downloads copy the system calls .notRegistered is still not switchable.
+        service.value = .off; XCTAssertEqual(adapter.observedState, .unavailable); XCTAssertTrue(adapter.observedNotInApplications)
+        service.value = .on; XCTAssertFalse(adapter.observedNotInApplications, "an already-on item can still be switched off")
         let bare = CommunityLoginServiceAdapter(item: .init(isAppBundle: false, service: service))
         XCTAssertFalse(bare.observedNotInApplications)
     }

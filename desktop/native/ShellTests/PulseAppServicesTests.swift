@@ -120,6 +120,20 @@ import XCTest
             XCTAssertEqual(item.isNotFound, location == .elsewhere); XCTAssertEqual(item.isTranslocated, location == .translocated)
         }
     }
+    /// macrevc-1361-1: the system reporting .notRegistered must not make an outside copy registerable.
+    func testNotRegisteredOutsideApplicationsNeverRegisters() {
+        for location in [BundleLocation.elsewhere, .translocated] {
+            let service = LoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: location)
+            XCTAssertEqual(service.value, .off)
+            XCTAssertEqual(item.state, .unavailable, "\(location)")
+            XCTAssertEqual(item.isNotFound, location == .elsewhere); XCTAssertEqual(item.isTranslocated, location == .translocated)
+            XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unsupported)
+            XCTAssertEqual(item.request(enabled: true, origin: .firstRunCompletion), .unsupported)
+            XCTAssertEqual(service.registers, 0)
+            service.value = .on
+            XCTAssertEqual(item.state, .on); XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.off))
+        }
+    }
     func testLoginFailureReportsObservedStateAndOnStateIsNotRegisteredAgain() {
         let service = LoginService(), item = PulseLoginItem(isAppBundle: true, service: service)
         service.fail = true
