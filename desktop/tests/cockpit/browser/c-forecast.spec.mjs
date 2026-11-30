@@ -34,6 +34,20 @@ test('D38 a forecast run-out lights the amber lamp and the shared run-out senten
  await expect(page.getByText(`${row.name.en} ${w.label.en} 60% · est. out in 40m · resets in 5h00`)).toBeVisible();
 });
 
+// D519: in the alert list only the run-out segment is red text (#ff5f5f); the reset segment is neutral; the lamp stays amber.
+test('D519 the alert list paints the run-out segment #ff5f5f, the reset segment neutral, and the lamp stays amber',async({page})=>{
+ const {data}=fixture();
+ await open(page,data);
+ await expect(lamp(page)).toHaveClass(/\bamber\b/);
+ await lamp(page).click();
+ const out=page.locator('.mfd-alerts .al-out').first(),reset=page.locator('.mfd-alerts .al-reset').first();
+ await expect(out).toHaveText('est. out in 40m');await expect(out).toHaveCSS('color','rgb(255, 95, 95)');
+ await expect(reset).toHaveText('resets in 5h00');
+ const [muted,ink]=await reset.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-muted)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
+ expect(muted,'the reset segment stays neutral').toBe(ink);
+ await expect(lamp(page)).toHaveClass(/\bamber\b/);
+});
+
 test('D38 the Chinese row reads 预计 40m 后用完 (D474 §3.2) and uses the same rule (ALR-50)',async({page})=>{
  const {data,row,w}=fixture();
  await open(page,data,'zh-CN');

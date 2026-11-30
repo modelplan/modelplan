@@ -66,6 +66,16 @@ for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后�
  assert.equal(estimateLines(calm).filter(l=>l.full===text).length,0);
 });
 
+test('D519 the alert list and the overview mark only the run-out segment red and the reset neutral',async()=>{
+ const {sentenceHtml}=await import('../../../cockpit/study/rocket-r1/mfd-pages/alerts.js');
+ for(const [text,out,reset] of [['Codex 每周 14% · 预计 20h35 后用完 · 1d17h 后重置','预计 20h35 后用完','1d17h 后重置'],['Codex Weekly 14% · est. out in 20h35 · resets in 1d17h','est. out in 20h35','resets in 1d17h'],['Codex 5小时 已用完 · 3h18 后重置',null,'3h18 后重置']]){
+  const html=sentenceHtml(text);
+  assert.equal(html.includes('<span class="al-out">'+(out??'')+'</span>'),out!==null,text);
+  assert.ok(html.includes('<span class="al-reset">'+reset+'</span>'),text);
+  assert.ok(!/al-out[^<]*14%|al-out[^<]*Codex/.test(html),'the head is not painted');
+ }
+});
+
 // D522 guard: "lasts to reset" is gone; a window that lasts has an empty line 2 and no hover fact saying so.
 for(const lang of ['en','zh-CN'])test('D522 guard: no cell line or hover says the window lasts to its reset ('+lang+')',()=>{
  const html=view([account('a',[win('5h',90,300,{lasts:true}),win('week',60,2460)])],lang);
