@@ -38,7 +38,8 @@ import XCTest
     return page
   }
   private func assertInside(_ frame: CGRect, _ usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(usable.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
+    // D500: the flame-only strip under the bell row may hang below the visible frame; the body is inside it.
+    XCTAssertTrue(CockpitShellLayout.bodyContained(frame, in: usable), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
   }
 
   private func hull(_ windowFrame: CGRect, reserve: CGFloat) -> CGRect {
@@ -215,8 +216,7 @@ import XCTest
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
   }
 
-  /// G3-132 (owner, 11-18; D66 amended): Auto is judged on the set of connected displays (85 % if any is laptop-width,
-  /// 100 % only if all are wider), and every choice is capped by the smallest display's visible height, down to
+  /// G3-132 (owner, 11-18) and D500 (owner, 11-30: no 85 % laptop cap): Auto is 100 %, and every choice is capped by the smallest display's visible height, down to
   /// the D444 floor. Headless: the pure fit with the displays' basis, and the controller's `screens` seam.
   func testAutoAndTheCapFollowTheSetOfDisplays() throws {
     let air = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 70, width: 1470, height: 849))
@@ -228,28 +228,27 @@ import XCTest
       return try set.map { screen in
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame),
                                                       shutterClosed: false, size: size, screenWidth: screen.frame.width, basis: basis))
-        XCTAssertTrue(screen.visibleFrame.contains(fit.frame), "fully visible on \(NSStringFromRect(screen.frame))")
+        XCTAssertTrue(CockpitShellLayout.bodyContained(fit.frame, in: screen.visibleFrame), "body fully visible on \(NSStringFromRect(screen.frame))")
         return fit.scale
       }
     }
-    // A laptop and an external display: Auto is 85 % on both (before, 100 % on the external one), capped on both by the
-    // Air's 839 pt under the gap now that the canvas holds the whole flame (D454: 839 / 1017, 82.5 %).
+    // A laptop and an external display: Auto is 100 % capped on both by the Air's 839 pt under the gap (D500: 839 / 951, 88.2 %).
     for order in [[air, wide], [wide, air]] {
-      for value in try scales(order) { XCTAssertEqual(value, 839 / 1017, accuracy: 1e-9, "whichever display is listed first") }
+      for value in try scales(order) { XCTAssertEqual(value, 839 / 951, accuracy: 1e-9, "whichever display is listed first") }
     }
     // Two external displays: 100 % on both, capped by neither (the 1080p one has 1045 pt under the gap).
     XCTAssertEqual(try scales([wide, hd]), [1, 1])
-    // A fixed 100 % with a small display connected: capped on both by the small display's room (765 / 1017).
-    for value in try scales([small, wide], .percent100) { XCTAssertEqual(value, 765 / 1017, accuracy: 1e-9) }
-    // D454: 80 % (814 pt with the whole flame) no longer fits the small display's 765 pt either.
-    for value in try scales([small, wide], .percent80) { XCTAssertEqual(value, 765 / 1017, accuracy: 1e-9, "80 % capped by the small display") }
+    // A fixed 100 % with a small display connected: capped on both by the small display's room (765 / 951).
+    for value in try scales([small, wide], .percent100) { XCTAssertEqual(value, 765 / 951, accuracy: 1e-9) }
+    // D500: 80 % needs 761 pt of the 951 pt body, which the small display's 765 pt holds, so it draws at 80 % on both.
+    for value in try scales([small, wide], .percent80) { XCTAssertEqual(value, 0.8, accuracy: 1e-9, "80 % fits the small display") }
     // D444: a display too short for the full cockpit at 75 % scales the one layout down on every display (no short version).
     let tiny = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 720), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 695))
     let basis = try XCTUnwrap(CockpitSizeBasis(screens: [tiny, wide]))
     let onWide = try XCTUnwrap(CockpitShellLayout.fit(usable: wide.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: wide.visibleFrame),
                                                       shutterClosed: false, screenWidth: wide.frame.width, basis: basis))
     XCTAssertEqual(onWide.profile, .full)
-    XCTAssertEqual(onWide.scale, (695 - 10) / 1017, accuracy: 1e-9, "the tiny display's scale on the wide display too")
+    XCTAssertEqual(onWide.scale, (695 - 10) / 951, accuracy: 1e-9, "the tiny display's scale on the wide display too")
     XCTAssertFalse(onWide.forcedClosed)
     XCTAssertNil(CockpitSizeBasis(screens: []))
 
@@ -264,14 +263,14 @@ import XCTest
     session.remember(CGPoint(x: 200, y: 200), arrangement: page.arrangement)
     let onTheAir = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(onTheWide.size, onTheAir.size, "the same size on both displays")
-    XCTAssertEqual(onTheWide.width, 525, "Auto 85 %, judged on the set, capped by the Air (D454: 839 / 1017)")
+    XCTAssertEqual(onTheWide.width, 562, "Auto 100 %, capped by the Air (D500: 839 / 951)")
     page.screens = { [wide] }
     session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, 636, "the Air unplugged: the external display alone is 100 %")
     page.screens = { [wide, small] }
     session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 1017).rounded(.up), accuracy: 1,
-                   "a small display plugged in: Auto 85 % capped by its 775 pt")
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 951).rounded(.up), accuracy: 1,
+                   "a small display plugged in: Auto capped by its 775 pt")
   }
 
   /// A remembered origin on a display that is no longer there is not replayed; the open goes to the click's display.

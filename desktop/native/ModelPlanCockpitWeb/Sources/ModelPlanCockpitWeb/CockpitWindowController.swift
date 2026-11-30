@@ -2093,7 +2093,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
-    let plan = CockpitDetachLanding.plan(home: home, visible: visible)
+    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.hullBottomInset ?? 0)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif

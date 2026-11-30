@@ -161,7 +161,7 @@ import XCTest
     XCTAssertEqual(usable, a.visibleFrame, "the status item's display, not the display pressed on")
     XCTAssertEqual(anchor, icon, "under the real status item")
     let placement = try XCTUnwrap(page.placement())
-    XCTAssertTrue(a.visibleFrame.contains(placement.frame))
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placement.frame, in: a.visibleFrame))
     let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
     XCTAssertEqual(placement.frame, attached.frame, "the same place the icon's own click opens at")
     XCTAssertEqual(page.rackIcon(), icon, "the rack hangs from the status item")

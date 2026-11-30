@@ -85,7 +85,7 @@ import XCTest
         XCTAssertEqual(popup.itemArray.compactMap { $0.representedObject as? String }, ["automatic", "100", "90", "85", "80"])
         XCTAssertEqual(popup.itemArray.map(\.title), ["Auto", "100 %", "90 %", "85 %", "80 %"])
         XCTAssertEqual(popup.selectedItem?.representedObject as? String, "automatic", "D66: Auto by default")
-        XCTAssertTrue(labels(controller.window!.contentView!).contains { $0.contains("85 % on laptop screens") })
+        XCTAssertTrue(labels(controller.window!.contentView!).contains { $0.contains("as large as the screen allows") })
         try await choose("80", key: .cockpitSize, controller: controller)
         XCTAssertEqual(editor.snapshot?.preferences.cockpitSize, .percent80)
         XCTAssertEqual(editor.effective?.cockpitSize, .percent80)
