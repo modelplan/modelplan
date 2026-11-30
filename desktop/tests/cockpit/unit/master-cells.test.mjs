@@ -43,7 +43,7 @@ test('decision 2 (C9): amber only when the estimate runs out before the reset; r
  assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
 });
 
-for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','约 2d16h 后用完','2d16h完','够用到重置','够用'],['en','resets in 4d14h','in 4d14h','out in ~2d16h','out 2d16h','lasts to reset','lasts']])
+for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预计 2d16h 后用完','2d16h用完','够用到重置','够用'],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','lasts to reset','lasts']])
  test(`decision 1 (C26): two lines per cell, wide and narrow (${lang})`,()=>{
   const a=account('a',[win('5h',90,300,{lasts:true}),win('week',53,6600,{trend:-1,runOutMin:3840})],{forecast:{runOutMin:3840}});
   const wide=cellsOf(view([a],lang));
@@ -81,7 +81,7 @@ test('C33: a cell names its extra window only under the 额外 heading; narrow m
  assert.deepEqual([narrow[0].l1,narrow[0].l2],['MCP','15d后'],'narrow: name on line 1, reset on line 2');
  const est=[mcp('a',{trend:-1,runOutMin:600}),...mixed.slice(1),...['c','d','e'].map(id=>account(id,[win('5h',90,60)]))];
  const withEst=cellsOf(view(est,'zh-CN')).filter(c=>c.row==='other')[0];
- assert.deepEqual([withEst.l1,withEst.l2],['15d后','10h00完'],'narrow with an estimate: the name moves into the hover');
+ assert.deepEqual([withEst.l1,withEst.l2],['15d后','10h00用完'],'narrow with an estimate: the name moves into the hover');
  assert.match(withEst.html,/data-hc="[^"]*MCP · 每月额度/);
 });
 

@@ -10,7 +10,7 @@ final class RunOutWordingTests: XCTestCase {
     private struct Relative: Decodable { let duration: String; let en: Forms; let zh: Forms }
     private struct Stamp: Decodable { let en: String; let zh: String }
     private struct Clock: Decodable { let stamp: Stamp; let en: String; let zh: String }
-    private struct Fixture: Decodable { let tone: String; let relative: [Relative]; let clock: [Clock] }
+    private struct Fixture: Decodable { let tone: String; let textColour: String; let relative: [Relative]; let clock: [Clock] }
 
     private func fixture() throws -> Fixture {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -45,5 +45,7 @@ final class RunOutWordingTests: XCTestCase {
     func testTheOneColourIsCritical() throws {
         XCTAssertEqual(RunOutWording.tone, .critical)
         XCTAssertEqual(try fixture().tone, "critical")
+        XCTAssertEqual(RunOutWording.textHex, try fixture().textColour, "D519: red text under 18 px")
+        XCTAssertEqual(RunOutWording.textRGB.green, 95.0 / 255.0, accuracy: 0.0001)
     }
 }

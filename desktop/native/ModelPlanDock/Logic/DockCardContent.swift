@@ -18,7 +18,7 @@ public struct DockCardRow:Equatable,Sendable {
     /// A plugin row (D327 variant A, see DockCardPluginStyle); nil for every quota row.
     public var plugin:DockCardPluginStyle?=nil
     /// Master spec S4 / decision 1 (D474): a quota row's second line under its reset (`detail`): the estimate
-    /// ("约 2d16h 后用完", always red), "够用到重置" in ink-3, or "已用完" in red. Empty for every other row.
+    /// ("预计 2d16h 后用完", always red), "够用到重置" in ink-3, or "已用完" in red. Empty for every other row.
     public var secondLine:String=""
     public var secondLineTone:DockQuotaStatus = .unknown
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){

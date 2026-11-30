@@ -104,7 +104,7 @@ public struct DockContentRow: Sendable {
         return ceil(seconds / 60)
     }
     /// Master spec S4 / decision 1 (D474): a quota row's line 2, for a current reading only. Used up: "已用完". An estimate
-    /// before the reset: "约 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
+    /// before the reset: "预计 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
     /// ahead: "够用到重置" in ink-3. A kept or failing reading says nothing here.
     public func cardRowSecondLines(at now: Date, language: SettingsLanguage) -> [String: DockCardSecondLine] {
         guard cardReadingState == .ok else { return [:] }
@@ -132,7 +132,8 @@ public struct DockContentRow: Sendable {
             case .day, .other: break
             }
         }
-        for (_, runOut) in runOutTimes where runOut > now { facts.append(DockNextFact(kind: .runOut, at: runOut)) }
+        // D519: the card says the run-out once, in its quota row's second line; 接下来 does not repeat it (the cockpit
+        // calendar and its Next list keep the clock form).
         return DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: hasPeakRules, now: now, english: english, inAlert: inAlert, calendar: calendar)
     }
     /// The reserve brightens under an alert only when a reset is there to use (V1-FINAL §2 item 5).

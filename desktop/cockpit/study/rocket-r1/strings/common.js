@@ -18,7 +18,7 @@ register('alert', {
   // (ModelPlanSettings AlertSentence.swift) holds the same words; tests/shared/alert-sentences.json pins both.
   quota: ['alert', '{s} {w} {r}%', '{s} {w} {r}%'],
   usedUp: ['alert', '{s} {w} 已用完', '{s} {w} used up'],
-  // D514: the run-out is the relative form of run-out-words.js ("约 20h35 后用完"). Long form: lamp tooltip, alert list line 1;
+  // D514: the run-out is the relative form of run-out-words.js ("预计 20h35 后用完"). Long form: lamp tooltip, alert list line 1;
   // short form (single-line: 总览, menu) keeps the reset too. The time is never cut; the name fades first (§6.2).
   out: ['alert', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   outShort: ['alert', RUN_OUT.short.zh, RUN_OUT.short.en],

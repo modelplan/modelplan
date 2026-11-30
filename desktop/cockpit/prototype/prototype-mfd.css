@@ -109,7 +109,7 @@ img.mg{object-fit:contain;background:none}
 .sp-w .mb10 i{width:5px}
 .sp-w.stale{opacity:.6}
 .sp-w .abs,.sp-w em{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
-.sp-w em.amber{color:var(--amber)}.sp-w em.crit{color:var(--red)}/* D514: the run-out estimate is always red */
+.sp-w em.amber{color:var(--amber)}.sp-w em.crit{color:var(--st-crit-text)}/* D514: the run-out estimate is always red */
 .sp-w b.v,.sa .v{font-weight:400;text-align:right}
 
 .dk-mfd .lv-mid{color:var(--amber)}.dk-mfd .lv-low{color:var(--red)}

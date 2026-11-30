@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Owner decision D277 (2026-11-16), cockpit first screen batch A. Synthetic data only.
 // CKP-ENG-26: an unknown reset time no longer repeats "reset ?" in every cell; the cell that will run out says
-// "out in ~40m" (D474: line 2) in its alert's colour, also when its reset time is unknown.
+// "est. out in 40m" (D474: line 2) in its alert's colour, also when its reset time is unknown.
 // CKP-ENG-27: the subscription key carries the plan the reader knows; one quiet "updated" line has a refresh action
 // that crosses the bridge as a typed member key.
 import test from 'node:test';
@@ -34,7 +34,7 @@ for(const [lang,unknown] of [['en','reset ?'],['zh-CN','重置未知']])test(`CK
  assert.equal(html.split(`data-full="${unknown}"`).length,1);
 });
 
-for(const [lang,text] of [['en','out in ~40m'],['zh-CN','约 40m 后用完']])test(`CKP-ENG-26 the cell that will run out names it in the one run-out red (${lang})`,()=>{
+for(const [lang,text] of [['en','est. out in 40m'],['zh-CN','预计 40m 后用完']])test(`CKP-ENG-26 the cell that will run out names it in the one run-out red (${lang})`,()=>{
  const amber=view([account('a',[win('5h',60,null,{trend:-1,runOutMin:40}),win('week',80,null)],{runOutMin:40})],lang);
  const est=estimates(amber);
  assert.equal(est.length,1,'only the window that runs out speaks');
@@ -48,7 +48,7 @@ for(const [lang,text] of [['en','out in ~40m'],['zh-CN','约 40m 后用完']])te
 test('CKP-ENG-26 a five-hour forecast does not hide the weekly forecast of the same subscription',()=>{
  const html=view([account('a',[win('5h',60,null,{trend:-1,runOutMin:40}),win('week',50,100,{trend:-1,runOutMin:30})],{runOutMin:40})],'en');
  const [first,second]=estimates(html);
- assert.equal(first.full,'out in ~40m');assert.equal(second.full,'out in ~30m');
+ assert.equal(first.full,'est. out in 40m');assert.equal(second.full,'est. out in 30m');
 });
 
 test('CKP-ENG-26 a forecast run-out counts when the window has no reset time; a known later reset still bounds it',()=>{

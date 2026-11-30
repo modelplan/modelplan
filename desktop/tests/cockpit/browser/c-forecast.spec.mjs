@@ -31,24 +31,24 @@ test('D38 a forecast run-out lights the amber lamp and the shared run-out senten
  await open(page,data);
  await expect(lamp(page)).toHaveClass(/\bamber\b/);await expect(lamp(page)).not.toHaveClass(/\bred\b/);
  await lamp(page).click();
- await expect(page.getByText(`${row.name.en} ${w.label.en} 60% · out in ~40m · resets in 5h00`)).toBeVisible();
+ await expect(page.getByText(`${row.name.en} ${w.label.en} 60% · est. out in 40m · resets in 5h00`)).toBeVisible();
 });
 
-test('D38 the Chinese row reads 约 40m 后用完 (D474 §3.2) and uses the same rule (ALR-50)',async({page})=>{
+test('D38 the Chinese row reads 预计 40m 后用完 (D474 §3.2) and uses the same rule (ALR-50)',async({page})=>{
  const {data,row,w}=fixture();
  await open(page,data,'zh-CN');
  await expect(lamp(page)).toHaveClass(/\bamber\b/);
  await lamp(page).click();
- await expect(page.getByText(`${row.name.zh} ${w.label.zh} 60% · 约 40m 后用完 · 5h00 后重置`)).toBeVisible();
+ await expect(page.getByText(`${row.name.zh} ${w.label.zh} 60% · 预计 40m 后用完 · 5h00 后重置`)).toBeVisible();
 });
 
 test('D38 the engine cell and the Subscription page name the run-out',async({page})=>{
  await open(page,fixture().data);
- // D474: line 2 of the cell carries the estimate (wide "out in ~40m", narrow "out 40m").
- await expect(page.locator('.qcell .ql2').filter({hasText:/^(out in ~|out )40m$/}).first()).toBeVisible();
+ // D474: line 2 of the cell carries the estimate (wide "est. out in 40m", narrow "out 40m").
+ await expect(page.locator('.qcell .ql2').filter({hasText:/^(est\. out in |out )40m$/}).first()).toBeVisible();
  await page.keyboard.press('1');
  await page.getByRole('button',{name:'Plans',exact:true}).click();
- await expect(page.locator('.sp-w em.crit').first()).toHaveText('out in ~40m');
+ await expect(page.locator('.sp-w em.crit').first()).toHaveText('est. out in 40m');
 });
 
 for(const [name,forecast] of [['no run-out in the forecast',{runsOutAt:null,basis:'none',pace:'on_track'}],['a run-out already passed',{runsOutAt:iso(-1)}],['a run-out after the reset',{runsOutAt:iso(301)}]])

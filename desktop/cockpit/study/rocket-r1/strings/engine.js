@@ -69,7 +69,7 @@ register('eng', {
   // the text under (or beside) each quota bar
   resetIn: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
-  // D514: one run-out wording (run-out-words.js), the relative form "约 20h35 后用完".
+  // D514: one run-out wording (run-out-words.js), the relative form "预计 20h35 后用完".
   runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // the hover and the timeline: the window runs out before it resets
   runOutC: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   // D474 §3.2: every quota cell has two lines. Line 1 = the real reset (ink-3, never coloured); line 2 = the estimate

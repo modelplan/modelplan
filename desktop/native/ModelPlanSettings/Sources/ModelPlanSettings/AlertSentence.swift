@@ -7,8 +7,8 @@ import ModelPlanDock
 /// `desktop/tests/shared/alert-sentences.json` holds both tables to the same cases, so the lamp, the column wash, the
 /// overview, the alert list, the menu and the widget card can never say it differently.
 /// D474 §3.2, three forms, each keeping the reset time when it is known:
-/// long (`text`) "Codex 每周 53% · 约 2d16h 后用完 · 4d14h 后重置" (alert list, lamp tooltip);
-/// `short` "Codex 每周 53% · 约2d16h后用完 · 4d14h后重置" (menu line, 总览); used up "Codex 5小时 已用完 · 3h18 后重置" (all).
+/// long (`text`) "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h 后重置" (alert list, lamp tooltip);
+/// `short` "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h后重置" (menu line, 总览); used up "Codex 5小时 已用完 · 3h18 后重置" (all).
 /// A form that does not fit fades the subscription name; the time is never cut.
 public struct AlertSentenceText: Equatable, Sendable {
     /// Which form the sentence is (`tests/shared/alert-sentences.json` `form`).

@@ -89,3 +89,5 @@
 
 .ck-eng .qcell.lv-low .qnum small{opacity:1}
 .ck-eng .ec.dimmed:has(.qcell.lv-low){opacity:1}
+/* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (#ff5f5f, 4.5:1); bars and the lamp keep --st-low. */
+.ck-eng .qcell .qlines .ql2.crit{color:var(--st-crit-text)}

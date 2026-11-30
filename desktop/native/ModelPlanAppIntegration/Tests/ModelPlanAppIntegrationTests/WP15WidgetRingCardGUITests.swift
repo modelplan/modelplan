@@ -95,7 +95,7 @@ import ModelPlanWire
             let texts = view.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
             case .tight:
-                XCTAssertTrue(texts.contains("2 分钟前更新")); XCTAssertTrue(texts.contains("约 40m 后用完"))
+                XCTAssertTrue(texts.contains("2 分钟前更新")); XCTAssertTrue(texts.contains("预计 40m 后用完"))
                 XCTAssertFalse(texts.contains { $0.contains("Tight 5小时 9%") }, "D514: no bottom alert sentence is painted")
             case .keptOld:
                 XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))

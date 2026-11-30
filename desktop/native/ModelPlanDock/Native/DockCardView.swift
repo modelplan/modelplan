@@ -64,6 +64,8 @@ import CryptoKit
     /// Readout fonts (the LCD face) for percent values and for labels/times; nil uses the system
     /// monospaced font at `readoutSize` / `smallFontSize`.
     public var readoutFont:NSFont?=nil,readoutSmallFont:NSFont?=nil,readoutSize:CGFloat=11.5,labelLift:CGFloat=0
+    /// D519: red text under 18 px (the run-out and used-up second lines) takes `RunOutWording.textRGB`; bars and rings keep `quota[.critical]`.
+    public var criticalText:NSColor=NSColor(srgbRed:RunOutWording.textRGB.red,green:RunOutWording.textRGB.green,blue:RunOutWording.textRGB.blue,alpha:1)
     public var quota:[DockQuotaStatus:NSColor]=[.normal:.controlAccentColor,.warning:.systemOrange,.critical:.systemRed,.unknown:.secondaryLabelColor]
     /// Announced-reset ink (the card's ↺ section title).
     public var notice:NSColor = .systemBlue
@@ -384,7 +386,7 @@ import CryptoKit
             var secondBelow:NSTextField?
             if isReading, !row.secondLine.isEmpty{
                 let toned=row.secondLineTone == .warning || row.secondLineTone == .critical
-                let ink=toned ? (style.quota[row.secondLineTone] ?? style.ink) : style.muted
+                let ink=row.secondLineTone == .critical ? style.criticalText : toned ? (style.quota[row.secondLineTone] ?? style.ink) : style.muted
                 let d2=label(rowID+".detail2",row.secondLine,font:readoutSmall,color:ink,alignment:.right);place(d2,in:rowView)
                 let timeX=c0+c[1]+c2+3*g,timeWidth=max(0,rowWidth-timeX)
                 let w2=ceil(natural(d2).width)

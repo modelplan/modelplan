@@ -5,7 +5,7 @@
 //   "Credits being drawn" is red too, but no reader reports it yet, so it never appears here.
 // - AMBER: a quota forecast to run out before its reset while still above T (cockpitForecastV1). An engine
 //   that does not negotiate it creates no amber condition.
-//   WP-03: a forecast whose reset time is unknown is amber too ("约 40m 后用完" with no reset part).
+//   WP-03: a forecast whose reset time is unknown is amber too ("预计 40m 后用完" with no reset part).
 // - Public reset announcements/confirmations, lower-effort advice and banked resets expiring within 48 hours are
 //   list-only (blue); they never light the lamp. Credits being drawn and non-reset official notices have no producer
 //   field yet, so they are not listed.

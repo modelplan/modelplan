@@ -33,7 +33,7 @@ const fitsNarrow = c => [...narrowName(c)].length <= (c.named ? NAME_MAX : 3);
 const extraShort = c => fitsNarrow(c) ? narrowName(c) : extraPer(c) ? t('extra.nameShort',{n:[...extraName(c)][0],p:extraPer(c)}) : t('eng.other');
 const ageText = m => m >= 60 ? t('age.hoursShort',{h:Math.floor(m/60)}) : t('age.minutesShort',{m:Math.floor(m)});
 // D474 §3.2 / decision 1 (C26): a quota cell has two lines beside its number. Line 1 = the real reset ("4d14h 后重置",
-// narrow "4d14h后"), ink-3 and never coloured. Line 2 = the estimate: "约 2d16h 后用完" (narrow "2d16h完"), always red (D514),
+// narrow "4d14h后"), ink-3 and never coloured. Line 2 = the estimate: "预计 2d16h 后用完" (narrow "2d16h用完"), always red (D514),
 // only when it runs out before the reset, else a faint "够用到重置" ("够用"); used up "已用完" and drawing "扣点中" in red.
 // Each line is {full, short}; a narrow cell starts at its narrow form, a wide one falls back to it (host fit()).
 // §3.4 失败·2h: the age of the kept reading in whole units (45m, 2h, 3d).

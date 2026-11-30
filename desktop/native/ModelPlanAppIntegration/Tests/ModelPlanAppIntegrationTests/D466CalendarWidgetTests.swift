@@ -328,7 +328,7 @@ final class D466CalendarWidgetTests: XCTestCase {
             let runOut = rows.filter { $0.tone == RunOutWording.tone }
             XCTAssertEqual(runOut.count, 1, "the run-out line is the only red line")
             XCTAssertEqual(runOut.first?.value, english ? "Tomorrow 09:00 est. run-out" : "明天 09:00 预计用完")
-            XCTAssertFalse(rows.contains { $0.value.contains("后用完") || $0.value.contains("out in ~") }, "never the relative form here")
+            XCTAssertFalse(rows.contains { $0.value.contains("后用完") || $0.value.contains("est. out in ") }, "never the relative form here")
             XCTAssertFalse(rows.contains { $0.value.contains("预" + "估") })
         }
     }

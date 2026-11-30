@@ -45,8 +45,8 @@ const cell=(page,i,row)=>page.locator('.eng-cols > .ec[data-col]').nth(i).locato
 const colour=(locator,css)=>locator.evaluate((e,css)=>{const p=document.createElement('i');p.style.color=css;e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;},css);
 
 for(const [locale,cols,l1,est,lasts] of [
- ['zh-CN',3,'4d14h 后重置','约 2d16h 后用完','够用到重置'],['zh-CN',6,'4d14h后','2d16h完','够用'],
- ['en',3,'resets in 4d14h','out in ~2d16h','lasts to reset'],['en',6,'in 4d14h','out 2d16h','lasts']])
+ ['zh-CN',3,'4d14h 后重置','预计 2d16h 后用完','够用到重置'],['zh-CN',6,'4d14h后','2d16h用完','够用'],
+ ['en',3,'resets in 4d14h','est. out in 2d16h','lasts to reset'],['en',6,'in 4d14h','out 2d16h','lasts']])
  test(`decision 1: two lines per cell, ${cols} columns (${locale})`,async({page})=>{
   const {data,forecast,sync}=fixture(cols);
   forecast(0,1,3840);forecast(0,0,null);sync();// weekly runs out in 2d16h, before its 4d14h reset; 5h lasts
@@ -56,7 +56,7 @@ for(const [locale,cols,l1,est,lasts] of [
   await expect(weekly.locator('.ql1')).toHaveText(l1);await expect(weekly.locator('.ql2')).toHaveText(est);
   await expect(weekly.locator('.ql2')).toHaveClass(/\bcrit\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
   const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-muted)');expect(ink,'the reset line is never coloured').toBe(muted);
-  const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-low)');expect(red,'D514: the run-out estimate is always red').toBe(low);
+  const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-crit-text)');expect(red,'D519: the run-out estimate is always red text (#ff5f5f)').toBe(low);
   const five=cell(page,0,'first');
   await expect(five.locator('.ql2')).toHaveText(lasts);
   const [faint,ink3]=await colour(five.locator('.ql2'),'var(--lcd-muted)');expect(faint,'够用 is ink-3').toBe(ink3);

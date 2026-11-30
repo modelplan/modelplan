@@ -3,7 +3,7 @@
 // account label. Pure study model/view plus the host's pure helpers; synthetic data only.
 // CKP-ENG-50 cell states · CKP-ENG-51 Other tag and +N · CKP-ENG-52 reserve names what it is, 0 is absent ·
 // CKP-ENG-53 range row ≈cost first · CKP-ENG-55 footer reads the shown page only and says when reads keep failing ·
-// CKP-ENG-26 (D474 §3.2) "out in ~40m" / "约 40m 后用完" on line 2 · §0 time format never prints "1h60".
+// CKP-ENG-26 (D474 §3.2) "est. out in 40m" / "预计 40m 后用完" on line 2 · §0 time format never prints "1h60".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
@@ -105,7 +105,7 @@ test('CKP-ENG-53 ≈cost format (§0): two significant figures under $100, whole
  assert.equal(approxCost(null),null);assert.equal(approxCost(Number.NaN),null);assert.equal(approxCost(0),null);
 });
 
-for(const [lang,text,narrow] of [['en','out in ~40m','out 40m'],['zh-CN','约 40m 后用完','40m完']])test(`CKP-ENG-26 (D474 §3.2) the run-out wording on line 2 (${lang})`,()=>{
+for(const [lang,text,narrow] of [['en','est. out in 40m','out 40m'],['zh-CN','预计 40m 后用完','40m用完']])test(`CKP-ENG-26 (D474 §3.2) the run-out wording on line 2 (${lang})`,()=>{
  const html=view([account('a',[win('5h',60,null,{trend:-1,runOutMin:40}),win('week',80,null)],{forecast:{runOutMin:40}})],lang);
  assert.deepEqual(lines(html).find(l=>l.cls==='crit'),{cls:'crit',full:text});
  assert.match(html,new RegExp(`data-short="${narrow}"`));

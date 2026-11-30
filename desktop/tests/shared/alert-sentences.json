@@ -45,12 +45,12 @@
     "resetMinutes": 6600
    },
    "en": {
-    "text": "Codex Weekly 53% · out in ~2d16h · resets in 4d14h",
-    "short": "Codex Weekly 53% · out ~2d16h · resets 4d14h"
+    "text": "Codex Weekly 53% · est. out in 2d16h · resets in 4d14h",
+    "short": "Codex Weekly 53% · est. out in 2d16h · resets 4d14h"
    },
    "zh": {
-    "text": "Codex 每周 53% · 约 2d16h 后用完 · 4d14h 后重置",
-    "short": "Codex 每周 53% · 约2d16h后用完 · 4d14h后重置"
+    "text": "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h 后重置",
+    "short": "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h后重置"
    }
   },
   {
@@ -71,12 +71,12 @@
     "resetMinutes": 3480
    },
    "en": {
-    "text": "Claude Weekly 42% · out in ~1d20h · resets in 2d10h",
-    "short": "Claude Weekly 42% · out ~1d20h · resets 2d10h"
+    "text": "Claude Weekly 42% · est. out in 1d20h · resets in 2d10h",
+    "short": "Claude Weekly 42% · est. out in 1d20h · resets 2d10h"
    },
    "zh": {
-    "text": "Claude 每周 42% · 约 1d20h 后用完 · 2d10h 后重置",
-    "short": "Claude 每周 42% · 约1d20h后用完 · 2d10h后重置"
+    "text": "Claude 每周 42% · 预计 1d20h 后用完 · 2d10h 后重置",
+    "short": "Claude 每周 42% · 预计 1d20h 后用完 · 2d10h后重置"
    }
   },
   {
@@ -97,12 +97,12 @@
     "resetMinutes": null
    },
    "en": {
-    "text": "Codex 5h 60% · out in ~40m",
-    "short": "Codex 5h 60% · out ~40m"
+    "text": "Codex 5h 60% · est. out in 40m",
+    "short": "Codex 5h 60% · est. out in 40m"
    },
    "zh": {
-    "text": "Codex 5小时 60% · 约 40m 后用完",
-    "short": "Codex 5小时 60% · 约40m后用完"
+    "text": "Codex 5小时 60% · 预计 40m 后用完",
+    "short": "Codex 5小时 60% · 预计 40m 后用完"
    }
   },
   {
@@ -149,12 +149,12 @@
     "resetMinutes": 198
    },
    "en": {
-    "text": "Codex 5h 18% · out in ~40m · resets in 3h18",
-    "short": "Codex 5h 18% · out ~40m · resets 3h18"
+    "text": "Codex 5h 18% · est. out in 40m · resets in 3h18",
+    "short": "Codex 5h 18% · est. out in 40m · resets 3h18"
    },
    "zh": {
-    "text": "Codex 5小时 18% · 约 40m 后用完 · 3h18 后重置",
-    "short": "Codex 5小时 18% · 约40m后用完 · 3h18后重置"
+    "text": "Codex 5小时 18% · 预计 40m 后用完 · 3h18 后重置",
+    "short": "Codex 5小时 18% · 预计 40m 后用完 · 3h18后重置"
    }
   },
   {
@@ -227,12 +227,12 @@
     "resetMinutes": 119.7
    },
    "en": {
-    "text": "Codex 5h 42% · out in ~1m · resets in 2h00",
-    "short": "Codex 5h 42% · out ~1m · resets 2h00"
+    "text": "Codex 5h 42% · est. out in 1m · resets in 2h00",
+    "short": "Codex 5h 42% · est. out in 1m · resets 2h00"
    },
    "zh": {
-    "text": "Codex 5小时 42% · 约 1m 后用完 · 2h00 后重置",
-    "short": "Codex 5小时 42% · 约1m后用完 · 2h00后重置"
+    "text": "Codex 5小时 42% · 预计 1m 后用完 · 2h00 后重置",
+    "short": "Codex 5小时 42% · 预计 1m 后用完 · 2h00后重置"
    }
   },
   {

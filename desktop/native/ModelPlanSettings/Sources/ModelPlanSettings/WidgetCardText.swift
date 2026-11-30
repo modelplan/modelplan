@@ -40,7 +40,7 @@ public enum WidgetCardText {
     public static let readAgain = SettingsText("Read again", "重新读取")
     /// V1-FINAL §0: a quota row's right side, "resets in 5d18h" / "5d18h 后重置".
     public static func resetsIn(_ duration: String) -> SettingsText { SettingsText("resets in " + duration, duration + " 后重置") }
-    /// D514: a quota row's second line, "约 20h35 后用完" / "out in ~20h35" (the one wording, `RunOutWording.relative`).
+    /// D514: a quota row's second line, "预计 20h35 后用完" / "est. out in 20h35" (the one wording, `RunOutWording.relative`).
     public static func estimateOut(_ duration: String) -> SettingsText {
         SettingsText(RunOutWording.relative(duration, english: true), RunOutWording.relative(duration, english: false))
     }
