@@ -33,7 +33,7 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .target(name: "ModelPlanSelection", path: "ModelPlanSelection/Sources/ModelPlanSelection"),
     .testTarget(name: "ModelPlanSelectionTests", dependencies: ["ModelPlanSelection"],
                 path: "ModelPlanSelection/Tests/ModelPlanSelectionTests"),
-    .target(name: "ModelPlanInstruments", dependencies: ["ModelPlanDock"], path: "ModelPlanInstruments/Sources/ModelPlanInstruments"),
+    .target(name: "ModelPlanInstruments", path: "ModelPlanInstruments/Sources/ModelPlanInstruments"),
     .testTarget(name: "ModelPlanInstrumentsTests", dependencies: ["ModelPlanInstruments"],
                 path: "ModelPlanInstruments/Tests/ModelPlanInstrumentsTests"),
     .target(name: "ModelPlanCockpitShell", dependencies: ["ModelPlanPrimitives"],

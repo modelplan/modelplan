@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import Foundation
-import enum ModelPlanDock.RunOutWording
 
 public struct EngineTableIdentity: Equatable, Sendable {
     public let name: String
