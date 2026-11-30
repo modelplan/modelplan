@@ -418,6 +418,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			e.Error = e.ErrorCode
 		}
+		// D506: a transient failure keeps the last good reading and its time; only a definite state (signed
+		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
+		// the last valid reading and its timestamp). The sign-in, provider-file and pasted-key routes keep their
+		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
+		if e.Status != "ok" && !loginRoute && !hasManual && !legacyConfigRoute(p, x.Provider) {
+			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key) {
+				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
+				e.Admission, e.SubscriptionRef = old.Admission, old.SubscriptionRef
+			}
+		}
 		if e.Status == "ok" && e.Admission == nil {
 			e.Admission = state.CaptureStamp(captureScope(p, x.Provider, false))
 		}
@@ -431,7 +441,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "zai" && hasManual {
 			e.ManualKeyGeneration = generations["zai"] // S8: read with this pasted key
 			old := previous[x.Provider]
-			if zaiTransientFailure(e.ErrorCode) && old.ManualKeyGeneration == e.ManualKeyGeneration &&
+			if readingSurvivesFailure(e.ErrorCode) && old.ManualKeyGeneration == e.ManualKeyGeneration &&
 				old.ManualKeyGeneration != 0 && captureAllowed(p, x.Provider, old.Admission, false) {
 				e.ObservedAt, e.Windows, e.Plan = old.ObservedAt, old.Windows, old.Plan
 				e.Admission, e.SubscriptionRef = old.Admission, old.SubscriptionRef
@@ -693,6 +703,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "Cursor sign-in state changed or is unavailable; refresh required"
 		case x.Provider == "minimax" && ok && !minimaxCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "MiniMax key, region or identity setting changed; refresh required"
+		case !ok && readingLost(p, x.Provider, by[x.Provider]):
+			// D506 backstop: this subscription was read under the same consent, and the projection now finds no
+			// reading for the current route or generation. Not a first run: say so (doctor and the row's reason)
+			// instead of falling back to "waiting for the first reading".
+			st.Status, st.Reason, st.ErrorCode = "missing", readingLostReason, "other"
 		case !ok:
 			st.Status, st.Reason = "missing", "not read yet"
 		case e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0:
@@ -708,10 +723,14 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
-			if x.Provider == "zai" && zaiTransientFailure(e.ErrorCode) && len(e.Windows) > 0 {
+			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 {
+				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
-					Via: "native", Subscription: e.binding("api-key"), retained: true}
-				r.Accounts = append(r.Accounts, account)
+					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true}
+				pruneReaderWindows(&account, now)
+				if len(account.Windows) > 0 {
+					r.Accounts = append(r.Accounts, account)
+				}
 			}
 		case len(e.Windows) == 0:
 			st.Status, st.Reason = "empty", "no usage windows"
@@ -758,6 +777,51 @@ func zaiTransientFailure(code string) bool {
 		return true
 	}
 	return false
+}
+
+// readingSurvivesFailure (D506, after Pulse UsageCache): one retention rule for every legacy reader. A
+// failed read keeps the last good reading, marked stale, unless its code is a definite state that says the
+// account is gone or may no longer be read: signed out, consent or privacy withdrawn, the key, plan or
+// runtime gone, or a sign-in kind the reader does not support (Copilot reports that one as schema_changed,
+// and a signed-out Copilot as unsupported_login). A rejected or expired credential (D507) keeps the reading,
+// stale, with the re-auth reason: the account is unresolved, not gone. An account switch is caught
+// separately (the key's subscription reference or the login generation differs) and never borrows the
+// reading. Windows whose reset has passed still drop.
+func readingSurvivesFailure(code string) bool {
+	switch code {
+	case "", "not_signed_in", "file_missing", "unsupported_login", "schema_changed", "runtime_missing", "consent_required", "consent_denied", "consent_changed",
+		"privacy_blocked", "off", "policy_pending", "not_admitted", "key_missing", "no_plan", "team_unsupported",
+		"codex_custom_provider", "region_refused":
+		return false
+	}
+	return true
+}
+
+// readingLostReason marks the backstop's source status; ReaderDiagnostics turns it into a doctor cause.
+const readingLostReason = "reading lost: read before under the same consent, not joined now"
+
+// readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
+func readingLost(p Paths, provider string, e codexbarEntry) bool {
+	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+}
+
+// legacyConfigRoute: GLM read through ZCode's provider file, whose typed cache keeps its own reading.
+func legacyConfigRoute(p Paths, provider string) bool {
+	g, ok := p.ReaderAccessGrant(provider)
+	return ok && g.ConfigSource != nil
+}
+
+// legacyReadingSurvives: the cached reading may stand in for this failed read. It must be one this
+// admission may show, and for a detected key the reference of the key sent now must be the reading's own
+// (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
+func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key string) bool {
+	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) {
+		return false
+	}
+	if key != "" {
+		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == old.SubscriptionRef
+	}
+	return true
 }
 
 // glmEntryOfPastedKey: e is reference-only, or was read with the pasted GLM key saved now.
