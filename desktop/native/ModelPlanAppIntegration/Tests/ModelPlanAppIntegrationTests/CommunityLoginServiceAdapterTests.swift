@@ -53,6 +53,9 @@ import ModelPlanSettings
             ("/ApplicationsX/ModelPlan.app", .elsewhere),
             ("/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app", .translocated),
             ("/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app", .translocated),
+            ("/Applications/AppTranslocation/ModelPlan.app", .applications),
+            ("/Users/someone/Applications/AppTranslocation/ModelPlan.app", .userApplications),
+            ("/Users/someone/Downloads/AppTranslocation/ModelPlan.app", .elsewhere),
             ("", .unknown)]
         for (path, expected) in cases { XCTAssertEqual(BundleLocation.classify(path: path, home: home), expected, path) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("loc-" + UUID().uuidString)

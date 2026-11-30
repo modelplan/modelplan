@@ -100,6 +100,18 @@ import XCTest
             XCTAssertEqual(service.registers, 1); XCTAssertNil(item.failureReason)
         }
     }
+    /// macrev2-1361-1: an Applications subfolder merely named AppTranslocation is an ordinary install.
+    func testApplicationsSubfolderNamedAppTranslocationIsInstalledAndRegisters() {
+        let path = "/Applications/AppTranslocation/ModelPlan.app"
+        let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: .classify(path: path))
+        XCTAssertEqual(item.location, .applications); XCTAssertFalse(item.isTranslocated); XCTAssertFalse(item.isNotFound)
+        XCTAssertEqual(item.state, .off)
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .performed(.on))
+        XCTAssertEqual(service.registers, 1)
+        let moved = PulseLoginItem(isAppBundle: true, service: NotFoundLoginService(),
+            location: .classify(path: "/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app"))
+        XCTAssertTrue(moved.isTranslocated); XCTAssertEqual(moved.state, .unavailable)
+    }
     func testRegisterThrowingOrStatusNotEnabledReportsSystemReason() {
         let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: .applications)
         service.throwOnRegister = true

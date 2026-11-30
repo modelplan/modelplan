@@ -52,8 +52,11 @@ public enum BundleLocation: Equatable, Sendable {
             return p
         }
         let marker = "/AppTranslocation/"
-        if path.contains(marker) || normal(path).contains(marker) { return .translocated }
         let p = normal(path)
+        // Translocation lives only under the per-user temp area (/private/var/folders/..., also seen as /var/folders/...);
+        // a folder merely named AppTranslocation inside Applications is an ordinary install.
+        let temp = p.hasPrefix("/var/") ? "/private" + p : p
+        if temp.hasPrefix("/private/var/folders/"), temp.contains(marker) { return .translocated }
         func under(_ dir: String) -> Bool { p.range(of: dir.hasSuffix("/") ? dir : dir + "/", options: [.anchored, .caseInsensitive]) != nil }
         if under("/Applications") { return .applications }
         if !home.isEmpty, under(normal(home) + "/Applications") { return .userApplications }
