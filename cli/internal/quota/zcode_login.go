@@ -898,53 +898,81 @@ func zcodeKeptKeyless(cache, path, stamp string) bool {
 // zcodeProviderFileKeylessKept classifies like zcodeProviderFileKeyless and keeps the verdict for
 // this revision (or drops a kept one when the file now selects a key). The caller holds the
 // consent reader lock; publish fences the write like any other reader cache.
-func zcodeProviderFileKeylessKept(cache, path string, publish func(func() error) error) bool {
-	keyless := zcodeProviderFileKeyless(path)
+func zcodeProviderFileKeylessKept(cache, path string, publish func(func() error) error) zcodeProviderVerdict {
+	verdict := zcodeProviderClassify(path)
 	stamp := zcodeProviderRevision(path)
 	if cache == "" || stamp == "" {
-		return keyless
+		return verdict
 	}
-	kept := zcodeKeptKeyless(cache, path, stamp)
-	switch {
-	case keyless && !kept:
+	switch verdict {
+	case zcodeProviderKeyless:
+		if zcodeKeptKeyless(cache, path, stamp) {
+			break
+		}
 		revision := readerHash(cache, zcodeKeylessDomain, path+"\x00"+stamp)
 		if revision == "" {
-			return keyless
+			break
 		}
 		b, _ := json.Marshal(zcodeKeylessRecord{SchemaVersion: 1, Revision: revision})
 		_ = publishReaderCache(publish, func() bool {
 			return os.MkdirAll(filepath.Dir(zcodeKeylessPath(cache)), 0o700) == nil && writeAtomic(zcodeKeylessPath(cache), append(b, '\n')) == nil
 		})
-	case !keyless:
+	case zcodeProviderKeyed:
+		// Only a complete scan that found a selected key drops the kept verdict (macrev2-1348-1).
 		if _, err := os.Lstat(zcodeKeylessPath(cache)); err == nil {
 			_ = publishReaderCache(publish, func() bool { return os.Remove(zcodeKeylessPath(cache)) == nil })
 		}
 	}
-	return keyless
+	return verdict
 }
 
+// zcodeProviderVerdict: what one admitted scan of the provider file proved.
+type zcodeProviderVerdict int
+
+const (
+	// zcodeProviderUnknown: nothing was proved (an I/O failure, a file caught mid-write that does not parse, or a
+	// file that changed during the read). It never moves a route or drops a kept verdict; the next pass scans again.
+	zcodeProviderUnknown zcodeProviderVerdict = iota
+	zcodeProviderKeyless                      // the file selects no key
+	zcodeProviderKeyed                        // the file selects a key (usable or not, e.g. a refused relay endpoint)
+)
+
 func zcodeProviderFileKeyless(path string) bool {
+	return zcodeProviderClassify(path) == zcodeProviderKeyless
+}
+
+func zcodeProviderClassify(path string) zcodeProviderVerdict {
 	stamp := zcodeProviderRevision(path)
 	if stamp == "" {
-		return false
+		return zcodeProviderUnknown
 	}
 	zcodeKeylessMu.Lock()
 	defer zcodeKeylessMu.Unlock()
 	if m, ok := zcodeKeylessMemo[path]; ok && m.stamp == stamp {
-		return m.keyless
+		if m.keyless {
+			return zcodeProviderKeyless
+		}
+		return zcodeProviderKeyed
 	}
 	b, err := zcodeProviderRead(path)
 	if err != nil {
-		return false // An I/O failure is not a classification; retry on the next pass.
+		return zcodeProviderUnknown // An I/O failure is not a classification; retry on the next pass.
 	}
 	defer clear(b)
 	if zcodeProviderRevision(path) != stamp {
-		return false
+		return zcodeProviderUnknown
 	}
 	_, key, state, code := zcodeProviderKey(b)
+	if code == "parse_error" {
+		// macrev2-1348-1: ZCode rewrites the file in place; a read caught mid-write is not a classification.
+		return zcodeProviderUnknown
+	}
 	keyless := (state != "" && (code == "unsupported_login" || code == "no_key")) || (state == "" && strings.TrimSpace(key) == "")
 	zcodeKeylessMemo[path] = zcodeKeylessEntry{stamp, keyless}
-	return keyless
+	if keyless {
+		return zcodeProviderKeyless
+	}
+	return zcodeProviderKeyed
 }
 
 type zcodeKeylessEntry struct {

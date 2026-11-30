@@ -4,6 +4,7 @@ import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanDockResources
 import ModelPlanOfficialDock
+@testable import ModelPlanAppIntegration
 
 /// b8-owner-10/11 (owner 2026-11-30): every subscription ring and card shows the vendor's white mark (its alpha only,
 /// filled white); a vendor without a mark shows a white monogram in the same box, never a coloured image, never a blank.
@@ -66,6 +67,25 @@ import ModelPlanOfficialDock
                 XCTAssertLessThanOrEqual(max(abs(d[0] - d[1]), abs(d[1] - d[2]), abs(d[0] - d[2])), 8, "\(name): the mark adds a colour \(d)")
             }
             XCTAssertGreaterThan(changed, 0, "\(name): nothing drawn in the ring's centre")
+        }
+    }
+
+    /// macrev2-1348-2: a card whose subscription has no vendor mark shows the ring's monogram, white, in the standard mark box.
+    func testEverySubscriptionCardShowsTheRingsWhiteMonogramWhenThereIsNoMark() throws {
+        for name in ["Synthetic Tool", "Grok · 2", "智谱清言"] {
+            let image = StaticDockPreviewHost.cardMonogram(name)
+            XCTAssertEqual(image.accessibilityDescription, DockVendorFallback.mark(name), "the card's monogram is the ring's")
+            XCTAssertEqual(image.size.width, StaticDockPreviewHost.cardMarkSize, accuracy: 0.01)
+            XCTAssertEqual(image.size.height, StaticDockPreviewHost.cardMarkSize, accuracy: 0.01)
+            var rect = CGRect(origin: .zero, size: image.size)
+            let cg = try XCTUnwrap(image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
+            let px = try pixels(cg)
+            var covered = 0
+            for at in stride(from: 0, to: px.count, by: 4) where px[at + 3] > 0 {
+                covered += 1
+                for channel in 0..<3 { XCTAssertLessThanOrEqual(abs(Int(px[at + channel]) - Int(px[at + 3])), 2, "\(name): the monogram is not white") }
+            }
+            XCTAssertGreaterThan(covered, 0, "\(name): the card's mark box is empty")
         }
     }
 }

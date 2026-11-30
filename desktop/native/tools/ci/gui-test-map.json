@@ -343,6 +343,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "StatusItemLaunchTests",
+          "SubscriptionMarksAreWhiteTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -404,6 +405,7 @@
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "SubscriptionMarksAreWhiteTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

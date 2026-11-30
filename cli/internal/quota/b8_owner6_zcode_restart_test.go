@@ -181,6 +181,74 @@ func TestB8Owner6ForgetDropsKeptVerdict(t *testing.T) {
 	}
 }
 
+// macrev2-1348-1: a scheduled refresh that reads the provider file while ZCode is rewriting it (incomplete JSON), or
+// that fails to read it at all, proved nothing: the sign-in route and the last good reading stay. Only a complete
+// revision that selects a key moves the route, and nothing is sent before that move.
+func TestB8Owner6IncompleteProviderRewriteKeepsTheSignIn(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("Z_AI_API_KEY", "")
+	t.Cleanup(zcodeForgetKeylessMemo)
+	oldRead := zcodeProviderRead
+	t.Cleanup(func() { zcodeProviderRead = oldRead })
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	z := readSignedInBehindStaleProviderFile(t, cache, now)
+	home, _ := os.UserHomeDir()
+	kept := func(step string, at time.Time) {
+		t.Helper()
+		p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+		if !zcodeLoginRoute(p, "zai") {
+			t.Fatalf("%s: the sign-in route was dropped", step)
+		}
+		r, s, _ := zcodeReport(t, cache, at)
+		if zcodeAccount(r) == nil || s.Status == "missing" {
+			t.Fatalf("%s: the last good reading disappeared (source %+v)", step, s)
+		}
+	}
+	refresh := func(step string, at time.Time) error {
+		t.Helper()
+		p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+		return ExecuteScopeRefresh(context.Background(), p, consent.ScopeZaiAccountUsageSavedLogin, at)
+	}
+
+	// 1. ZCode is caught mid-write: the new revision holds half a JSON document.
+	time.Sleep(10 * time.Millisecond)
+	half := zcodeTemplateProvider[:len(zcodeTemplateProvider)/2]
+	writeZCodeProviders(t, home, half)
+	if err := refresh("incomplete rewrite", now.Add(20*time.Minute)); errors.Is(err, consent.ErrReaderBusy) {
+		t.Fatalf("an incomplete provider file moved the route: %v", err)
+	}
+	kept("incomplete rewrite", now.Add(21*time.Minute))
+
+	// 2. The next revision cannot be read at all (a transient I/O failure).
+	time.Sleep(10 * time.Millisecond)
+	writeZCodeProviders(t, home, zcodeStaleProviderFiles["account_selection"])
+	zcodeProviderRead = func(string) ([]byte, error) { return nil, codeError("file_unreadable", "configuration unavailable") }
+	if err := refresh("read failure", now.Add(45*time.Minute)); errors.Is(err, consent.ErrReaderBusy) {
+		t.Fatalf("a failed provider-file read moved the route: %v", err)
+	}
+	kept("read failure", now.Add(46*time.Minute))
+	zcodeProviderRead = oldRead
+	if _, err := os.Stat(zcodeKeylessPath(cache)); err != nil {
+		t.Fatalf("the kept verdict was dropped without a key being found: %v", err)
+	}
+
+	// 3. ZCode finishes with a file that selects a key: the route moves, with no request sent first.
+	time.Sleep(10 * time.Millisecond)
+	writeZCodeProviders(t, home, zcodeTemplateProvider)
+	before := z.calls.Load()
+	if err := refresh("keyed rewrite", now.Add(90*time.Minute)); !errors.Is(err, consent.ErrReaderBusy) {
+		t.Fatalf("a provider file with a key did not move the route: %v", err)
+	}
+	if z.calls.Load() != before {
+		t.Fatal("a request was sent before the route moved")
+	}
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	if g, ok := p.ReaderAccessGrant("zai"); !ok || g.ConfigSource == nil || g.ConfigSource.Tool != "zcode" {
+		t.Fatal("the keyed provider file did not get its route")
+	}
+}
+
 // flapServer answers the quota endpoint with a status the test switches between reads.
 type flapServer struct {
 	calls, status atomic.Int32

@@ -172,7 +172,13 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   // Unknown vendors have no mark; never turn their input into an image URL.
   for(const image of host.querySelectorAll<HTMLImageElement>('img[src="assets/brands/../../neutral.png"]'))image.remove();
   // b8-owner-11: a key without a vendor mark shows a white monogram in the mark's box, never a blank (the Dock's rule).
-  for(const mono of host.querySelectorAll<HTMLElement>('.ek .lamp.mono'))mono.textContent=keyMonogram(mono.closest('.ek')?.querySelector<HTMLElement>('.ek-name')?.dataset.full??'');
+  const keyName=(e:Element)=>e.closest('.ek')?.querySelector<HTMLElement>('.ek-name')?.dataset.full??'';
+  for(const mono of host.querySelectorAll<HTMLElement>('.ek .lamp.mono'))mono.textContent=keyMonogram(keyName(mono));
+  // macrev2-1348-3: a mark the bundle does not ship (the Community edition has no vendor marks) or that fails to load becomes
+  // the same white monogram, never a broken image or an empty key. Load errors are dispatched after this synchronous pass.
+  for(const image of host.querySelectorAll<HTMLImageElement>('.ek img.lamp'))image.addEventListener('error',()=>{
+   const mono=document.createElement('span');mono.className='lamp mono';mono.setAttribute('aria-hidden','true');mono.textContent=keyMonogram(keyName(image));image.replaceWith(mono);
+  },{once:true});
   for(const b of host.querySelectorAll<HTMLButtonElement>('.ek[data-sub]')){const member=seen.get(b.dataset.sub??'');if(member){b.dataset.scope=member.key;b.dataset.unstable=String(member.unstable);const name=locale==='en'?member.row.name.en:member.row.name.zh;const digit=b.querySelector('.ki')?.textContent??'';const shortcut=ht(locale,'host.shortcutKey',{digit});// The key's accessible NAME stays "name · shortcut" (stable for assistive tech and the native host); the card's facts ride as its description.
    b.setAttribute('aria-description',[b.dataset.hcFacts?.split('\n').join(' · '),b.dataset.hcBasis].filter(Boolean).join(' · '));b.setAttribute('aria-label',`${name} · ${shortcut}`);b.dataset.hcFacts=[b.dataset.hcFacts,shortcut].filter(Boolean).join('\n');const label=b.querySelector<HTMLElement>('.ek-name');label?.removeAttribute('title');/* the shared hover card replaces the native tooltip */}}
   const all=host.querySelector<HTMLButtonElement>('.ek[data-all]');if(all){all.dataset.scope='';const shortcut=ht(locale,'host.shortcutKey',{digit:0});all.setAttribute('aria-label',`${ht(locale,'host.allScope')} · ${shortcut}`);all.title=shortcut;}

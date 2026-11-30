@@ -228,7 +228,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	rerouted := false
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode" &&
 		(selected == nil || selected["zai"]) && (g.StillValid == nil || g.StillValid()) {
-		if zcodeProviderFileKeylessKept(p.Cache, g.ConfigSource.SettingsPath, g.Publish) {
+		if zcodeProviderFileKeylessKept(p.Cache, g.ConfigSource.SettingsPath, g.Publish) == zcodeProviderKeyless {
 			// Paths is passed by value but its grants map is shared with callers.
 			// Reselect only this refresh; planners may be reading the original map.
 			grants := make(map[string]ReaderGrant, len(p.ReaderAccess.Grants))
@@ -253,7 +253,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		_, mode := consent.Current()
 		file := ZCodeProviderConfig(home)
 		if _, err := os.Lstat(file); err == nil && home != "" && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
-			!zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) {
+			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
 			return fmt.Errorf("zai route moved to the provider key: %w", consent.ErrReaderBusy)
 		}
 	}
