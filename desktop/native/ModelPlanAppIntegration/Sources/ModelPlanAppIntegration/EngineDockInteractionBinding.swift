@@ -55,16 +55,6 @@ import ModelPlanSettings
         Task { [weak self] in
             guard let self, self.active, self.generation == token else { return }
             let editor = self.application.editor
-            // Invariant: a user's reorder is never dropped because an unrelated save is still in flight
-            // (the editor refuses overlapping saves with editInProgress). Wait for it, then validate.
-            // The bound is a monotonic deadline, checked on every wake-up before the editor state: a late wake-up
-            // after expiry rejects the reorder even when the editor has just become idle.
-            let deadline = ContinuousClock.now + .seconds(2)
-            while editor.isSaving {
-                try? await Task.sleep(for: .milliseconds(10))
-                if ContinuousClock.now >= deadline { self.controller.orderRejected(request.id); return }
-            }
-            guard self.active, self.generation == token else { return }
             guard let snapshot = editor.snapshot,
                   snapshot.preferences.subscriptions == request.expected,
                   editor.context.subscriptions.map(\.id).filter(request.catalogue.contains) == request.catalogue,

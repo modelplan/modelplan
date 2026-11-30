@@ -225,58 +225,6 @@ actor EntrySyntheticClient: EngineClient {
         await store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: context, nextFloor: nil)))
         XCTAssertFalse(paired.isCurrent(second.sourceToken))
     }
-    /// A keyboard reorder pressed while another save is in flight waits for it and is saved, not rejected with editInProgress.
-    func testOptionArrowPressedDuringAnotherSaveIsSavedAfterIt() async throws { try await optionArrowDuringSave(holdMilliseconds: 50, saved: true) }
-    /// Held past the two-second deadline, the reorder is rejected and never applied later.
-    func testOptionArrowHeldPastTheDeadlineIsRejectedNotAppliedLate() async throws { try await optionArrowDuringSave(holdMilliseconds: 2300, saved: false) }
-    private func optionArrowDuringSave(holdMilliseconds: Int, saved expectSaved: Bool) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dock-keyboard-busy-" + UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
-        let snapshot = try Self.rows(weekly: 75, secondWeekly: 55)
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
-            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
-        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
-        let editor = app.settingsHost.application.editor
-        let dock = app.composition.dock, view = dock.dockView
-        let first = "aaaaaaaaaaaaaaaa", second = "bbbbbbbbbbbbbbbb"
-        for _ in 0..<200 where editor.isSaving { try await Task.sleep(for: .milliseconds(10)) }
-
-        let arrived = expectation(description: "first save in its observers")
-        var continuation: CheckedContinuation<Void, Never>?, blocked = false
-        let observer = editor.observeCommittedEdits { _ in
-            guard !blocked else { return }
-            blocked = true; arrived.fulfill()
-            await withCheckedContinuation { continuation = $0 }
-        }
-        let busy = Task { try await editor.commit(SettingsB20Edit.motion(.on)) }
-        await fulfillment(of: [arrived], timeout: 2)
-        XCTAssertTrue(editor.isSaving)
-
-        let children = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-        let focused = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.subscription." + first })
-        focused.setAccessibilityFocused(true)
-        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option],
-            timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
-            isARepeat: false, keyCode: 125))
-        view.keyDown(with: key)
-        try await Task.sleep(for: .milliseconds(holdMilliseconds))
-        continuation?.resume(); _ = try await busy.value
-        editor.removeCommitObserver(observer)
-        if expectSaved {
-            let deadline = ContinuousClock.now + .seconds(3)
-            while (view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") != true && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-        } else { try await Task.sleep(for: .milliseconds(300)) }
-        let saved = await settings.snapshot()
-        XCTAssertEqual(saved.preferences.subscriptions.order == [second, first], expectSaved)
-        XCTAssertEqual((view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") == true, expectSaved)
-    }
     func testD18NormalOptionArrowsSaveAndAnnounceWithEitherReduceMotionSource() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dock-keyboard-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -293,6 +241,7 @@ actor EntrySyntheticClient: EngineClient {
         let application = app.settingsHost.application
         let dock = app.composition.dock, view = dock.dockView
         let first = "aaaaaaaaaaaaaaaa", second = "bbbbbbbbbbbbbbbb"
+        for _ in 0..<200 where application.editor.isSaving { try await Task.sleep(for: .milliseconds(10)) }
         var environment = application.editor.environment
         func optionArrow(keyCode: UInt16, order: [String], announcement: String) async throws {
             XCTAssertTrue(dock.interactionEnvironment().reducedMotion)
@@ -320,7 +269,7 @@ actor EntrySyntheticClient: EngineClient {
 
         environment.reduceMotion = false
         application.update(environment: environment)
-        // The previous reorder keeps the editor busy until its observers acknowledge; never start over it.
+        // The previous reorder keeps the editor busy until its commit observers acknowledge; never start over it.
         for _ in 0..<200 where application.editor.isSaving { try await Task.sleep(for: .milliseconds(10)) }
         _ = try await application.editor.commit(SettingsB20Edit.motion(.on))
         try await optionArrow(keyCode: 126, order: [first, second], announcement: "position 1 of 2")
