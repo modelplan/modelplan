@@ -119,14 +119,14 @@ interface Pop {
 const POP_ATTR='calPop';
 /** The picked day's marks go with its popover (no repaint needed). */
 const unselect=(box:HTMLElement)=>{for(const e of box.querySelectorAll<HTMLElement>('.sel')){e.classList.remove('sel');if(e.hasAttribute('aria-pressed'))e.setAttribute('aria-pressed','false');}};
-const intlTag=(locale:Locale)=>locale==='en'?'en-US':'zh-CN';
+const intlTag=(locale:Locale)=>locale==='en'?'en':'zh-CN';
 /** "11月30日" / "Nov 30". */
 const dateWords=(at:number,locale:Locale)=>new Intl.DateTimeFormat(intlTag(locale),{month:'short',day:'numeric'}).format(at);
 /** The header's day: "11月30日 周一" / "Mon, Nov 30". */
-const headDay=(at:number,locale:Locale)=>locale==='en'?weekday(at)+', '+dateWords(at,locale):dateWords(at,locale)+' '+weekday(at);
+const headDay=(at:number,locale:Locale)=>t('cal.headDay',{d:dateWords(at,locale),w:weekday(at)});
 /** A popover's day: "周三 12月2日" / "Wed Dec 2". */
 const popDay=(at:number,locale:Locale)=>weekday(at)+' '+dateWords(at,locale);
-const rangeWords=(a:number,b:number,locale:Locale)=>locale==='en'?dateWords(a,locale)+'–'+dateWords(b,locale):dateWords(a,locale)+' – '+dateWords(b,locale);
+const rangeWords=(a:number,b:number,locale:Locale)=>t('cal.range',{a:dateWords(a,locale),b:dateWords(b,locale)});
 /** "58m", "2h35m", "1d20h": how far ahead a moment is. */
 const rel=(ms:number)=>{const m=Math.max(1,Math.round(ms/60_000));if(m<60)return m+'m';const h=Math.floor(m/60);if(h<24)return m%60?h+'h'+String(m%60).padStart(2,'0')+'m':h+'h';const d=Math.floor(h/24);return h%24?d+'d'+(h%24)+'h':d+'d';};
 /** A short chip word for a drawn reset ("5小时", "每周", the monthly window's name). */

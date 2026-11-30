@@ -415,7 +415,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
    const model=calendarModel(data,renderedNow||d.now),member=calFilter===null?undefined:model.subs.find(x=>x.key===calFilter);if(!member)calFilter=null;
    paintCalendarPage(page,filterModel(model,calFilter),{locale,range:rangeNow(),filter:calFilter,filterName:member?(locale==='en'?member.name.en:member.name.zh).split(' / ')[0]!:null,day:calDay,
     clearFilter(){calFilter=null;paint(true);},pickDay(day){calDay=day;paint(true);},wider(){if(!onRange?.('7d')){uiRangeLocal='7d';paint(true);}}});
-  }else delete page.dataset.calPop;// D499: a day's popover belongs to the 日历 page and is forgotten when another page shows
+  }else delete page.dataset.calPop; // D499: a day's popover belongs to the calendar page and is forgotten when another page shows
   // The study's measured chart area (mfd.js): the heatmap takes the largest cells its area allows, so it is drawn at the
   // measured size, again once if that size changed.
   if(!d.empty&&selected===0&&uiChart==='grid'){const area=page.querySelector<HTMLElement>('[data-fill="ov"]'),size=area?{w:Math.floor(area.clientWidth),h:Math.floor(area.clientHeight)}:null;if(size&&size.w>0&&size.h>0&&(gridFill?.w!==size.w||gridFill?.h!==size.h)){gridFill=size;page.innerHTML=inertStyles(modules[selected].render(d,{...ui,fill:{ov:size}}));}}

@@ -46,6 +46,8 @@ register('cal', {
   until: ['line', '至 {d}', 'until {d}'],
   in: ['lcd', '{t} 后', 'in {t}'],
   // D499: the day, week and month views.
+  headDay: ['lcd', '{d} {w}', '{w}, {d}'],
+  range: ['lcd', '{a} – {b}', '{a}–{b}'],
   next24h: ['lcd', '接下来 24 小时', 'Next 24 hours'],
   tomorrow: ['lcd', '明天', 'Tomorrow'],
   before: ['line', '之前：{x}', 'Before: {x}'],
