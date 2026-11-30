@@ -61,10 +61,20 @@ class GitHub:
         except (OSError, ValueError, subprocess.SubprocessError):
             raise FetchFailure('github-metadata-request-failed') from None
 
-    def download(self, route, destination):
+    def release_asset(self, tag, name):
+        # A durable copy of the approved helper; its bytes are still checked against the pin.
+        try:
+            release = self.api(f'repos/{REPOSITORY}/releases/tags/{tag}')
+        except FetchFailure:
+            return None
+        found = [a for a in (release.get('assets') or []) if isinstance(a, dict) and a.get('name') == name] if isinstance(release, dict) else []
+        return found[0] if len(found) == 1 else None
+
+    def download(self, route, destination, accept=None):
         try:
             with destination.open('xb') as file:
-                subprocess.run(['gh', 'api', '--hostname', 'github.com', route], check=True, stdout=file, stderr=subprocess.PIPE, timeout=120)
+                header = ['-H', 'Accept: ' + accept] if accept else []
+                subprocess.run(['gh', 'api', '--hostname', 'github.com', *header, route], check=True, stdout=file, stderr=subprocess.PIPE, timeout=120)
         except (OSError, subprocess.SubprocessError):
             raise FetchFailure('github-artifact-download-failed') from None
 
@@ -114,19 +124,31 @@ def acquire(output, *, pin_path=DEFAULT_PIN, github=None):
             or not 0 <= listing['total_count'] <= 100 or not isinstance(listing.get('artifacts'), list)):
         raise FetchFailure('ambiguous-artifact-inventory')
     matches = [a for a in listing['artifacts'] if a.get('name') == pin['artifactName']]
-    if len(matches) != 1:
+    if len(matches) > 1:
         raise FetchFailure('approved-artifact-not-unique')
-    artifact = matches[0]
-    if (artifact.get('expired') is not False or type(artifact.get('id')) is not int or artifact['id'] <= 0
+    artifact = matches[0] if matches else None
+    if artifact is not None and artifact.get('expired') is True:
+        artifact = None
+    if artifact is not None and (type(artifact.get('id')) is not int or artifact['id'] <= 0
             or type(artifact.get('size_in_bytes')) is not int or not 0 < artifact['size_in_bytes'] <= MAX_ARCHIVE
             or (artifact.get('workflow_run') or {}).get('id') != run['id']):
         raise FetchFailure('invalid-or-expired-approved-artifact')
+    route, accept, source, identity = None, None, 'actions-artifact', None
+    if artifact is not None:
+        route, identity = f'repos/{REPOSITORY}/actions/artifacts/{artifact["id"]}/zip', artifact['id']
+    else:
+        short = pin['sha256'][:8]
+        asset = github.release_asset(f'credential-helper-{short}', f'u7-credential-helper-{short}.zip')
+        if (not isinstance(asset, dict) or type(asset.get('id')) is not int or asset['id'] <= 0
+                or type(asset.get('size')) is not int or not 0 < asset['size'] <= MAX_ARCHIVE):
+            raise FetchFailure('approved-artifact-missing-or-expired')
+        route, accept, source, identity = f'repos/{REPOSITORY}/releases/assets/{asset["id"]}', 'application/octet-stream', 'release-asset', asset['id']
     output = Path(output).absolute()
     if '\n' in str(output) or '\r' in str(output) or output.resolve() != output or output.exists():
         raise FetchFailure('use-new-unlinked-artifact-output')
     output.mkdir(parents=True)
     archive = output / 'download.zip'
-    github.download(f'repos/{REPOSITORY}/actions/artifacts/{artifact["id"]}/zip', archive)
+    github.download(route, archive, accept) if accept else github.download(route, archive)
     directory = output / 'artifact'
     unpack(archive, directory)
     binary = directory / 'modelplan-credential-agent'
@@ -135,7 +157,7 @@ def acquire(output, *, pin_path=DEFAULT_PIN, github=None):
     if (not isinstance(descriptor, dict) or actual != pin['sha256'] or descriptor.get('sha256') != pin['sha256']
             or type(descriptor.get('bytes')) is not int or descriptor['bytes'] != binary.stat().st_size):
         raise FetchFailure('independent-helper-pin-mismatch')
-    provenance = {**pin, 'repository': REPOSITORY, 'sourceCommit': run['head_sha'], 'artifactID': artifact['id']}
+    provenance = {**pin, 'repository': REPOSITORY, 'sourceCommit': run['head_sha'], 'artifactID': identity, 'artifactSource': source}
     (output / 'download-receipt.json').write_text(json.dumps(provenance, sort_keys=True) + '\n')
     return {'environment': {'MODELPLAN_CREDENTIAL_AGENT_ARTIFACT': str(directory),
                             'MODELPLAN_CREDENTIAL_AGENT_SHA256': pin['sha256']}, 'approval': provenance}
