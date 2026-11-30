@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanCockpitWeb
 import ModelPlanCore
 import ModelPlanInstruments
 import ModelPlanShell
@@ -39,6 +40,10 @@ import ModelPlanSettings
             context.about.appVersion = info["CFBundleShortVersionString"] as? String ?? info["CFBundleVersion"] as? String ?? "unknown"
         }
         context.licenseNotices = CommunityBundledNotices.load(bundle: bundle)
+        // b8-owner-13 / D500: Settings shows the size really drawn beside a cockpit size the screen cannot hold.
+        context.cockpitActualPercent = { raw in
+            CockpitShellLayout.actualPercent(size: CockpitSize(rawValue: raw) ?? .automatic, screens: CockpitScreenSelection.system())
+        }
         let verified = availability.reason == nil && availability.canInspect
         context.about.cliVersion = verified ? CommunityConsentBundleIdentity.version : "unknown"
         context.about.cliState = verified ? .ready : .unavailable

@@ -60,6 +60,16 @@ export function cardUsage(h:History,range:CardRange):Map<string,CardUse>{
  return out;
 }
 
+/** The whole of the range's tokens a card's share is a share of (macrevb-1364-3): every cost row including the `unknown` one the publication cannot
+ *  name, else the ranking's total. A share on the Models page divides by this, never by the models it happens to list. */
+export function cardTotal(h:History,range:CardRange):number{
+ const costRows=costRowsOf(h,range);
+ if(costRows){let total=0;for(const r of costRows.slice(0,500))total+=(finite(r.pricedTokens)??0)+(finite(r.unpricedTokens)??0);return total;}
+ const w=windowOf(h,range);let sum=0;
+ for(const e of (w?.top??[]).slice(0,200)){const n=finite(e.observedOutputTokens);if(text(e.name)&&n!==null)sum+=n;}
+ return Math.max(finite(w?.totalObservedOutputTokens)??0,sum);
+}
+
 /** A live session as the current-effort rule reads it. `weight` is its recent token rate (tokens/s) when reported. */
 export type EffortSample={readonly effort:string|null;readonly at:number;readonly weight:number|null};
 export const CURRENT_WINDOW_MS=15*60_000;

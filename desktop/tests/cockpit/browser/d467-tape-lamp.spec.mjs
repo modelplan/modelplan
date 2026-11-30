@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D467 (master spec §6.1 tape, C10 help map): the record strip with nothing running reads the header "Nothing running · recent"
-// over the last-seen sessions in ink-3; the Option help map names the lamp. Both languages, the 636x890 layout, built page.
+// over the last-seen sessions in ink-3; the Option help map names the lamp. D505 (2026-11-30): the live fader lamp is the pale LCD ink
+// (white-cyan) again, not teal and never a subscription brand colour. Both languages, the 636x890 layout, built page.
 // Owner decision D277 (2026-11-16): CKP-STRIP-09 / CKP-STRIP-16 / CKP-STRIP-17 on the built page through its normal
 // bridge, with synthetic data only. A strip line reads chip · tool · project · model + effort · elapsed · tokens · right
 // end; the right end is "● 58 t/s" with the cursor while running, "6m ago" when idle. The strip is "now".

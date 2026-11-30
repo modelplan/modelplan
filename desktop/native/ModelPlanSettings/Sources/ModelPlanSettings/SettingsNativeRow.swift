@@ -255,6 +255,12 @@ import AppKit
                         ?? SettingsWords.text("Disconnected display", "已断开的显示器", language)
                 }
             }
+            if key == .cockpitSize, let actual = context.cockpitActualPercent {
+                for item in popup.itemArray {
+                    guard let raw = item.representedObject as? String else { continue }
+                    item.title = SettingsCockpitSizeText.title(raw: raw, actual: actual(raw), language: language)
+                }
+            }
             let unstableReason = context.subscriptions.first { $0.id == id }?.persistenceDisabledReason?.value(language)
             popup.isEnabled = enabled && !saving && unstableReason == nil
             if key == .countdown { popup.isEnabled = popup.isEnabled && holdAvailable && p.opening == .hold }
