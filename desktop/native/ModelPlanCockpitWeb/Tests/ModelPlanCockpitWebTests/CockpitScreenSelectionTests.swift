@@ -291,14 +291,19 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
     session.detached = true
-    let origin = CGPoint(x: 200, y: 0)
+    // D204 + D500: the cockpit is taller than A's room (its flame hangs below). An origin whose body is on screen is kept.
+    let home = try XCTUnwrap(page.placement()).frame
+    let origin = CGPoint(x: 200, y: home.minY + 5)
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement())
-    // D500: the cockpit is taller than A's room (its flame hangs below), so the top rule pulls the bottom-flush origin down.
-    XCTAssertEqual(placed.frame.origin.x, origin.x, "replayed where it was left")
-    XCTAssertEqual(placed.frame.maxY, a.visibleFrame.maxY, "under the menu bar, its flame below the visible frame")
+    XCTAssertEqual(placed.frame.origin, origin, "replayed where it was left")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: a.visibleFrame))
+    // A bottom-flush origin has its body's top above the menu bar: it moves down by the least needed.
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    let pulled = try XCTUnwrap(page.placement())
+    XCTAssertEqual(pulled.frame.origin.x, 200); XCTAssertEqual(pulled.frame.maxY, a.visibleFrame.maxY, accuracy: 1e-9)
     // Partly off A's bottom: pulled back inside A rather than dropped.
     let clamped = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 1300, y: -100), size: CGSize(width: 400, height: 300), screens: [a, b]))
     assertInside(clamped, a.visibleFrame, "clamped into the display it overlaps most")

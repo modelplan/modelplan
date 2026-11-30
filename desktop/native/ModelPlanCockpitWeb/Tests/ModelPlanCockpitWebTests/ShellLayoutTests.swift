@@ -292,7 +292,8 @@ final class ShellLayoutTests: XCTestCase {
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
         let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
-        XCTAssertEqual(rootBottom, usable.minY, accuracy: 2, "the hull's bottom on the visible frame's bottom edge (whole-point rounding of the canvas and the overhang)")
+        // D500: the body (root plus the bell row) reaches the visible frame's bottom; only the flame-only strip hangs below.
+        XCTAssertEqual(rootBottom - CockpitShellLayout.bellRow * value.scale, usable.minY, accuracy: 2, "the body's bottom on the visible frame's bottom edge (whole-point rounding)")
         XCTAssertGreaterThanOrEqual(rootBottom, usable.minY - 1e-9, "the hull itself never goes off screen")
         XCTAssertLessThan(moved.minY, usable.minY, "the flame runs off the bottom")
         XCTAssertEqual(moved.size, value.frame.size)

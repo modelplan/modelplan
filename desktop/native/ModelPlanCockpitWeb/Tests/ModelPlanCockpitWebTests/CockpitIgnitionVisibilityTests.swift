@@ -172,13 +172,20 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: pressOnB)
     session.detached = true
-    let origin = CGPoint(x: 200, y: 0)
+    // D204 + D500: the cockpit is taller than A's room (its flame hangs below). A remembered origin whose BODY is on screen
+    // (under the top edge, only the flame below the bottom edge) is replayed as it was.
+    let home = try XCTUnwrap(page.placement()).frame
+    let origin = CGPoint(x: 200, y: home.minY + 5)
+    XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
-    // D500: the cockpit is taller than A's room (its flame hangs below), so the top rule pulls the remembered bottom-flush origin down.
     let placed = try XCTUnwrap(page.placement()).frame
-    XCTAssertEqual(placed.origin.x, origin.x, "at its last position")
-    XCTAssertEqual(placed.maxY, a.visibleFrame.maxY, "under the menu bar, its flame below the visible frame")
+    XCTAssertEqual(placed.origin, origin, "at its last position")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed, in: a.visibleFrame))
+    // An origin whose body would leave the frame (bottom-flush: the body's top is above the menu bar) moves by the least needed.
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    let pulled = try XCTUnwrap(page.placement()).frame
+    XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
 }
