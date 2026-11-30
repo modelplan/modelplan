@@ -91,7 +91,17 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
 	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
-	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
+	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
+	send := func(v any) error {
+		b, _ := json.Marshal(v)
+		if _, err := in.Write(append(b, '\n')); err != nil {
+			if ctx.Err() != nil {
+				return codeError("timeout", "timed out")
+			}
+			return codeError("closed", "kiro-cli closed")
+		}
+		return nil
+	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	wait := func(id int) (json.RawMessage, error) {
@@ -175,6 +185,11 @@ type kiroBreakdown struct {
 	Limit        kiroNum `json:"limit"`
 	Percentage   kiroNum `json:"percentage"`
 	HasLimit     *bool   `json:"hasLimit"`
+	// The service's own dialect (CodexBar KiroUsageLimitsAPI.swift UsageBreakdown): precise counters and a
+	// per-pool reset in Unix seconds.
+	UsageWithPrecision kiroNum         `json:"currentUsageWithPrecision"`
+	LimitWithPrecision kiroNum         `json:"usageLimitWithPrecision"`
+	NextDateReset      json.RawMessage `json:"nextDateReset"`
 }
 
 type kiroPayload struct {
@@ -182,6 +197,7 @@ type kiroPayload struct {
 	BillingCycleReset json.RawMessage `json:"billingCycleReset"` // yyyy-mm-dd, a timestamp or Unix seconds
 	UsageBreakdowns   []kiroBreakdown `json:"usageBreakdowns"`
 	UsageBreakdownLst []kiroBreakdown `json:"usageBreakdownList"`
+	NextDateReset     json.RawMessage `json:"nextDateReset"`
 }
 
 func (p *kiroPayload) breakdowns() []kiroBreakdown {
@@ -262,16 +278,32 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		return e
 	}
 	reset := kiroReset(payload.BillingCycleReset)
+	if reset == nil {
+		reset = kiroReset(payload.NextDateReset)
+	}
+	poolReset := func(b kiroBreakdown) *time.Time {
+		if t := kiroReset(b.NextDateReset); t != nil {
+			return t
+		}
+		return reset
+	}
 	seen := map[string]int{}
 	for _, b := range payload.breakdowns() {
-		if b.HasLimit != nil && !*b.HasLimit || b.Limit.v == nil || !finiteF(*b.Limit.v) || *b.Limit.v <= 0 {
+		limitV, usedV := b.Limit.v, b.Used.v
+		if limitV == nil {
+			limitV = b.LimitWithPrecision.v
+		}
+		if usedV == nil {
+			usedV = b.UsageWithPrecision.v
+		}
+		if b.HasLimit != nil && !*b.HasLimit || limitV == nil || !finiteF(*limitV) || *limitV <= 0 {
 			continue // no bounded pool: no share to show
 		}
-		limit := *b.Limit.v
+		limit := *limitV
 		var used float64
 		switch {
-		case b.Used.v != nil && finiteF(*b.Used.v):
-			used = *b.Used.v
+		case usedV != nil && finiteF(*usedV):
+			used = *usedV
 		case b.Percentage.v != nil && finiteF(*b.Percentage.v):
 			used = *b.Percentage.v / 100 * limit
 		default:
@@ -283,7 +315,7 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		if seen[name] > 1 {
 			name = name + " " + strconv.Itoa(seen[name])
 		}
-		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: poolReset(b), ResetMode: "fixed", ObservedAt: now.UTC()})
 	}
 	if len(e.Windows) == 0 {
 		e.Error = "no limits reported"

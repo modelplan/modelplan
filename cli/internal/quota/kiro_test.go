@@ -157,3 +157,28 @@ func TestParseKiroCurrentShapes(t *testing.T) {
 		t.Fatalf("names = %v, want %s", got, want)
 	}
 }
+
+// macrev2-1369-2: the service's own dialect (precise counters, per-pool Unix reset) reads too.
+func TestParseKiroServiceDialect(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	e := parseKiro(json.RawMessage(`{"usageBreakdownList":[{"resourceType":"CREDIT","currentUsageWithPrecision":250.5,"usageLimitWithPrecision":1000,"nextDateReset":1796083200}],"nextDateReset":1798761600}`), now)
+	if e.Status != "ok" || len(e.Windows) != 1 || *e.Windows[0].UsedPercent != 25.1 || e.Windows[0].ResetsAt == nil || e.Windows[0].ResetsAt.Unix() != 1796083200 {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// macrev2-1369-3: a CLI that closes its stdin after initialize settles as closed, not other.
+func TestKiroClosedAfterInitialize(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kiro-cli")
+	script := "#!/bin/sh\nIFS= read -r line\nexec 0<&-\nsleep 0.3\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nsleep 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "closed" {
+		t.Fatalf("%+v", e)
+	}
+}
