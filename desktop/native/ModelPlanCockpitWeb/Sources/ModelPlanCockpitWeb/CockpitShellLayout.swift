@@ -58,6 +58,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// stay inside it. Sizing by the 905 px root alone would cut the bells (D51: always shown) by 46 pt.
     public static let fitBody: CGFloat = openRoot + bellRow
     public static let width: CGFloat = 636
+    /// D500: the window at 100 % (open canvas plus reserve), the most a window can be. Before the first layout the display of a
+    /// remembered detached origin is judged with it: a 1 x 1 probe at an origin whose flame hangs below the display missed it.
+    public static var fullCanvasSize: CGSize { CGSize(width: width, height: openRoot + baseReserve) }
     /// D444 (owner, 2026-11-25; retires the D51 short version, CKP-SHELL-07's 0.75 switch): there is exactly one layout,
     /// the full cockpit, scaled uniformly to fit the room down to this floor. Below it the cockpit opens forced closed
     /// at the floor scale (the closed window is about three quarters of the open one), so it still fits short rooms.
