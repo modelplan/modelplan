@@ -125,6 +125,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan sync [--force]             refresh the local cache from the verified publication
   modelplan doctor                     show base URL, cache and publication state
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
+  modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
   modelplan update                     explicitly update a standalone/Skill copy from the verified publication pin
@@ -292,6 +293,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return doctorReaders(stdout, stderr, c, *refreshReaders)
+	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "models" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor models [--json] [--lang en|zh]")
+			return exitUsage
+		}
+		return doctorModels(stdout, stderr, c)
 	}
 	if *refreshReaders {
 		fmt.Fprintln(stderr, "--refresh requires doctor readers")

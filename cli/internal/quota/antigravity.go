@@ -454,6 +454,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		UserStatus *struct {
 			Config *struct {
 				Models []struct {
+					Label string `json:"label"`
 					Model struct {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
@@ -476,6 +477,9 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 	var reported []string
 	for _, m := range raw.UserStatus.Config.Models {
 		reported = append(reported, m.Model.Model)
+		if slug := antigravityLabelSlug(m.Label); slug != "" {
+			reported = append(reported, slug)
+		}
 	}
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
@@ -561,4 +565,22 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 		return errors.New("Antigravity loopback listener unavailable")
 	}
 	return nil
+}
+
+// antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
+// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
+// name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
+func antigravityLabelSlug(label string) string {
+	base := strings.ToLower(strings.TrimSpace(label))
+	if i := strings.Index(base, "("); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	slug := strings.Join(strings.Fields(base), "-")
+	if !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") && !strings.HasPrefix(slug, "gpt-") {
+		return ""
+	}
+	if !reportedSlug.MatchString(slug) {
+		return ""
+	}
+	return slug
 }
