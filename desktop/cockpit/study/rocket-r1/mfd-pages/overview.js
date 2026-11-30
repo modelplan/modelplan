@@ -154,7 +154,7 @@ export function heatCells(d, ui, list = hourlySeries(d, ui)) {
     const p = c.per.find(q => q.a.id === s.a.id) || (c.per.push({a: s.a, v: 0}), c.per.at(-1)); p.v += v;
   });
   // b7-owner-5: a day the hourly series has no row for is drawn from its daily total as a day band (every band of the day
-  // lit alike, the total spread over the bands so it scales against the hourly cells beside it); never an empty day while
+  // lit alike, the total spread over the bands so it scales against the hourly cells beside it; b8-owner-5 draws them as the same small cells); never an empty day while
   // the bars have data. A day with any hourly cell keeps its hourly cells. Today's one-row grid is hourly only.
   if (!today) for (let col = 0; col < cols; col++) {
     if (cells.some(c => c.col === col && c.recorded)) continue;
@@ -178,10 +178,8 @@ function heatmap(d, ui) {
   const rects = g.cells.map(x => {
     if (x.step == null) return '';
     const day = md(g.days[x.col], ui), hours = g.today ? `${p2(x.from)}:00` : `${p2(x.from)}:00-${p2(x.to)}:00`;
-    if (x.band) {
-      if (x.row) return '';
-      return `<rect class="hm band s${x.step}" x="${lab + x.col * (cw + gap)}" y="${top}" width="${cw}" height="${g.rows * (ch + gap) - gap}" rx="1.2" data-tip="${tip([`${day} · ${t('mfd.heatDay')}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`), t('mfd.heatDayNote')])}"/>`;
-    }
+    // b8-owner-5: a day without hourly data is the same small cells as an hourly day, every cell lit at the day's level.
+    if (x.band) return `<rect class="hm nohour s${x.step}" x="${lab + x.col * (cw + gap)}" y="${top + x.row * (ch + gap)}" width="${cw}" height="${ch}" rx="1.2" data-tip="${tip([`${day} · ${t('mfd.heatDay')}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`), t('mfd.heatDayNote')])}"/>`;
     return `<rect class="hm s${x.step} ${x.col === g.cols - 1 && x.from <= nowHour && nowHour < x.to ? 'today' : ''}" x="${lab + x.col * (cw + gap)}" y="${top + x.row * (ch + gap)}" width="${cw}" height="${ch}" rx="1.2" data-tip="${tip([`${day} ${hours}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`)])}"/>`;
   }).join('');
   const label = (i, anchor) => `<text class="hm-m" x="${lab + i * (cw + gap) + (anchor === 'end' ? cw : 0)}" y="9" text-anchor="${anchor}">${esc(g.today ? `${p2(i)}h` : md(g.days[i], ui))}</text>`;
