@@ -123,10 +123,13 @@ func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
 	return n.Regions, n.KeyEnv, true
 }
 
+const zaiMembershipKey = "zaiMembership"
+
 type nativeSnap struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	ObservedAt    time.Time       `json:"observedAt"`
-	Providers     []codexbarEntry `json:"providers"`
+	SchemaVersion int                              `json:"schemaVersion"`
+	ObservedAt    time.Time                        `json:"observedAt"`
+	Providers     []codexbarEntry                  `json:"providers"`
+	ZaiMembership map[string]*consent.CaptureStamp `json:"zaiMembership,omitempty"`
 }
 
 func nativePath(cache string) string { return filepath.Join(cache, "observed", "native.json") }
@@ -177,7 +180,7 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) {
+		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || x.Provider == "antigravity" && antigravityRetryDue(p) {
 			return true
 		}
 	}
@@ -219,6 +222,38 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	if p.Admission != nil && p.Admission.Fence() != state.Fence() {
 		return errors.New("consent changed; refresh stopped")
+	}
+	// Classify the provider file only during a live, admitted read, under the
+	// consent reader lock. Route discovery itself remains metadata-only.
+	rerouted := false
+	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode" &&
+		(selected == nil || selected["zai"]) && (g.StillValid == nil || g.StillValid()) {
+		if zcodeProviderFileKeyless(g.ConfigSource.SettingsPath) {
+			// Paths is passed by value but its grants map is shared with callers.
+			// Reselect only this refresh; planners may be reading the original map.
+			grants := make(map[string]ReaderGrant, len(p.ReaderAccess.Grants))
+			for id, grant := range p.ReaderAccess.Grants {
+				grants[id] = grant
+			}
+			p.ReaderAccess = &ReaderAccess{Grants: grants}
+			home, _ := os.UserHomeDir()
+			_, mode := consent.Current()
+			applyZCodeLogin(&p, home, state, mode, glmSourceConfigured(p))
+			// The key route is gone when the saved login took over, or when the login is still
+			// waiting for its Keychain choice (D380) and so holds no route at all.
+			_, hasRoute := p.ReaderAccessGrant("zai")
+			rerouted = zcodeLoginRoute(p, "zai") || !hasRoute
+		}
+	}
+	scope, _ := ctx.Value(refreshScopeKey{}).(string)
+	if scope != "" && (!zaiScopeMatches(p, scope) || rerouted && scope == consent.ScopeZaiAccountUsageAPIKey) {
+		if rerouted {
+			// The memory-only keyless classification moved the route to the saved login during
+			// this check (first read after each engine start). Nothing was read or sent: defer
+			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
+			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
+		}
+		return errors.New("reader scope does not match selected route")
 	}
 	sessionRead := false
 	if selected == nil && !diagnostic {
@@ -281,13 +316,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	generations := manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
-	if old := loadNative(p.Cache); old != nil {
+	old := loadNative(p.Cache)
+	if old != nil {
 		for _, entry := range old.Providers {
 			previous[entry.Provider] = entry
 		}
 	}
 	unlockSnapshot()
-	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{}}
+	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
+		ZaiMembership: zaiMembership(p.Cache, old, state)}
 	if selected != nil {
 		ids := []string{}
 		for provider := range previous {
@@ -306,7 +343,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
-		if !n.budgetDue(p.Cache, now) || !legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now) {
+		// Antigravity "not running" is a quick re-check, and Settings Retry (a changed login generation) is
+		// due at once: neither waits behind the outer failure reservation (the reader keeps its own gates).
+		retry := x.Provider == "antigravity" && antigravityRetryDue(p)
+		if !retry && (!n.budgetDue(p.Cache, now) || !legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)) {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
 				// projection can change its generation or availability.
@@ -320,7 +360,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			continue
 		}
-		if err := reserveReaderAttempt(p.Cache, x.Provider, now.Add(5*time.Minute)); err != nil {
+		reserve := 5 * time.Minute
+		if x.Provider == "antigravity" {
+			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
+		}
+		if err := reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve)); err != nil {
 			if !diagnostic {
 				return err
 			}
@@ -330,31 +374,43 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
 		}
-		key := os.Getenv(x.KeyEnv)
 		readerCtx := productionReaderContext(ctx, p, x.Provider)
-		mk, hasManual, manualErr := loadManualKeyChecked(p.Cache, x.Provider)
-		if manualErr != nil {
-			// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
-			// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
-			e = codexbarEntry{Status: "error", ErrorCode: "file_unreadable", ObservedAt: now.UTC()}
-		} else if hasManual {
-			// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
-			// the only one used; it goes only to the compiled official host of its region.
-			e, key = fetchManualKey(ctx, nativeClient, x.Provider, mk, now), mk.Key
-		} else if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
+		loginRoute := zcodeLoginRoute(p, x.Provider)
+		var key string
+		var hasManual bool
+		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
-		} else if n.Collect != nil {
-			e = n.Collect(readerCtx, nativeClient, p.Cache, now)
 		} else {
-			// D230: for OpenCode Go only OPENCODE_API_KEY is a detected key; OpenCode's own saved
-			// login is checked for existence by detection and never read here.
-			e = n.Fetch(ctx, nativeClient, x.Region, key, now)
-		}
-		// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
-		// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
-		// provider's request-budget reservation stays, and the next due read uses the new key.
-		if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
-			continue
+			key = os.Getenv(x.KeyEnv)
+			mk, pasted, manualErr := loadManualKeyChecked(p.Cache, x.Provider)
+			hasManual = pasted
+			if manualErr != nil {
+				// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
+				// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
+				e = codexbarEntry{Status: "error", ErrorCode: "file_unreadable", ObservedAt: now.UTC()}
+			} else if hasManual && x.Provider == "zai" && !zaiPastedKeyAdmitted() {
+				// macrev2-1162-2: a pasted GLM key kept after its own API-key Deny is never sent, whatever
+				// else admitted this provider; the row shows the consent cause instead.
+				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
+			} else if hasManual {
+				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
+				// the only one used; it goes only to the compiled official host of its region.
+				e, key = fetchManualKey(ctx, nativeClient, x.Provider, mk, now), mk.Key
+			} else if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
+				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
+			} else if n.Collect != nil {
+				e = n.Collect(readerCtx, nativeClient, p.Cache, now)
+			} else {
+				// D230: for OpenCode Go only OPENCODE_API_KEY is a detected key; OpenCode's own saved
+				// login is checked for existence by detection and never read here.
+				e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+			}
+			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
+			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
+			// provider's request-budget reservation stays, and the next due read uses the new key.
+			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+				continue
+			}
 		}
 		if e.Status == "ok" {
 			e.ErrorCode = ""
@@ -372,12 +428,22 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "copilot" {
 			e.Source = "runtime"
 		}
-		if x.Provider == "zai" && !IdentityOff() {
+		if x.Provider == "zai" && hasManual {
+			e.ManualKeyGeneration = generations["zai"] // S8: read with this pasted key
+			old := previous[x.Provider]
+			if zaiTransientFailure(e.ErrorCode) && old.ManualKeyGeneration == e.ManualKeyGeneration &&
+				old.ManualKeyGeneration != 0 && captureAllowed(p, x.Provider, old.Admission, false) {
+				e.ObservedAt, e.Windows, e.Plan = old.ObservedAt, old.Windows, old.Plan
+				e.Admission, e.SubscriptionRef = old.Admission, old.SubscriptionRef
+			}
+		}
+		if x.Provider == "zai" && !loginRoute && !IdentityOff() {
 			// One row (owner 2026-11-14): Settings says when the entered key differs from a detected one.
 			// Only the detected key's local reference is kept (the keyed-hash identity map, as for every
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
+		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeIdentityBasis(x), key, now) // a key is one subscription
 		}
@@ -387,6 +453,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		next := now.Add(NativeEvery)
 		if e.Status != "ok" {
 			next = now.Add(nativeRetryAfter)
+			if x.Provider == "antigravity" && e.ErrorCode == "runtime_missing" {
+				next = now.Add(antigravityRecheck) // not running is not a failure
+			}
 		}
 		if err := n.finishBudget(p.Cache, next); err != nil {
 			return err
@@ -418,6 +487,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				continue
 			}
 			kept = append(kept, e)
+			if e.Provider == "zai" {
+				rememberZaiMembership(s.ZaiMembership, &e, state)
+			}
 		}
 		s.Providers = kept
 		// A concurrent key change may have cleared GLM while this refresh was in
@@ -455,13 +527,21 @@ func getJSON(ctx context.Context, c *http.Client, url, key string, v any) error 
 // getJSONAuthorization is getJSON with the complete Authorization value supplied by the
 // caller, for a vendor contract that takes the key without a scheme prefix.
 func getJSONAuthorization(ctx context.Context, c *http.Client, url, authorization string, v any) error {
+	return getJSONHeaders(ctx, c, url, map[string]string{"Authorization": authorization}, v)
+}
+
+// getJSONHeaders is getJSONAuthorization with further fixed request headers (each reader's request
+// set pins which names are allowed).
+func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map[string]string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return codeError("other", "bad request")
 	}
-	req.Header.Set("Authorization", authorization)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "modelplan")
 	resp, err := c.Do(req)
@@ -488,6 +568,15 @@ func getJSONAuthorization(ctx context.Context, c *http.Client, url, authorizatio
 	return nil
 }
 
+func nativeProviderIDs() []string {
+	ids := make([]string, 0, len(nativeReaders))
+	for id := range nativeReaders {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 // applyNative adds one account per native provider with a recent usable reading, and one source
 // status per native provider saying what was read or why not.
 func applyNative(r *Report, p Paths, now time.Time) {
@@ -506,8 +595,10 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			legacySelections[s.Provider] = true
 		}
 	}
-	for provider, n := range nativeReaders {
-		if n.Managed != nil && !legacySelections[provider] {
+	// Sorted, so the report (and every snapshot built from it) has one order; map order
+	// changed the sources between identical reads and published a new snapshot (G3-147).
+	for _, provider := range nativeProviderIDs() {
+		if n := nativeReaders[provider]; n.Managed != nil && !legacySelections[provider] {
 			if _, pending := PolicyPending(provider); pending {
 				if p.ReaderAccess == nil {
 					// Legacy cache-only readers report the veto only when a retained capture
@@ -529,6 +620,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		}
 	}
 	s := loadNative(p.Cache)
+	admission := admissionFor(p)
+	if admission.Mode() == consent.Automatic && !nativeOff() {
+		_, pending := PolicyPending("zai")
+		r.ZaiSubscriptionEstablished = !pending && len(zaiMembership(p.Cache, s, admission.State())) != 0
+	}
 	by := map[string]codexbarEntry{}
 	if s != nil {
 		for _, e := range s.Providers {
@@ -548,8 +644,39 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		}
 		st := SourceStatus{Source: "native:" + x.Provider}
 		e, ok := by[x.Provider]
-		if ok && e.Status == "ok" && !captureAllowed(p, x.Provider, e.Admission, false) {
+		if x.Provider == "zai" {
+			g, granted := p.ReaderAccessGrant(x.Provider)
+			login := zcodeLoginRoute(p, x.Provider)
+			_, pasted, err := loadManualKeyChecked(p.Cache, x.Provider)
+			switch {
+			case login:
+				if ok && (e.Status == "ok" || len(e.Windows) != 0) {
+					ctx := productionReaderContext(context.Background(), p, x.Provider)
+					access, blocked := zaiConfigAdmission(ctx)
+					// Saved-login results become visible only after the aggregate write.
+					ok = blocked == "" && e.ZCodeLoginGeneration != "" && e.ZCodeLoginGeneration == access.LoginGeneration
+				}
+			case err != nil || pasted:
+				ok = err == nil && ok && glmEntryOfPastedKey(p.Cache, e)
+			case granted && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode":
+				// The typed cache carries the exact credential generation. An aggregate
+				// capture can lag behind a provider-file change or a concurrent refresh.
+				ctx := productionReaderContext(context.Background(), p, x.Provider)
+				access, blocked := zaiConfigAdmission(ctx)
+				state := loadZaiConfigState(p.Cache)
+				ok = blocked == "" && state.LoginGeneration == access.LoginGeneration
+				if ok {
+					e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
+				}
+			}
+		}
+		if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
 			ok = false
+		}
+		if ok && x.Provider == "zai" {
+			account := Account{Windows: append([]Window(nil), e.Windows...)}
+			pruneReaderWindows(&account, now)
+			e.Windows = account.Windows
 		}
 		switch {
 		case x.Blocked == "no-native-reader":
@@ -581,6 +708,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
+			if x.Provider == "zai" && zaiTransientFailure(e.ErrorCode) && len(e.Windows) > 0 {
+				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
+					Via: "native", Subscription: e.binding("api-key"), retained: true}
+				r.Accounts = append(r.Accounts, account)
+			}
 		case len(e.Windows) == 0:
 			st.Status, st.Reason = "empty", "no usage windows"
 		default:
@@ -595,7 +727,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels})
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels,
+				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now)})
 		}
 		r.Sources = append(r.Sources, st)
 	}
@@ -618,11 +751,42 @@ func kimiCacheMatches(cache string, x Selection, e codexbarEntry) bool {
 	return ref != "" && ref == e.SubscriptionRef
 }
 
+// A rejected or unreadable credential cannot keep a previously valid reading on screen.
+func zaiTransientFailure(code string) bool {
+	switch code {
+	case "timeout", "network", "http_429", "http_5xx":
+		return true
+	}
+	return false
+}
+
+// glmEntryOfPastedKey: e is reference-only, or was read with the pasted GLM key saved now.
+func glmEntryOfPastedKey(cache string, e codexbarEntry) bool {
+	if e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0 {
+		return true
+	}
+	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)["zai"]
+}
+
 // A throttled sweep still applies current generation/admission to typed caches.
 // It must not call a collector just to invalidate an old aggregate account.
 func projectLegacyNativeCache(ctx context.Context, p Paths, provider string, old codexbarEntry, now time.Time) codexbarEntry {
 	ctx = productionReaderContext(ctx, p, provider)
 	e := old
+	// Sampling 11-20 S5: a saved (or unreadable) pasted GLM key is the only GLM route, so the
+	// configured-tool cache (another key, possibly another account) is never projected over it;
+	// the entry that the key change or the pasted key's own read left stands.
+	// Sampling 11-21 S8: an entry a parent build left (another key's reading projected over the pasted key) is not
+	// the pasted key's: only a reading of the current pasted-key generation stays; any other becomes reference-only,
+	// keeping its deadline, so nothing is shown and no request is made before it.
+	if provider == "zai" && !zcodeLoginRoute(p, provider) {
+		if _, pasted, err := loadManualKeyChecked(p.Cache, provider); pasted || err != nil {
+			if err == nil && !glmEntryOfPastedKey(p.Cache, old) {
+				return glmReferenceOnly(old)
+			}
+			return old
+		}
+	}
 	switch provider {
 	case "copilot":
 		access, blocked := copilotAdmission(ctx)
@@ -639,7 +803,7 @@ func projectLegacyNativeCache(ctx context.Context, p Paths, provider string, old
 	case "zai":
 		if g, ok := p.ReaderAccessGrant(provider); ok && g.ConfigSource != nil {
 			access, blocked := zaiConfigAdmission(ctx)
-			e = zaiConfigCachedEntry(loadZaiConfigState(p.Cache), now, access.LoginGeneration)
+			e = zaiConfigCachedEntryScope(loadZaiConfigState(p.Cache), now, access.LoginGeneration, zaiConfigScope(ctx))
 			if blocked != "" {
 				e = codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext(blocked)}
 			}
@@ -739,17 +903,68 @@ func claudeBackoffIsLocal(cache string) bool {
 	return true
 }
 
+// zaiPastedKeyAdmitted: the GLM API-key scope (the pasted key's own admission) is not denied right now.
+// An undecided scope stays with the selection's own consent check, as before.
+func zaiPastedKeyAdmitted() bool {
+	current, mode := consent.Current()
+	if r, decided := current.Scopes[consent.ScopeZaiAccountUsageAPIKey]; decided && !r.Allowed {
+		return false
+	}
+	return mode != consent.Off
+}
+
+// pastedGLMKeyRoute: a pasted GLM key is saved and the GLM selection runs natively, unblocked.
+// The selected ZCode sign-in is not that route: it never reads the pasted key (macrev2-1162-2).
+func pastedGLMKeyRoute(p Paths) bool {
+	if !ManualKeyPresent(p.Cache, "zai") || zcodeLoginRoute(p, "zai") {
+		return false
+	}
+	ss, err := Selections(p)
+	if err != nil {
+		return false
+	}
+	for _, x := range ss {
+		if x.Provider == "zai" && x.Backend == BackendNative && x.Blocked == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// zcodeLoginRoute: the provider is read through ZCode's sign-in (D369).
+func zcodeLoginRoute(p Paths, provider string) bool {
+	g, ok := p.ReaderAccessGrant(provider)
+	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool
+}
+
 func credentialStageFailure(e readerEntry) bool {
 	return e.CredentialReadState != "" || e.ErrorCode == "file_missing"
 }
 
 // applyZCodeNoProviderFile reports ZCode's unreadable layout as a fixed reason, never a
 // pending first reading, unless another ZCode/GLM source already reported (G3-21).
+// With ZCode's QR-code sign-in present but its saved-login scope not allowed (D369), the fixed reason
+// is "consent required": the row offers the consent action and shows no data.
 func applyZCodeNoProviderFile(r *Report, p Paths) {
-	if !p.ZCodeNoProviderFile {
+	if !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" {
+		return
+	}
+	// S6 (#1031 sampling): a selected, admitted pasted GLM key is a route that can run; its own
+	// status (for instance "missing / not read yet" after a key change) stands.
+	if pastedGLMKeyRoute(p) {
 		return
 	}
 	cause := SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "unsupported_login", ErrorCode: "unsupported_login"}
+	if p.ZCodeLoginConsent {
+		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "consent_required", ErrorCode: "consent_required"}
+	}
+	if p.ZCodeLoginDenied {
+		// A refused saved-login scope is shown as refused and never offered again (#1182 sampling).
+		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "consent_denied", ErrorCode: "consent_denied"}
+	}
+	if code := map[string]string{"unset": "keychain_unset", "denied": "keychain_denied"}[p.ZCodeKeychainPending]; code != "" {
+		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: code, ErrorCode: code}
+	}
 	for i, s := range r.Sources {
 		if s.Source == "native:zai" {
 			// A bare legacy GLM allow reports its absent environment key; ZCode's missing

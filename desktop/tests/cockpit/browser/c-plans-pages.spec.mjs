@@ -23,16 +23,17 @@ async function open(page,data,locale='en'){
  return {send,receive};
 }
 
-test('CKP-MFD-63 the page keys read Overview, Plans, Models, Breakdown in that order; the effort page has no key',async({page})=>{
+// D466: the fixed 日历 page key follows 去向.
+test('CKP-MFD-63 the page keys read Overview, Plans, Models, Breakdown, Calendar in that order; the effort page has no key',async({page})=>{
  await open(page,dataFor(2));
- expect(await page.locator('.mfd-pk .pk').evaluateAll(k=>k.map(b=>b.dataset.mfd))).toEqual(['page:overview','page:sub','page:tune','page:where']);
- expect(await page.locator('.mfd-pk .pk').allTextContents()).toEqual(['Overview','Plans','Models','Breakdown']);
- expect(await page.locator('.mfd-pk .pk').evaluateAll(k=>k.map(b=>b.getAttribute('aria-label')))).toEqual(['Overview','Plans','Models','Breakdown']);
+ expect(await page.locator('.mfd-pk .pk').evaluateAll(k=>k.map(b=>b.dataset.mfd))).toEqual(['page:overview','page:sub','page:tune','page:where','page:calendar']);
+ expect(await page.locator('.mfd-pk .pk').allTextContents()).toEqual(['Overview','Plans','Models','Breakdown','Calendar']);
+ expect(await page.locator('.mfd-pk .pk').evaluateAll(k=>k.map(b=>b.getAttribute('aria-label')))).toEqual(['Overview','Plans','Models','Breakdown','Calendar']);
 });
 
-test('CKP-MFD-63 the Chinese page keys read 总览 订阅 模型 去向',async({page})=>{
+test('CKP-MFD-63 the Chinese page keys read 总览 订阅 模型 去向 日历',async({page})=>{
  await open(page,dataFor(2),'zh-CN');
- expect(await page.locator('.mfd-pk .pk').allTextContents()).toEqual(['总览','订阅','模型','去向']);
+ expect(await page.locator('.mfd-pk .pk').allTextContents()).toEqual(['总览','订阅','模型','去向','日历']);
 });
 
 for(const n of [1,2])test(`CKP-MFD-64 with ${n} subscription(s) the Subscription page opens the first one expanded`,async({page})=>{
@@ -144,8 +145,9 @@ test('CKP-MFD-65 the Models page follows the header range: its title, rows and s
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  await expect(page.locator('.mfd-page .md-h')).toHaveText('30d · 2 models');
- expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-terra','gpt-6.1-sol']);
- await expect(rows.nth(0).locator('.md-s')).toHaveText('80%');
+ // C8 (owner 11-29): the row ORDER is the shared 7-day order whatever the range; the shares and the title follow the range.
+ expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
+ await expect(rows.nth(0).locator('.md-s')).toHaveText('20%');await expect(rows.nth(1).locator('.md-s')).toHaveText('80%');
  // Today has no model ranking yet: the page says so (macrevc-1058-7).
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
  await expect(page.locator('.mfd-page .mp-empty')).toBeVisible();
@@ -168,12 +170,29 @@ test('CKP-MFD-65 without a usage record the Models list keeps the published orde
  await expect(page.locator('.mfd-page .md-row.idle')).toHaveCount(0);
 });
 
-test('CKP-MFD-66 the Models chart key shows the frontier and names only the selected and the first-ranked model',async({page})=>{
+test('CKP-MFD-66 the Models chart key shows the frontier and names every plotted model without hover (G3-168)',async({page})=>{
  await open(page,withHistory());await page.locator('[data-mfd="page:tune"]').click();
  expect(await page.locator('.ok[data-opt="models"] b').allTextContents()).toEqual(['List','Chart']);
  await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
- expect(await page.locator('.mfd-page svg.fc .fc-l').count()).toBeLessThanOrEqual(2);
+ expect(await page.locator('.mfd-page svg.fc .fc-l').count()).toBe(await page.locator('.mfd-page svg.fc .fc-star').count());
+});
+
+// macrevb-1179-2: check the actual glyph bounds with the shipped fonts loaded.
+for(const [kind,wide] of [
+ ['full-width','Ｑｗｅｎ－Ｌｏｎｇ－Ｃｏｎｔｅｘｔ－Ｉｎｓｔｒｕｃｔ－Ｐｒｅｖｉｅｗ－２０２６－１１－２２'],
+ ['uppercase','QWEN3-CODER-NEXT-INSTRUCT-REASONING-EXPERIMENTAL-PREVIEW-NOVEMBER-2026'],
+]) test(`CKP-MFD-66 a ${kind} published model name is fitted inside the chart; title and tooltip keep the full name (G3-168)`,async({page})=>{
+ const data=withHistory();
+ data.details.publishedModels.push({...structuredClone(data.details.publishedModels[0]),id:'wide-x',name:wide});
+ await open(page,data);await page.evaluate(()=>document.fonts.ready);await page.locator('[data-mfd="page:tune"]').click();
+ await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ const label=page.locator('.mfd-page svg.fc .fc-l',{has:page.locator('title',{hasText:wide})});
+ await expect(label).toHaveCount(1);
+ const fit=await page.locator('.mfd-page svg.fc').evaluate(svg=>{const vb=svg.viewBox.baseVal;return [...svg.querySelectorAll('.fc-l')].map(t=>{const b=t.getBBox();return b.x>=0&&b.x+b.width<=vb.width&&b.y>=0&&b.y+b.height<=vb.height;});});
+ expect(fit.every(Boolean)).toBe(true);
+ expect(await label.locator('title').textContent()).toBe(wide);
+ expect(await page.locator('.mfd-page svg.fc .fc-inspect').evaluateAll(c=>c.map(x=>x.dataset.tip))).toContainEqual(expect.stringContaining(wide));
 });
 
 test('CKP-MFD-67 the Breakdown page has one key, Projects | Sessions; project rows carry their share as a bar',async({page})=>{

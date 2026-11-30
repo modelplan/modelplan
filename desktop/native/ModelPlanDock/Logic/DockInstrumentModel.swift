@@ -26,6 +26,9 @@ public struct DockQuotaWindowInput: Sendable {
     /// model-scope claim; that classification needs an explicit wire field.
     public var isGeneral = true
     public var validity: DockWindowValidity = .inheritAggregate
+    /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
+    /// decision 2 (D474, C9): the ring is amber only when this falls before the window's reset.
+    public var runOutAt: Date?
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
         self.resetsAt=resetsAt;self.durationSeconds=durationSeconds
@@ -65,6 +68,13 @@ public struct DockInstrumentInput: Sendable {
     }
 }
 public enum DockQuotaStatus: String, Codable, Hashable, Sendable {case unknown, normal, warning, critical}
+/// D399: the inner (5-hour) ring flags urgency by colour and brightness. Warning and critical arcs draw at full strength.
+public enum DockRingBrightness {
+    public static let urgentOpacity = 1.0
+    public static func arcOpacity(base: Double, status: DockQuotaStatus, isInner: Bool) -> Double {
+        isInner && (status == .warning || status == .critical) ? max(base, urgentOpacity) : base
+    }
+}
 public struct DockQuotaArc: Equatable, Sendable {
     /// `fraction` is the drawn arc length (D130: remaining in remaining mode, used in used mode).
     /// `remainingFraction` is always the remaining truth (used-up detection, never reversed); `status` is keyed to it too.
@@ -76,7 +86,7 @@ public struct DockQuotaArc: Equatable, Sendable {
         self.init(windowID: windowID, fraction: fraction, status: status, remainingFraction: fraction)
     }
 }
-public struct DockInstrumentReading: Sendable {
+public struct DockInstrumentReading: Equatable, Sendable {
     public let subscriptionID: String, name: String, alias: String?, vendorResourceKey: String?
     public let duplicateAccountTag:Int?
     public let outer: DockQuotaArc?, inner: DockQuotaArc?
@@ -158,9 +168,15 @@ public enum DockInstrumentProjection {
             guard let w, value(w) != nil, case .retained(let observed, _) = w.validity else { return false }
             return DockStaleRule.isDimmed(observedAt: observed, now: now)
         }
+        /// Master spec decision 2 (D474, C9): red at or under the red line (used up included); amber only when the estimate
+        /// runs out before the reset ("will be lost before you can use it"), never for "under 50 %"; otherwise normal.
+        /// A reserve item expiring soon never colours the ring (§4.1 reserve-line scope).
         func status(_ r: Double?, _ w: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
             guard let r, !dimmed(w) else{return .unknown}
-            return r <= redBelow ? .critical : r <= 50 ? .warning : .normal
+            if r <= redBelow { return .critical }
+            if let w, let out = w.runOutAt, out.timeIntervalSinceReferenceDate.isFinite, out > now,
+               w.resetsAt.map({ out < $0 }) ?? true { return .warning }
+            return .normal
         }
         let general=input.windows.filter(\.isGeneral)
         // Match the study's ringWindows ordering by typed window length. Restricted
@@ -169,8 +185,11 @@ public enum DockInstrumentProjection {
             let a=left.element.period.orderHint,b=right.element.period.orderHint
             return a == b ? left.offset < right.offset : a < b
         }.map(\.element)
-        let outer=sorted.first, rest=Array(sorted.dropFirst())
-        let inner=rest.first { $0.period == .week } ?? rest.last
+        // D399 (DOCK-3.2-02): the longer window (weekly, else the longest) is the OUTER ring and the shortest (5 h) the INNER
+        // one. A single window is the outer ring alone. Urgency shows as colour and brightness on the inner ring, never as position.
+        let shortest=sorted.first, rest=Array(sorted.dropFirst())
+        let longer=rest.first { $0.period == .week } ?? rest.last
+        let outer=longer ?? shortest, inner=longer == nil ? nil : shortest
         let selected=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
             ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)

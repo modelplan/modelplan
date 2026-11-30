@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Owner decision D277 (2026-11-16) on the built page through its normal bridge, synthetic data only.
-// CKP-ENG-26: no repeated "reset ?" on the engine table; the cell that will run out says "out ~40m" in its alert
+// CKP-ENG-26: no repeated "reset ?" on the engine table; the cell that will run out says "est. out in 40m" (D474: line 2) in its alert
 // colour even when its reset time is unknown. CKP-ENG-27: the key carries the plan the reader knows, and one quiet line
 // says when the readings were taken with a Refresh that posts one typed bridge action.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
@@ -31,12 +31,12 @@ function fixture({remaining=60,plan={en:'Pro 200',zh:'Pro 200'}}={}) {
  return {data,row,account};
 }
 
-for(const [locale,unknown,out] of [['en','reset ?','out ~40m'],['zh-CN','重置未知','约40m用完']])
+for(const [locale,unknown,out] of [['en','reset ?',/^(est\. out in|out) 40m$/],['zh-CN','重置未知',/^(预估 40m 用完|40m完)$/]])
  test(`CKP-ENG-26 no repeated unknown reset; the cell that runs out says so (${locale})`,async({page})=>{
   await open(page,fixture().data,locale);
   const lines=page.locator('.ck-eng .qtxt');
   await expect(lines.filter({hasText:unknown})).toHaveCount(0);
-  const warn=page.locator('.ck-eng .qcell .qtxt.warn');
+  const warn=page.locator('.ck-eng .qcell .qtxt.ql2.warn');
   await expect(warn).toHaveCount(1);await expect(warn).toHaveText(out);await expect(warn).toBeVisible();
   // The hover still says the reset time is unknown.
   await expect(page.locator('.ck-eng .qcell').nth(1)).toHaveAccessibleName(new RegExp(unknown.replace('?','\\?')));
@@ -44,27 +44,38 @@ for(const [locale,unknown,out] of [['en','reset ?','out ~40m'],['zh-CN','重置�
 
 test('CKP-ENG-26 at or below the red line the run-out text is red',async({page})=>{
  await open(page,fixture({remaining:20}).data);
- const crit=page.locator('.ck-eng .qcell .qtxt.crit');
- await expect(crit).toHaveText('out ~40m');
+ const crit=page.locator('.ck-eng .qcell .qtxt.ql2.crit');
+ await expect(crit).toHaveText(/^(est\. out in|out) 40m$/);
  const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.crit'),probe=document.createElement('i');probe.style.color='var(--st-low)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
  expect(ink).toBe(low);
 });
 
-for(const [locale,label,updated,refresh] of [['en','Synthetic Pro 200','Updated 3 min ago','Refresh'],['zh-CN','Synthetic Pro 200','3 分钟前更新','刷新']])
- test(`CKP-ENG-27 the key carries the plan and one quiet updated line has Refresh (${locale})`,async({page})=>{
-  const {data,row}=fixture();row.name={en:'Synthetic',zh:'Synthetic'};
+// D466 (band round 1, reverses the plan-name part of D277): the key shows the short tool name ("ZCode" for "ZCode / GLM");
+// the plan tier is added only when two shown keys share that short name.
+for(const [locale,updated,refresh] of [['en','Updated 3 min ago','Refresh'],['zh-CN','3 分钟前更新','刷新']])
+ test(`CKP-ENG-27 D466 the key shows the short name and one quiet updated line has Refresh (${locale})`,async({page})=>{
+  const {data,row}=fixture();row.name={en:'Synthetic / GLM',zh:'Synthetic / GLM'};
   await open(page,data,locale);
   const name=page.locator('.eng-keys .ek[data-sub] .ek-name').first();
-  await expect(name).toHaveAttribute('data-full',label);await expect(name).toHaveText(label);
-  const line=page.locator('.ck-eng .eng-upd');
+  await expect(name).toHaveAttribute('data-full','Synthetic');await expect(name).toHaveText('Synthetic');
+  // D376: the update line lives on the BOTTOM line of the 总览 screen, not under the engine table.
+  const line=page.locator('.mfd-page.pg-overview .ov-foot .eng-upd');
   await expect(line).toHaveCount(1);await expect(line.locator('.eng-upd-t')).toHaveText(updated);
   await expect(line.locator('button.eng-upd-r')).toHaveText(refresh);
+  await expect(page.locator('.ck-eng .eng-upd,.ck-eng .eng-foot'),'no strip under the table').toHaveCount(0);
   // Quiet: no stale mark or badge anywhere on the table.
   await expect(page.locator('.ck-eng .grey, .ck-eng [data-state="stale"]')).toHaveCount(0);
-  const [table,lcd,box]=await Promise.all([page.locator('.u11-engine-table').boundingBox(),page.locator('.eng-lcd').boundingBox(),line.boundingBox()]);
-  expect(box.y,'under the table').toBeGreaterThanOrEqual(lcd.y+lcd.height-1);
-  expect(box.y+box.height,'inside the engine panel').toBeLessThanOrEqual(table.y+table.height+1);
+  const [screen,box]=await Promise.all([page.locator('.mfd-screen').boundingBox(),line.boundingBox()]);
+  expect(box.y+box.height,'inside the overview screen').toBeLessThanOrEqual(screen.y+screen.height+1);
+  expect(box.y,'on its bottom line').toBeGreaterThan(screen.y+screen.height*0.6);
  });
+
+test('D466 two keys with the same short name add their plan tier',async({page})=>{
+ const {data}=fixture();for(const r of data.projection.rows)r.name={en:'Synthetic',zh:'Synthetic'};
+ data.projection.rows[1].accounts[0].plan.name={en:'Plus',zh:'Plus'};
+ await open(page,data);
+ await expect(page.locator('.eng-keys .ek[data-sub] .ek-name')).toHaveText(['Synthetic Pro 200','Synthetic Plus']);
+});
 
 test('CKP-ENG-27 a plan the reader does not know leaves the name alone',async({page})=>{
  const {data,row}=fixture({plan:null});
@@ -75,13 +86,13 @@ test('CKP-ENG-27 a plan the reader does not know leaves the name alone',async({p
 test('CKP-ENG-27 Refresh asks native for all, or for the selected subscription; a scripted click asks for nothing',async({page})=>{
  const {data,account}=fixture();
  await open(page,data);
- const button=page.locator('.ck-eng button.eng-upd-r');
+ const button=page.locator('.pg-overview button.eng-upd-r');
  await button.evaluate(b=>b.click());
  expect((await actions(page)).filter(a=>a.action!=='cautionAck'),'a scripted click asks for nothing (the lamp acknowledgement is the host\'s own report, not a request)').toEqual([]);
  await button.click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:'all'});
  await page.keyboard.press('1');
- await expect(page.locator('.ck-eng button.eng-upd-r')).toHaveAccessibleName(/again/);
- await page.locator('.ck-eng button.eng-upd-r').click();
+ await expect(page.locator('.pg-overview button.eng-upd-r')).toHaveAccessibleName(/again/);
+ await page.locator('.pg-overview button.eng-upd-r').click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:account.subscriptionRef});
 });

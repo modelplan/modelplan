@@ -2,8 +2,8 @@ import {websiteWords,planUrl} from './public-helpers.js';
 import {secondaryLink} from './public-helpers.js';
 // 订阅 (spec 6.2, CodexBar-style reserve). Under 全部: one line per subscription (pressing one scopes to it, like
 // its engine key). In a subscription scope, two halves on the 概况 | 记录 key:
-//   概况: header; windows (bar, %, absolute reset time, countdown); 重置卡; 点数; 高峰时段.
-//   记录: header; 重置记录 with sources (自然到期 / 官方 / 重置卡 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
+//   概况: header; windows (bar, %, absolute reset time, countdown); 额外重置; 点数; 高峰时段.
+//   记录: header; 重置记录 with sources (自然到期 / 官方 / 额外重置 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
 import {esc, tok, dhm, hm, when, stamp, until, md, bar10, level, chip, clockIcon, tip, fill, relativeMoment, resetMoment} from './fmt.js';
@@ -56,7 +56,8 @@ export function cardsBlock(a, ui) {
 // the used-up state.
 export function creditsBlock(a, ui) {
   const c = a.credits;
-  if (!c) return '';
+  // The cockpit's list-only credits ({balance, drawing}, set under 全部) has no daily series: the expanded page draws its own line (b7-owner-19).
+  if (!c || !Array.isArray(c.daily30)) return '';
   // polish A: the 30 daily bars take the screen's width (label 40, the total about 64)
   const W = Math.max(120, Math.min(240, fill(ui, 'page', {w: 330, h: 170}).w - 16 - 40 - 64 - 12));
   const max = Math.max(...c.daily30, 1), bw = W / 30, sum = c.daily30.reduce((s, v) => s + v, 0);
@@ -85,7 +86,7 @@ function resets(a, ui, kind) {
     <b class="rs-src">${r.source === 'card' ? '↺ ' : ''}${t(SRC[r.source])}</b><em>${r.pending ? t('mfd.srcPending') : r.waiting ? t('mfd.srcWaiting') : ''}</em></div>`).join('')}</div>`;
 }
 // The last 10 cycles of a window: bars of the points used, stacked by model / effort / fast (vendor colour in
-// steps; fast is hatched); a cycle with a meter drop (a reset card) carries ↺. Hover lists the breakdown.
+// steps; fast is hatched); a cycle with a meter drop (a banked reset) carries ↺. Hover lists the breakdown.
 export function cycles(d, a, ui, kind) {
   const list = d.paceHistory[a.id]?.[kind] || [];
   if (!list.length) return '';
@@ -132,10 +133,12 @@ export function usageBlock(a,ui){
  if(rangeOf(ui)==='today')return `<div class="sp-stats" data-days="today"><p class="mp-empty">${t('mfd.rangeNoToday')}</p></div>`;
  const days=rangeOf(ui)==='30d'?30:7,w=a.usageStats?.[`recent${days}d`],s=w?.sums,rate=w?.metrics?.generationTps;
  const hit=s?.inputTokens!=null&&s?.cacheReadTokens!=null&&s.inputTokens+s.cacheReadTokens>0?s.cacheReadTokens/(s.inputTokens+s.cacheReadTokens):null;
+ // b7-owner-4: the big figure is the total: input + output + cache read + cache write. One unreported kind makes it unknown.
+ const kinds=s?[s.inputTokens,s.observedOutputTokens,s.cacheReadTokens,s.cacheWriteTokens]:[],total=kinds.length&&kinds.every(v=>typeof v==='number'&&Number.isFinite(v))?kinds.reduce((p,v)=>p+v,0):null;
  const rows=s?[[t('mfd.statInput'),tok(s.inputTokens)],[t('mfd.statOutput'),tok(s.observedOutputTokens)],
   [t('mfd.statCache'),tok(s.cacheReadTokens)],[t('mfd.statWrite'),tok(s.cacheWriteTokens)],
   [t('mfd.statHit'),hit==null?'--':`${Math.round(hit*100)}%`],[t('mfd.statSpeed'),rate?.status==='ok'?`${Math.round(rate.value)} t/s`:'--']]:[];
- return `<div class="sp-stats" data-days="${days}"><span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle',{d:days})} · ${t('mfd.statsScope')}</span>${rows.length?rows.map(([k,v])=>`<span class="stat"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join(''):`<span class="missing">${t('mfd.statsMissing')}</span>`}</div>`;
+ return `<div class="sp-stats" data-days="${days}"><span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle',{d:days})} · ${t('mfd.statsScope')}</span>${total!=null?`<span class="stat-total"><span>${t('mfd.statTotal')}</span><b>${esc(tok(total))}</b></span>`:''}${rows.length?rows.map(([k,v])=>`<span class="stat"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join(''):`<span class="missing">${t('mfd.statsMissing')}</span>`}</div>`;
 }
 
 // CKP-MFD-64 (V1-FINAL 8.2): the subscription the page expands. A chosen scope wins; with fewer than 3 subscriptions

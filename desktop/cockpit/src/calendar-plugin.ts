@@ -9,12 +9,12 @@
 // plain lines.
 // All times are local. The page has no timers: the host's minute tick moves the now line and rolls the day over.
 import {PLUGIN_ICON_FRAME,type CockpitPlugin,type PluginCell,type PluginColumn,type PluginContext,type PluginDrawContext,type PluginLocale} from './plugin-registry.js';
-import {CALENDAR_MAX_BYTES,calendarFromCockpit,emptyCalendar,parseCalendarData,type CalendarData,type CalendarSpan} from './calendar-data.js';
+import {CALENDAR_MAX_BYTES,calendarFromCockpit,emptyCalendar,parseCalendarData,shortName,type CalendarData,type CalendarSpan} from './calendar-data.js';
 import {HOUR,WEEK_DAYS,addDays,dayOffset,dayPieces,dayWindow,hhmm,hourMarks,isWeekend,midnights,monthDay,nextMinute,packLanes,startOfDay,stripWindow,wallHours} from './calendar-time.js';
 
 // Every word the calendar draws comes from the plugin string table (strings/plugins.js, `plugin.cal*`), in the locale
 // of the draw context; nothing here picks a language's text inline.
-const WORDS=['now','allDay','peak','cont','r5','week5','weekly','weeklyLong','wk','cards','until','announced','confirmed','effective','empty','waiting','zoomed','tentative','announcedOn'] as const;
+const WORDS=['now','allDay','peak','cont','r5','week5','weekly','weeklyLong','wk','cards','cardsFull','credit','direct','until','announced','confirmed','effective','empty','waiting','zoomed','tentative','announcedOn','winWeek','win5','noRules'] as const;
 type Words={readonly [k in typeof WORDS[number]]:string}&{readonly days:readonly string[];readonly weekdays:readonly string[];readonly narrow:readonly string[]};
 function wordsOf(context:PluginContext):Words {
  const word=(key:string)=>context.words('plugin.'+key).full,out:Record<string,unknown>={};
@@ -41,16 +41,20 @@ function resetText(abbr:string,kind:'5h'|'week',at:number,prefix:string,w:Words,
  const what=kind==='5h'?(long?w.week5:w.r5):(long?w.weeklyLong:w.weekly);return `${abbr} ${what} ${prefix}${hhmm(at)}`;
 }
 function spanText(data:CalendarData,s:CalendarSpan,w:Words,zh:boolean,full=false){
- const sub=data.subs[s.sub]!,name=full?(zh?sub.name.zh:sub.name.en):sub.abbr;
+ const sub=data.subs[s.sub]!,name=full?(zh?sub.name.zh:sub.name.en):shortName(zh?sub.name.zh:sub.name.en);
  if(s.kind==='cards'){const n=s.count&&s.count>1?` ×${s.count}`:'';
   // No expiry known (a partial list, or none given): no date, never an epoch (macrevc-844-6).
-  if(s.to===null)return `${name} ${w.cards}${n}`;
-  return zh?`${name} ${w.cards}${n} ${w.until}${monthDay(s.to!)}`:`${name} ${w.cards}${n} · ${w.until} ${monthDay(s.to!)}`;}
+  const cards=full?w.cardsFull:w.cards;// the tooltip form carries the full wording
+  if(s.to===null)return `${name} ${cards}${n}`;
+  return zh?`${name} ${cards}${n} ${w.until}${monthDay(s.to!)}`:`${name} ${cards}${n} · ${w.until} ${monthDay(s.to!)}`;}
+ if(s.kind==='credit'||s.kind==='creditConfirmed')return `${name} +1 ${w.credit}`;
  const what=s.kind==='confirmed'?w.confirmed:w.announced;
  if(s.to===null)return `${name} ${what}`;
  return zh?`${name} ${what} · ${monthDay(s.to)} ${w.effective}`:`${name} ${what} · ${monthDay(s.to)}`;
 }
-const peakTitle=(data:CalendarData,p:{sub:number;from:number;to:number|null;tentative:boolean},w:Words)=>`${data.subs[p.sub]!.abbr} ${w.peak} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}${p.tentative?` · ${w.tentative}`:''}`;
+const peakTitle=(data:CalendarData,p:{sub:number;from:number;to:number|null;tentative:boolean},w:Words,zh:boolean)=>`${nameOf(data,p.sub,zh)} ${w.peak} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}${p.tentative?` · ${w.tentative}`:''}`;
+/** The name the calendar writes for a subscription (D375): its full name in the locale, kept short for narrow places. */
+const nameOf=(data:CalendarData,sub:number,zh:boolean)=>{const s=data.subs[sub]!;return shortName(zh?s.name.zh:s.name.en);};
 const colourOf=(data:CalendarData,sub:number)=>data.subs[sub]?.colour??'#c6ccd4';
 
 // --- the column (the next 12 hours) ------------------------------------------------------------------------------
@@ -61,11 +65,11 @@ function paintStrip(context:PluginDrawContext,reading:CalendarData) {
  if(!now){panel.dataset.view='waiting';panel.replaceChildren(el('p','cal-empty',w.waiting));return;}
  panel.dataset.view='now';
  const data=reading,span=stripWindow(now);
- // All-day: at most one line (reset cards, announced resets); the rest is a "+N" on it.
+ // All-day: at most one line (banked resets, announced resets); the rest is a "+N" on it.
  const allDay=el('div','cal-ad'),rows=data.spans.filter(x=>x.from<span.to&&(x.to===null||x.to>=span.from));
  allDay.append(el('span','cal-adl',w.allDay));
  if(rows.length){
-  const x=rows[0]!,sub=data.subs[x.sub]!,row=el('div','cal-adr '+(x.kind==='cards'?'bar':'line'));row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true);
+  const x=rows[0]!,sub=data.subs[x.sub]!,row=el('div','cal-adr '+(x.kind==='cards'?'bar':'line'));row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true)+(rows.length>1?` +${rows.length-1}`:'');
   row.append(el('span','',spanText(data,x,w,zh)+(rows.length>1?` +${rows.length-1}`:'')));allDay.append(row);
  }else allDay.classList.add('none');
  // The axis: linear in real time over the 12 hours from now.
@@ -81,38 +85,57 @@ function paintStrip(context:PluginDrawContext,reading:CalendarData) {
   const {p,start,end}=item,block=el('div','cal-pk'+(p.tentative?' tent':''));block.style.setProperty('--c',colourOf(data,p.sub));
   block.style.top=pct(Y(start));block.style.height=pct(Y(end)-Y(start));
   block.style.left=`calc(var(--cal-g) + (100% - var(--cal-g) - 2px) * ${lane/lanes})`;block.style.width=`calc((100% - var(--cal-g) - 2px) / ${lanes} - 2px)`;
-  const abbr=data.subs[p.sub]!.abbr;
-  block.title=peakTitle(data,p,w);block.append(el('b','',p.from<=now?(p.to===null?`${abbr} ${w.peak}`:`${abbr} ${w.until} ${hhmm(p.to)}`):`${abbr} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}`));
-  axis.append(block);
+  const abbr=nameOf(data,p.sub,zh),live=p.from<=now,stop=p.to===null?'…':hhmm(p.to);
+  block.title=peakTitle(data,p,w,zh);
+  // G3-179 (owner 11-22, shot 142331): a six-column cockpit leaves the block ~45 px, so "GL 09:00–…" clipped to
+  // "GL 09:…". The time is the block's fact (D375: cells lead with the big time), so the abbreviation drops first,
+  // then the end, before any of it clips. The tooltip keeps the whole sentence.
+  const label=live?(p.to===null?[`${abbr} ${w.peak}`,w.peak]:[`${abbr} ${w.until} ${stop}`,`${w.until} ${stop}`,stop]):[`${abbr} ${hhmm(p.from)}–${stop}`,`${hhmm(p.from)}–${stop}`,hhmm(p.from)];
+  const text=el('b','',label[0]!);block.append(text);axis.append(block);
+  for(let i=1;i<label.length&&text.scrollWidth>text.clientWidth;i++)text.textContent=label[i]!;
+  // G3-179 (sampling 11-22): a split lane can stay narrower than even HH:MM, and a block with less than one line of
+  // height (the strip's end) clips its text vertically. The time then leaves the lane: a tag on the axis in the
+  // peak's colour, settled with the reset chips so tags never cover each other; the block keeps its tooltip.
+  if(text.scrollWidth>text.clientWidth||block.clientHeight<12){
+   text.remove();
+   const tag=el('div','cal-pkt');tag.style.setProperty('--c',colourOf(data,p.sub));
+   tag.dataset.y=String(Y(start));tag.textContent=label[label.length-1]!;tag.title=block.title;
+   axis.append(tag);
+  }
  }
  // The user's own resets: capsules with the time only after the subscription and kind ("CL 周 09:00").
  const chips=data.resets.filter(r=>r.at>=span.from&&r.at<span.to);
  for(const r of chips){
   const c=el('div','cal-ch'+(r.kind==='week'?' wk':'')),sub=data.subs[r.sub]!;c.style.setProperty('--c',sub.colour);c.dataset.y=String(Y(r.at));c.style.top=pct(Y(r.at));
-  c.textContent=`${sub.abbr} ${r.kind==='5h'?w.r5:w.wk} ${hhmm(r.at)}`;c.title=`${zh?sub.name.zh:sub.name.en} · ${resetText(sub.abbr,r.kind,r.at,'',w,true)} · ${dayLabel(r.at,w,zh)}`;axis.append(c);
+  // Name + window + time; a narrow column drops the window (D375). The chip's colour and the name appear together.
+  const wide=(context.width||0)>=100;c.textContent=`${nameOf(data,r.sub,zh)} ${wide?`${r.kind==='5h'?w.r5:w.wk} `:''}${hhmm(r.at)}`;c.title=`${zh?sub.name.zh:sub.name.en} · ${resetText(zh?sub.name.zh:sub.name.en,r.kind,r.at,'',w,true)} · ${dayLabel(r.at,w,zh)}`;axis.append(c);
  }
  // Now: the line, with the time in the gutter to its left.
  const line=el('div','cal-nl');line.style.top='0%';axis.append(line,el('div','cal-nt',hhmm(now)));
- if(!pieces.length&&!chips.length&&!rows.length)axis.append(el('p','cal-empty',w.empty));
+ if(!data.peaks.length&&data.peakRules==='no')axis.append(el('p','cal-note',w.noRules));
+ if(!pieces.length&&!chips.length&&!rows.length&&!axis.querySelector('.cal-note'))axis.append(el('p','cal-empty',w.empty));
  settleChips(axis);
 }
-/** Reset chips never overlap: a chip that would sit on the one above moves down (the axis is measured when drawn). */
+/** Reset chips and moved-out peak times never overlap: one that would sit on the one above moves down (the axis is
+ *  measured when drawn). */
+/** The no-rules note's own band at the foot of the axis (11 px line + 3 px offset): chips settle above it. */
+const NOTE_ROOM=14;
 function settleChips(axis:HTMLElement) {
- const h=axis.clientHeight||160,chips=[...axis.querySelectorAll<HTMLElement>('.cal-ch')].sort((a,b)=>Number(a.dataset.y)-Number(b.dataset.y)),ch=12,gap=1;
+ const h=axis.clientHeight||160,floor=axis.querySelector('.cal-note')?h-NOTE_ROOM:h,chips=[...axis.querySelectorAll<HTMLElement>('.cal-ch,.cal-pkt')].sort((a,b)=>Number(a.dataset.y)-Number(b.dataset.y)),ch=12,gap=1;
  const ys=chips.map(c=>Number(c.dataset.y)*h-ch/2);
  for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+ch+gap:0);
  // Pushed past the bottom: settle upwards from the end instead (they only overlap when the axis cannot hold them all).
- for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-ch:ys[i+1]!-ch-gap));
+ for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?floor-ch:ys[i+1]!-ch-gap));
  chips.forEach((c,i)=>{c.style.top=`${ys[i]!.toFixed(1)}px`;});
 }
 /** "2h50", "35m": a duration the way the bottom line writes it. */
 export const duration=(ms:number)=>{const m=Math.max(0,Math.round(ms/60_000)),h=Math.floor(m/60);return h?`${h}h${String(m%60).padStart(2,'0')}`:`${m}m`;};
 /** What the week view's picked day holds, for the bottom line: its resets and peaks in time order, one short phrase each. */
-export function dayEvents(data:CalendarData,day:number,w:Words):string[] {
+export function dayEvents(data:CalendarData,day:number,w:Words,zh=false):string[] {
  const {from,to}=dayWindow(day),inside=(t:number)=>t>=from&&t<to;
  return [
-  ...data.resets.filter(r=>inside(r.at)).map(r=>({at:r.at,text:`${data.subs[r.sub]!.abbr} ${r.kind==='5h'?w.r5:w.wk} ${hhmm(r.at)}`})),
-  ...data.peaks.filter(p=>inside(p.from)).map(p=>({at:p.from,text:`${data.subs[p.sub]!.abbr} ${w.peak} ${hhmm(p.from)}`})),
+  ...data.resets.filter(r=>inside(r.at)).map(r=>({at:r.at,text:`${nameOf(data,r.sub,zh)} ${r.kind==='5h'?w.r5:w.wk} ${hhmm(r.at)}`})),
+  ...data.peaks.filter(p=>inside(p.from)).map(p=>({at:p.from,text:`${nameOf(data,p.sub,zh)} ${w.peak} ${hhmm(p.from)}`})),
  ].sort((a,b)=>a.at-b.at).map(x=>x.text);
 }
 /** The bottom line (D328): the picked day's events, else the peak now / the next peak, else "no peak rules". */
@@ -121,12 +144,12 @@ function footOf(data:CalendarData|null,context:PluginContext):PluginColumn['foot
  const now=context.now,w=wordsOf(context),zh=context.locale==='zh-CN',view=context.memo?viewOf(context.memo):null;
  if(view&&view.day!==null&&dayOffset(now,view.day)<=0)view.day=null;// the day rolled over: back to now
  if(view&&view.day!==null){
-  const list=dayEvents(data,view.day,w).join(' · ')||context.words('plugin.calendarNone').full;
+  const list=dayEvents(data,view.day,w,zh).join(' · ')||context.words('plugin.calendarNone').full;
   return {label:{full:dayLabel(view.day,w,zh),short:monthDay(view.day)},value:{full:list,short:list}};
  }
  if(!data.peaks.length)return {label:context.words('plugin.calPeakLabel'),value:context.words(data.peakRules==='no'?'plugin.calNoRules':data.peakRules==='yes'?'plugin.calendarNone':'plugin.calPeaksUnknown')};
  const live=data.peaks.find(p=>p.from<=now&&(p.to===null||p.to>now));
- if(live)return {label:context.words('plugin.calPeakNow',{a:data.subs[live.sub]!.abbr}),value:live.to===null?null:context.words('plugin.calLeft',{t:duration(live.to-now)})};
+ if(live)return {label:context.words('plugin.calPeakNow',{a:nameOf(data,live.sub,zh)}),value:live.to===null?null:context.words('plugin.calLeft',{t:duration(live.to-now)})};
  const next=data.peaks.filter(p=>p.from>now).sort((a,b)=>a.from-b.from)[0];
  return next?{label:context.words('plugin.calendarPeak'),value:context.words('plugin.calIn',{t:duration(next.from-now)})}:{label:context.words('plugin.calPeakLabel'),value:context.words('plugin.calendarNone')};
 }
@@ -161,49 +184,59 @@ function paintWeek(context:PluginDrawContext,reading:CalendarData|null) {
  }
  // All-day: one row. Reset-card bars across their days; an official announced reset is a ◆ on the day it takes effect only.
  const allDay=el('div','wk-ad');allDay.append(el('span','wk-adl',w.allDay));
- const end=addDays(today,WEEK_DAYS);let rowsUsed=0;
+ const end=addDays(today,WEEK_DAYS),chipsOn=new Array<number>(WEEK_DAYS).fill(0);let rowsUsed=0;
  for(const x of data.spans){
   if(x.from>=end||x.to!==null&&x.to<today)continue;
   const sub=data.subs[x.sub]!;
   if(x.kind==='cards'){
    if(x.to===null){// no expiry known: one mark on the day the cards were seen, no bar and no date
     const row=el('div','wk-adr mark');row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true);place(row,Math.max(0,dayOffset(now,x.from)));
-    row.append(el('span','',`◆ ${sub.abbr}`));allDay.append(row);rowsUsed++;continue;
+    row.append(el('span','',`◆ ${nameOf(data,x.sub,zh)}`));allDay.append(row);rowsUsed++;continue;
    }
    const a=Math.max(0,dayOffset(now,x.from)),b=Math.min(WEEK_DAYS-1,dayOffset(now,x.to)),row=el('div','wk-adr bar');row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true);
-   place(row,a,b-a+1);row.append(el('span','',narrow?`${sub.abbr} ${w.cards}`:zh?`${sub.name.zh} ${w.cards} ${monthDay(Math.max(x.from,today))}–${monthDay(x.to)}`:`${sub.name.en} ${w.cards} ${monthDay(Math.max(x.from,today))}–${monthDay(x.to)}`));
+   place(row,a,b-a+1);row.append(el('span','',narrow?`${nameOf(data,x.sub,zh)} ${w.cards}`:zh?`${sub.name.zh} ${w.cards} ${monthDay(Math.max(x.from,today))}–${monthDay(x.to)}`:`${sub.name.en} ${w.cards} ${monthDay(Math.max(x.from,today))}–${monthDay(x.to)}`));
    allDay.append(row);rowsUsed++;
-  }else if(x.to!==null&&x.to>=today&&x.to<end){
-   const row=el('div','wk-adr mark');row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true);place(row,dayOffset(now,x.to));
-   row.append(el('span','',`◆ ${sub.abbr}`));allDay.append(row);rowsUsed++;
+  }else{
+   // Reset notices are chips on their day: +1 for a banked reset, ↻ for a direct reset (dashed until the vendor reports it done).
+   // With no stated time the day is the one it was published; one from before the first column is not drawn here (the
+   // website's board does the same for a past week; its "latest resets" strip is this calendar's all-day line in the 12 h column).
+   const stamp=x.to??x.from,day=dayOffset(now,stamp);
+   if(day<0||day>=WEEK_DAYS)continue;
+   const credit=x.kind==='credit'||x.kind==='creditConfirmed',confirmed=x.kind==='creditConfirmed'||x.kind==='confirmed',row=el('div','wk-adr mark chip '+(credit?'credit':'direct')+(confirmed?'':' pending'));row.style.setProperty('--c',sub.colour);row.title=spanText(data,x,w,zh,true);place(row,day);
+   // Chips of one day stack in lanes under each other; on a narrow column the direct reset keeps only its ↻ (the title has the words).
+   const lane=chipsOn[day]!++;if(lane)row.style.top=`${2+lane*15}px`;
+   row.append(el('span','',credit?(narrow?'+1':`+1 ${w.credit}`):narrow?'↻':`↻ ${w.direct}`));allDay.append(row);rowsUsed++;
   }
  }
  if(!rowsUsed)allDay.classList.add('none');
+ else if(Math.max(...chipsOn)>1)allDay.style.height=`${5+15*Math.max(...chipsOn)}px`;
  // The hour body: the whole day fitted by default; zoomed it scrolls (scrollbar, ↑/↓ hints at the column edges).
  const scroll=el('div','wk-sc'),inner=el('div','wk-in');inner.style.height=fit?'100%':`${(24/zoom*100).toFixed(3)}%`;scroll.append(inner);
  const Y=(h:number)=>pct(h/24);
  for(let i=0;i<WEEK_DAYS;i++){const at=addDays(today,i),c=el('div','wk-col'+(isWeekend(at)?' we':'')+(i===selected?' sel':''));c.dataset.day=String(i);place(c,i);c.onclick=e=>{if(e.isTrusted&&!(e.target as Element).closest('.wk-ch'))pickDay(i);};inner.append(c);}
  const step=fit?6:2;
  for(let h=0;h<=24;h+=fit?6:1){const g=el('div','wk-g'+(h%step?' minor':'')+(h===0?' top':''));g.style.top=Y(h);if(h%step===0&&h<24)g.append(el('i','',narrow?String(h).padStart(2,'0'):`${String(h).padStart(2,'0')}:00`));inner.append(g);}
- const items:WeekItem[]=[];
+ const items:WeekItem[]=[],times:[HTMLElement,string,number,string,string][]=[],dayChips=new Map<number,HTMLElement[]>();
  // Peaks: split at local midnights; overlapping peaks in one day sit side by side.
  const pieces=data.peaks.flatMap(p=>dayPieces(p.from,p.to??Math.max(p.from+HOUR,now),today,WEEK_DAYS).map(x=>({...x,p})));
  for(let i=0;i<WEEK_DAYS;i++)for(const {item,lane,lanes} of packLanes(pieces.filter(x=>x.day===i))){
   const {p,start,end:stop,cont}=item,block=el('div','wk-pk'+(p.tentative?' tent':''));block.style.setProperty('--c',colourOf(data,p.sub));
   block.style.top=Y(start);block.style.height=pct((stop-start)/24);
   block.style.left=`calc(${col(i)} + 2px + (${colW} - 4px) * ${lane/lanes})`;block.style.width=`calc((${colW} - 4px) / ${lanes} - 1px)`;
-  const abbr=data.subs[p.sub]!.abbr;block.title=peakTitle(data,p,w);
-  block.append(el('b','',fit?abbr:`${abbr} ${w.peak}${cont?w.cont:''}`),el('i','',`${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}`));
-  inner.append(block);items.push({day:i,start,end:stop,label:`${abbr} ${w.peak} ${hhmm(p.from)}`,kind:'peak'});
+  const abbr=nameOf(data,p.sub,zh);block.title=peakTitle(data,p,w,zh);
+  const time=el('i','',`${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}`);
+  block.append(el('b','',fit?abbr:`${abbr} ${w.peak}${cont?w.cont:''}`),time);
+  inner.append(block);times.push([time,hhmm(p.from),i,Y(start),colourOf(data,p.sub)]);
+  items.push({day:i,start,end:stop,label:`${abbr} ${w.peak} ${hhmm(p.from)}`,kind:'peak'});
  }
  // Chips: weekly resets on their day, and today's next 5-hour reset of each subscription.
  const next5=new Map<number,number>();for(const r of data.resets)if(r.kind==='5h'&&dayOffset(now,r.at)===0&&!next5.has(r.sub))next5.set(r.sub,r.at);
  for(const r of data.resets){
   const i=dayOffset(now,r.at);if(i<0||i>=WEEK_DAYS)continue;if(r.kind==='5h'&&next5.get(r.sub)!==r.at)continue;
   const sub=data.subs[r.sub]!,h=wallHours(r.at),c=el('div','wk-ch'+(r.kind==='week'?' wk':''));c.style.setProperty('--c',sub.colour);c.style.top=Y(h);c.style.left=`calc(${col(i)} + ${narrow?3:10}px)`;c.style.maxWidth=`calc(${colW} - ${narrow?5:14}px)`;
-  const short=r.kind==='5h'?`${sub.abbr} 5h ${hhmm(r.at)}`:`${sub.abbr} ${w.wk} ${hhmm(r.at)}`;
-  c.textContent=hhmm(r.at);c.title=`${zh?sub.name.zh:sub.name.en} · ${resetText(sub.abbr,r.kind,r.at,'',w,true)} · ${dayLabel(r.at,w,zh)}`;
-  inner.append(c);items.push({day:i,start:h,end:h,label:short,kind:'chip'});
+  const short=r.kind==='5h'?`${nameOf(data,r.sub,zh)} 5h ${hhmm(r.at)}`:`${nameOf(data,r.sub,zh)} ${w.wk} ${hhmm(r.at)}`;
+  c.textContent=hhmm(r.at);c.title=`${zh?sub.name.zh:sub.name.en} · ${resetText(zh?sub.name.zh:sub.name.en,r.kind,r.at,'',w,true)} · ${dayLabel(r.at,w,zh)}`;
+  inner.append(c);dayChips.set(i,[...(dayChips.get(i)??[]),c]);items.push({day:i,start:h,end:h,label:short,kind:'chip'});
  }
  // Now: today's past is dimmed, the now line crosses today's column and the time sits in the gutter.
  const nh=wallHours(now),past=el('div','wk-past');place(past,0);past.style.top='0%';past.style.height=Y(nh);
@@ -211,6 +244,28 @@ function paintWeek(context:PluginDrawContext,reading:CalendarData|null) {
  inner.append(past,line,tag);
  const hints=el('div','wk-hints');
  body.replaceChildren(heads,allDay,scroll,hints,status);hints.style.top=`${scroll.offsetTop}px`;
+ // G3-179: measured only now that the body is in the document — a zoomed time line drops its end before it clips
+ // (a block holds ~40 px across seven columns). A split lane can stay narrower than even HH:MM (sampling 11-22);
+ // the time then leaves the lane as a tag on the day column, in the peak's colour; the block keeps its tooltip.
+ const peakTags=new Map<number,HTMLElement[]>();
+ if(!fit)for(const [time,start,i,top,colour] of times)if(time.scrollWidth>time.clientWidth){
+  time.textContent=start;
+  if(time.scrollWidth>time.clientWidth){
+   const title=time.parentElement?.title??'';time.remove();
+   const tag=el('i','wk-pkt');tag.style.setProperty('--c',colour);
+   tag.style.top=top;tag.style.left=`calc(${col(i)} + 2px)`;tag.textContent=start;tag.title=title;
+   inner.append(tag);peakTags.set(i,[...(peakTags.get(i)??[]),tag]);
+  }
+ }
+ // Adjacent peaks and reset chips can start less than one label-height apart. Settle them
+ // within each day so moved peak times do not cover another time.
+ for(const [day,moved] of peakTags){
+  const tags=[...moved,...(dayChips.get(day)??[])].sort((a,b)=>parseFloat(a.style.top)-parseFloat(b.style.top));
+  const h=inner.clientHeight,ys=tags.map(tag=>parseFloat(tag.style.top)*h/100-6);
+  for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+13:0);
+  for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-12:ys[i+1]!-13));
+  tags.forEach((tag,i)=>{tag.style.top=`${ys[i]!+6}px`;});
+ }
  // Zoomed: keep the centre hour (first zoom: centre on now), and keep the edge hints in step with the scroll.
  if(!fit){
   const centre=s.centre??nh,vh=scroll.clientHeight,ch=inner.clientHeight;
@@ -244,23 +299,29 @@ function nextReset(data:CalendarData,now:number) {const r=data.resets.find(x=>x.
 function fallbackCells(data:CalendarData|null,context:PluginContext):PluginCell[] {
  if(!data||!context.now)return [{tag:context.words('plugin.calendarWaiting')}];
  const w=wordsOf(context),now=context.now,zh=context.locale==='zh-CN',side=(full:string,short=full)=>({full,short});
- // D293 cells: the next reset ("14:10 · 2h50 后"), the next weekly reset, then the next peak and the reset cards when there are any.
- const reset=data.resets.find(x=>x.at>now&&x.kind==='5h')??data.resets.find(x=>x.at>now),weekly=data.resets.find(x=>x.at>now&&x.kind==='week');
+ // D293 cells, D375: the soonest reset of any kind with its time as the big text, then the weekly reset when it is another
+ // moment (the same moment is written once). Each carries the subscription's colour mark and its name.
+ const first=data.resets.find(x=>x.at>now),weekly=data.resets.find(x=>x.at>now&&x.kind==='week'&&(!first||x.at!==first.at));
  const peak=data.peaks.find(p=>(p.to??p.from+1)>now),cards=data.spans.find(x=>x.kind==='cards');
  const cells:PluginCell[]=[];
- const when=(at:number)=>`${hhmm(at)} · ${context.words('plugin.calIn',{t:duration(at-now)}).full}`;
- cells.push({tag:context.words('plugin.calendarReset'),side:reset?side(`${data.subs[reset.sub]!.abbr} ${when(reset.at)}`,`${data.subs[reset.sub]!.abbr} ${hhmm(reset.at)}`):context.words('plugin.calendarNone')});
- cells.push({tag:context.words('plugin.calWeekReset'),side:weekly?side(`${data.subs[weekly.sub]!.abbr} ${dayLabel(weekly.at,w,zh)} ${hhmm(weekly.at)}`,`${data.subs[weekly.sub]!.abbr} ${hhmm(weekly.at)}`):context.words('plugin.calendarNone')});
- if(peak)cells.push({tag:context.words('plugin.calendarPeak'),side:side(`${data.subs[peak.sub]!.abbr} ${hhmm(peak.from)}–${peak.to===null?'…':hhmm(peak.to)}`,`${data.subs[peak.sub]!.abbr} ${hhmm(peak.from)}`)});
- else if(cards)cells.push({tag:context.words('plugin.calendarCards'),side:side(spanText(data,cards,w,zh),`${data.subs[cards.sub]!.abbr} ${cards.to===null?w.cards:monthDay(cards.to)}`)});
+ const resetCell=(tag:PluginCell['tag'],r:CalendarData['resets'][number]):PluginCell=>{
+  const name=nameOf(data,r.sub,zh),win=context.words(r.kind==='5h'?'plugin.calWin5':'plugin.calWinWeek').full,day=dayOffset(now,r.at)>0?` · ${dayLabel(r.at,w,zh)}`:'';
+  return {tag,big:hhmm(r.at),side:context.words('plugin.calIn',{t:duration(r.at-now)}),subline:{colour:colourOf(data,r.sub),text:side(`${name} ${win}${day}`,name)}};
+ };
+ cells.push(first?resetCell(context.words('plugin.calendarReset'),first):{tag:context.words('plugin.calendarReset'),side:context.words('plugin.calendarNone')});
+ if(weekly)cells.push(resetCell(context.words('plugin.calWeekReset'),weekly));
+ else if(first&&first.kind==='week'){/* the next reset is the weekly one: written once, above */}
+ else cells.push({tag:context.words('plugin.calWeekReset'),side:context.words('plugin.calendarNone')});
+ if(peak)cells.push({tag:context.words('plugin.calendarPeak'),side:side(`${hhmm(peak.from)}–${peak.to===null?'…':hhmm(peak.to)}`),subline:{colour:colourOf(data,peak.sub),text:side(nameOf(data,peak.sub,zh))}});
+ else if(cards)cells.push({tag:context.words('plugin.calendarCards'),side:side(spanText(data,cards,w,zh),`${nameOf(data,cards.sub,zh)} ${cards.to===null?w.cards:monthDay(cards.to)}`)});
  return cells;
 }
 function fallbackLines(data:CalendarData|null,context:PluginContext):{label:string;value:string}[] {
  if(!data||!context.now)return [{label:context.words('plugin.calendarWaiting').full,value:''}];
  const w=wordsOf(context),zh=context.locale==='zh-CN',now=context.now,end=addDays(now,WEEK_DAYS);
  const lines=[
-  ...data.resets.filter(r=>r.at>now&&r.at<end).map(r=>({at:r.at,label:resetText(data.subs[r.sub]!.abbr,r.kind,r.at,'',w,true),value:`${dayLabel(r.at,w,zh)} ${hhmm(r.at)}`})),
-  ...data.peaks.filter(p=>(p.to??p.from+1)>now&&p.from<end).map(p=>({at:p.from,label:`${data.subs[p.sub]!.abbr} ${w.peak}`,value:`${dayLabel(p.from,w,zh)} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}`})),
+  ...data.resets.filter(r=>r.at>now&&r.at<end).map(r=>({at:r.at,label:resetText(nameOf(data,r.sub,zh),r.kind,r.at,'',w,true),value:`${dayLabel(r.at,w,zh)} ${hhmm(r.at)}`})),
+  ...data.peaks.filter(p=>(p.to??p.from+1)>now&&p.from<end).map(p=>({at:p.from,label:`${nameOf(data,p.sub,zh)} ${w.peak}`,value:`${dayLabel(p.from,w,zh)} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}`})),
  ].sort((a,b)=>a.at-b.at).map(({label,value})=>({label,value}));
  return lines.length?lines:[{label:w.empty,value:''}];
 }
@@ -269,11 +330,14 @@ function fallbackLines(data:CalendarData|null,context:PluginContext):{label:stri
 export const calendarPlugin:CockpitPlugin=Object.freeze({
  id:'calendar',
  title:'plugin.calendarTitle',
+ screenShort:'plugin.calendarTitleShort',
  summary:'plugin.calendarSummary',
  // D328 key icon: a white line calendar sheet with two rings, on the shared 16 px frame at the vendor marks' stroke (currentColor); the underline is the grey dashed #87939e.
  icon:`<svg viewBox="0 0 16 16" aria-hidden="true">${PLUGIN_ICON_FRAME}<path d="M1 6h14M5 0.5v3M11 0.5v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/></svg>`,
  underline:'#87939e',
  defaultEnabled:true,
+ // D466: the calendar is the big screen's fixed 日历 page (calendar-page.ts); it no longer takes a column or a key.
+ pageOnly:true,
  settings:Object.freeze([]),
  /** A host push or the page's own shaping (`derive`): bounded as JSON, then the strict parser. */
  accept(data:unknown){
@@ -285,8 +349,9 @@ export const calendarPlugin:CockpitPlugin=Object.freeze({
  nextDeadline:(_state:unknown,now:number)=>now?nextMinute(now):null,
  column(state:unknown,context:PluginContext){
   const data=readingOf(state);
-  // D328: no peak rules (only Codex, say): the D293 cells and "Peak: no peak rules", no strip.
-  const strip=data&&data.peaks.length?(c:PluginDrawContext)=>paintStrip(c,data):null;
+  // D406: one style for everyone. The day view is drawn whenever there is a reading; with no peak rules it holds the
+  // reset chips, the now line and a quiet "no rules" note. The cells stay only as the host's fallback if drawing fails.
+  const strip=data&&context.now?(c:PluginDrawContext)=>paintStrip(c,data):null;
   return {cells:fallbackCells(data,context),foot:footOf(data,context),draw:strip};
  },
  screen(state:unknown,context:PluginContext){

@@ -27,6 +27,10 @@ type ZaiConfigAccess struct {
 	// Never pass a token, account ID or path.
 	LoginGeneration string
 }
+
+// zaiConfigAfterAdmission is a test seam: it runs right after a read's final admission check.
+var zaiConfigAfterAdmission func()
+
 type zaiConfigAccessKey struct{}
 
 func WithZaiConfigAccess(ctx context.Context, access ZaiConfigAccess) context.Context {
@@ -93,10 +97,22 @@ func zaiConfigNext(state string) string {
 		return "Review ZaiConfig consent and privacy settings"
 	case "stale", "rate_limited":
 		return "Wait until the next eligible ZaiConfig read"
+	case "keychain":
+		return "Allow Keychain for ZCode in Settings"
 	default:
 		return "Check ZaiConfig connectivity and wait until the next eligible read"
 	}
 }
+
+// zaiConfigScope: the consent scope a ZaiConfig reading is captured under. ZCode's sign-in has its
+// own (D369); every configured key shares the GLM key scope.
+func zaiConfigScope(ctx context.Context) string {
+	if source, ok := ctx.Value(zaiConfigSourceKey{}).(ZaiConfigSource); ok && source.Tool == zcodeLoginTool {
+		return consent.ScopeZaiAccountUsageSavedLogin
+	}
+	return consent.ScopeZaiAccountUsageAPIKey
+}
+
 func zaiConfigAdmission(ctx context.Context) (ZaiConfigAccess, string) {
 	a, ok := ctx.Value(zaiConfigAccessKey{}).(ZaiConfigAccess)
 	if !ok {
@@ -137,7 +153,7 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 		return r
 	}
 	s := loadZaiConfigState(cache)
-	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, consent.ScopeZaiAccountUsageAPIKey, access.CaptureAllowed) {
+	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, zaiConfigScope(ctx), access.CaptureAllowed) {
 		s.Good = nil
 	}
 	r.Availability = s.Availability
@@ -177,7 +193,10 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 	return r
 }
 func zaiConfigCachedEntry(s zaiConfigState, now time.Time, generation string) codexbarEntry {
-	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, consent.ScopeZaiAccountUsageAPIKey, nil) {
+	return zaiConfigCachedEntryScope(s, now, generation, consent.ScopeZaiAccountUsageAPIKey)
+}
+func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scope string) codexbarEntry {
+	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, scope, nil) {
 		s.Good = nil
 	}
 	availability := s.Availability
@@ -194,6 +213,9 @@ func zaiConfigCachedEntry(s zaiConfigState, now time.Time, generation string) co
 		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: zaiConfigNext(s.Availability)}
 	}
 	e := *s.Good
+	if scope == consent.ScopeZaiAccountUsageSavedLogin {
+		e.ZCodeLoginGeneration = s.GoodGeneration
+	}
 	// The native dispatcher must receive the latest attempt's availability,
 	// independently of the retained historical payload. It persists this error
 	// in native.json, so RefreshNative -> Read cannot call a failed source ok.
@@ -219,7 +241,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	access, blocked := zaiConfigAdmission(ctx)
 	if access.Admission == nil {
 		state, _ := consent.Current()
-		access.Admission = state.CaptureStamp(consent.ScopeZaiAccountUsageAPIKey)
+		access.Admission = state.CaptureStamp(zaiConfigScope(ctx))
 	}
 	if blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext(blocked)}
@@ -229,21 +251,21 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "zai.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
-		return zaiConfigCachedEntry(loadZaiConfigState(cache), now, access.LoginGeneration)
+		return zaiConfigCachedEntryScope(loadZaiConfigState(cache), now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	defer unlock()
 	s := loadZaiConfigState(cache)
 	if last, ok := zaiConfigAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
-		return zaiConfigCachedEntry(s, now, access.LoginGeneration)
+		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	if now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
-		return zaiConfigCachedEntry(s, now, access.LoginGeneration)
+		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	// A supplied generation permits an authentication hold until a proven tool
 	// state change/Settings Retry. Legacy dispatch has no generation handoff:
 	// retry only after its persisted adaptive backoff, never hold it forever.
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
-		return zaiConfigCachedEntry(s, now, access.LoginGeneration)
+		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
@@ -256,6 +278,19 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := zaiConfigAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
+	}
+	if zaiConfigAfterAdmission != nil {
+		zaiConfigAfterAdmission()
+	}
+	// ZCode's sign-in route (macrev2-1284-5): the result is filed under the account the read itself
+	// opened, never under whatever the files say by now. A read that opened another account than
+	// the one this attempt was admitted for publishes nothing.
+	if e.zcodeMismatch {
+		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
+	}
+	if e.zcodeGeneration != "" {
+		access.LoginGeneration = e.zcodeGeneration
+		s.LoginGeneration = e.zcodeGeneration
 	}
 	if e.Status == "ok" {
 		e.Admission = access.Admission
@@ -286,5 +321,5 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig result cache unavailable"}
 	}
-	return zaiConfigCachedEntry(s, now, access.LoginGeneration)
+	return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 }
