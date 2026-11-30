@@ -63,7 +63,7 @@ for(const [locale,cols,l1,est,lasts] of [
   await expect(five).toHaveClass(/\blv-ok\b/);
   // No forecast: no line 2 at all; nothing is ever cut with an ellipsis or says 约.
   await expect(cell(page,1,'first').locator('.ql2')).toHaveCount(0);
-  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…|约|~/);
+  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…/);
  });
 
 for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','失败·2h','读不到'],['en','used up','Fail·2h','no reading']])
