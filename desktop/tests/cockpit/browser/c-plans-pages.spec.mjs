@@ -296,11 +296,11 @@ test('CKP-MFD-66 hovering an effort point highlights that model\'s ladder',async
  expect(await point.getAttribute('data-tip')).toBeTruthy();
 });
 
-// macrevb-1364-2: a priced-less history (no cost section) still gives the one subscription its shares.
-test('CKP-MFD-65 under the one subscription a history without a cost section keeps its shares and shows no ≈$',async({page})=>{
+// macrevb-1364-2 (coordinator ruling, round 2): without a cost section a subscription scope has no attributable model use, so its shares read dashes.
+test('CKP-MFD-65 under a subscription a history without a cost section shows dashes for the share, never device-wide use',async({page})=>{
  const {send,receive}=await open(page,withHistory(true,false));await page.locator('[data-mfd="page:tune"]').click();
  expect(await receive(send('shell',{...shell,scope:CODEX_REF}))).toBe(true);
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
- await expect(rows.nth(0).locator('.md-s')).toHaveText('90%');await expect(rows.nth(1).locator('.md-s')).toHaveText('10%');
+ expect(await page.locator('.mfd-page .md-s').allTextContents()).toEqual(Array(await rows.count()).fill('—'));
  expect(await rows.evaluateAll(r=>r.map(x=>x.title))).not.toContain('≈');
 });

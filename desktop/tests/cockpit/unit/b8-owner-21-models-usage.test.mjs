@@ -83,9 +83,25 @@ test('macrevb-1364-3 a share divides by the range\'s whole tokens: 100 known + 1
  const html=page.render({...view(),...h2,models,listModels:models},{range:'30d',lang:'zh-CN',now,scope:'acc'});
  assert.match(html,/data-model="gpt-6.2-sol"[^>]*>(?:(?!<\/button>).)*<span class="md-s">50%</);
 });
-test('macrevb-1364-2 without a cost section the one subscription keeps the ranking; two subscriptions never borrow each other\'s use',()=>{
+test('macrevb-1364-2 without a cost section a subscription scope has no model use at all: dashes, never device-wide use (one bound subscription, or two)',()=>{
  const one=historyView({subscriptions:[{subscriptionRef:'ref1'}],history:{...costless(),subscriptions:[wire().subscriptions[0]]}},ids,now,'zh-CN');
- assert.equal(one.modelUseBySub.acc.recent30d.top[0].name,'gpt-6.2-sol');assert.equal(one.modelUseBySub.acc.recent30d.tokens,200);assert.deepEqual(one.modelUseBySub.acc.recent30d.cost,{});
+ assert.equal(one.modelUseBySub.acc,undefined);
  const two=historyView({subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:costless()},ids,now,'zh-CN');
  assert.equal(two.modelUseBySub.acc,undefined);assert.equal(two.modelUseBySub.acc2,undefined);
+ const html=page.render({...view(),...one,models,listModels:models},{range:'30d',lang:'zh-CN',now,scope:'acc'});
+ assert.deepEqual([...html.matchAll(/<span class="md-s">([^<]*)</g)].map(m=>m[1]),Array(6).fill('—'));
+ // the all-scope list keeps its shares
+ assert.match(page.render({...view(),...one,models,listModels:models},{range:'30d',lang:'zh-CN',now,scope:null}),/<span class="md-s">\d+%</);
+});
+test('macrevb-1364-3 the share\'s whole is the subscribed source\'s complete day total when the 64-row model list omits the unattributed row',()=>{
+ const w=wire();
+ // the capped list names only the model and another source's rows; the unattributed 100 tokens are in the source's day bucket only
+ w.cost.models.recent30d=[row('gpt-6.2-sol',100,1),{...row('gpt-6.1-sol',900,9),source:'zcode'}];
+ w.cost.daily=[{at:'2026-11-29',source:'codex',estimatedUsd:1,approximate:false,pricedTokens:100,unpricedTokens:100},{at:'2026-11-29',source:'zcode',estimatedUsd:9,approximate:false,pricedTokens:900,unpricedTokens:0}];
+ const data={subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:w};
+ const h2=historyView(data,ids,now,'zh-CN');
+ assert.equal(h2.modelUseBySub.acc.recent30d.tokens,200,'the other source stays out of the denominator');
+ const html=page.render({...view(),...h2,models,listModels:models},{range:'30d',lang:'zh-CN',now,scope:'acc'});
+ assert.match(html,/data-model="gpt-6.2-sol"[^>]*>(?:(?!<\/button>).)*<span class="md-s">50%</);
+ assert.equal(h2.modelRanking.recent30d.tokens,1100);
 });
