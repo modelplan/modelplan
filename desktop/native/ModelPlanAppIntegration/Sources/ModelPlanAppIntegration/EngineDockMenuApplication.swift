@@ -49,6 +49,8 @@ struct StatusNoticePresentation {
         return item
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
+    private let applicationMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
@@ -57,6 +59,7 @@ struct StatusNoticePresentation {
         submenu.autoenablesItems = false
         submenu.addItem(applicationSettingsItem)
         submenu.addItem(applicationCloseItem)
+        submenu.addItem(applicationMinimizeItem)
         submenu.addItem(.separator())
         submenu.addItem(applicationQuitItem)
         application.submenu = submenu
