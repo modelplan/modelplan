@@ -953,8 +953,10 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // that actually ran green. Anything missing or unreadable fails.
 // The marker gui-defer.mjs looks for in main's rules.mjs before it defers (merge-gates.yml runs main's evaluator, so a
 // group may only skip its GUI leg once main can verify the cover). Keep the line exactly; change the value only together
-// with gui-defer.mjs COVER_MARKER.
-export const GUI_COVER_MARKER = "D488-v1";
+// with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
+// green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
+// before main can verify its cover.
+export const GUI_COVER_MARKER = "D524-v1";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -976,12 +978,20 @@ export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null
     && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
     && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
 }
+// D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
+export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
 // The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   const leg = guiPoolState(jobs);
-  return leg.missing ? { state: PENDING, why: "covering run's GUI leg has not run" } : leg;
+  if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
+  if (leg.state !== SUCCESS) return leg;
+  const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
+  const bad = H.filter((j) => j.conclusion !== "success");
+  if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  return leg;
 }
 export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
   const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });

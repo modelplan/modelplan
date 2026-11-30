@@ -955,7 +955,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope\])/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer)?\])/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
   for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
@@ -1935,9 +1935,28 @@ const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
 const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
 const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
   head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
-const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success")];
+const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
+const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
   djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
+
+test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
+  const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
+  // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
+  const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;
+  assert.match(cond, clause);
+  const runs = (result, own) => result !== "success" || own !== "false";
+  assert.equal(runs("success", "false"), false, "covered: defers");
+  assert.equal(runs("failure", "false"), true, "own=false written but the job failed: runs");
+  assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
+  assert.equal(runs("success", "true"), true);
+  // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
+  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
+  assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
+});
 
 test("D488 gate: a deferred GUI leg passes only with a verified covering run", () => {
   const cover = { record: { runId: 902, sha: SHA3 }, run: coverRun(), jobs: coverJobs, contains: true };
@@ -1962,6 +1981,11 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
   assert.equal(leg(deferred, { ...cover, jobs: [djob("queue-scope", "success", [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }]), djob(GUI_JOB, "skipped")] }).state, R.FAILURE, "'not needed' never covers");
   assert.equal(leg(deferred, { ...cover, jobs: [djob(GUI_JOB, "success")] }).state, R.FAILURE, "covering run without gui-scope");
   assert.equal(leg(deferred, { ...cover, jobs: null }).state, R.FAILURE, "covering jobs not read");
+  // D524: the deferred group skipped native-headless; the head's must be green too.
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], cover).state, R.SUCCESS, "non-head headless skipped, head's succeeded");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "failure") : j) }).state, R.FAILURE, "head's headless failed");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "skipped") : j) }).state, R.FAILURE, "head's headless skipped");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.filter((j) => j.name !== HL_JOB) }).state, R.FAILURE, "head's headless missing");
   // The claim is the step, not the job: a green gui-defer without the covered step (own=true) needs its own GUI leg.
   const noStep = deferred.map((j) => j.name === "gui-defer" ? djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "skipped" }]) : j);
   assert.equal(leg(noStep, cover).state, R.FAILURE, "own=true but no GUI leg ran");
@@ -2049,7 +2073,7 @@ test("D488 defer: a non-tail entry is covered only by a later group containing i
   const queue = [[entry(1302, 1), entry(1306, 2)]];
   // Covered at the third poll: the later group's GUI leg finishes then.
   const gh = stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } },
-    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null)] } });
+    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null)] } });
   const covered = await runDefer(gh);
   assert.equal(covered.own, false, covered.why);
   assert.equal(covered.cover.id, 902);
@@ -2111,6 +2135,9 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
   assert.equal(old.polls, 0);
   // The old evaluator really would fail a deferred group: the reason this guard exists (the skip reads as missing).
   assert.equal(R.guiLegState(deferred, { cover: null }).state, R.FAILURE);
+  // D524 mixed-revision replay: a main that only advertises D488-v1 cannot verify the head's native-headless, so no group defers.
+  const d488 = await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v1";')));
+  assert.equal(d488.own, true, d488.why);
   // Unreadable main rules: own GUI leg.
   assert.equal((await runDefer(covered(null))).own, true);
   // Both components active: the same group is covered, and the gate passes it only with the authenticated run.
