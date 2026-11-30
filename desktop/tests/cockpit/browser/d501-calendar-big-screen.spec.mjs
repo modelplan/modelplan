@@ -28,7 +28,7 @@ function band(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(local(4,12,0,11)).replace('.000Z','Z')}]};
  return data;
 }
-async function open(page,{locale='zh-CN',range='today'}={}){
+async function open(page,{locale='zh-CN',range='today',data=band()}={}){
  await page.clock.setFixedTime(new Date(NOW));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -36,7 +36,7 @@ async function open(page,{locale='zh-CN',range='today'}={}){
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
- expect(await receive(send('display',{data:band()}))).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);
  await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');await expect(cal).toHaveAttribute('data-view',range);
  return {cal,send,receive};
@@ -132,7 +132,9 @@ test('D501 30天 is the Apple month view, Sunday first, filling the screen; a cl
  await cal.locator('.mo-day[data-day="7"]').click();
  const pop=cal.locator('.cal-pop.day');await expect(pop).toBeVisible();await expect(cal.locator('.mo-day.sel')).toHaveAttribute('data-day','7');
  await expect(pop.locator('.cp-h')).toContainText(locale==='en'?'Mon Dec 7':'周一 12月7日');
- await expect(pop.locator('.cp-r')).toHaveCount(2);await expect(pop.locator('.cp-r').first()).toContainText(locale==='en'?'Weekly reset':'每周额度重置');
+ // macrevc-1354-2: the peak that started the evening before is listed too (00:00, ends 02:00), with tonight's.
+ await expect(pop.locator('.cp-r')).toHaveCount(3);await expect(pop.locator('.cp-r').first()).toContainText('00:00');await expect(pop.locator('.cp-r').first()).toContainText('02:00');
+ await expect(pop.locator('.cp-r',{hasText:locale==='en'?'Weekly reset':'每周额度重置'})).toHaveCount(1);await expect(pop.locator('.cp-r',{hasText:'22:00'})).toHaveCount(1);
  expect(inside(await pop.boundingBox(),await cal.boundingBox(),1)).toBe(true);
  // It stays through a repaint (the host's minute tick), closes with a click elsewhere, and another day replaces it.
  await cal.locator('.mo-day[data-day="9"]').click();await expect(pop).toHaveCount(1);await expect(cal.locator('.mo-day.sel')).toHaveAttribute('data-day','9');
@@ -159,4 +161,45 @@ test('D501 the bottom range keys 今天 / 7天 / 30天 switch the view',async({p
  await keys.nth(0).click();await expect(cal).toHaveAttribute('data-view','today');
  await keys.nth(2).click();await expect(cal).toHaveAttribute('data-view','30d');
  await keys.nth(1).click();await expect(cal).toHaveAttribute('data-view','7d');
+});
+
+// macrevc-1354-1: a month mark opens its own details on hover and closes when the pointer leaves.
+for(const locale of ['zh-CN','en'])
+test('D501 every visible mark of the 30天 month view opens its own popover on hover ('+locale+')',async({page})=>{
+ const {cal}=await open(page,{locale,range:'30d'});
+ const marks=cal.locator('.mo-m');const n=await marks.count();expect(n).toBeGreaterThan(5);
+ const kinds=new Set();
+ for(let i=0;i<n;i++){
+  const m=marks.nth(i);kinds.add(await m.evaluate(e=>[...e.classList].find(c=>['resetWeek','resetMonth','runout','reserve','official','credit'].includes(c))));
+  await m.hover();const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop.locator('.cp-h')).not.toHaveText('');
+  expect(await pop.evaluate(e=>{const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1;})).toBe(true);
+  await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
+ }
+ expect([...kinds].sort()).toEqual(['reserve','resetWeek','runout']);
+});
+
+// macrevc-1354-2: the day popover lists a peak that started the evening before, in the week and the month.
+for(const [range,pick] of [['7d','.w7-dh'],['30d','.mo-day[data-day]']])
+test('D501 the day popover of the day after an overnight peak lists the continuing peak and that evening\'s ('+range+')',async({page})=>{
+ const {cal}=await open(page,{range});
+ await cal.locator(pick).nth(1).click();
+ const rows=cal.locator('.cal-pop.day .cp-r',{hasText:'ZCode'});
+ await expect(rows).toHaveCount(2);await expect(rows.first()).toContainText('00:00');await expect(rows.first()).toContainText('02:00');await expect(rows.last()).toContainText('22:00');
+});
+
+// macrevc-1354-3: a dense day (17 all-day announcements and the ordinary items) keeps every row reachable inside the screen.
+for(const locale of ['zh-CN','en'])
+test('D501 a dense day popover stays inside the screen and scrolls to its last row ('+locale+')',async({page})=>{
+ const data=band();
+ data.details.resetEvents=Array.from({length:17},(_,i)=>({version:1,provider:'openai',rowId:'codex',status:'announced',publishedAt:iso(NOW-H),expiresAt:iso(NOW+20*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'},id:'dense-'+i,kind:'direct_reset',schedule:{from:iso(local(30,0)),through:iso(local(30,0)),precision:'date'}}));
+ const {cal}=await open(page,{locale,range:'7d',data});
+ await cal.locator('.w7-dh').first().click();
+ const pop=cal.locator('.cal-pop.day');await expect(pop).toBeVisible();
+ const rows=pop.locator('.cp-r');expect(await rows.count()).toBeGreaterThanOrEqual(20);
+ const inBox=async()=>{const [p,b]=await Promise.all([pop.boundingBox(),cal.boundingBox()]);return p.x>=b.x-1&&p.y>=b.y-1&&p.x+p.width<=b.x+b.width+1&&p.y+p.height<=b.y+b.height+1;};
+ expect(await inBox()).toBe(true);
+ expect(await pop.evaluate(e=>e.scrollHeight>e.clientHeight&&getComputedStyle(e).overflowY==='auto')).toBe(true);
+ await rows.last().scrollIntoViewIfNeeded();
+ const [last,p]=await Promise.all([rows.last().boundingBox(),pop.boundingBox()]);expect(last.y+last.height).toBeLessThanOrEqual(p.y+p.height+1);expect(last.y).toBeGreaterThanOrEqual(p.y-1);
+ expect(await inBox()).toBe(true);
 });

@@ -148,12 +148,12 @@ function itemPop(model:CalModel,x:CalItem,locale:Locale):Pop {
 /** The popover of one day: every item of it, all-day first, then by time. A 5-hour reset is today's only. */
 function dayPop(model:CalModel,i:number,locale:Locale):Pop {
  const today=startOfDay(model.now),from=addDays(today,i),to=addDays(today,i+1);
- const items=within(model.items,from,to).filter(x=>!(x.kind==='reset5h'&&i>0)&&!(x.kind==='peak'&&x.at<from)).sort((a,b)=>Number(b.allDay)-Number(a.allDay)||a.at-b.at);
+ const items=within(model.items,from,to).filter(x=>!(x.kind==='reset5h'&&i>0)).sort((a,b)=>Number(b.allDay)-Number(a.allDay)||a.at-b.at);
  const seen5=new Set<number>(),rows:NonNullable<Pop['rows']>[number][]=[];
  for(const x of items){
   if(x.kind==='reset5h'){if(seen5.has(x.sub))continue;seen5.add(x.sub);}
   const words=x.kind==='peak'?t('cal.peakUntil',{t:x.end===null?'…':hhmm(x.end)}):itemWords(x,locale);
-  rows.push({colour:model.subs[x.sub]!.colour,time:x.kind==='peak'?hhmm(x.at):itemTime(x),text:nameOf(model,x.sub,locale)+' '+words,tone:tone(x),mark:x.news?x.mark:null});
+  rows.push({colour:model.subs[x.sub]!.colour,time:x.kind==='peak'?(x.at<from?'00:00':hhmm(x.at)):itemTime(x),text:nameOf(model,x.sub,locale)+' '+words,tone:tone(x),mark:x.news?x.mark:null});
  }
  return {colour:null,title:popDay(from,locale),rows,quiet:rows.length?undefined:t('cal.nothingDay')};
 }
@@ -348,13 +348,14 @@ function week(ctx:Ctx){
 }
 const MONTH=30,MONTH_KINDS:readonly string[]=['resetMonth','resetWeek','runout','reserve','official','credit'];
 /** One mark of a month cell: a dot and a word (a reset), a dash and a word (a run-out), or a chip (reserve, announcement). */
-function monthMark(model:CalModel,x:CalItem,locale:Locale):HTMLElement {
+function monthMark(ctx:Ctx,x:CalItem):HTMLElement {
+ const {model}=ctx,locale=ctx.o.locale;
  const m=marked(el('span','mo-m '+x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')),x);
  m.style.setProperty('--c',model.subs[x.sub]!.colour);
  if(x.kind==='resetWeek'||x.kind==='resetMonth')m.append(el('i','mo-dot'),el('span','',chipWord(x,locale)));
  else if(x.kind==='runout')m.append(el('i','mo-dash'),el('span','',t('cal.runChipM')));
  else m.append(el('span','',allDayText(x,locale)));
- return m;
+ return withPop(ctx,m,itemPop(model,x,locale));
 }
 /** 30天: the Apple month view, Sunday first: week rows of day cells holding that day's monthly and weekly resets, run-outs, reserve
  *  expiries and announcements; a click on a day opens its list as a popover (D497 grid in every range; D499 popover instead of the list). */
@@ -374,8 +375,8 @@ function month(ctx:Ctx){
    const cell=el('button','mo-day'+(i===0?' today':'')+(i===picked?' sel':''));cell.type='button';cell.dataset.day=String(i);cell.setAttribute('aria-pressed',String(i===picked));
    cell.append(el('b','mo-n'+(d===1?' first':''),i===0?String(d):label));
    const xs=byDay.get(i)??[],shown=xs.length>2?xs.slice(0,1):xs,ms=el('span','mo-ms');cell.append(ms);
-   for(const x of shown)ms.append(monthMark(model,x,L));
-   if(xs.length>2)ms.append(el('span','mo-m mo-more','+'+(xs.length-1)));
+   for(const x of shown)ms.append(monthMark(ctx,x));
+   if(xs.length>2)ms.append(withPop(ctx,el('span','mo-m mo-more','+'+(xs.length-1)),{colour:null,title:popDay(at,L),lines:xs.slice(1).map(x=>({tone:'when',text:nameOf(model,x.sub,L)+' '+itemWords(x,L)}))}));
    cell.onclick=e=>{if(e.isTrusted)ctx.pick(i);};row.append(cell);
   }
   mo.append(row);

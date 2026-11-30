@@ -742,7 +742,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .mo-m.news{color:var(--trial)}.cal-page .mo-m.past{color:var(--lcd-muted);font-weight:400}
 .cal-page .mo-more{color:var(--lcd-muted)}
 /* The popovers: a hover tip for a mark, a day's list for a click. */
-.cal-page .cal-pop{position:absolute;z-index:30;box-sizing:border-box;min-width:130px;max-width:calc(100% - 6px);padding:6px 8px;border:1px solid #2c3541;border-radius:9px;background:#10151c;box-shadow:0 6px 18px #000b;pointer-events:none}
+.cal-page .cal-pop{position:absolute;z-index:30;box-sizing:border-box;max-height:calc(100% - 6px);overflow-y:auto;scrollbar-width:thin;min-width:130px;max-width:calc(100% - 6px);padding:6px 8px;border:1px solid #2c3541;border-radius:9px;background:#10151c;box-shadow:0 6px 18px #000b;pointer-events:none}
 .cal-page .cal-pop.day{pointer-events:auto}
 .cal-page .cp-h{display:flex;gap:5px;margin:0 0 2px;font:700 10.5px/14px var(--f-lcd);color:#f1f4f7;white-space:nowrap}
 .cal-page .cp-h:not(.plain)::before{content:"";flex:none;width:2px;border-radius:1px;background:var(--c)}
