@@ -836,15 +836,91 @@ var zcodeLoginRead = zaiConfigFile
 
 // Discovery may use a previous admitted classification, but never opens the
 // provider file itself. A changed file requires another admitted scan.
-func zcodeProviderCachedKeyless(path string) bool {
+// b8-owner-6: the verdict is also kept in the cache for this revision of the file, so an engine
+// restart does not pick the key route again and show a read ZCode as "waiting for the first
+// reading" until the next due read classifies the same unchanged file.
+func zcodeProviderCachedKeyless(cache, path string) bool {
 	stamp := zcodeProviderRevision(path)
 	if stamp == "" {
 		return false
 	}
 	zcodeKeylessMu.Lock()
-	defer zcodeKeylessMu.Unlock()
 	m, ok := zcodeKeylessMemo[path]
-	return ok && m.stamp == stamp && m.keyless
+	zcodeKeylessMu.Unlock()
+	if ok && m.stamp == stamp {
+		return m.keyless
+	}
+	// b6-owner-1 / b8-owner-6 (the flap): ZCode rewrites provider_config.json, which gives it a new revision. Without
+	// a verdict for it the route went back to the key route, whose generation has no reading, and the subscription
+	// showed "waiting for the first reading" until the next due read classified the file again; then it came back.
+	// A file once classified keyless keeps the sign-in route until an admitted scan of the new revision, run by the
+	// sign-in route's own refresh (refreshNativeSelected), finds a key.
+	return zcodeKeptKeyless(cache, path, stamp) || zcodeKeptAny(cache)
+}
+
+// zcodeKeptAny: some revision of the provider file was classified keyless and no later scan found a key.
+func zcodeKeptAny(cache string) bool {
+	if cache == "" {
+		return false
+	}
+	b, status := readBounded(zcodeKeylessPath(cache), 4<<10)
+	var r zcodeKeylessRecord
+	return status == "" && json.Unmarshal(b, &r) == nil && r.SchemaVersion == 1 && r.Revision != ""
+}
+
+// zcodeKeylessPath: the kept verdict. It holds only a keyed hash of the file's metadata revision
+// (device, inode, change time, size, modification time), never anything read from the file.
+func zcodeKeylessPath(cache string) string {
+	return filepath.Join(cache, "observed", "zcode-provider-keyless.json")
+}
+
+type zcodeKeylessRecord struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Revision      string `json:"revision"`
+}
+
+const zcodeKeylessDomain = "zcode-provider-keyless"
+
+// zcodeKeptKeyless: an admitted scan recorded this exact revision as keyless. Read only: discovery
+// never creates the installation key or writes into the cache.
+func zcodeKeptKeyless(cache, path, stamp string) bool {
+	if cache == "" {
+		return false
+	}
+	b, status := readBounded(zcodeKeylessPath(cache), 4<<10)
+	var r zcodeKeylessRecord
+	if status != "" || json.Unmarshal(b, &r) != nil || r.SchemaVersion != 1 || r.Revision == "" {
+		return false
+	}
+	return r.Revision == lookupReaderHash(cache, zcodeKeylessDomain, path+"\x00"+stamp)
+}
+
+// zcodeProviderFileKeylessKept classifies like zcodeProviderFileKeyless and keeps the verdict for
+// this revision (or drops a kept one when the file now selects a key). The caller holds the
+// consent reader lock; publish fences the write like any other reader cache.
+func zcodeProviderFileKeylessKept(cache, path string, publish func(func() error) error) bool {
+	keyless := zcodeProviderFileKeyless(path)
+	stamp := zcodeProviderRevision(path)
+	if cache == "" || stamp == "" {
+		return keyless
+	}
+	kept := zcodeKeptKeyless(cache, path, stamp)
+	switch {
+	case keyless && !kept:
+		revision := readerHash(cache, zcodeKeylessDomain, path+"\x00"+stamp)
+		if revision == "" {
+			return keyless
+		}
+		b, _ := json.Marshal(zcodeKeylessRecord{SchemaVersion: 1, Revision: revision})
+		_ = publishReaderCache(publish, func() bool {
+			return os.MkdirAll(filepath.Dir(zcodeKeylessPath(cache)), 0o700) == nil && writeAtomic(zcodeKeylessPath(cache), append(b, '\n')) == nil
+		})
+	case !keyless:
+		if _, err := os.Lstat(zcodeKeylessPath(cache)); err == nil {
+			_ = publishReaderCache(publish, func() bool { return os.Remove(zcodeKeylessPath(cache)) == nil })
+		}
+	}
+	return keyless
 }
 
 func zcodeProviderFileKeyless(path string) bool {

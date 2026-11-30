@@ -399,7 +399,14 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				continue
 			}
 			used := 100 * (1 - *fr)
-			w := Window{Kind: kind, Limit: name, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			// b8-owner-1: the Gemini group is the account's primary pool, as CodexBar's summary reading takes it
+			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
+			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
+			limit := name
+			if name == "Gemini" {
+				limit = ""
+			}
+			w := Window{Kind: kind, Limit: limit, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
 			if kind == "five_hour" {
 				w.WindowMinutes = 300
 				session = append(session, w)

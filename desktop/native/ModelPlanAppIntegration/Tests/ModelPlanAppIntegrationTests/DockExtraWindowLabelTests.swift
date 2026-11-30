@@ -14,6 +14,9 @@ import ModelPlanWire
         XCTAssertEqual(quota(.weekly, "other", true, "Fable", true), "Fable", "a model-only weekly window names the model")
         XCTAssertEqual(quota(.weekly, "other", true, "Opus", false), "Opus")
         XCTAssertEqual(quota(.weekly, "weekly", false, "每周", false), "每周", "a general window keeps its role heading")
+        XCTAssertEqual(quota(.weekly, "claude_gpt", false, "C/GPT", false), "C/GPT", "b8-owner-1: Antigravity's Claude/GPT group names itself")
+        XCTAssertEqual(quota(.weekly, "gemini_argon", false, "Argon", true), "Argon")
+        XCTAssertEqual(quota(.weekly, "main", false, "Weekly", false), "每周", "Antigravity's Gemini pool is the general weekly window")
         XCTAssertEqual(quota(.session, "five_hour", false, "会话", true), "5h")
         XCTAssertEqual(quota(.other, "other", false, "其他限额", false), "其他", "only a truly unknown window stays generic")
         XCTAssertEqual(quota(.other, "other", false, "Other limit", true), "Other")
@@ -31,7 +34,7 @@ import ModelPlanWire
         var style = DockCardStyle()
         style.width = 240
         let font: NSFont = style.readoutSmallFont ?? .monospacedSystemFont(ofSize: style.smallFontSize, weight: .regular)
-        let names = ["MCP", "Opus", "Sonnet", "Fable", "Flash", "Pro"]
+        let names = ["MCP", "Opus", "Sonnet", "Fable", "Flash", "Pro", "C/GPT", "Argon"]
         for name in names {
             XCTAssertLessThanOrEqual(name.count, 6)
             let width = ceil((name as NSString).size(withAttributes: [.font: font]).width)
