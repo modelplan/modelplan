@@ -462,13 +462,13 @@ struct StatusNoticePresentation {
         guard let button = status?.button else { return nil }
         // macrevc-1283-1: every reported copy carries whether it is drawn, so an occluded one never anchors.
         let hidden = statusItemHidden
-        let (window, copies) = statusCopiesNow()
+        let (window, copies, hosted) = statusCopiesNow()
         return StatusItemAnchor.placement(window: window, copies: copies,
                                           // macrev2-1362-3 round 2: hidden on every display, the click's old rect is no evidence of a copy now; the acted-on
                                           // display (the click's) takes the per-display fallback instead.
                                           click: hidden ? nil : statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
                                           itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness,
-                                          menuBarItems: { self.statusMenuBarItems() }, sightings: hidden ? .init() : statusSightings)
+                                          menuBarItems: { self.statusMenuBarItems() }, sightings: hidden ? liveSightings(hosted) : statusSightings)
     }
     /// D518: where the icon was last seen fully shown, per display (`StatusItemAnchor.Sightings`).
     private(set) var statusSightings = StatusItemAnchor.Sightings()
@@ -479,7 +479,9 @@ struct StatusNoticePresentation {
     /// whether the one status window moves between menu bars: frame, screen number, drawn, occlusion, the table).
     private func observeStatusCopies(window: StatusItemAnchor.Known?, copies: [StatusItemAnchor.Known]) {
         let displays = statusDisplays(), menuHeight = NSStatusBar.system.thickness
-        for copy in (window.map { [$0] } ?? []) + copies { statusSightings.observe(copy, displays: displays, menuHeight: menuHeight) }
+        // Undrawn reports first: when AppKit and the window server disagree about one display, a drawn report wins.
+        let all = (window.map { [$0] } ?? []) + copies
+        for copy in all.filter({ !$0.drawn }) + all.filter(\.drawn) { statusSightings.observe(copy, displays: displays, menuHeight: menuHeight) }
         let real = status?.button?.window
         let frame = window?.rect ?? .zero
         let screen = (real?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -498,38 +500,48 @@ struct StatusNoticePresentation {
             statusSightings.observe(click: click, displays: displays, menuHeight: menuHeight)
             return raw
         }
-        let current = cockpitPlacementWindow()
+        let (current, _, hosted) = statusCopiesNow()
         let point = StatusItemAnchor.actedPoint(raw, displays: displays, pointer: statusPointerLocation())
         let acted = StatusItemAnchor.display(at: point, in: displays)
         let active = current.flatMap { $0.drawn ? StatusItemAnchor.menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) : nil }
-        let sightings = statusItemHidden ? StatusItemAnchor.Sightings() : statusSightings
+        let sightings = statusItemHidden ? liveSightings(hosted) : statusSightings
         guard let chosen = StatusItemAnchor.choose(acted: acted, lastAttached: lastAttachedDisplay, activeMenuBar: active,
                                                    sightings: sightings, displays: displays, menuHeight: menuHeight),
               chosen != acted else { return raw }
         return StatusItemAnchor.Acted(display: chosen.id, point: CGPoint(x: chosen.frame.midX, y: chosen.frame.midY))
     }
-    /// The button window's copy (drawn state included), after the reported copies have updated the sightings.
-    private func cockpitPlacementWindow() -> StatusItemAnchor.Known? { statusCopiesNow().window }
+    /// macrev2-1362-4: while AppKit's own check says the item is hidden everywhere, the remembered table is not trusted,
+    /// but the window server's live hosted copies are (they carry their own on-screen state).
+    private func liveSightings(_ hosted: [StatusItemAnchor.Known]) -> StatusItemAnchor.Sightings {
+        var live = StatusItemAnchor.Sightings()
+        for copy in hosted { live.observe(copy, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness) }
+        return live
+    }
+    /// Test seam: the button window's rect and drawn state (nil reads the real button window).
+    var statusWindowOverride: (@MainActor () -> StatusItemAnchor.Known?)?
     /// Test seam: the window server's status-layer windows (production: `StatusItemAnchor.systemHostedItems`).
     var statusHostedItems: @MainActor () -> [StatusItemAnchor.HostedItem] = { StatusItemAnchor.systemHostedItems() }
     /// Every copy of the item known now, each with whether it is drawn: AppKit's button window, AppKit's other status
     /// windows, and (D518, probe v2) our copy on each menu bar among the hosted status windows, found from the button
-    /// window's drawn rect. While the item is hidden on every display (`statusItemHidden`) no copy counts as drawn.
+    /// window's rect, drawn or not (macrev2-1362-4). While the item is hidden on every display (`statusItemHidden`, from
+    /// AppKit's windows) no AppKit copy counts as drawn; a hosted copy keeps the window server's own on-screen state.
     /// Every call updates the sightings.
-    private func statusCopiesNow() -> (window: StatusItemAnchor.Known?, copies: [StatusItemAnchor.Known]) {
-        guard let button = status?.button else { return (nil, []) }
+    private func statusCopiesNow() -> (window: StatusItemAnchor.Known?, copies: [StatusItemAnchor.Known], hosted: [StatusItemAnchor.Known]) {
+        guard let button = status?.button else { return (nil, [], []) }
         let hidden = statusItemHidden
-        let window = button.window.map { window in
-            StatusItemAnchor.Known(window.convertToScreen(button.convert(button.bounds, to: nil)), drawn: !hidden && Self.drawn(window))
+        let reported = statusWindowOverride?() ?? button.window.map { window in
+            StatusItemAnchor.Known(window.convertToScreen(button.convert(button.bounds, to: nil)), drawn: Self.drawn(window))
         }
-        var copies = (statusCopyFrames?() ?? otherStatusWindowFrames(button: button)).map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
-        if let own = window, own.drawn {
-            let hosted = StatusItemAnchor.hostedCopies(of: own.rect, items: statusHostedItems(), displays: statusDisplays(),
-                                                       menuHeight: NSStatusBar.system.thickness)
-            copies += hosted.map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
+        let window = reported.map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
+        let appKit = (statusCopyFrames?() ?? otherStatusWindowFrames(button: button)).map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
+        var hosted = [StatusItemAnchor.Known]()
+        if let own = reported {
+            hosted = StatusItemAnchor.hostedCopies(of: own.rect, items: statusHostedItems(), displays: statusDisplays(),
+                                                   menuHeight: NSStatusBar.system.thickness)
         }
+        let copies = appKit + hosted
         observeStatusCopies(window: window, copies: copies)
-        return (window, copies)
+        return (window, copies, hosted)
     }
     /// Test seam: other apps' status items on screen (production: the window server's list).
     var statusMenuBarItems: @MainActor () -> [CGRect] = { StatusItemAnchor.systemMenuBarItems() }

@@ -202,8 +202,10 @@ struct StatusItemAnchor: Equatable {
                                                                  displays: displays, menuHeight: menuHeight))
             }
             // The item's current copy on the clicked display, as AppKit reports it now.
-            if let current = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == clicked }),
-               !current.drawn || underNotch(current.rect, on: clicked) { return hiddenHere() }
+            // Several reports can describe it (AppKit's window, the window server's hosted copy): one drawn, outside the
+            // notch, is enough.
+            let here = reported.filter { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == clicked }
+            if !here.isEmpty, !here.contains(where: { $0.drawn && !underNotch($0.rect, on: clicked) }) { return hiddenHere() }
             guard let rect = resolve(window: window?.rect, click: click, itemWidth: itemWidth, displays: displays, menuHeight: menuHeight),
                   menuBarDisplay(of: rect, displays: displays, menuHeight: menuHeight) == clicked, !underNotch(rect, on: clicked),
                   !(window.map { $0.rect == rect && !$0.drawn } ?? false) else { return hiddenHere() }
@@ -211,8 +213,8 @@ struct StatusItemAnchor: Equatable {
         }
         guard let target = acted ?? window.flatMap({ menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }) ?? displays.first
         else { return Placement(display: nil, anchor: nil) }
-        guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target }),
-              own.drawn, !underNotch(own.rect, on: target) else {
+        guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target
+                                                    && $0.drawn && !underNotch($0.rect, on: target) }) else {
             // D518: the icon remembered on this display (a click or a drawn report there) before D513's fallback.
             if let seen = sightings.rect(on: target, menuHeight: menuHeight) { return Placement(display: target, anchor: seen) }
             return Placement(display: target, anchor: squeezedSlot(on: target, items: target.notchRightEdge == nil ? menuBarItems() : [], itemWidth: itemWidth, displays: displays, menuHeight: menuHeight))
@@ -294,7 +296,15 @@ struct StatusItemAnchor: Equatable {
 
     /// A status-layer window as the window server lists it (bounds only: no Screen Recording permission is needed), in
     /// AppKit's global bottom-left coordinates, with its on-screen flag.
-    struct HostedItem: Equatable { let rect: CGRect; let onscreen: Bool }
+    /// `host` (macrev2-1362-5): the window belongs to the process that hosts status items (Control Center on macOS 26)
+    /// or to ModelPlan itself; only such windows can be our copy. Other apps' status-layer windows (utility panels,
+    /// their own items on older systems) still count as status items for D513's slot.
+    struct HostedItem: Equatable {
+        let rect: CGRect, onscreen: Bool, host: Bool
+        init(rect: CGRect, onscreen: Bool, host: Bool = true) { self.rect = rect; self.onscreen = onscreen; self.host = host }
+    }
+    /// The bundle that hosts every app's status item on macOS 26 (owner probe v2: owner "Control Center").
+    static let statusHostBundle = "com.apple.controlcenter"
     /// Every status-layer window, on screen or not. Owner probe v2 (macOS 26.6, three displays, separate Spaces off):
     /// Control Center hosts every app's status item with one window per menu bar, and a copy hidden behind the notch or
     /// squeezed out is listed with onscreen=false.
@@ -302,13 +312,22 @@ struct StatusItemAnchor: Equatable {
         guard let primary = NSScreen.screens.first?.frame,
               let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         else { return [] }
-        let layer = Int(CGWindowLevelForKey(.statusWindow))
+        let layer = Int(CGWindowLevelForKey(.statusWindow)), own = Int(ProcessInfo.processInfo.processIdentifier)
+        var hosts = [Int: Bool]()
+        func isHost(_ pid: Int) -> Bool {
+            if pid == own { return true }
+            if let known = hosts[pid] { return known }
+            let host = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier == statusHostBundle
+            hosts[pid] = host
+            return host
+        }
         return list.compactMap { info in
             guard (info[kCGWindowLayer as String] as? Int) == layer, let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 0, rect.height > 0,
                   rect.height <= 60, rect.width <= 400 else { return nil }
             return HostedItem(rect: CGRect(x: rect.minX, y: primary.maxY - rect.maxY, width: rect.width, height: rect.height),
-                              onscreen: (info[kCGWindowIsOnscreen as String] as? Bool) == true)
+                              onscreen: (info[kCGWindowIsOnscreen as String] as? Bool) == true,
+                              host: (info[kCGWindowOwnerPID as String] as? Int).map(isHost) ?? false)
         }
     }
     /// The status items shown on screen (for D513's slot), from `systemHostedItems`.
@@ -319,12 +338,14 @@ struct StatusItemAnchor: Equatable {
     /// on every menu bar (probe v2: 964 pt from the right edge on both externals, 962 on the built-in), so on each
     /// display our copy is the hosted window whose centre is the same distance (within 4 pt) from that menu bar's right
     /// edge; neighbours are at least 28 pt apart. Its drawn state is the on-screen flag. Displays with no match get none.
+    /// Only status-host windows count (macrev2-1362-5). `own` needs only to be placed in a menu bar, drawn or not
+    /// (macrev2-1362-4): its geometry, not its drawn state, identifies the copies.
     static func hostedCopies(of own: CGRect, items: [HostedItem], displays: [Display], menuHeight: CGFloat) -> [Known] {
         guard let home = menuBarDisplay(of: own, displays: displays, menuHeight: menuHeight) else { return [] }
         let offset = home.frame.maxX - own.midX
         return displays.compactMap { display in
             let candidates = items.filter { item in
-                menuBarDisplay(of: item.rect, displays: [display], menuHeight: menuHeight) != nil
+                item.host && menuBarDisplay(of: item.rect, displays: [display], menuHeight: menuHeight) != nil
                     && abs((display.frame.maxX - item.rect.midX) - offset) <= 4 && abs(item.rect.width - own.width) <= 16
             }
             guard let best = candidates.min(by: { abs((display.frame.maxX - $0.rect.midX) - offset) < abs((display.frame.maxX - $1.rect.midX) - offset) })

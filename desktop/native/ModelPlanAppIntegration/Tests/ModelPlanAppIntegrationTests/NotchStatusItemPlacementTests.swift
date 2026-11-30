@@ -464,4 +464,41 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertTrue(StatusItemAnchor.hostedCopies(of: CGRect(x: 0, y: -50, width: 34, height: 30), items: items, displays: arrangement, menuHeight: 24).isEmpty,
                       "an own rect outside every menu bar identifies nothing")
     }
+
+    /// macrev2-1362-5: only status-host windows (Control Center, or ModelPlan itself) can be our copy. A foreign
+    /// status-layer panel at the same inset and width on another display creates no copy, so no sighting and no choice.
+    func testD518ForeignStatusLayerWindowIsNeverOurCopy() {
+        let builtIn = Display(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 56, width: 1470, height: 867),
+                              notchRightEdge: 840, id: 1)
+        let portrait = Display(frame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), visibleFrame: CGRect(x: 1470, y: 158, width: 1440, height: 2560), id: 2)
+        let mate = Display(frame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), visibleFrame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), id: 3)
+        let arrangement = [builtIn, portrait, mate]
+        let own = CGRect(x: 474, y: 923, width: 34, height: 33)
+        let items: [StatusItemAnchor.HostedItem] = [
+            .init(rect: own, onscreen: false),
+            .init(rect: CGRect(x: 1912, y: 2688, width: 34, height: 30), onscreen: true, host: false),
+        ]
+        let copies = StatusItemAnchor.hostedCopies(of: own, items: items, displays: arrangement, menuHeight: 24)
+        XCTAssertEqual(copies, [.init(own, drawn: false)], "the foreign panel on the portrait display is not ours")
+        var sightings = StatusItemAnchor.Sightings()
+        for copy in copies { sightings.observe(copy, displays: arrangement, menuHeight: 24) }
+        XCTAssertTrue(sightings.rects.isEmpty)
+        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: nil, sightings: sightings,
+                                               displays: arrangement, menuHeight: 24), builtIn, "D513 on the acted display")
+    }
+
+    /// macrev2-1362-4 (pure part): an undrawn but placed AppKit reference still identifies the hosted copies, and a
+    /// drawn report beats an undrawn one for the same display in placement.
+    func testD518UndrawnReferenceStillFindsHostedCopies() {
+        let builtIn = Display(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 56, width: 1470, height: 867),
+                              notchRightEdge: 840, id: 1)
+        let mate = Display(frame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), visibleFrame: CGRect(x: -1090, y: 956, width: 2560, height: 1707), id: 3)
+        let own = CGRect(x: 474, y: 923, width: 34, height: 33)
+        let mateCopy = CGRect(x: 472, y: 2633, width: 34, height: 30)
+        let copies = StatusItemAnchor.hostedCopies(of: own, items: [.init(rect: own, onscreen: false), .init(rect: mateCopy, onscreen: true)],
+                                                   displays: [builtIn, mate], menuHeight: 24)
+        XCTAssertEqual(copies, [.init(own, drawn: false), .init(mateCopy)])
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(mateCopy, drawn: false), copies: [.init(mateCopy)], click: nil,
+            actedAt: CGPoint(x: 0, y: 1500), itemWidth: 34, displays: [builtIn, mate], menuHeight: 24), .init(display: mate, anchor: mateCopy))
+    }
 }

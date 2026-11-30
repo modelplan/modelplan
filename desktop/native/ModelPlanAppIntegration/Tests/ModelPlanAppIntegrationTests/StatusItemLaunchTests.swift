@@ -549,6 +549,53 @@ import XCTest
         console.pageClosed()
     }
 
+    /// macrev2-1362-4/-5 through the widget entry: AppKit's only window is placed on the built-in display but undrawn
+    /// (behind the notch); the window server lists the drawn hosted copies on both externals, and a foreign status-layer
+    /// panel elsewhere. The cockpit flies to an external display under its drawn copy, also while AppKit's own check
+    /// says the item is hidden everywhere; the foreign panel never becomes a copy.
+    func testD518UndrawnReferenceUsesTheHostedCopiesThroughTheWidget() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 2000
+        let builtIn = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: left, y: 56, width: 1470, height: 867),
+                                               notchRightEdge: left + 840, id: 1)
+        let portrait = StatusItemAnchor.Display(frame: CGRect(x: left + 1470, y: 158, width: 1440, height: 2560),
+                                                visibleFrame: CGRect(x: left + 1470, y: 158, width: 1440, height: 2560), id: 2)
+        let mate = StatusItemAnchor.Display(frame: CGRect(x: left - 1090, y: 956, width: 2560, height: 1707),
+                                            visibleFrame: CGRect(x: left - 1090, y: 956, width: 2560, height: 1707), id: 3)
+        app.statusDisplays = { [builtIn, portrait, mate] }
+        var visible = true
+        app.statusItemVisibility = { visible }; app.checkStatusItemVisibility()
+        let own = CGRect(x: left + 474, y: 923, width: 34, height: 33)
+        let portraitCopy = CGRect(x: left + 1912, y: 2688, width: 34, height: 30), mateCopy = CGRect(x: left + 472, y: 2633, width: 34, height: 30)
+        app.statusWindowOverride = { StatusItemAnchor.Known(own, drawn: false) }
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        app.statusHostedItems = { [
+            .init(rect: own, onscreen: false), .init(rect: portraitCopy, onscreen: true), .init(rect: mateCopy, onscreen: true),
+            .init(rect: CGRect(x: left + 474, y: 2633, width: 34, height: 30), onscreen: true, host: false),
+        ] }
+        app.statusPointerLocation = { CGPoint(x: left + 400, y: 500) }
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, portrait.frame, "flies to an external display that shows the icon (tie: display order)")
+        XCTAssertEqual(app.cockpitAnchor, portraitCopy)
+        console.pageClosed()
+        visible = false; app.checkStatusItemVisibility()
+        app.displayParametersChanged()
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, portrait.frame, "AppKit says hidden everywhere: the live hosted copies still decide")
+        XCTAssertEqual(app.cockpitAnchor, portraitCopy)
+        console.pageClosed()
+        // Only the foreign panel would match on the externals: no copy there, D513 on the built-in (notch edge).
+        app.statusHostedItems = { [.init(rect: own, onscreen: false), .init(rect: mateCopy, onscreen: true, host: false)] }
+        app.displayParametersChanged()
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, builtIn.frame)
+        XCTAssertNil(app.cockpitAnchor)
+        console.pageClosed()
+    }
+
     /// G3-46: when macOS hides the icon behind a full menu bar, the cockpit has no anchor to open under and
     /// uses the top-right fallback; once the icon shows again it anchors on the icon.
     func testG3_46HiddenIconGivesNoCockpitAnchor() async throws {
