@@ -479,7 +479,7 @@ import XCTest
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertEqual(ignition, [true], "the nozzles light at the press")
     let plan = try XCTUnwrap(landing)
-    XCTAssertTrue(fixture.usable.contains(plan.frame), "the landing is fully on screen")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(plan.frame, in: fixture.usable), "the landing is on screen (only the flame may hang below, D500)")
     XCTAssertGreaterThanOrEqual(hypot(plan.frame.minX - home.minX, plan.frame.maxY - home.maxY), 56 - 0.01)
     XCTAssertNotEqual(plan.rule, .minimum, "a normal screen has room for a regular landing")
     XCTAssertEqual(plan.frame.size, home.size, "D444: a detach keeps the attached size")
@@ -752,7 +752,7 @@ import XCTest
     try await until("the entrance is settled") { window.alphaValue == 1 && !fixture.page.verificationRack.moving }
     let layout = try XCTUnwrap(fixture.page.verificationLayout)
     XCTAssertEqual(window.frame, try XCTUnwrap(fixture.home), "attached at home, the whole window (hull and flame) on screen")
-    XCTAssertTrue(fixture.usable.contains(window.frame), "attached, the whole flame is inside the visible frame")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(window.frame, in: fixture.usable), "attached, the hull and the bells are inside the visible frame; only the flame may hang below it (D500)")
     let strip = layout.passThroughHeight
     XCTAssertGreaterThanOrEqual(strip, ((CockpitShellLayout.baseReserve - CockpitShellLayout.bellRow) * layout.scale).rounded(.down) - 1)
     func check(_ label: String) {

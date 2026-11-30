@@ -1,0 +1,1 @@
+Cockpit: the porthole's night plates go back to k=0.65 (the brightness before the window art change; the glass-edge pane stays at half strength and the HUD offset is kept), and each Resources screen panel now reads icon, name (11.5 pt bold white) and the reading on one line, with the peak/average and detail on the second line and a taller chart.

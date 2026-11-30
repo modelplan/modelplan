@@ -166,16 +166,17 @@ test('D405 the Models list uses the wider screen: aligned effort and ★ columns
  expect(await receive(send('display',{data:withHistory(true,true)}))).toBe(true);
  await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
- const cells=await rows.evaluateAll(list=>list.map(r=>{const x=s=>{const e=r.querySelector(s);return e?e.getBoundingClientRect():null;};return {star:x('.md-star')?.left??null,bar:x('.md-bar'),name:x('.md-n'),row:r.getBoundingClientRect(),idle:r.classList.contains('idle')};}));
+ const cells=await rows.evaluateAll(list=>list.map(r=>{const x=s=>{const e=r.querySelector(s);return e?e.getBoundingClientRect():null;};return {star:x('.md-star')?.left??null,bar:x('.md-ab'),cbar:x('.md-cb'),name:x('.md-n'),row:r.getBoundingClientRect(),idle:r.classList.contains('idle')};}));
  const stars=cells.map(c=>c.star).filter(v=>v!==null);
  expect(stars.length).toBeGreaterThan(2);
  for(const s of stars)expect(Math.abs(s-stars[0]),'★ column aligned').toBeLessThanOrEqual(.5);
  const used=cells.filter(c=>!c.idle);
  expect(used.length).toBe(2);
- for(const c of used){expect(c.bar.width,'share bar has room').toBeGreaterThan(40);expect(c.name.width).toBeLessThanOrEqual(88.5);}
- // The bar is drawn to the share: Sol (90%) fills more of its track than Terra (10%).
- const fill=await rows.evaluateAll(list=>list.slice(0,2).map(r=>getComputedStyle(r.querySelector('.md-bar')).getPropertyValue('--p').trim()));
- expect(fill).toEqual(['90%','10%']);
+ for(const c of used){expect(c.bar.width,'ability bar has room').toBeGreaterThanOrEqual(29);expect(c.cbar.width,'cost bar has room').toBeGreaterThanOrEqual(29);expect(c.name.width).toBeGreaterThanOrEqual(60);}
+ for(const c of cells)expect(Math.abs(c.bar.left-cells[0].bar.left),'ability bars start on one x').toBeLessThanOrEqual(.5);
+ // The ability bars are drawn to the ★ ability: the best listed model is full.
+ const fill=await rows.evaluateAll(list=>list.map(r=>parseInt(getComputedStyle(r.querySelector('.md-ab b')).getPropertyValue('--p'))));
+ expect(Math.max(...fill)).toBe(100);
 });
 
 // macrevc-1223-1: the knob is swappable by its CSS settings alone. Whatever --knob-frames says, the page's lever position maps

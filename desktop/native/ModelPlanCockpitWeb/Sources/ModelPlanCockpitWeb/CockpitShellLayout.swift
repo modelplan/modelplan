@@ -2,20 +2,17 @@
 import Foundation
 
 /// Settings "Cockpit size" (owner D51, D60, D66). The cockpit is drawn at this size, the study layout scaled as one
-/// page; on a screen too short for it, smaller, down to the floor (D444: one layout, `minimumScale`). Auto is the default. D66, amended by the
-/// owner 11-18 (G3-132): Auto is judged on the SET of connected displays, not the display the cockpit is on: 85 % when
-/// any of them is laptop-width (up to 1512 pt), 100 % only when all are wider. Every choice, Auto or a fixed %, is then
-/// capped by the smallest connected display (`CockpitSizeBasis`), so the size is the same on every display.
+/// page; on a screen too short for it, smaller, down to the floor (D444: one layout, `minimumScale`). Auto is the default.
+/// D500 (owner, 2026-11-30; replaces D66's 85 % laptop cap): Auto is 100 % and the fit below shrinks it to the room, so a
+/// laptop gets the largest scale whose body fits. Every choice, Auto or a fixed %, is capped by the smallest connected
+/// display (`CockpitSizeBasis`, G3-132), so the size is the same on every display.
 public enum CockpitSize: String, CaseIterable, Sendable {
     case automatic, percent80 = "80", percent85 = "85", percent90 = "90", percent100 = "100"
     public static let standard = CockpitSize.automatic
-    /// D66: screens up to this width (13-14 inch laptops, e.g. MacBook Air 1440/1470, MacBook Pro 14 at 1512) get 85 %
-    /// under Auto; wider screens (15 inch and up, external displays) get 100 %.
-    public static let automaticLaptopScreenWidth: CGFloat = 1512
-    public static let automaticLaptopScale: CGFloat = 0.85
+    /// `screenWidth` no longer matters for Auto (D500 removed the laptop cap); the parameter stays for callers.
     public func scale(screenWidth: CGFloat) -> CGFloat {
         switch self {
-        case .automatic: return screenWidth <= Self.automaticLaptopScreenWidth ? Self.automaticLaptopScale : 1
+        case .automatic: return 1
         case .percent80: return 0.8; case .percent85: return 0.85; case .percent90: return 0.9; case .percent100: return 1
         }
     }
@@ -55,6 +52,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// The bell row at the top of the reserve (G3-47: the bells and their hover boxes, page px). Below it the reserve
     /// is only flame, which the page never hit-tests, so the window passes clicks there through (`passThroughHeight`).
     public static let bellRow: CGFloat = 46
+    /// D500 (owner, 2026-11-30; relaxes D454 for the SCALE): the room the fit must hold is the body, the root plus the bell row
+    /// (951 page px), not the whole 1017 px canvas. Below the bells the reserve is only flame, so the window may run that
+    /// far past the bottom edge of the visible frame (a flame is drawn off screen during a burn); the hull and the bells
+    /// stay inside it. Sizing by the 905 px root alone would cut the bells (D51: always shown) by 46 pt.
+    public static let fitBody: CGFloat = openRoot + bellRow
     public static let width: CGFloat = 636
     /// D444 (owner, 2026-11-25; retires the D51 short version, CKP-SHELL-07's 0.75 switch): there is exactly one layout,
     /// the full cockpit, scaled uniformly to fit the room down to this floor. Below it the cockpit opens forced closed
@@ -102,7 +104,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// `basis` (G3-132): the size basis of all connected displays; without it, this display alone (as before G3-132).
     /// D444: attached or detached, the layout is always the full one; only the scale and the forced close change.
     /// `keepingScale` (b7-owner-11h, owner 11-29): a shutter toggle passes the scale the cockpit is drawn at now. The
-    /// scale is room / 1017 whenever the room is short of the chosen size (a laptop with a visible Dock), and the room
+    /// scale is room / 951 (D500) whenever the room is short of the chosen size (a laptop with a visible Dock), and the room
     /// is read live from `visibleFrame`, which moves when the Dock resizes or shows without any screen-parameter
     /// relayout. Refitting at the toggle then redrew the whole page about 0.6 % larger or smaller (853 -> 858 pt room
     /// in the owner's shots), so the deck slid by 3 to 10 px while the shutter closed. The kept scale holds whenever its
@@ -131,19 +133,19 @@ public struct CockpitShellLayout: Equatable, Sendable {
         // the floor. Below the floor it opens forced closed at the floor scale: the closed window (open canvas minus the
         // porthole band, G3-108) is what must fit then. Only on a room too short even for that does the closed cockpit
         // go under the floor, so it is never cut (no real display is that short).
-        let forcedClosed = fitting(Self.openRoot + Self.baseReserve, room) < Self.minimumScale
-        let closedCanvas = Self.openRoot + Self.baseReserve - (Self.stripTop - Self.closedSlabBand)
-        var scale = forcedClosed ? min(Self.minimumScale, fitting(closedCanvas, room))
-                                 : fitting(Self.openRoot + Self.baseReserve, room)
+        let forcedClosed = fitting(Self.fitBody, room) < Self.minimumScale
+        let closedBody = Self.fitBody - (Self.stripTop - Self.closedSlabBand)
+        var scale = forcedClosed ? min(Self.minimumScale, fitting(closedBody, room))
+                                 : fitting(Self.fitBody, room)
         // macrev2-1257-1: the closed window is the canvas rounded UP less the band rounded DOWN, so at room / 789 (the open canvas less the porthole band) it can
         // come out one point over the room and the cap below would cut the slab. Step the scale down until the whole
         // closed window fits (at most a few steps; the open window is exact by construction).
         if forcedClosed {
-            while Self.closedWindowHeight(scale: scale) > room, scale > 0 { scale = max(0, scale - 0.5 / (Self.openRoot + Self.baseReserve)) }
+            while Self.closedBodyHeight(scale: scale) > room, scale > 0 { scale = max(0, scale - 0.5 / Self.fitBody) }
         }
         if !forcedClosed, let kept = keepingScale, kept.isFinite, kept >= Self.minimumScale, kept != scale,
            Self.width * kept <= narrowest,
-           (shutterClosed ? Self.closedWindowHeight(scale: kept) : Self.wholePoints((Self.openRoot + Self.baseReserve) * kept)) <= room {
+           (shutterClosed ? Self.closedBodyHeight(scale: kept) : Self.wholePoints(Self.fitBody * kept)) <= room {
             scale = kept
         }
         let fellBack = scale < chosen
@@ -161,13 +163,23 @@ public struct CockpitShellLayout: Equatable, Sendable {
         // its 9 px gutter), rounded down so the slab is never cut; the web view keeps the open canvas, bottom-anchored.
         let porthole = closed ? Self.portholeBand(scale: scale) : 0
         // The caps below never bind (ShellLayoutTests.testMacrev2_1257_1NoFitPathEverClips); they only keep a frame on screen.
+        // D500: the window may hang its flame-only part (below the bell row) past the visible frame's bottom edge.
         let canvas = CGSize(width: min(Self.wholePoints(Self.width * scale), usableWidth),
-                            height: min(canvasHeight - porthole, available.rounded(.down)))
+                            height: min(canvasHeight - porthole, available.rounded(.down) + (Self.baseReserve * scale).rounded(.up)))
         let x = max(usable.minX.rounded(.up), min(attachedX(anchor: anchor, width: canvas.width, scale: scale, usable: usable).rounded(),
                                                   (usable.maxX - canvas.width).rounded(.down)))
         return Self(profile: .full, shutterClosed: closed, forcedClosed: forcedClosed, scale: scale, rootHeight: height,
                     canvasRootHeight: openRoot, canvasHeight: canvasHeight,
                     frame: CGRect(x: x, y: top - canvas.height, width: canvas.width, height: canvas.height), sizeFellBack: fellBack)
+    }
+    /// D500: the closed body (the strip, panels and bells, flame left out) the room must hold: the fitted body less the porthole band.
+    static func closedBodyHeight(scale: CGFloat) -> CGFloat { fitBody * scale - portholeBand(scale: scale) }
+    /// D500: the part of the window below the bell row, in points at 100 %: the flame only, which may hang past the visible frame.
+    public static let flameOnly: CGFloat = baseReserve - bellRow
+    /// D500: true when the window's body (everything above the flame-only strip at the bottom) lies inside `usable`.
+    public static func bodyContained(_ frame: CGRect, in usable: CGRect) -> Bool {
+        let body = CGRect(x: frame.minX, y: frame.minY + flameOnly, width: frame.width, height: max(0, frame.height - flameOnly))
+        return usable.insetBy(dx: -1e-6, dy: -1e-6).contains(body)
     }
     /// The closed window at a scale: the open canvas on whole points less the porthole band (G3-108).
     static func closedWindowHeight(scale: CGFloat) -> CGFloat {
@@ -300,10 +312,12 @@ public struct CockpitShellLayout: Equatable, Sendable {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
               tier: .tall, scope: scope, range: range, refreshing: refreshing)
     }
-    /// G3-159: the transparent base reserve (bells and flames) under the hull, in window points. A detached cockpit is
-    /// kept on screen by its hull, so this strip may hang below the visible frame's bottom edge. AppKit places the
-    /// panel on whole points. Round the allowed overhang down so the panel cannot round past the hull's bottom edge.
-    public var hullBottomInset: CGFloat { (Self.baseReserve * scale).rounded(.down) }
+    /// G3-159, D500 (owner 11-30): the flame-only strip under the body (hull, strip, panels and the bell row), in window points.
+    /// A cockpit is kept on screen by its BODY (`bodyContained`), so only this strip may hang below the visible frame's bottom
+    /// edge; every replay, drag and landing clamp uses it, so a remembered origin whose body is on screen is kept as is
+    /// (D204) and an origin whose body would leave the frame moves by the least that brings it back. Rounded up so the panel,
+    /// placed on whole points, never clamps a body-on-screen frame.
+    public var hullBottomInset: CGFloat { (canvasHeight - Self.fitBody * scale).rounded(.up) }
     /// D454: the window's bottom strip, in points, that is only flame (the reserve below the bell row, rounded down so
     /// it never reaches a bell). Clicks there go to whatever is beneath the cockpit (the controller's pass-through).
     public var passThroughHeight: CGFloat {
@@ -331,5 +345,26 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public func remember(_ origin: CGPoint, arrangement: String) {
         origins.removeAll { $0.0 == arrangement }; origins.append((arrangement, origin))
         if origins.count > 8 { origins.removeFirst() }
+    }
+}
+
+extension CockpitShellLayout {
+    /// b8-owner-13 / D500: the scale a chosen size is really drawn at, given the connected displays: the choice, or less when the
+    /// smallest display's visible frame cannot hold the 951 pt body (`fit`'s rule, without the placement).
+    public static func actualScale(size: CockpitSize, basis: CockpitSizeBasis) -> CGFloat {
+        let room = (basis.visibleHeight - menuBarGap).rounded(.down), narrowest = basis.visibleWidth.rounded(.down)
+        return max(0, min(size.scale(screenWidth: basis.screenWidth), narrowest / width, room / fitBody))
+    }
+    /// The same, as whole percent for the Settings control ("100 % (96 % on this screen)"); nil without a usable display.
+    public static func actualPercent(size: CockpitSize, screens: [CockpitScreen]) -> Int? {
+        CockpitSizeBasis(screens: screens).map { Int((actualScale(size: size, basis: $0) * 100).rounded()) }
+    }
+    /// One diagnostics line (versions.txt, `cockpit=`): the smallest visible frame the size is judged on and the chosen and
+    /// drawn percent, e.g. "visible 1710x1070 chosen auto actual 96", so an owner's real screen can be checked. Sizes only.
+    public static func diagnosticLine(size: CockpitSize, screens: [CockpitScreen]) -> String? {
+        guard let basis = CockpitSizeBasis(screens: screens) else { return nil }
+        let chosen = size == .automatic ? "auto" : size.rawValue
+        let actual = (actualScale(size: size, basis: basis) * 100).rounded()
+        return "visible \(Int(basis.visibleWidth.rounded(.down)))x\(Int(basis.visibleHeight.rounded(.down))) chosen \(chosen) actual \(Int(actual))"
     }
 }

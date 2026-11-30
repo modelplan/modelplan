@@ -186,6 +186,7 @@ public enum DiagnosticsBundleFilter {
         "app": #"^[0-9A-Za-z.+-]{1,40}$"#, "cli": #"^[0-9A-Za-z.+-]{1,40}$"#, "macOS": #"^[0-9A-Za-z.+-]{1,40}$"#,
         "readers": #"^[A-Za-z0-9_.,:-]{0,400}$"#, "errors": #"^[A-Za-z0-9_.,:-]{0,400}$"#,
         "macOSBuild": #"^Version [0-9.]{1,12} \(Build [0-9A-Za-z]{1,12}\)$"#, "arch": #"^(?:arm64|x86_64)$"#,
+        "cockpit": #"^visible [0-9]{1,5}x[0-9]{1,5} chosen (?:auto|[0-9]{2,3}) actual [0-9]{1,3}$"#,
     ]
     public static func versions(_ text: String) -> String {
         lines(text) { line in

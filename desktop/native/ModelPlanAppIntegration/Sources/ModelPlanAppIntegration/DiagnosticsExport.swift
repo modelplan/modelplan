@@ -20,6 +20,8 @@ public struct DiagnosticsBundleInputs: Sendable {
     public var crashReportMaxAge: TimeInterval = 14 * 24 * 3600
     public var maxCrashReports = 10
     public var doctorTimeout: TimeInterval = 20
+    /// b8-owner-13: the cockpit size line for versions.txt (`CockpitShellLayout.diagnosticLine`), empty when unknown.
+    public var cockpitLine = ""
 
     public init(logFiles: [URL], crashReports: URL, helper: URL?, helperEnvironment: [String: String], summary: String, now: Date = Date()) {
         self.logFiles = logFiles; self.crashReports = crashReports; self.helper = helper
@@ -27,10 +29,12 @@ public struct DiagnosticsBundleInputs: Sendable {
     }
 
     /// The running app's inputs: its log files (flushed), the user's crash report folder and the bundled engine.
-    public static func live(helper: URL?, helperEnvironment: [String: String], summary: String) -> DiagnosticsBundleInputs {
+    public static func live(helper: URL?, helperEnvironment: [String: String], summary: String, cockpitLine: String = "") -> DiagnosticsBundleInputs {
         let logs = [DiagnosticsLog.shared.app, DiagnosticsLog.shared.engine].compactMap { $0 }.flatMap(\.existingFiles)
         let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
-        return .init(logFiles: logs, crashReports: reports, helper: helper, helperEnvironment: helperEnvironment, summary: summary)
+        var inputs = DiagnosticsBundleInputs(logFiles: logs, crashReports: reports, helper: helper, helperEnvironment: helperEnvironment, summary: summary)
+        inputs.cockpitLine = cockpitLine
+        return inputs
     }
 }
 
@@ -92,7 +96,7 @@ public enum DiagnosticsBundle {
         #else
         let architecture = "x86_64"
         #endif
-        try put(DiagnosticsBundleFilter.versions("generated=\(stamp)\nappBundle=\(bundleVersion.isEmpty ? "unknown" : bundleVersion)\n\(inputs.summary)\nmacOSBuild=\(osBuild)\narch=\(architecture)\n"), versionsName)
+        try put(DiagnosticsBundleFilter.versions("generated=\(stamp)\nappBundle=\(bundleVersion.isEmpty ? "unknown" : bundleVersion)\n\(inputs.summary)\n\(inputs.cockpitLine.isEmpty ? "" : "cockpit=\(inputs.cockpitLine)\n")macOSBuild=\(osBuild)\narch=\(architecture)\n"), versionsName)
 
         var seen = Set<String>()
         for url in inputs.logFiles where seen.insert(url.lastPathComponent).inserted {

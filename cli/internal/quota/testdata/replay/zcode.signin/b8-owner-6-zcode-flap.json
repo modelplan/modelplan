@@ -1,0 +1,284 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "b8-owner-6-zcode-flap",
+  "route": "zcode.signin",
+  "report": "b8-owner-6 / b6-owner-1 (build 7, main 3eb0c168): ZCode was read, then gone with Settings saying 'waiting for the first reading', then back without any action",
+  "clock": "2026-11-21T12:00:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914): one modelplan-shape-manifest/1 per tool and one shaped document per source; structure only, allow-listed keys, numbers reduced to sign and kind, times as offsets from the capture clock, selectors with <id> for account parts, sealed values as their envelope only",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "zcode",
+      "files": [
+        {
+          "source": "provider-config",
+          "output": "zcode/provider-config.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "config",
+              "kind": "struct"
+            },
+            {
+              "name": "providerConfigRules",
+              "kind": "struct"
+            },
+            {
+              "name": "providerRules",
+              "kind": "struct"
+            },
+            {
+              "name": "schemaVersion",
+              "kind": "struct"
+            }
+          ],
+          "droppedKeyCount": 0
+        },
+        {
+          "source": "setting",
+          "output": "zcode/setting.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "kind",
+              "kind": "enum"
+            },
+            {
+              "name": "providerFamilyConnectionSelections",
+              "kind": "struct"
+            },
+            {
+              "name": "providerFamilyDomain",
+              "kind": "enum"
+            }
+          ],
+          "droppedKeyCount": 0
+        },
+        {
+          "source": "registry",
+          "output": "zcode/registry.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "$key",
+              "kind": "ref"
+            },
+            {
+              "name": "apiKey",
+              "kind": "struct"
+            },
+            {
+              "name": "enabled",
+              "kind": "struct"
+            },
+            {
+              "name": "options",
+              "kind": "struct"
+            },
+            {
+              "name": "provider",
+              "kind": "refmap"
+            }
+          ],
+          "droppedKeyCount": 0
+        },
+        {
+          "source": "credential-store",
+          "output": "zcode/credential-store.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "$key",
+              "kind": "ref"
+            },
+            {
+              "name": "$value",
+              "kind": "envelope"
+            }
+          ],
+          "droppedKeyCount": 0
+        }
+      ]
+    },
+    "shapes": {
+      "provider-config": {
+        "config": {
+          "providerConfigRules": {
+            "providerRules": []
+          }
+        },
+        "schemaVersion": 1
+      },
+      "setting": {
+        "providerFamilyConnectionSelections": {
+          "zai": {
+            "kind": "individual-coding-plan"
+          }
+        },
+        "providerFamilyDomain": "zai"
+      },
+      "registry": {
+        "provider": [
+          {
+            "$key": "builtin:zai-coding-plan",
+            "enabled": true,
+            "options": {
+              "apiKey": "<string>"
+            }
+          }
+        ]
+      },
+      "credential-store": [
+        {
+          "$key": "account-provider:coding-plan:account:zai-individual-coding-plan:account:<id>:api-key",
+          "$value": "enc:v1"
+        },
+        {
+          "$key": "oauth:zai:user_info",
+          "$value": "enc:v1"
+        }
+      ]
+    }
+  },
+  "synthetic": {
+    "note": "Synthetic values in the captured shape: the old provider file selects no key (G3-158), the sign-in selection names the coding-plan provider the registry enables, and the store holds that account's key entry; secrets are test canaries sealed with the test secret.",
+    "files": {
+      "provider-config": {
+        "schemaVersion": 1,
+        "config": {
+          "providerConfigRules": {
+            "providerRules": []
+          }
+        }
+      }
+    },
+    "signin": {
+      "family": "zai",
+      "kind": "individual-coding-plan",
+      "accountKey": true
+    },
+    "upstream": {
+      "captured": false,
+      "note": "quota/limit response: no live capture source exists for this route; the body is synthetic and only its reset (2 h after the clock) matters",
+      "body": {
+        "success": true,
+        "code": 200,
+        "data": {
+          "limits": [
+            {
+              "type": "TOKENS_LIMIT",
+              "unit": 3,
+              "number": 5,
+              "percentage": 40,
+              "nextResetTime": 1795269600000
+            }
+          ]
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "first-start",
+      "do": "first-start",
+      "at": "0m",
+      "note": "key-scope refresh classifies the keyless provider file and defers; the saved-login refresh reads"
+    },
+    {
+      "id": "provider-file-rewritten",
+      "do": "rewrite-provider-file",
+      "at": "1m",
+      "note": "ZCode rewrites provider_config.json with the same content (new metadata revision)"
+    },
+    {
+      "id": "engine-restarted",
+      "do": "restart-engine",
+      "at": "2m",
+      "note": "process memory is gone, the cache stays"
+    },
+    {
+      "id": "transient-failure",
+      "do": "refresh",
+      "status": 503,
+      "at": "20m",
+      "show": "21m"
+    },
+    {
+      "id": "recovered",
+      "do": "refresh",
+      "status": 200,
+      "at": "80m",
+      "show": "81m",
+      "note": "after the failure back-off"
+    }
+  ],
+  "expect": [
+    {
+      "id": "zcode-read",
+      "step": "first-start",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      }
+    },
+    {
+      "id": "zcode-rewrite-keeps-member",
+      "step": "provider-file-rewritten",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      },
+      "failsUntil": "modelplan/modelplan#1348",
+      "why": "the keyless verdict is keyed to the file revision in process memory, so the rewrite sends discovery back to the key route, whose generation has no reading"
+    },
+    {
+      "id": "zcode-restart-keeps-member",
+      "step": "engine-restarted",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      },
+      "failsUntil": "modelplan/modelplan#1348",
+      "why": "the verdict lived only in process memory (zcodeKeylessMemo)"
+    },
+    {
+      "id": "zcode-restart-sends-nothing",
+      "step": "engine-restarted",
+      "check": "requests",
+      "want": {
+        "total": 1
+      }
+    },
+    {
+      "id": "zcode-transient-keeps-member",
+      "step": "transient-failure",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "retained",
+          "current"
+        ]
+      },
+      "failsUntil": "modelplan/modelplan#1348",
+      "why": "after the route flip the failed read has no last good reading to keep"
+    },
+    {
+      "id": "zcode-recovers",
+      "step": "recovered",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      },
+      "failsUntil": "modelplan/modelplan#1348",
+      "why": "the refresh runs under the sign-in scope while discovery picked the key route"
+    }
+  ]
+}

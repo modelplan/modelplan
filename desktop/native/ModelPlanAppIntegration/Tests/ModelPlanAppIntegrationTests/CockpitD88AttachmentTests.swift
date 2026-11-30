@@ -105,7 +105,7 @@ import XCTest
     fixture.page.setAttached(false) // the detach key's intent
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertGreaterThan(hypot(window.frame.minX - start.minX, window.frame.maxY - start.maxY), 40, "out of the catch zone")
-    XCTAssertTrue(fixture.usable.contains(window.frame), "fully on screen")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(window.frame, in: fixture.usable), "on screen (only the flame may hang below, D500)")
     XCTAssertEqual(titles(fixture.page), ["Put back"])
     window.setFrame(start.offsetBy(dx: 0, dy: -100), display: true)
     fixture.page.outsidePress(outside(fixture), eventType: .leftMouseDown)
