@@ -1,0 +1,1 @@
+Cockpit Models page follows the designer's spec: one frame for List and Chart (title line, segmented control, website links), maker-coloured chips, a tooltip per row instead of the dropped effort and cost columns, a log-scale cost bar, a Today list, and a chart drawn at its measured size with nice axis marks, gridlines and labels that avoid the frontier.
