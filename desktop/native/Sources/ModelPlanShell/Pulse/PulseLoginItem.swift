@@ -42,7 +42,12 @@ public enum BundleLocation: Equatable, Sendable {
     public static func classify(path: String, home: String = NSHomeDirectory()) -> BundleLocation {
         guard !path.isEmpty else { return .unknown }
         func normal(_ raw: String) -> String {
-            var p = URL(fileURLWithPath: raw).resolvingSymlinksInPath().standardized.path
+            // Resolve the deepest ancestor that exists (resolvingSymlinksInPath leaves a path alone when its last item is missing).
+            var base = URL(fileURLWithPath: raw).standardized, tail: [String] = []
+            while base.path != "/", !FileManager.default.fileExists(atPath: base.path) {
+                tail.insert(base.lastPathComponent, at: 0); base.deleteLastPathComponent()
+            }
+            var p = tail.reduce(base.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
             if p.hasPrefix("/System/Volumes/Data/") { p.removeFirst("/System/Volumes/Data".count) }
             return p
         }
@@ -55,6 +60,9 @@ public enum BundleLocation: Equatable, Sendable {
         return .elsewhere
     }
 }
+
+/// Opens System Settings > Login Items (SMAppService keeps this call out of the app-integration sources).
+@MainActor public func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
 
 /// Modern app-bundle route only. Bare executables report unsupported and never
 /// write a LaunchAgent. Neither initialization nor observation registers anything.
