@@ -72,6 +72,30 @@ import XCTest
         XCTAssertTrue(try XCTUnwrap(controller.choice(key: .notificationConsent)).isEnabled)
         controller.close()
     }
+    /// b8-owner-13 / D500: a size the screen cannot hold shows the size really drawn beside the choice, in both languages, and
+    /// a size that fits shows nothing extra: the control never claims a size that is not drawn.
+    func testCockpitSizeShowsTheActualSizeWhereTheScreenCannotHoldTheChoice() async throws {
+        XCTAssertEqual(SettingsCockpitSizeText.title(raw: "100", actual: 96, language: .english), "100 % (96 % on this screen)")
+        XCTAssertEqual(SettingsCockpitSizeText.title(raw: "100", actual: 96, language: .chinese), "100 %（此屏实际 96 %）")
+        XCTAssertEqual(SettingsCockpitSizeText.title(raw: "automatic", actual: 96, language: .english), "Auto (96 % on this screen)")
+        XCTAssertEqual(SettingsCockpitSizeText.title(raw: "90", actual: 90, language: .english), "90 %")
+        XCTAssertEqual(SettingsCockpitSizeText.title(raw: "100", actual: nil, language: .english), "100 %")
+        let editor = try await makeEditor()
+        var context = editor.context; context.configureV1NormalEntry()
+        context.cockpitActualPercent = { raw in min(96, SettingsCockpitSizeText.nominalPercent(raw) ?? 96) }
+        editor.update(context: context)
+        let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
+        await controller.prepare()
+        controller.selectPane("cockpit")
+        let popup = try XCTUnwrap(controller.choice(key: .cockpitSize))
+        XCTAssertEqual(popup.itemArray.map(\.title), ["Auto (96 % on this screen)", "100 % (96 % on this screen)", "90 %", "85 %", "80 %"])
+        controller.selectPane("general")
+        try await choose("zh-CN", key: .language, controller: controller)
+        controller.selectPane("cockpit")
+        let zh = try XCTUnwrap(controller.choice(key: .cockpitSize))
+        XCTAssertTrue(zh.itemArray.contains { $0.title == "100 %（此屏实际 96 %）" })
+        controller.close()
+    }
     /// CKP-SHELL-07 / owner D51, D60: "Cockpit size" is a live v1 control on the Cockpit pane, default Auto (D66),
     /// with its fallback note, and the choice persists and reaches the cockpit consumer.
     func testD51CockpitSizeChoicePersistsAndFeedsTheCockpit() async throws {
@@ -85,7 +109,7 @@ import XCTest
         XCTAssertEqual(popup.itemArray.compactMap { $0.representedObject as? String }, ["automatic", "100", "90", "85", "80"])
         XCTAssertEqual(popup.itemArray.map(\.title), ["Auto", "100 %", "90 %", "85 %", "80 %"])
         XCTAssertEqual(popup.selectedItem?.representedObject as? String, "automatic", "D66: Auto by default")
-        XCTAssertTrue(labels(controller.window!.contentView!).contains { $0.contains("85 % on laptop screens") })
+        XCTAssertTrue(labels(controller.window!.contentView!).contains { $0.contains("as large as the screen allows") })
         try await choose("80", key: .cockpitSize, controller: controller)
         XCTAssertEqual(editor.snapshot?.preferences.cockpitSize, .percent80)
         XCTAssertEqual(editor.effective?.cockpitSize, .percent80)
