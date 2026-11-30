@@ -88,4 +88,6 @@ extension EngineRowsText {
     static let sizeLarge = SettingsText("Large", "大")
     static let help = SettingsText("Help…", "说明…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
+    /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
+    static let closeCockpit = SettingsText("Close cockpit", "收起驾驶舱")
 }
