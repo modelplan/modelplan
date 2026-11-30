@@ -368,7 +368,8 @@ final class D466CalendarWidgetTests: XCTestCase {
         XCTAssertTrue(DockNextBlock.rows(facts: [], peaks: [], hasPeakRules: false, now: now, english: false, inAlert: true, calendar: utc).isEmpty)
     }
 
-    /// The card row reads the same windows, reset times and run-out forecast as the quota rows above it.
+    /// The card row reads the same windows and reset times as the quota rows above it. D519: the run-out is said once, in
+    /// its quota row, so 接下来 does not repeat it even though the window has a forecast.
     func testCardRowBuildsTheBlockFromItsWindows() throws {
         let now = at("2026-11-26T20:00:00Z")
         var input = DockInstrumentInput(id: "member", name: "Codex", windows: [
@@ -379,7 +380,7 @@ final class D466CalendarWidgetTests: XCTestCase {
         row.peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         row.hasPeakRules = true
         let values = row.cardNextRows(at: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰", "23:30 预计用完"])
+        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰"])
         XCTAssertTrue(row.cardNextRows(at: now, english: false, calendar: utc).allSatisfy { $0.kind == .event })
     }
 
