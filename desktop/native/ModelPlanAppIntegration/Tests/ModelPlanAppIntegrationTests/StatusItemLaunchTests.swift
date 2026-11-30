@@ -449,6 +449,67 @@ import XCTest
         console.pageClosed()
     }
 
+    /// macrev2-1362-1 round 2 through the app: a main-display change puts the recorded point on the edge A now shares
+    /// with B (listed first); the cockpit stays on A, which is still connected.
+    func testOwner20MainDisplayChangeSharedEdgeStaysOnTheRecordedDisplay() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 2100
+        var changed = false
+        app.statusDisplays = {
+            changed
+                ? [.init(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 2),
+                   .init(frame: CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: left + 1920, y: 0, width: 2560, height: 1415), id: 1)]
+                : [.init(frame: CGRect(x: left, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: left, y: 0, width: 2560, height: 1415), id: 1),
+                   .init(frame: CGRect(x: left - 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left - 1920, y: 0, width: 1920, height: 1055), id: 2)]
+        }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        app.statusPointerLocation = { CGPoint(x: left + 1920, y: 700) }
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left, y: 0, width: 2560, height: 1440))
+        changed = true; app.displayParametersChanged()
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), "A, not B on the shared edge")
+        app.checkStatusItemVisibility()
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), "settled")
+        console.pageClosed()
+    }
+
+    /// macrev2-1362-3 round 2: a click on notchless A while AppKit reports only the copy on B; then the menu bar
+    /// overflows and the item is hidden on every display. The old click rect is not reused: A's slot left of its
+    /// leftmost visible item.
+    func testOwner20HiddenEverywhereAfterAClickUsesTheSlotOnTheClickedDisplay() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
+        let width = button.bounds.width
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055))
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055))
+        app.statusDisplays = { [a, b] }
+        var visible = true
+        app.statusItemVisibility = { visible }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [StatusItemAnchor.Known(CGRect(x: left + 3500, y: 1055, width: width, height: 25))] }
+        let items = [CGRect(x: left + 1000, y: 1055, width: 40, height: 25), CGRect(x: left + 1600, y: 1055, width: 40, height: 25)]
+        app.statusMenuBarItems = { items }
+        app.statusPointerLocation = { CGPoint(x: left + 3000, y: 500) }
+        let pressed = CGPoint(x: left + 1500, y: 1067)
+        app.statusPressLocation = { _ in pressed }
+        let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame, "the visible click opens on A")
+        XCTAssertEqual(app.cockpitAnchor?.midX ?? 0, pressed.x, accuracy: 0.5)
+        visible = false; app.checkStatusItemVisibility()
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame)
+        XCTAssertEqual(app.cockpitAnchor, CGRect(x: left + 1000 - width, y: 1055, width: width, height: 25), "A's slot, not the old click rect")
+        console.pageClosed()
+    }
+
     /// G3-46: when macOS hides the icon behind a full menu bar, the cockpit has no anchor to open under and
     /// uses the top-right fallback; once the icon shows again it anchors on the icon.
     func testG3_46HiddenIconGivesNoCockpitAnchor() async throws {

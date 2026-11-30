@@ -468,7 +468,9 @@ struct StatusNoticePresentation {
         }
         let copies = (statusCopyFrames?() ?? otherStatusWindowFrames(button: button)).map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
         return StatusItemAnchor.placement(window: window, copies: copies,
-                                          click: statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
+                                          // macrev2-1362-3 round 2: hidden on every display, the click's old rect is no evidence of a copy now; the acted-on
+                                          // display (the click's) takes the per-display fallback instead.
+                                          click: hidden ? nil : statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
                                           itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness,
                                           menuBarItems: { self.statusMenuBarItems() })
     }

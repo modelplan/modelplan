@@ -299,4 +299,21 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], click: laptopPress, at: laptopPress.point,
                              items: [CGRect(x: 1400, y: 945, width: 30, height: 37)]), .init(display: laptop, anchor: nil), "notch: D378")
     }
+
+    /// macrev2-1362-1 round 2: the main display changes so that the recorded point (inside A before) lies exactly on
+    /// the edge A now shares with B, which is listed first. The identity still decides: A's centre, so A.
+    func testOwner20SharedEdgeAfterAMainDisplayChangeKeepsTheRecordedDisplay() {
+        let a = Display(frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415), id: 1)
+        let b = Display(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055), id: 2)
+        let acted = StatusItemAnchor.Acted.at(CGPoint(x: 1920, y: 700), displays: [a, b])
+        XCTAssertEqual(acted.display, 1)
+        let b2 = Display(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055), id: 2)
+        let a2 = Display(frame: CGRect(x: 1920, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 1920, y: 0, width: 2560, height: 1415), id: 1)
+        let point = StatusItemAnchor.actedPoint(acted, displays: [b2, a2], pointer: CGPoint(x: 10, y: 10))
+        XCTAssertEqual(point, CGPoint(x: a2.frame.midX, y: a2.frame.midY))
+        XCTAssertEqual(place(window: nil, at: point, on: [b2, a2]).display, a2)
+        // Still inside A and nowhere else: the recorded point itself.
+        XCTAssertEqual(StatusItemAnchor.actedPoint(StatusItemAnchor.Acted(display: 1, point: CGPoint(x: 3000, y: 700)), displays: [b2, a2], pointer: .zero),
+                       CGPoint(x: 3000, y: 700))
+    }
 }

@@ -252,7 +252,9 @@ struct StatusItemAnchor: Equatable {
         guard let acted else { return pointer }
         if let id = acted.display {
             guard let same = displays.first(where: { $0.id == id }) else { return pointer }
-            return display(at: acted.point, in: [same]) != nil ? acted.point : CGPoint(x: same.frame.midX, y: same.frame.midY)
+            // macrev2-1362-1 round 2: the point only while the hit test over every display still gives this display (a
+            // shared edge goes to the display listed first); else its centre, which no other display contains.
+            return display(at: acted.point, in: displays) == same ? acted.point : CGPoint(x: same.frame.midX, y: same.frame.midY)
         }
         return display(at: acted.point, in: displays) != nil ? acted.point : pointer
     }
