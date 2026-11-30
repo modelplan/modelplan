@@ -79,6 +79,9 @@ register('eng', {
   estNarrow: ['lcd', '{t}完', 'out {t}'],
   lasts: ['lcd', '够用到重置', 'lasts to reset'],
   lastsNarrow: ['lcd', '够用', 'lasts'],
+  // D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast: line 2 in cockpit teal.
+  plenty: ['lcd', '临近重置，余量充足', 'Resets soon · plenty left'],
+  plentyNarrow: ['lcd', '余量足', 'plenty'],
   lastTry: ['aria', '上次尝试 {at}', 'Last attempt {at}'], // §3.4 lapse: a lapsed kept reading's hover
   // round D2 cell states
   drawCell: ['lcd', '扣点中', 'credits'], // used up, credits being drawn (red, line 2)

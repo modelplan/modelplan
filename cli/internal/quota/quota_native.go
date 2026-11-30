@@ -687,6 +687,9 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "off", x.Blocked
 		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax"):
 			st.Status, st.Reason = "missing", x.KeyEnv+" is not set where modelplan runs"
+			if x.Provider == "opencodego" {
+				st.ErrorCode = "no_key" // settles the row ("No OpenCode Go key found, Add key"), never "Reading…"
+			}
 		case x.Provider == "kimi" && ok && !kimiCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
 		case x.Provider == "cursor" && ok && (e.CursorState == "" || e.CursorState != cursorState()):

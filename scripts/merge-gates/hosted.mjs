@@ -40,8 +40,6 @@ export const HOSTED_MAC_LEGS = Object.freeze([
   { workflow: ".github/workflows/u14-engine-drive.yml", key: "engine-drive", name: /^engine-drive \(macos-latest\)$/ },
   { workflow: ".github/workflows/u14-macos.yml", key: "macos-skeleton", name: /^macos-skeleton$/ },
   { workflow: ".github/workflows/u4-swift-wire.yml", key: "swift-decoder", name: /^swift-decoder$/ },
-  { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", name: /^transport \(macos-latest\) \/ transport$/ },
-  { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", name: /^sequences \(macos-latest\) \/ sequences$/ },
   { workflow: ".github/workflows/u7-credential-agent.yml", key: "fake-contract", name: /^fake-contract$/ },
   { workflow: ".github/workflows/u7-helper-producer.yml", key: "universal-helper", name: /^universal-helper$/ },
   { workflow: ".github/workflows/verification-pointer-helper.yml", key: "pointer-helper", name: /^pointer-helper$/ },
@@ -56,9 +54,9 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // Exceptions, all callers of the pinned trusted-mac.yml, which alone decides the runner (workflow-policy.mjs forbids
 // any other workflow line that names the self-hosted route or its variable value):
 //  - u11-native keeps its leg before merge only while MAC_CI_NONGUI routes it to the owner Macs.
-//  - transport and sequences (u4b, u6) keep their macOS matrix leg on PRs: with MAC_CI_RUNNER_V2 it runs on the owner
-//    Macs and is required. Neither workflow runs in merge groups, so no group waits for them; if routing falls back to
-//    a hosted Mac on a PR, the rules below set it aside (it can delay that PR's evaluation, never fail it).
+//  - transport and sequences (u4b, u6) are not in the table: D512 routes their macOS matrix leg to hosted macos-15 on every
+//    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
+//    a few minutes and are required like any other job. Neither workflow runs in merge groups.
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
 // D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
 // trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.

@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       run: ${{ steps.reuse.outputs.run }}
+      mac: ${{ steps.macscope.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +40,22 @@ jobs:
           else
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group differs from the PR head: running checks"
           fi
+      # D523 (narrows D508): in a group the hosted claude-code-macos job runs only when the group touches the mac-scope paths
+      # (the same list that gates it on pull requests); hosted macOS runners often never start inside the queue window.
+      # Push to main keeps running it always. Fail closed: an unreadable comparison fails this job, never "no paths".
+      - id: macscope
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          MAC_SCOPE: ^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)
+        run: |
+          set -eu
+          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/mac-scope.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+          rc=0; grep -qzE "$MAC_SCOPE" "$RUNNER_TEMP/mac-scope.z" || rc=$?
+          case "$rc" in
+            0) echo "mac=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "mac=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::path match failed (grep $rc)"; exit 2 ;;
+          esac
   cli:
     needs: queue-reuse
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') }}
@@ -140,11 +157,12 @@ jobs:
       - name: "skill: evals"
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
-  # macOS leg of the claude-code tests. PRs never run it (macOS runners are scarce); merge-queue groups and pushes to main always
-  # run it (D508: no check may be post-merge only).
+  # macOS leg of the claude-code tests. PRs never run it (macOS runners are scarce); pushes to main always run it. D523 (narrows D508): a merge-queue
+  # group runs it only when it touches the mac-scope paths (queue-reuse's macscope step), because hosted macOS runners often
+  # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
-    needs: checks
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && github.event_name != 'pull_request' }}
+    needs: [checks, queue-reuse]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

@@ -82,8 +82,8 @@ test("a self-hosted leg red or pending still decides the PR", () => {
   assert.equal(evalPr([greenCi(), desktop(job("app-smoke", "success"), nh(null, "in_progress"))]).state, R.PENDING);
   // A Linux job fails the run the same way.
   assert.equal(evalPr([greenCi(), desktop(job("app-smoke", "failure"), job("shell", "failure", { labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions" }))]).state, R.FAILURE);
-  // A table leg that the owner's variables route to a self-hosted Mac is required there (u4b transport on modelplan-mac-nongui).
-  const transport = run(".github/workflows/u4b-engine-client.yml", "failure", [job("transport (macos-latest) / transport", "failure", SELF)], { id: 6 });
+  // A table leg that the owner's variables route to a self-hosted Mac is required there (u11-native on modelplan-mac-nongui).
+  const transport = run(".github/workflows/u11-native.yml", "failure", [job("native / u11-native (macos-15)", "failure", SELF)], { id: 6 });
   assert.equal(evalPr([greenCi(), transport]).state, R.FAILURE);
   // A run without readable jobs, or a run GitHub refused at parse time, is judged whole (fail closed).
   assert.equal(evalPr([greenCi(), run(DESKTOP, "failure", undefined, { id: 2 })]).state, R.FAILURE);
@@ -184,9 +184,6 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
   // Callers of trusted-mac.yml keep a pre-merge macOS leg only where the owner's variable routes it to a self-hosted Mac.
   const routed = {
     "u11-native": `(${Hs.PRE_MERGE_SKIP} || vars.MAC_CI_NONGUI == 'enabled')`,
-    // trusted-mac.yml routes these by MAC_CI_RUNNER_V2; the caller keeps main's draft-only matrix and runs in no merge group.
-    transport: `os: \${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}`,
-    sequences: `os: \${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}`,
   };
   // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])

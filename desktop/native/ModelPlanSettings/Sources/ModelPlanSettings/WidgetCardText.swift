@@ -43,6 +43,8 @@ public enum WidgetCardText {
     /// Master spec §3.2 / decision 1 (D474): a quota row's second line. 预估 is our own estimate (约 only for ≈$).
     public static func estimateOut(_ duration: String) -> SettingsText { SettingsText("est. out in " + duration, "预估 " + duration + " 用完") }
     public static let lastsToReset = SettingsText("lasts to reset", "够用到重置")
+    /// D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast. Line 2, cockpit teal.
+    public static let plentyHint = SettingsText("Resets soon · plenty left", "临近重置，余量充足")
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
     public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")

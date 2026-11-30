@@ -79,10 +79,13 @@ public enum CockpitDetachLanding {
     public let frame: CGRect
     public let rule: Rule
   }
-  public static func plan(home: CGRect, visible: CGRect) -> Plan {
+  /// D500: `bottomOverhang` is how far the window may hang below `visible` (the flame-only reserve: an attached cockpit
+  /// already does on a short room), so a landing is judged with the same allowance as the home frame.
+  public static func plan(home: CGRect, visible: CGRect, bottomOverhang: CGFloat = 0) -> Plan {
+    let floor = visible.minY - max(0, bottomOverhang)
     let step = CockpitLaunchRackTiming.landingStep
     func fits(_ frame: CGRect) -> Bool {
-      frame.minX >= visible.minX - 0.5 && frame.maxX <= visible.maxX + 0.5 && frame.minY >= visible.minY - 0.5 && frame.maxY <= visible.maxY + 0.5
+      frame.minX >= visible.minX - 0.5 && frame.maxX <= visible.maxX + 0.5 && frame.minY >= floor - 0.5 && frame.maxY <= visible.maxY + 0.5
     }
     func direction(_ frame: CGRect) -> CGFloat { frame.midX < visible.midX ? 1 : -1 }
     let down = home.offsetBy(dx: 0, dy: -step)
@@ -91,7 +94,7 @@ public enum CockpitDetachLanding {
     if fits(side) { return Plan(frame: side, rule: .towardCentre) }
     var frame = home.offsetBy(dx: direction(home) * (CockpitLaunchRackTiming.catchZone + 1), dy: 0)
     frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
-    frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
+    frame.origin.y = max(floor, min(frame.minY, visible.maxY - frame.height))
     return Plan(frame: frame, rule: .minimum)
   }
 }

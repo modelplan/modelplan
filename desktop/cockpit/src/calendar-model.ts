@@ -44,7 +44,7 @@ const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:n
 /** Every time item of the user's own subscriptions from `now` on (and today's earlier all-day items), `horizon` days ahead. */
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
- const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false),end=addDays(startOfDay(now),horizon);
+ const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
  const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??'#c6ccd4',rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));

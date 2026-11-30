@@ -1896,12 +1896,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #endif
     let displays = self.screens(), requested = anchor()
     var remembered: CockpitScreen?
-    if shellSession.detached, let origin = detachedOrigin,
-       // The stored layout only: `hullBottomInset` may fall back to `placement()`, which re-enters `environment()`
-       // here, so before the first layout (a detached reopen with a remembered origin) that pair recursed until
-       // the stack overflowed and the test process died with signal 11.
-       let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: layout?.frame.size ?? CGSize(width: 1, height: 1), screens: displays, bottomOverhang: layout?.hullBottomInset ?? 0) {
-      remembered = CockpitScreenSelection.overlapping(replayed, in: displays)
+    if shellSession.detached, let origin = detachedOrigin {
+      // The stored layout only: `hullBottomInset` may fall back to `placement()`, which re-enters `environment()`
+      // here, so before the first layout (a detached reopen with a remembered origin) that pair recursed until
+      // the stack overflowed and the test process died with signal 11.
+      if let layout {
+        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset)
+          .flatMap { CockpitScreenSelection.overlapping($0, in: displays) }
+      } else {
+        remembered = coldReplayScreen(origin: origin, displays: displays, requested: requested)
+      }
     }
     // G3-128: attached, the status item's display; the click point (the widget's ignition, possibly on another display
     // and kept from an earlier open) only places a detached open.
@@ -1914,6 +1918,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard let requested else { return (screen.visibleFrame, CockpitShellLayout.menuBarEdgeAnchor(screen: screen)) }
     let icon = screen.frame.intersects(requested) ? requested : CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame)
     return (screen.visibleFrame, icon)
+  }
+  /// D500/D204 (macrev2-1349-1): before the first layout the window's size is not known, and it depends on the display it
+  /// is fitted to (a short display caps it). The display of a remembered detached origin is the one whose OWN fit, replayed at
+  /// that origin, lands on that same display, so `placement()` (which replays the chosen display's fit) keeps the origin. The
+  /// first display in the list that is consistent wins; none (a display that moved away) leaves the open to the click.
+  func coldReplayScreen(origin: CGPoint, displays: [CockpitScreen], requested: CGRect?) -> CockpitScreen? {
+    for display in displays {
+      let icon = requested.map { display.frame.intersects($0) ? $0 : CockpitShellLayout.hiddenIconAnchor(usable: display.visibleFrame) }
+        ?? CockpitShellLayout.menuBarEdgeAnchor(screen: display)
+      guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
+                                             screenWidth: display.frame.width, basis: sizeBasis()),
+            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset),
+            let landed = CockpitScreenSelection.overlapping(replayed, in: displays), landed.frame == display.frame else { continue }
+      return display
+    }
+    return nil
   }
   /// Where Put back takes the cockpit: the attached fit on the display an attached open uses. The catch zone, the
   /// rack and the put back all use this one frame; a detached layout's own frame can be another display's
@@ -2093,7 +2113,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
-    let plan = CockpitDetachLanding.plan(home: home, visible: visible)
+    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.hullBottomInset ?? 0)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif

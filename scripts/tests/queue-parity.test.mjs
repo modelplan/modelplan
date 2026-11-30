@@ -20,6 +20,11 @@ export const ALLOW = Object.freeze({
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
+// D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
+// mac-scope paths (the list that gates it on pull requests); a push to main still always runs it. Hosted macOS runners often never
+// start inside the queue window (D314), and a cancelled job turns the group red. Every other queue check keeps the push filters.
+export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by queue-reuse's macscope step" });
+
 // ---- A three-valued evaluator for the subset of the expression language our `if:` lines use ----
 // Returns true, false or null (unknown) for the given github.event_name.
 export function evalIf(expr, eventName) {
@@ -253,4 +258,38 @@ test("gate replay: a failed scope job fails the run, so the queue gate cannot pa
   const run = (conclusion) => ({ id: 1, workflow_id: 7, path, name: "Official Dock geometry", status: "completed", conclusion, event: "merge_group" });
   assert.equal(ciState([run("failure")], [], { required: [path] }).state, FAILURE);
   assert.notEqual(ciState([run("success")], [], { required: [path] }).state, FAILURE);
+});
+
+// ---- D523: claude-code-macos in a group follows the mac-scope paths; push still always runs it ----
+test("D523: a group without mac-scope paths does not schedule claude-code-macos, a push does", () => {
+  const ci = readFileSync(join(dir, "ci.yml"), "utf8"), all = jobs(ci);
+  assert.ok(all.has("claude-code-macos") && D523["ci.yml:claude-code-macos"]);
+  const cond = all.get("claude-code-macos").ifExpr;
+  assert.ok(all.get("claude-code-macos").needs.includes("queue-reuse"));
+  const withMac = (v, ev) => evalIf(cond.replaceAll("needs.queue-reuse.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
+  assert.notEqual(withMac(false, "push"), false, "push still runs it");
+  assert.notEqual(withMac(true, "push"), false);
+  assert.equal(withMac(false, "merge_group"), false, "a group without mac-scope paths skips it");
+  assert.notEqual(withMac(true, "merge_group"), false, "a group with mac-scope paths runs it");
+  assert.equal(withMac(true, "pull_request"), false, "pull requests never run it");
+  // The real macscope step, against a scratch repository.
+  const lines = ci.split("\n"), at = lines.findIndex((l) => /^      - id: macscope$/.test(l));
+  const scope = /MAC_SCOPE: (.+)$/m.exec(lines.slice(at).join("\n"))[1];
+  const r = lines.findIndex((l, i) => i > at && /^        run: \|$/.test(l));
+  const body = [];
+  for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  const repo = mkdtempSync(join(tmpdir(), "macscope-"));
+  sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
+  writeFileSync(join(repo, "base.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "base");
+  const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, MAC_SCOPE: scope, RUNNER_TEMP: repo } }); return { status: x.status, out: readFileSync(out, "utf8") }; };
+  const commit = (f) => { mkdirSync(join(repo, f, ".."), { recursive: true }); writeFileSync(join(repo, f), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", f); };
+  commit("docs/note.txt");
+  let x = run(base); assert.equal(x.status, 0); assert.match(x.out, /mac=false/);
+  commit("claude-code/tests/a.test.mjs");
+  x = run(base); assert.equal(x.status, 0); assert.match(x.out, /mac=true/);
+  x = run("deadbeef".repeat(5)); assert.notEqual(x.status, 0); assert.doesNotMatch(x.out, /mac=/, "an unreadable base fails closed");
+  // The queue scope must match the list that gates the PR run.
+  const prScope = /grep -qzE '(\^\(claude-code\/[^']*)'/.exec(ci)[1];
+  assert.equal(scope.replace(/^\^/, "").replace(/\$\)$/, ")"), prScope.replace(/^\^/, "").replace(/\$\)$/, ")"));
 });

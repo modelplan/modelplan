@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The models a HUD or chart scope lists, from public published data. Pure: no DOM, and no study import (the short-label function is passed in).
 import type {WireCockpitData} from '../generated/wire.js';
+import {brandColour} from './livery.js';
 import {FIELD_LIMIT,fieldModel,type FieldModel} from './field-model.js';
 import {cockpitMembers} from './members.js';
 import {memberModelList} from './plan-models.js';
@@ -11,7 +12,7 @@ import {compareByUse,orderModels} from './model-order.js';
 type ShortLabel=(name:string)=>string;
 const WEEK=7*864e5,USED_LIMIT=3;
 export interface HudOptions {readonly scope?:string;readonly now?:number;readonly selected?:string|null;readonly closed?:boolean}
-export type HudModel=FieldModel&{readonly dominated:boolean;readonly latestEffort?:string|null;readonly running?:boolean;readonly tokens7d?:number};
+export type HudModel=FieldModel&{readonly dominated:boolean;readonly latestEffort?:string|null;readonly running?:boolean;readonly tokens7d?:number;/** D250 maker accent of the model's developer (the Models page chip). */readonly accent?:string};
 const useKey=(m:HudModel)=>({live:m.running===true,tokens:m.tokens7d??0,ability:m.sel[1]});
 function roundRobin(list:readonly HudModel[]) {
  const groups=new Map<string,HudModel[]>();for(const m of list)(groups.get(m.dev)??groups.set(m.dev,[]).get(m.dev)!).push(m);
@@ -37,7 +38,7 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
  const running=new Set(recent.filter(s=>s.state==='running').map(s=>s.model));
  const candidates=published.flatMap(m=>{const f=fieldModel(m,shortLabel);return f&&(usable(m.id)||latest.has(m.id))?[f]:[];});
  const beaten=(m:FieldModel)=>candidates.some(n=>n.id!==m.id&&n.sel[2]>0&&m.sel[2]>0&&n.sel[1]>=m.sel[1]&&n.sel[2]<=m.sel[2]&&(n.sel[1]>m.sel[1]||n.sel[2]<m.sel[2]));
- const tokens7=historyUsage(data?.history),models=candidates.map((m):HudModel=>({...m,dominated:beaten(m),...(tokens7.has(m.id)?{tokens7d:tokens7.get(m.id)!.d7}:{}),...(latest.has(m.id)?{latestEffort:latest.get(m.id)??null}:{}),...(running.has(m.id)?{running:true}:{})}));
+ const tokens7=historyUsage(data?.history),models=candidates.map((m):HudModel=>({...m,dominated:beaten(m),accent:brandColour(developerOf.get(m.id)),...(tokens7.has(m.id)?{tokens7d:tokens7.get(m.id)!.d7}:{}),...(latest.has(m.id)?{latestEffort:latest.get(m.id)??null}:{}),...(running.has(m.id)?{running:true}:{})}));
  const byId=new Map(models.map(m=>[m.id,m]));
  const used=[...latest.keys()].flatMap(id=>{const m=byId.get(id);return m?[m]:[];}).slice(0,usedLimit),taken=new Set(used.map(m=>m.id));
  const rest=models.filter(m=>!taken.has(m.id)),lineup=(data?.details?.publication?.models??[]).flatMap(p=>{const m=rest.find(x=>x.id===p.id&&!x.dominated);return m?[m]:[];}),picked=new Set(lineup.map(m=>m.id));

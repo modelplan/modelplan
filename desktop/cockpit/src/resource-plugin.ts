@@ -287,6 +287,14 @@ function rateParts(bps:number):[string,string] {
   if(bps>=1e3)return [String(Math.round(bps/1e3)),'KB/s'];return [String(Math.round(bps)),'B/s'];
 }
 let gridIds=0;
+/** D502: the four card icons, drawn on a 16 × 16 grid (chip, memory stick, drive, up/down arrows). */
+const ICONS:Record<ResourceMetric,string[]>={
+  cpu:['M4 4h8v8H4z','M6.5 6.5h3v3h-3z','M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5'],
+  memory:['M1.5 4.5h13v5.5h-13z','M4 10v2.5M7 10v2.5M10 10v2.5M13 10v2.5','M4 7h2M8 7h2'],
+  disk:['M2 9.5h12v4H2z','M2 9.5l1.8-6h8.4l1.8 6','M11.5 11.5h.01'],
+  netIn:['M5 13V3M2.5 5.5L5 3l2.5 2.5','M11 3v10M8.5 10.5L11 13l2.5-2.5'],
+  netOut:[],
+};
 /** Full-width (CJK) glyphs are about one em; Latin and digits in the LCD face about 0.62 em. */
 const textWidth=(text:string,size:number)=>[...text].reduce((n,ch)=>n+(/[\u2e80-\uffef]/.test(ch)?1:0.62),0)*size;
 /** Paints the D413 four-card grid into the screen's clipped area (drawn at its measured size; 362 × 213 in the app). */
@@ -322,19 +330,21 @@ function drawGrid(c:PluginDrawContext,state:unknown,range:ResourceRange):void {
     {metric:'cpu',name:w('plugin.resourcesCpu'),lamp:tone(lv.cpu),big:[String(pct(v.cpu)),'%'],colour:figure(lv.cpu),detail:w('plugin.resourcesUserSys',{u:pct(last.cpuUser),s:pct(last.cpuSystem)}),pv:[pctText(series.peak.cpu),pctText(series.avg.cpu)],percent:true},
     {metric:'memory',name:w('plugin.resourcesMemory'),lamp:tone(lv.memory),big:[String(pct(v.memory)),'%'],colour:figure(lv.memory),detail:c.words('plugin.resourcesGb',{used:gb(v.memoryUsed),total:gb(last.memTotal)}).short,pv:[pctText(series.peak.memory),pctText(series.avg.memory)],percent:true},
     {metric:'disk',name:w('plugin.resourcesDisk'),lamp:tone(lv.disk),big:[String(pct(v.disk)),'%'],colour:figure(lv.disk),detail:c.words('plugin.resourcesFree',{gb:gb(last.diskFree)}).short,pv:[pctText(series.peak.disk),pctText(series.avg.disk)],percent:true},
-    {metric:'netIn',name:`${netName} ↓`,lamp:T.ok,big:[netBig,netUnit],colour:INK,detail:netLast?`↑ ${rateParts(netOutNow!).join(' ')}`:'',pv:netLast?[rateText(series.peak.netIn),rateText(series.avg.netIn)]:null,percent:false},
+    {metric:'netIn',name:netName,lamp:T.ok,big:[netBig,`${netUnit} ↓`],colour:INK,detail:netLast?`↑ ${rateParts(netOutNow!).join(' ')}`:'',pv:netLast?[rateText(series.peak.netIn),rateText(series.avg.netIn)]:null,percent:false},
   ];
   const ticks=range==='1h'?{n:12,major:6,labels:[w('plugin.resourcesAgo',{n:60}),'−30',w('plugin.resourcesNow')]}:{n:10,major:5,labels:[w('plugin.resourcesAgo',{n:10}),'−5',w('plugin.resourcesNow')]};
   cards.forEach((card,i)=>{
     const x0=8.5+(i%2)*(cw+gap),y0=top+Math.floor(i/2)*(ch+6),g=node('g',{'data-card':card.metric==='netIn'?'network':card.metric},svg);
     node('rect',{x:f(x0),y:f(y0),width:cw,height:ch,rx:3,fill:'#ffffff','fill-opacity':0.018,stroke:'#ffffff12'},g);
-    node('rect',{'data-lamp':'',x:f(x0+6.5),y:f(y0+5.5),width:2,height:7,rx:0.6,fill:card.lamp},g);
-    text(x0+12.5,y0+12.5,9,MUTED,card.name,{'data-name':''},g);
-    if(card.detail)text(x0+cw-6.5,y0+12.5,9,DETAIL,card.detail,{'text-anchor':'end','data-detail':''},g);
-    if(card.big[0]){const big=text(x0+6.5,y0+32.5,16,card.colour,card.big[0],{'font-weight':600,'data-value':''},g);span(big,card.big[1],{'font-size':9,'font-weight':400,fill:MUTED,dx:1});}
-    if(card.pv){const pv=text(x0+cw-6.5,y0+31.5,10,INK,'',{'text-anchor':'end','data-pv':''},g);span(pv,`${w('plugin.resourcesPk')} `,{'font-size':9,fill:MUTED});span(pv,card.pv[0],{});span(pv,`${w('plugin.resourcesAvg')} `,{'font-size':9,fill:MUTED,dx:6});span(pv,card.pv[1],{});}
+    // D502 (option A): line 1 = icon, name (11.5 bold white) and the reading at the right; line 2 = detail left, peak/average right.
+    const ic=node('g',{'data-lamp':'','data-icon':card.metric==='netIn'?'network':card.metric,transform:`translate(${f(x0+6.5)} ${f(y0+5.5)}) scale(0.75)`,fill:'none',stroke:'#dfe5ea','stroke-width':1.5,'stroke-linecap':'round','stroke-linejoin':'round'},g);
+    for(const d of ICONS[card.metric])node('path',{d},ic);
+    text(x0+23,y0+15,11.5,'#ffffff',card.name,{'font-weight':700,'data-name':''},g);
+    if(card.big[0]){const big=text(x0+cw-6.5,y0+16,16,card.colour,card.big[0],{'font-weight':600,'text-anchor':'end','data-value':''},g);span(big,card.big[1],{'font-size':9,'font-weight':400,fill:MUTED,dx:1});}
+    if(card.detail)text(x0+6.5,y0+28.5,9,MUTED,card.detail,{'data-detail':''},g);
+    if(card.pv){const pv=text(x0+cw-6.5,y0+28.5,10,INK,'',{'text-anchor':'end','data-pv':''},g);span(pv,`${w('plugin.resourcesPk')} `,{'font-size':9,fill:MUTED});span(pv,card.pv[0],{});span(pv,`${w('plugin.resourcesAvg')} `,{'font-size':9,fill:MUTED,dx:6});span(pv,card.pv[1],{});}
     // The chart: x by time over the range, y 0–100 % (network: 0 to the range's peak).
-    const cx0=x0+6.5,cx1=x0+cw-10.5,cy0=y0+38.5,cy1=y0+ch-7.5,hgt=cy1-cy0;
+    const cx0=x0+6.5,cx1=x0+cw-10.5,cy0=y0+33.5,cy1=y0+ch-7.5,hgt=cy1-cy0;
     const pts=series.points[card.metric],max=card.percent?100:Math.max(1,series.peak.netIn??0,series.peak.netOut??0);
     const X=(t:number)=>cx0+Math.max(0,Math.min(1,(t-series.start)/Math.max(1,series.end-series.start)))*(cx1-cx0),Y=(val:number)=>cy1-Math.min(1,Math.max(0,val/max))*hgt;
     node('line',{x1:f(cx0),x2:f(cx1),y1:f(cy1+0.5),y2:f(cy1+0.5),stroke:INK,'stroke-opacity':0.14},g);

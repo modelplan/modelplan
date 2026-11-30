@@ -115,6 +115,9 @@ jobs:
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs
+      - name: "source-policy: Mac CI routing table (D512)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/mac-ci-routing.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs

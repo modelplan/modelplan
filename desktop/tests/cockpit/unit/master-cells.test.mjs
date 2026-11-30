@@ -4,7 +4,7 @@
 // Pure study model/view; synthetic data only. The built page is checked by browser/master-cells.spec.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {engineModel,levelOf,widthClass,WIDE_MIN} from '../../../cockpit/study/rocket-r1/engine-model.js';
+import {engineModel,levelOf,widthClass,WIDE_MIN,plentyHint} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import {countdown,ago,estimateAt} from '../../../cockpit/study/rocket-r1/mfd-pages/engine-fmt.js';
@@ -94,4 +94,30 @@ for(const [lang,line,narrow] of [['zh-CN',['重置 3 次','1 次 40h 后到期']
   assert.match(w,/class="qrv-p"/);assert.match(w,/<b class="qrv-plus"[^>]*>\+1<\/b>/);
   assert.match(n,new RegExp(`class="qrv-c"(?: data-drop="")? data-full="${narrow[0]}"`));assert.match(n,new RegExp(`class="qrv-x warn" data-full="${narrow[1]}"`));
   assert.doesNotMatch(n,/class="qrv-p"/,'narrow: the points drop first');
+ });
+
+// D504: the hint rule. The Swift card repeats this table in DockPlentyHintTests (same boundaries, same verdicts).
+for(const [name,input,want] of [
+ ['weekly, 11h59m, 53 %',{period:'week',remaining:53,resetIn:11*60+59},true],
+ ['monthly, 11h59m, 53 %',{period:'month',remaining:53,resetIn:11*60+59},true],
+ ['exactly 12h counts',{period:'week',remaining:53,resetIn:720},true],
+ ['12h01m is too far',{period:'week',remaining:53,resetIn:12*60+1},false],
+ ['25 % left counts',{period:'week',remaining:25,resetIn:300},true],
+ ['24.9 % left does not',{period:'week',remaining:24.9,resetIn:300},false],
+ ['a run-out forecast before the reset',{period:'week',remaining:53,resetIn:300,runOutBefore:true},false],
+ ['5h window never',{period:'5h',remaining:90,resetIn:30},false],
+ ['daily window never',{period:'day',remaining:90,resetIn:30},false],
+ ['unknown reset',{period:'week',remaining:53,resetIn:null},false],
+ ['no reading',{period:'week',remaining:null,resetIn:300},false],
+])test(`D504 plentyHint: ${name}`,()=>assert.equal(plentyHint(input),want));
+
+for(const [lang,hint,narrowHint] of [['zh-CN','临近重置，余量充足','余量足'],['en','Resets soon · plenty left','plenty']])
+ test(`D504 the hint replaces "lasts" on line 2 only for the qualifying window, teal class (${lang})`,()=>{
+  const a=account('a',[win('5h',90,300,{lasts:true}),win('week',53,300,{lasts:true})]);
+  const cells=cellsOf(view([a],lang));
+  assert.equal(cells[1].l2,hint);assert.match(cells[1].l2cls,/\bplenty\b/);
+  assert.notEqual(cells[0].l2,hint,'the 5h window keeps its own line');
+  assert.equal(cellsOf(fiveCols(account('a',[win('5h',90,300),win('week',53,300)]),lang))[1].l2,narrowHint);
+  const far=cellsOf(view([account('a',[win('5h',90,300),win('week',53,6600,{lasts:true})])],lang));
+  assert.notEqual(far[1].l2,hint,'reset after 12 h keeps 够用到重置');
  });
