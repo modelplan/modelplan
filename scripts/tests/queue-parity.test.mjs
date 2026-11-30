@@ -130,7 +130,9 @@ export function pushPaths(text) {
   return raw.map((s) => s.trim().replace(/^['"]|['"]$/g, "")).filter((s) => s && !s.startsWith("!"));
 }
 export const queuePaths = (text) => /^\s+QUEUE_PATHS: (.+)$/m.exec(text)?.[1] ?? null;
-const sample = (glob) => glob.replace(/\*\*/g, "x").replace(/\*/g, "x");
+// A recursive glob is probed at several depths (direct child and nested), so a queue regex that covers only direct children is caught.
+const samples = (glob) => ["x", "x/y/z"].map((d) => glob.replace(/\*\*/g, d).replace(/\*/g, "x"));
+const sample = (glob) => samples(glob)[0];
 
 // Returns the problems of one workflow text, for the file name (used by the allow-list).
 export function parityProblems(file, text) {
@@ -151,7 +153,7 @@ export function parityProblems(file, text) {
     if (!qp) problems.push(`${file}: push is path-filtered but the queue has no QUEUE_PATHS scope`);
     else {
       const re = new RegExp(qp);
-      for (const p of paths) if (!re.test(sample(p))) problems.push(`${file}: push path ${p} is missing from QUEUE_PATHS`);
+      for (const p of paths) for (const s of samples(p)) if (!re.test(s)) problems.push(`${file}: push path ${p} (e.g. ${s}) is missing from QUEUE_PATHS`);
     }
   }
   if (!QUEUE_WORKFLOWS.includes(`.github/workflows/${file}`)) problems.push(`${file}: has a merge_group trigger but is not in QUEUE_WORKFLOWS, so the queue gate would not wait for it`);
@@ -202,6 +204,9 @@ test("a main-ref-only check or a push path missing from the queue scope fails th
   const dropped = official.replace("^(desktop/official-visuals/dock/", "^(desktop/official-visuals/never-matches/");
   assert.notEqual(dropped, official, "mutation applied");
   assert.match(parityProblems("official-dock.yml", dropped).join("\n"), /missing from QUEUE_PATHS/);
+  const narrowed = official.replace("desktop/official-visuals/dock/.*$", "desktop/official-visuals/dock/[^/]+$");
+  assert.notEqual(narrowed, official, "mutation applied");
+  assert.match(parityProblems("official-dock.yml", narrowed).join("\n"), /dock\/\*\* \(e\.g\. desktop\/official-visuals\/dock\/x\/y\/z\) is missing/);
   const unknown = official.replace("    if: ${{ !cancelled() && !failure() &&", "    if: ${{ inputs.anything == 'x' && !cancelled() && !failure() &&");
   assert.deepEqual(parityProblems("official-dock.yml", unknown), [], "control: an unknown input stays green");
 });
