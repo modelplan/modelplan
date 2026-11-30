@@ -46,7 +46,7 @@ test('CKP-ENG-26 at or below the red line the run-out text is red',async({page})
  await open(page,fixture({remaining:20}).data);
  const crit=page.locator('.ck-eng .qcell .qtxt.ql2.crit');
  await expect(crit).toHaveText(/^(est\. out in |out )40m$/);
- const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.crit'),probe=document.createElement('i');probe.style.color='var(--st-low)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
+ const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.crit'),probe=document.createElement('i');probe.style.color='var(--st-crit-text)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
  expect(ink).toBe(low);
 });
 
