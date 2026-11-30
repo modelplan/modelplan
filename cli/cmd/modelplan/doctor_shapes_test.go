@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDoctorShapesRefusesUnknownToolAndNonEmptyOut(t *testing.T) {
+	var o, e bytes.Buffer
+	if doctorShapes(nil, &o, &e, "nope", t.TempDir(), false) != exitUsage {
+		t.Fatal("unknown tool accepted")
+	}
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "x"), []byte("x"), 0o600)
+	if doctorShapes(nil, &o, &e, "codex", dir, false) != exitUsage || !strings.Contains(e.String(), "empty") {
+		t.Fatal("non-empty output accepted")
+	}
+}
+
+func TestDoctorShapesWritesManifestOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_CACHE", filepath.Join(home, "cache"))
+	out := filepath.Join(t.TempDir(), "out")
+	var o, e bytes.Buffer
+	if rc := doctorShapes(nil, &o, &e, "all", out, false); rc != 0 {
+		t.Fatal(rc, e.String())
+	}
+	for _, p := range []string{filepath.Join(out, "manifest.json"), filepath.Join(out, "README.txt"), out + ".zip"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// D506: with no flags the owner gets one new folder on the Desktop and a zip of it beside it.
+func TestDoctorShapesDefaultFolderAndZip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_CACHE", filepath.Join(home, "cache"))
+	if err := os.MkdirAll(filepath.Join(home, "Desktop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var o, e bytes.Buffer
+	if rc := doctorShapes(nil, &o, &e, "", "", false); rc != 0 {
+		t.Fatal(rc, e.String())
+	}
+	zips, _ := filepath.Glob(filepath.Join(home, "Desktop", "modelplan-shapes-*.zip"))
+	if len(zips) != 1 {
+		t.Fatalf("zips %v; out %s", zips, o.String())
+	}
+	zr, err := zip.OpenReader(zips[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[filepath.Base(f.Name)] = true
+		if !strings.HasPrefix(f.Name, shapesZipRoot+"/") {
+			t.Errorf("entry outside the folder: %s", f.Name)
+		}
+	}
+	if !names["manifest.json"] || !names["README.txt"] {
+		t.Fatalf("zip entries %v", names)
+	}
+}
+
+func shapesPromptHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_CACHE", filepath.Join(home, "cache"))
+	t.Setenv("CODEX_HOME", "")
+	v2 := filepath.Join(home, ".zcode", "v2")
+	if err := os.MkdirAll(v2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v2, "credentials.json"), []byte(`{"zcodejwttoken":"enc:v1:CANARY"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func shapesManifest(t *testing.T, out string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(out, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Owner 11-30: the banner is printed, and a source the app reads only after consent is read only
+// after an explicit y; no answer, n or anything else skips it unread and the manifest says so.
+func TestDoctorShapesPromptsDefaultNo(t *testing.T) {
+	for _, answer := range []string{"", "\n", "n\n", "maybe\n"} {
+		shapesPromptHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(answer), &o, &e, "zcode", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if !strings.Contains(o.String(), "debugging tool / 调试工具") || !strings.Contains(o.String(), "绝不收集") {
+			t.Fatalf("no banner: %s", o.String())
+		}
+		if !strings.Contains(o.String(), "[zcode] credential-store") || !strings.Contains(o.String(), "[y/N]") {
+			t.Fatalf("no prompt: %s", o.String())
+		}
+		if _, err := os.Stat(filepath.Join(out, "zcode", "credential-store-1.shape.json")); err == nil {
+			t.Fatalf("answer %q read the store", answer)
+		}
+		if m := shapesManifest(t, out); !strings.Contains(m, `"skipped": "skipped by user"`) || !strings.Contains(m, `"nothingCaptured"`) {
+			t.Fatalf("manifest: %s", m)
+		}
+	}
+}
+
+func TestDoctorShapesPromptYesAndFlag(t *testing.T) {
+	for _, c := range []struct {
+		in  string
+		yes bool
+	}{{"y\n", false}, {"YES\n", false}, {"", true}} {
+		shapesPromptHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(c.in), &o, &e, "zcode", out, c.yes); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if c.yes && strings.Contains(o.String(), "[y/N]") {
+			t.Fatal("--yes still prompted")
+		}
+		b, err := os.ReadFile(filepath.Join(out, "zcode", "credential-store-1.shape.json"))
+		if err != nil {
+			t.Fatalf("%+v: store not read: %s", c, shapesManifest(t, out))
+		}
+		if strings.Contains(string(b), "CANARY") || !strings.Contains(string(b), "enc:v1:<sealed>") {
+			t.Fatalf("store sample %s", b)
+		}
+	}
+}
+
+func zipEntries(t *testing.T, path string) map[string]string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	out := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		out[f.Name] = string(b)
+	}
+	return out
+}
+
+// #914 review macrev2-914-1 and -2, through the ordinary entry: a ZCode home and Antigravity
+// responses carrying project markers, written to an output folder named for a project. No marker
+// reaches any zip entry name or content; public vendor values stay readable; README, manifest and
+// samples are all under the fixed root.
+func TestDoctorShapesZipHasNoProjectMarkers(t *testing.T) {
+	home := shapesPromptHome(t)
+	v2 := filepath.Join(home, ".zcode", "v2")
+	if err := os.WriteFile(filepath.Join(v2, "provider_config.json"), []byte(`{"schemaVersion":1,"config":{
+		"defaultModelSelection":{"providerId":"custom:acme-launch","modelId":"acme-launch-model"},
+		"providerConfigRules":{"providerRules":[
+		{"providerId":"custom:acme-launch","templateId":"acme","config":{"access":{"type":"api-key","apiKey":"k"},"api":{"baseUrl":"https://api.openai.com/v1/projects/acme-launch"}}},
+		{"providerId":"builtin:zai-coding-plan","config":{"access":{"type":"zhipu-coding-plan-api-key"},"api":{"baseUrl":"https://api.z.ai/api/anthropic"}},"models":[{"modelId":"GLM-5.3-Flash"},{"modelId":"glm4acme"},{"modelId":"gpt5launch-acme"}]}]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	shapesLive = func(string) func([]string) map[string][]byte {
+		return func(ms []string) map[string][]byte {
+			out := map[string][]byte{}
+			for _, m := range ms {
+				if m == "GetUserStatus" {
+					out[m] = []byte(`{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Acme Launch Pro","modelOrAlias":{"model":"acme-launch-model"}},{"label":"Gemini 3 Pro (High)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M26"}}]}}}`)
+				} else {
+					out[m] = []byte(`{"response":{"groups":[{"displayName":"Acme Launch","buckets":[{"bucketId":"acme-weekly","window":"weekly"}]},{"displayName":"Claude and GPT models","buckets":[]}]}}`)
+				}
+			}
+			return out
+		}
+	}
+	out := filepath.Join(t.TempDir(), "acme-launch-alice")
+	var o, e bytes.Buffer
+	if rc := doctorShapes(nil, &o, &e, "all", out, true); rc != 0 {
+		t.Fatal(rc, e.String())
+	}
+	entries := zipEntries(t, out+".zip")
+	all := ""
+	for name, body := range entries {
+		if !strings.HasPrefix(name, shapesZipRoot+"/") {
+			t.Errorf("entry outside the fixed root: %s", name)
+		}
+		all += name + "\n" + body + "\n"
+	}
+	low := strings.ToLower(all)
+	for _, marker := range []string{"acme", "launch", "alice", "projects"} {
+		if strings.Contains(low, marker) {
+			t.Errorf("zip carries %q", marker)
+		}
+	}
+	for _, want := range []string{shapesZipRoot + "/README.txt", shapesZipRoot + "/manifest.json", shapesZipRoot + "/zcode/provider-config-1.shape.json",
+		shapesZipRoot + "/antigravity/user-status-1.shape.json", shapesZipRoot + "/antigravity/quota-summary-1.shape.json"} {
+		if _, ok := entries[want]; !ok {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, public := range []string{"builtin:zai-coding-plan", "GLM-5.3-Flash", "<url:api.z.ai/api/anthropic>", "<url:api.openai.com>",
+		"MODEL_PLACEHOLDER_M26", "Gemini 3 Pro (High)", "Claude and GPT models", "custom:<id>"} {
+		if !strings.Contains(all, public) {
+			t.Errorf("public value %q lost", public)
+		}
+	}
+}
+
+// #914 review macrev2-914-3, through the ordinary entry: each answer order of the two live
+// prompts requests exactly the approved responses; declines are recorded as skipped.
+func TestDoctorShapesLivePromptsMixedAnswers(t *testing.T) {
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	for _, c := range []struct{ answers, want string }{
+		// the first answer is the hub descriptor (R11 ruling, round 3)
+		{"y\ny\nn\n", "RetrieveUserQuotaSummary"}, {"y\nn\ny\n", "GetUserStatus"}, {"y\nn\nn\n", ""}, {"y\ny\ny\n", "RetrieveUserQuotaSummary,GetUserStatus"},
+	} {
+		shapesPromptHome(t)
+		var calls []string
+		shapesLive = func(string) func([]string) map[string][]byte {
+			return func(ms []string) map[string][]byte {
+				calls = append(calls, strings.Join(ms, ","))
+				out := map[string][]byte{}
+				for _, m := range ms {
+					out[m] = []byte(`{"response":{"groups":[]}}`)
+				}
+				return out
+			}
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(c.answers), &o, &e, "antigravity", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		got := strings.Join(calls, "|")
+		if got != c.want {
+			t.Errorf("answers %q: requested %q, want %q", c.answers, got, c.want)
+		}
+		m := shapesManifest(t, out)
+		skips := strings.Count(m, `"skipped": "skipped by user"`)
+		wantSkips := 2 - len(strings.FieldsFunc(c.want, func(r rune) bool { return r == ',' }))
+		if skips != wantSkips {
+			t.Errorf("answers %q: %d skipped, want %d: %s", c.answers, skips, wantSkips, m)
+		}
+	}
+}
+
+// R11 ruling (round 3), through the ordinary entry: descriptor No asks nothing more and never
+// runs the reader, whatever the live answers would have been.
+func TestDoctorShapesDescriptorNoRunsNoReader(t *testing.T) {
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	for _, answers := range []string{"n\ny\ny\n", "n\n", "\n", ""} {
+		shapesPromptHome(t)
+		calls := 0
+		shapesLive = func(string) func([]string) map[string][]byte {
+			return func([]string) map[string][]byte { calls++; return nil }
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(answers), &o, &e, "antigravity", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if calls != 0 {
+			t.Errorf("answers %q: reader ran %d times", answers, calls)
+		}
+		if n := strings.Count(o.String(), "[y/N]"); n != 1 || !strings.Contains(o.String(), "[antigravity] hub-descriptor") {
+			t.Errorf("answers %q: %d prompts: %s", answers, n, o.String())
+		}
+		if m := shapesManifest(t, out); strings.Count(m, `"skipped": "skipped (descriptor declined)"`) != 2 {
+			t.Errorf("answers %q: manifest %s", answers, m)
+		}
+	}
+}

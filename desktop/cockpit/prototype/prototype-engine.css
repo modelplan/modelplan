@@ -15,7 +15,8 @@
 .ck-eng .ek.on{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed)}
 .ck-eng .ek.on .lamp{opacity:1}
 .ck-eng .ek.on .bl{opacity:1;box-shadow:0 0 6px var(--v),0 0 12px var(--v)}
-.ck-eng .ek.off .lamp{opacity:.42}.ck-eng .ek.off .bl{opacity:.22;box-shadow:none}
+.ck-eng .ek.off .lamp{opacity:.42}/* b8-owner-12 (owner 11-30): an unselected key keeps its subscription colour readable (.62; was .22, near black on the dark key); the selected key still stands out at full strength with its glow. */
+.ck-eng .ek.off .bl{opacity:.62;box-shadow:none}
 .ck-eng .ek.arrive .lamp{opacity:1}
 .ck-eng .ek .ki{position:absolute;left:4px;top:3px;font:500 10px/1 var(--f-silk);color:var(--dim)}
 .ck-eng .ek-all{position:absolute;left:0;top:0;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab))}

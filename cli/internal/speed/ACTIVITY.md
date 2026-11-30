@@ -17,6 +17,11 @@ of its configured Coding Plan key, and its activity binds to that key's account.
 All raw buffers are transient, never logged or placed in the verdict cache.
 The sole content inspection is a fixed Claude interruption-prefix comparison.
 
+Real ZCode records carry "message" as a string beside level, module and trace ids; the
+decoder tolerates that (b8-owner-28). Activity signals per tool are declared in
+`activity_signals.go` with the reference method; `TestActivityLifecycleShape` is the shared
+active -> idle -> ended -> restart replay a tool joins.
+
 Format provenance: the vendor's public feedback reports document JSONL lifecycle
 events:
 [lifecycle](https://github.com/zai-org/feedback/issues/568),
