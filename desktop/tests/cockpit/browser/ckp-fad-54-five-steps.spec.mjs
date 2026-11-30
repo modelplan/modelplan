@@ -320,9 +320,9 @@ test('a new model inherits its bound provider colour and running session light',
  expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),send('display',{data}))).toBe(true);
  const future=card(page,'Future'),known=card(page,'Sol 6.1');
  await expect(future.locator('.fd-indicator')).toHaveAttribute('data-state','live');
- const teal=e=>getComputedStyle(e).color;
- expect(await future.locator('.fd-indicator').evaluate(teal)).toBe('rgb(79, 209, 165)');
- expect(await known.locator('.fd-indicator').evaluate(teal)).toBe('rgb(79, 209, 165)');
+ // D505: the live lamp is the pale LCD ink (white-cyan), whatever the provider.
+ const lit=e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;};
+ for(const lamp of [future.locator('.fd-indicator'),known.locator('.fd-indicator')]){const [c,ink]=await lamp.evaluate(lit);expect(c).toBe(ink);expect(c).not.toBe('rgb(79, 209, 165)');}
  expect(await future.locator('.st-vend b').first().evaluate(e=>e.style.getPropertyValue('--v')),'the card strip still carries the provider colour').toMatch(/^#/);
 });
 

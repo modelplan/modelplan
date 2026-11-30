@@ -53,13 +53,3 @@ test(`D467 tape: idle header over last-seen sessions in ink-3, running sessions 
  await expect(tape.locator('.t-head')).toHaveCount(0);
  await expect(tape.locator('.t-observed').first()).toHaveAttribute('data-state','running');
 });
-
-test('D505 the live fader lamp is the pale LCD ink, not teal and not a subscription colour',async({page})=>{
- await page.setViewportSize({width:636,height:890});
- const {receive,send}=await open(page,stripData());
- expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);
- const live=page.locator('.dk-fad .fd-indicator.live').first();
- await expect(live).toBeVisible();
- const [lit,ink]=await live.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
- expect(lit).toBe(ink);expect(lit).not.toBe('rgb(79, 209, 165)');
-});

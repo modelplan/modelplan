@@ -17,6 +17,7 @@
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
+          "D504PlentyHintTests",
           "D65ZeroQuotaTests",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
