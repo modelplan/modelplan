@@ -11,6 +11,10 @@ import ModelPlanWire
         let quota = EngineDockContentProvider.rowLabel
         XCTAssertEqual(quota(.monthly, "mcp", false, "MCP", false), "MCP", "the ZCode MCP allowance names itself")
         XCTAssertEqual(quota(.monthly, "mcp", false, "MCP", true), "MCP")
+        XCTAssertEqual(quota(.monthly, "kiro_credits", false, "Credit", true), "Credit", "D507: Kiro's credits pool names itself")
+        XCTAssertEqual(quota(.monthly, "kiro_agentic_requests", false, "Agent", true), "Agent", "D507: Kiro's agentic requests pool names itself")
+        XCTAssertEqual(quota(.monthly, "kiro_credits", false, "积分", false), "积分")
+        XCTAssertEqual(quota(.monthly, "kiro_agentic_requests", false, "智能体", false), "智能体")
         XCTAssertEqual(quota(.weekly, "other", true, "Fable", true), "Fable", "a model-only weekly window names the model")
         XCTAssertEqual(quota(.weekly, "other", true, "Opus", false), "Opus")
         XCTAssertEqual(quota(.weekly, "weekly", false, "每周", false), "每周", "a general window keeps its role heading")
@@ -34,7 +38,7 @@ import ModelPlanWire
         var style = DockCardStyle()
         style.width = 240
         let font: NSFont = style.readoutSmallFont ?? .monospacedSystemFont(ofSize: style.smallFontSize, weight: .regular)
-        let names = ["MCP", "Opus", "Sonnet", "Fable", "Flash", "Pro", "C/GPT", "Argon"]
+        let names = ["MCP", "Opus", "Sonnet", "Fable", "Flash", "Pro", "C/GPT", "Argon", "Credit", "Agent", "积分", "智能体"]
         for name in names {
             XCTAssertLessThanOrEqual(name.count, 6)
             let width = ceil((name as NSString).size(withAttributes: [.font: font]).width)

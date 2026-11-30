@@ -155,7 +155,7 @@ func planValue(tool, raw, declared string) Plan {
 	return Plan{ID: "unknown"}
 }
 
-var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true}
+var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}
 var poolKeys = map[string]bool{"main": true, "reserve": true, "code_review": true, "premium_interactions": true, "other": true}
 
 func limitKey(raw string) string {
@@ -172,6 +172,13 @@ func limitKey(raw string) string {
 	// b8-owner-1: Antigravity's reviewed quota group names (quota.antigravityGroupName) name their pools.
 	if key, ok := namedLimits[raw]; ok {
 		return key
+	}
+	// D507: Kiro's two monthly pools name themselves (display name or resource type, any case).
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "credit", "credits":
+		return "kiro_credits"
+	case "agentic request", "agentic requests":
+		return "kiro_agentic_requests"
 	}
 	return "other"
 }
@@ -199,6 +206,12 @@ func windowLabel(r Role, key string, scope *ModelScope) Text {
 	}
 	if name, ok := namedLimitLabels[key]; ok {
 		return Text{EN: name, ZH: name}
+	}
+	switch key {
+	case "kiro_credits":
+		return Text{EN: "Credit", ZH: "积分"}
+	case "kiro_agentic_requests":
+		return Text{EN: "Agent", ZH: "智能体"}
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}
