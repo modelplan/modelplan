@@ -43,16 +43,16 @@ test('decision 2 (C9): amber only when the estimate runs out before the reset; r
  assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
 });
 
-for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预估 2d16h 用完','2d16h完','够用到重置','够用'],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','lasts to reset','lasts']])
+for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预计 2d16h 后用完','2d16h用完','',''],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','','']])
  test(`decision 1 (C26): two lines per cell, wide and narrow (${lang})`,()=>{
   const a=account('a',[win('5h',90,300,{lasts:true}),win('week',53,6600,{trend:-1,runOutMin:3840})],{forecast:{runOutMin:3840}});
   const wide=cellsOf(view([a],lang));
-  assert.deepEqual([wide[1].l1,wide[1].l2,wide[1].l2cls],[reset,est,'warn'],'line 1 reset (never coloured), line 2 amber estimate');
-  assert.equal(wide[0].l2,lasts);assert.equal(wide[0].l2cls,'','够用 stays ink-3');
+  assert.deepEqual([wide[1].l1,wide[1].l2,wide[1].l2cls],[reset,est,'crit'],'line 1 reset (never coloured), line 2 the red estimate (D514)');
+  assert.ok(!wide[0].l2,'D522: a window that lasts to its reset has an empty line 2');
   assert.doesNotMatch(wide[1].html,/qtxt ql1 (warn|crit)/,'the reset line is never coloured');
   const narrow=cellsOf(fiveCols(a,lang));
-  assert.deepEqual([narrow[1].l1,narrow[1].l2],[resetN,estN]);assert.equal(narrow[0].l2,lastsN);
-  assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…|约|~/);
+  assert.deepEqual([narrow[1].l1,narrow[1].l2],[resetN,estN]);assert.ok(!narrow[0].l2);
+  assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…/);
  });
 
 for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','失败·2h'],['en','used up','no reading','Fail·2h']])
@@ -81,7 +81,7 @@ test('C33: a cell names its extra window only under the 额外 heading; narrow m
  assert.deepEqual([narrow[0].l1,narrow[0].l2],['MCP','15d后'],'narrow: name on line 1, reset on line 2');
  const est=[mcp('a',{trend:-1,runOutMin:600}),...mixed.slice(1),...['c','d','e'].map(id=>account(id,[win('5h',90,60)]))];
  const withEst=cellsOf(view(est,'zh-CN')).filter(c=>c.row==='other')[0];
- assert.deepEqual([withEst.l1,withEst.l2],['15d后','10h00完'],'narrow with an estimate: the name moves into the hover');
+ assert.deepEqual([withEst.l1,withEst.l2],['15d后','10h00用完'],'narrow with an estimate: the name moves into the hover');
  assert.match(withEst.html,/data-hc="[^"]*MCP · 每月额度/);
 });
 
@@ -119,5 +119,5 @@ for(const [lang,hint,narrowHint] of [['zh-CN','临近重置，余量充足','余
   assert.notEqual(cells[0].l2,hint,'the 5h window keeps its own line');
   assert.equal(cellsOf(fiveCols(account('a',[win('5h',90,300),win('week',53,300)]),lang))[1].l2,narrowHint);
   const far=cellsOf(view([account('a',[win('5h',90,300),win('week',53,6600,{lasts:true})])],lang));
-  assert.notEqual(far[1].l2,hint,'reset after 12 h keeps 够用到重置');
+  assert.notEqual(far[1].l2,hint,'reset after 12 h has no hint (D522: silence)');
  });

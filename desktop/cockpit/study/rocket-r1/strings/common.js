@@ -1,5 +1,6 @@
 // Shared strings: times, ages, alerts and project names built in core.js. [class, zh-CN, en]
 import {register} from '../i18n.js';
+import {RUN_OUT} from './run-out-words.js';
 
 register('time', {
   inHm: ['line', '{h} 时 {m} 分后', 'in {h} h {m} min'],
@@ -17,10 +18,10 @@ register('alert', {
   // (ModelPlanSettings AlertSentence.swift) holds the same words; tests/shared/alert-sentences.json pins both.
   quota: ['alert', '{s} {w} {r}%', '{s} {w} {r}%'],
   usedUp: ['alert', '{s} {w} 已用完', '{s} {w} used up'],
-  // D474 §3.2 (CKP-ENG-26): 预估 is our forecast (约 only for ≈$). Long form: list line 1, card footer, lamp tooltip;
+  // D514: the run-out is the relative form of run-out-words.js ("预计 20h35 后用完"). Long form: lamp tooltip, alert list line 1;
   // short form (single-line: 总览, menu) keeps the reset too. The time is never cut; the name fades first (§6.2).
-  out: ['alert', '预估 {t} 用完', 'est. out in {t}'],
-  outShort: ['alert', '预估{t}', 'est. {t}'],
+  out: ['alert', RUN_OUT.relative.zh, RUN_OUT.relative.en],
+  outShort: ['alert', RUN_OUT.short.zh, RUN_OUT.short.en],
   resets: ['alert', '{t} 后重置', 'resets in {t}'],
   resetsShort: ['alert', '{t}后重置', 'resets {t}'],
   unread: ['alert', '{s} 读不到', '{s} no reading'],

@@ -53,8 +53,8 @@ public enum DockNextBlock {
             case .fiveHourReset: return head + (english ? " 5-hour reset" : " 5 小时额度重置")
             case .weeklyReset: return head + (english ? " weekly reset" : " 每周额度重置")
             case .monthlyReset: return head + (english ? " monthly reset" : " 每月额度重置")
-            // 预估 is our own estimate (预计 is kept for official times, §3.2).
-            case .runOut: return head + (english ? " est. run-out" : " 预估用完")
+            // D514: the clock-time form of the one run-out wording ("明天 09:00 预计用完"), in the one run-out red.
+            case .runOut: return RunOutWording.clock(head, english: english)
             case .peak:
                 let span = fact.until.map { clock(fact.at) + "–" + clock($0) } ?? clock(fact.at)
                 // The date prefix is whatever `stamp` adds before the clock ("Tomorrow ", "Wed "); today adds none.
@@ -76,16 +76,17 @@ public enum DockNextBlock {
         // An alert state with nothing in 24 h: the footer sentence already says it, so the block is left out (§3.2).
         if inAlert && within.isEmpty { return [] }
         var rows = [DockCardRow]()
-        func line(_ text: String) { rows.append(DockCardRow(id: "next." + String(rows.count), kind: .event, label: "", value: text)) }
+        func line(_ text: String, tone: DockQuotaStatus = .unknown) { rows.append(DockCardRow(id: "next." + String(rows.count), kind: .event, label: "", value: text, tone: tone)) }
+        func toneOf(_ fact: DockNextFact) -> DockQuotaStatus { fact.kind == .runOut ? RunOutWording.tone : .unknown }
         // macrev2-1289-6 (§3.2, approved): a normal card with nothing known still says so, in the strip hover's words.
         let suffix = state.isEmpty ? "" : " · " + state
         if within.isEmpty {
             // The heading is the sentence itself (the strip hover's words), then the next two items.
             line((english ? "No resets or peaks in the next 24 h" : "接下来 24 小时没有重置，也没有高峰") + suffix)
-            for fact in beyond.prefix(2) { line((english ? "Later " : "之后 ") + words(fact, later: true)) }
+            for fact in beyond.prefix(2) { line((english ? "Later " : "之后 ") + words(fact, later: true), tone: toneOf(fact)) }
         } else {
             line((english ? "Next" : "接下来") + suffix)
-            for fact in within.prefix(maxLines) { line(words(fact, later: false)) }
+            for fact in within.prefix(maxLines) { line(words(fact, later: false), tone: toneOf(fact)) }
         }
         return rows
     }
