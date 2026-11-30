@@ -179,6 +179,22 @@ func (v *interrupted) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// activityMessage is Claude's message object. ZCode's log records carry "message" as a plain
+// string; a typed object field made the decoder reject every real ZCode line (b8-owner-28).
+type activityMessage struct {
+	Stop *string
+}
+
+func (m *activityMessage) UnmarshalJSON(b []byte) error {
+	var o struct {
+		Stop *string `json:"stop_reason"`
+	}
+	if len(b) > 0 && b[0] == '{' && json.Unmarshal(b, &o) == nil {
+		m.Stop = o.Stop
+	}
+	return nil
+}
+
 type activityLine struct {
 	Interrupted bool   `json:"-"`
 	Type        string `json:"type"`
@@ -190,9 +206,7 @@ type activityLine struct {
 		Session string `json:"sessionId"`
 		Turn    string `json:"turnId"`
 	} `json:"context"`
-	Message struct {
-		Stop *string `json:"stop_reason"`
-	} `json:"message"`
+	Message activityMessage `json:"message"`
 	Payload struct {
 		Type string `json:"type"`
 	} `json:"payload"`
