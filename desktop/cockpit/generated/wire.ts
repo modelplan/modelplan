@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 77ab0a3846434b576890312894e91668d98a0b261bdc0a151d5aa5e4f8331b7a
+// Schema SHA-256: f2e88015a7e43c2a54e9e046fad91b1d4f7c26009b3381874de6b9bcd4b5b338
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -488,7 +488,7 @@ export type WireHint = {
 };
 
 export type WireModelScope = {
-  readonly "models": ReadonlyArray<"gemini-2.5-flash" | "gemini-2.5-pro" | "opus" | "sonnet" | "unknown">;
+  readonly "models": ReadonlyArray<"gemini-2.5-flash" | "gemini-2.5-pro" | "fable" | "opus" | "sonnet" | "unknown">;
 };
 
 export type WireName = {
@@ -3231,6 +3231,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "enum": [
             "gemini-2.5-flash",
             "gemini-2.5-pro",
+            "fable",
             "opus",
             "sonnet",
             "unknown"

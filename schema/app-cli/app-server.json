@@ -3700,6 +3700,7 @@
             "enum": [
               "gemini-2.5-flash",
               "gemini-2.5-pro",
+              "fable",
               "opus",
               "sonnet",
               "unknown"

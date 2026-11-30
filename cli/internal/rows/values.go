@@ -155,7 +155,7 @@ func role(kind string) (Role, Text) {
 
 // Only reviewed public IDs cross the rows trust boundary. An unrecognized
 // explicit scope becomes a sanitized unknown-scoped marker.
-var scopedModels = map[string]bool{"opus": true, "sonnet": true, "gemini-2.5-pro": true, "gemini-2.5-flash": true, "unknown": true}
+var scopedModels = map[string]bool{"opus": true, "sonnet": true, "fable": true, "gemini-2.5-pro": true, "gemini-2.5-flash": true, "unknown": true}
 
 func modelScope(ids []string) (*ModelScope, bool) {
 	if ids == nil {
