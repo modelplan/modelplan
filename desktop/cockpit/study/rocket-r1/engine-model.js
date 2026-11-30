@@ -48,6 +48,12 @@ export const runOutWindow = a => a.forecast ? a.windows.find(w => w.trend != nul
 // D474 §3.4 lapse rule: a kept good reading (失败·2h) lapses when its window's reset time passes (its % is plainly
 // wrong then); a window with no reset time lapses 24 h after the reading. The cell turns into `--` + 读不到.
 export const lapsed = (a, w) => a.state === 'error-lastgood' && (w.resetPassed === true || (w.resetIn == null && !w.resetPassed && (a.ageMin ?? 0) > 1440));
+// D504: the "resets soon, plenty left" hint. ONE definition, tested identically by the Swift card (DockPlentyHint):
+// a weekly or monthly window, reset within 12 h (inclusive), at least 25 % left, no run-out forecast before the reset.
+export const PLENTY_RESET_MINUTES = 720, PLENTY_MIN_REMAINING = 25;
+export const plentyHint = ({period, remaining, resetIn, runOutBefore}) =>
+  (period === 'week' || period === 'month') && !runOutBefore && remaining != null && remaining >= PLENTY_MIN_REMAINING
+  && resetIn != null && resetIn > 0 && resetIn <= PLENTY_RESET_MINUTES;
 function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const gone = lapsed(a, w);
   const r = a.state === 'loading' || a.state === 'error' || gone ? null : w.remaining ?? null;
@@ -59,6 +65,8 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
     runOutMin: runOutBefore ? runOutMin : null,
     // D474 §3.2: line 2 says 够用到重置 when the window's estimate does not run out before its reset.
     lasts: !runOutBefore && !grey && a.state === 'ok' && r != null && r > 0 && w.resetIn != null && w.lasts === true,
+    // D504: line 2 says "Resets soon · plenty left" (teal) instead of 够用到重置 on this window only.
+    plenty: !grey && a.state === 'ok' && plentyHint({period: PERIODS[w.kind] || w.kind, remaining: r, resetIn: w.resetIn ?? null, runOutBefore}),
     timeLeft: grey || a.state === 'loading' || a.state === 'error' ? null : timeLeft(w),
     timeLit: grey || a.state === 'loading' || a.state === 'error' ? null : litTimeDots(timeLeft(w)),
     resetIn: w.resetIn ?? null, resetAt: w.resetAt ?? null, resetText: w.resetText ?? null};

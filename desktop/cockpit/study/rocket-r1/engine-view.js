@@ -52,6 +52,7 @@ function lines(col,c,m,row,lead,named){
   const reset=c.resetIn==null?NONE:pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
   const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),'crit')
     :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),c.level==='low'?'crit':'warn')
+    :c.plenty?pick(t('eng.plenty'),t('eng.plentyNarrow'),'plenty')
     :c.lasts?pick(t('eng.lasts'),t('eng.lastsNarrow')):NONE;
   const more=c.more?` +${c.more}`:'';
   const join=(...p)=>p.filter(Boolean).join(' ');
@@ -68,11 +69,11 @@ const hcText = (title, facts, basis) => [title, ...facts, basis].filter(Boolean)
 const hcAttrs = (key, title, facts, basis = '') => `data-hc="${esc(title)}" data-hc-key="${esc(key)}" data-hc-facts="${esc(facts.filter(Boolean).join('\n'))}" data-hc-basis="${esc(basis)}" aria-label="${esc(hcText(title, facts.filter(Boolean), basis))}"`;
 const hoverTag = c => c.extra && has('extra.quota.'+c.period) ? t('extra.hover',{n:extraName(c),p:t('extra.quota.'+c.period)}) : periodTag(c);
 function title(col,c,ui){return [col.name,hoverTag(c),c.value==null?t('eng.noReading'):t(ui.used?'eng.used':'eng.left',{v:Math.round(c.value)}),
-  c.level==='low'?t('eng.lvLow'):c.level==='mid'?t('eng.lvMid'):'',c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.lasts?t('eng.lasts'):'',c.resetIn!=null?t('eng.resetIn',{t:dhm(c.resetIn)}):c.value!=null&&!col.grey?t('eng.resetUnknown'):'',
+  c.level==='low'?t('eng.lvLow'):c.level==='mid'?t('eng.lvMid'):'',c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.plenty?t('eng.plenty'):c.lasts?t('eng.lasts'):'',c.resetIn!=null?t('eng.resetIn',{t:dhm(c.resetIn)}):c.value!=null&&!col.grey?t('eng.resetUnknown'):'',
   c.lapsed||col.state==='error'?t('eng.unreadable'):'',(c.lapsed||col.grey)&&col.attemptAt!=null?t('eng.lastTry',{at:hm(col.attemptAt)}):''].filter(Boolean).join(' · ');}
 function factsOf(col,c,ui){return [c.value==null?t('eng.noReading'):t(ui.used?'eng.used':'eng.left',{v:Math.round(c.value)}),
   c.level==='low'?t('eng.lvLow'):c.level==='mid'?t('eng.lvMid'):'',c.resetIn!=null?t('eng.resetIn',{t:dhm(c.resetIn)}):c.value!=null&&!col.grey?t('eng.resetUnknown'):'',
-  c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.lasts?t('eng.lasts'):'',
+  c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.plenty?t('eng.plenty'):c.lasts?t('eng.lasts'):'',
   c.lapsed||col.state==='error'?t('eng.unreadable'):'',(c.lapsed||col.grey)&&col.attemptAt!=null?t('eng.lastTry',{at:hm(col.attemptAt)}):''].filter(Boolean);}
 const readBasis=(col,c)=>[c.runOutMin!=null||c.lasts?t('eng.hcEstimate'):'',col.ageMin!=null?t('eng.hcRead',{a:ageText(col.ageMin)}):''].filter(Boolean).join(' · ');
 const qtxt=(l,n)=>`<em class="qtxt ql${n}${l.cls?' '+l.cls:''}" data-full="${esc(l.full)}" data-short="${esc(l.short)}">${esc(l.full)}</em>`;

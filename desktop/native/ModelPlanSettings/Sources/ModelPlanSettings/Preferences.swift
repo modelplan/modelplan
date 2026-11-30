@@ -20,8 +20,8 @@ public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, 
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
 public enum MenuDisplay: String, Codable, CaseIterable, Sendable { case icon, tightest, twoWindows, automatic }
 public enum OpeningPreference: String, Codable, CaseIterable, Sendable { case hold, quick }
-/// Cockpit size (CKP-SHELL-07, owner D51, D60, D66): Auto by default (85 % on laptop-width screens, 100 % on wider
-/// ones); a screen too short for the choice draws it smaller.
+/// Cockpit size (CKP-SHELL-07, owner D51, D60, D66): Auto by default (D500: 100 %, drawn as large as the screen
+/// allows); a screen too short for the choice draws it smaller.
 public enum SettingsCockpitSize: String, Codable, CaseIterable, Sendable { case automatic, percent100 = "100", percent90 = "90", percent85 = "85", percent80 = "80" }
 public enum SettingsLanguage: String, Codable, CaseIterable, Sendable { case chinese = "zh-CN", english = "en" }
 extension SettingsLanguage {

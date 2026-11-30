@@ -344,8 +344,9 @@ for(const locale of ['en','zh-CN'])
   const area=drawInto(resourcePlugin.screen(state,context(locale)).draw,locale,362,213);
   for(const card of all(area,n=>n.attrs['data-card'])){
    const pick=a=>all(card,n=>n.attrs[a]!==undefined)[0],name=pick('data-name'),det=pick('data-detail'),val=pick('data-value'),pv=pick('data-pv');
-   if(det)assert.ok(span(name)[1]+4<=span(det)[0],`${card.attrs['data-card']} name vs detail`);
-   if(val&&pv){const vr=Number(val.attrs.x)+est(val.textContent,16)+val.children.reduce((n,k)=>n+est(text(k),Number(k.attrs['font-size'])),0);assert.ok(vr+4<=span(pv)[0],`${card.attrs['data-card']} value vs peak/avg`);}
+   // D502: name and reading share line 1, detail and peak/average share line 2.
+   if(val){const vl=Number(val.attrs.x)-est(val.textContent,16)-val.children.reduce((n,k)=>n+est(text(k),Number(k.attrs['font-size'])),0);assert.ok(span(name)[1]+4<=vl,`${card.attrs['data-card']} name vs reading`);}
+   if(det&&pv)assert.ok(span(det)[1]+4<=span(pv)[0],`${card.attrs['data-card']} detail vs peak/avg`);
   }
  });
 test('N1 the network card with no readings says so, explicitly, instead of drawing a blank graph',()=>{
@@ -411,3 +412,22 @@ test('b7-owner-2 the rows are not capped: values grow with the height, stay read
  const small=radarLayout(146,150);// the smallest supported column: rows keep their floor and stay inside
  assert.ok(small.rowH>=13.5&&small.vfs>=9&&small.rows[4]+small.heights[4]<=150);
 });
+
+// D502 (owner 11-30, option A): each panel's first line is icon + name (11.5 bold white) + reading; the second line is detail + peak/average; the chart is taller.
+test('D502 the big-screen panels read icon + name + reading on line 1, detail + peak/average on line 2',()=>{
+ const state=history(30,()=>({netIn:45_000,netOut:7_000}));
+ const area=drawInto(resourcePlugin.screen(state,context('zh-CN')).draw,'zh-CN',362,213);
+ const cards=all(area,n=>n.attrs['data-card']);assert.equal(cards.length,4);
+ for(const card of cards){
+  const pick=a=>all(card,n=>n.attrs[a]!==undefined)[0],name=pick('data-name'),val=pick('data-value'),det=pick('data-detail'),pv=pick('data-pv'),icon=pick('data-icon');
+  assert.ok(icon,'an icon per panel');assert.equal(Number(name.attrs['font-size']),11.5);assert.equal(Number(name.attrs['font-weight']),700);assert.equal(name.attrs.fill,'#ffffff');
+  assert.ok(Math.abs(Number(val.attrs.y)-Number(name.attrs.y))<=1.5,'name and reading are on one line');
+  assert.ok(Number(det.attrs.y)>Number(name.attrs.y)+8,'detail sits on the second line');assert.equal(det.attrs.y,pv.attrs.y,'detail and peak/average share line 2');
+  assert.ok(Number(det.attrs.y)<Number(all(card,n=>n.attrs['data-bearing']!==undefined)[0].attrs.y1),'the chart starts below line 2');
+ }
+ assert.deepEqual(cards.map(c=>c.attrs['data-card']),['cpu','memory','disk','network']);
+ assert.equal(text(all(cards[3],n=>n.attrs['data-name']!==undefined)[0]),'网络');assert.match(text(all(cards[3],n=>n.attrs['data-value']!==undefined)[0]),/↓/);
+ const chartH=card=>{const b=all(card,n=>n.attrs['data-bearing']!==undefined)[0];return Number(b.attrs.y2)-Number(b.attrs.y1);};
+ assert.ok(chartH(cards[0])>=36,'the chart is taller than the 33 pt of option B');
+});
+

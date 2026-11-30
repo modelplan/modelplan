@@ -161,7 +161,7 @@ import XCTest
     XCTAssertEqual(usable, a.visibleFrame, "the status item's display, not the display pressed on")
     XCTAssertEqual(anchor, icon, "under the real status item")
     let placement = try XCTUnwrap(page.placement())
-    XCTAssertTrue(a.visibleFrame.contains(placement.frame))
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placement.frame, in: a.visibleFrame))
     let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
     XCTAssertEqual(placement.frame, attached.frame, "the same place the icon's own click opens at")
     XCTAssertEqual(page.rackIcon(), icon, "the rack hangs from the status item")
@@ -172,10 +172,21 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: pressOnB)
     session.detached = true
-    let origin = CGPoint(x: 200, y: 0)
+    // D204 + D500: the cockpit is taller than A's room (its flame hangs below). A remembered origin whose BODY is on screen
+    // (under the top edge, only the flame below the bottom edge) is replayed as it was.
+    // The home frame is the one on A (the display the replay lands on), not the open placement, which is on B (the click).
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    let origin = CGPoint(x: 200, y: home.minY + 5)
+    XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, origin, "at its last position")
+    let placed = try XCTUnwrap(page.placement()).frame
+    XCTAssertEqual(placed.origin, origin, "at its last position")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed, in: a.visibleFrame))
+    // An origin whose body would leave the frame (bottom-flush: the body's top is above the menu bar) moves by the least needed.
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    let pulled = try XCTUnwrap(page.placement()).frame
+    XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
 }
