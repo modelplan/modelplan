@@ -297,7 +297,8 @@ import AppKit
         case .login:
             let translocated = context.capabilities.login == .unavailable && context.capabilities.loginTranslocated
             let notInApps = context.capabilities.login == .unavailable && context.capabilities.loginNotInApplications || translocated
-            status = Self.loginStatus(context.capabilities.login, notInApplications: notInApps, translocated: translocated, language: language)
+            status = Self.loginStatus(context.capabilities.login, notInApplications: notInApps, translocated: translocated,
+                                      failureReason: context.capabilities.loginFailureReason, language: language)
             loginHowButton.isHidden = !notInApps
             loginHowButton.title = SettingsWords.text("Show how", "显示操作步骤", language)
             loginHowLabel.stringValue = Self.loginHowTo(language: language)
@@ -424,7 +425,11 @@ import AppKit
         SettingsWords.text("Drag ModelPlan into the Applications folder, then reopen it from there.",
                            "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。", language)
     }
-    static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, language: SettingsLanguage) -> String {
+    static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, failureReason: String? = nil, language: SettingsLanguage) -> String {
+        if let failureReason, state != .enabled {
+            return SettingsWords.text("Couldn't turn on Open at login: \(failureReason) Use Open Login Items below.",
+                                      "无法开启登录时自动打开：\(failureReason)请点下方“打开登录项设置”。", language)
+        }
         if state == .unavailable && translocated {
             return SettingsWords.text("macOS is running ModelPlan from a temporary copy, so it can't be a login item. Move it to Applications and reopen it from there.",
                                       "macOS 正从临时副本运行 ModelPlan，所以不能设为登录项。请把它移到“应用程序”文件夹，再从那里重新打开。", language)

@@ -7,6 +7,7 @@ import ModelPlanEngineClient
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ServiceManagement
 import os
 #if MODELPLAN_U6_DRIVE
 import ModelPlanMenuVerification
@@ -175,7 +176,9 @@ struct StatusNoticePresentation {
     public var loginServiceAdapter: CommunityLoginServiceAdapter?
     public var notificationAuthorizationService: (any SettingsNotificationAuthorizationServing)?
     /// Injection point for opening System Settings; the normal entry uses NSWorkspace.
-    public var openSystemSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    public var openSystemSettings: (URL) -> Void = {
+        if $0 == SettingsSystemPane.loginItems.url { SMAppService.openSystemSettingsLoginItems() } else { NSWorkspace.shared.open($0) }
+    }
     /// Every public link from a menu or Settings leaves through here; tests read the URL instead of a browser.
     public var openPublicURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Injection point for the cache action; the normal entry clears the app's own folder.
@@ -830,6 +833,7 @@ struct StatusNoticePresentation {
             if result != .unhandled {
                 var context = settings.editor.context
                 context.capabilities.login = adapter.observedState
+                context.capabilities.loginFailureReason = adapter.registrationFailureReason
                 settings.update(context: context)
             }
         }

@@ -179,6 +179,8 @@ public struct SettingsCapabilities: Sendable {
     public var loginNotInApplications = false
     /// The bundle runs from an App Translocation path (quarantined copy), wherever it was dragged.
     public var loginTranslocated = false
+    /// The system's reason when switching on did not leave the login item enabled (shown with the Login Items fallback row).
+    public var loginFailureReason: String?
     public var appCacheClearAvailable = false
     public var updateServiceAvailable = false
     /// True when the host can write a diagnostics file (Settings → Diagnostics → Export diagnostics…).

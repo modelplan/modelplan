@@ -124,6 +124,16 @@ final class LoginTests: XCTestCase {
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .chinese), "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .english), "Drag ModelPlan into the Applications folder, then reopen it from there.")
     }
+    @MainActor func testRegistrationFailureCopyCarriesSystemReasonAndLoginItemsFallback() {
+        let english = SettingsNativeRow.loginStatus(.notRegistered, failureReason: "Operation not permitted", language: .english)
+        XCTAssertTrue(english.contains("Operation not permitted") && english.contains("Login Items"), english)
+        XCTAssertTrue(SettingsNativeRow.loginStatus(.notRegistered, failureReason: "拒绝", language: .chinese).contains("登录项设置"))
+        XCTAssertEqual(SettingsNativeRow.loginStatus(.enabled, failureReason: "stale", language: .english), "System: enabled")
+        var context = SettingsPageContext(); context.loginServiceObserved = true
+        XCTAssertFalse(context.systemSettingsFallbacks.contains(.loginItems))
+        context.capabilities.loginFailureReason = "Operation not permitted"
+        XCTAssertTrue(context.systemSettingsFallbacks.contains(.loginItems))
+    }
     @MainActor func testTranslocatedCopySaysSo() {
         XCTAssertTrue(SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, translocated: true, language: .english).contains("temporary copy"))
         XCTAssertTrue(SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, translocated: true, language: .chinese).contains("临时副本"))
