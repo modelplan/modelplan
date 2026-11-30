@@ -90,6 +90,20 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertFalse(p.showAllModels); XCTAssertEqual(p.cockpitSize, .automatic)
     }
 
+    /// b8-owner-25: "Show all models" is a cockpit model filter only. On then off leaves the subscriptions (order, hidden set,
+    /// per-subscription settings) exactly as they were; nothing writes an enabled flag for a detected tool.
+    func testShowAllModelsRoundTripLeavesSubscriptionsUnchanged() throws {
+        var p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
+        p.subscriptions = .init(order: ["a", "b"], hiddenIDs: ["b"])
+        p.subscriptionSettings["a"] = .init()
+        let before = p
+        try SettingsB20Edit.showAllModels(true).apply(to: &p)
+        XCTAssertTrue(p.showAllModels)
+        XCTAssertEqual(p.subscriptions, before.subscriptions); XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
+        try SettingsB20Edit.showAllModels(false).apply(to: &p)
+        XCTAssertEqual(p, before)
+    }
+
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
         let facts = ["claude": ToolRowFacts(consent: .allowed, state: .needsKeychain, code: "ok")]
         let model = build([sub("claude", vendor: "claude", source: .unavailable)], order: ["claude"], tools: [], facts: facts)
