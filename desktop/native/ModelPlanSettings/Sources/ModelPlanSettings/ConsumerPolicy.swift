@@ -177,6 +177,8 @@ public struct SettingsCapabilities: Sendable {
     public var login: LoginServiceState = .notRegistered
     /// G3-69: `login` is `.unavailable` because the system reported the app as not found (not in Applications).
     public var loginNotInApplications = false
+    /// The bundle runs from an App Translocation path (quarantined copy), wherever it was dragged.
+    public var loginTranslocated = false
     public var appCacheClearAvailable = false
     public var updateServiceAvailable = false
     /// True when the host can write a diagnostics file (Settings → Diagnostics → Export diagnostics…).

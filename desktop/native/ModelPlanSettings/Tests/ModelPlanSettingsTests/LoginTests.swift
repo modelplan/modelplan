@@ -124,6 +124,10 @@ final class LoginTests: XCTestCase {
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .chinese), "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .english), "Drag ModelPlan into the Applications folder, then reopen it from there.")
     }
+    @MainActor func testTranslocatedCopySaysSo() {
+        XCTAssertTrue(SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, translocated: true, language: .english).contains("temporary copy"))
+        XCTAssertTrue(SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, translocated: true, language: .chinese).contains("临时副本"))
+    }
     @MainActor func testShowHowButtonRevealsStepsOnlyWhenNotInApplications() {
         let row = SettingsNativeRow(key: .login)
         XCTAssertTrue(row.loginHowButton.isHidden); XCTAssertTrue(row.loginHowLabel.isHidden)

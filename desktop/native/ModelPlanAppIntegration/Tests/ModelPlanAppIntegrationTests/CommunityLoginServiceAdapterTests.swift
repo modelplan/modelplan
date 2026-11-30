@@ -17,12 +17,48 @@ import ModelPlanSettings
     /// G3-69: only SMAppService `.notFound` (service reports it) is "not in Applications"; other unavailable causes stay generic.
     func testNotFoundIsDistinguishedFromOtherUnavailableCauses() {
         let service = AdapterLoginService(); service.value = .unavailable
-        let adapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service))
+        let adapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .elsewhere))
         XCTAssertEqual(adapter.observedState, .unavailable); XCTAssertFalse(adapter.observedNotInApplications)
         service.notFound = true; XCTAssertTrue(adapter.observedNotInApplications)
         service.value = .off; XCTAssertFalse(adapter.observedNotInApplications)
         let bare = CommunityLoginServiceAdapter(item: .init(isAppBundle: false, service: service))
         XCTAssertFalse(bare.observedNotInApplications)
+    }
+    /// b8-owner-19: SMAppService `.notFound` for a real /Applications launch must not claim "not in Applications".
+    func testNotFoundInRealApplicationsIsNotReportedAsOutside() {
+        for location in [BundleLocation.applications, .userApplications, .unknown] {
+            let service = AdapterLoginService(); service.value = .unavailable; service.notFound = true
+            let adapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: location))
+            XCTAssertFalse(adapter.observedNotInApplications, "\(location)"); XCTAssertFalse(adapter.observedTranslocated)
+        }
+        let service = AdapterLoginService(); service.value = .unavailable; service.notFound = true
+        let moved = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .translocated))
+        XCTAssertTrue(moved.observedTranslocated); XCTAssertFalse(moved.observedNotInApplications)
+    }
+    func testBundleLocationPathForms() throws {
+        let home = "/Users/someone"
+        let cases: [(String, BundleLocation)] = [
+            ("/Applications/ModelPlan.app", .applications),
+            ("/Applications/Utilities/ModelPlan.app", .applications),
+            ("/Applications/./ModelPlan.app", .applications),
+            ("/Applications/../Applications/ModelPlan.app", .applications),
+            ("/System/Volumes/Data/Applications/ModelPlan.app", .applications),
+            ("/applications/ModelPlan.app", .applications),
+            ("/Users/someone/Applications/ModelPlan.app", .userApplications),
+            ("/Users/someone/Downloads/ModelPlan.app", .elsewhere),
+            ("/Volumes/Disk/Applications/ModelPlan.app", .elsewhere),
+            ("/ApplicationsX/ModelPlan.app", .elsewhere),
+            ("/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app", .translocated),
+            ("/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app", .translocated),
+            ("", .unknown)]
+        for (path, expected) in cases { XCTAssertEqual(BundleLocation.classify(path: path, home: home), expected, path) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("loc-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("Applications")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Applications")
+        XCTAssertEqual(BundleLocation.classify(path: link.appendingPathComponent("ModelPlan.app").path, home: home), .applications,
+                       "a symlink that resolves into /Applications")
     }
     private func editor() async throws -> (SettingsEditor, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("login-adapter-" + UUID().uuidString)

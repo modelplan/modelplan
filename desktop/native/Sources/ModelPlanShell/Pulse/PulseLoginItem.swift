@@ -32,21 +32,47 @@ extension PulseLoginService { public var isNotFound: Bool { false } }
     func unregister() throws { try SMAppService.mainApp.unregister() }
 }
 
+/// Where the running bundle lives. This, not SMAppService's `.notFound` (which macOS also returns for a
+/// real /Applications copy whose Launch Services record is stale or unsigned), decides the "not in Applications" copy.
+public enum BundleLocation: Equatable, Sendable {
+    case applications, userApplications, translocated, elsewhere, unknown
+    public var isOutsideApplications: Bool { self == .translocated || self == .elsewhere }
+    /// Normalizes symlinks (/var -> /private/var), "..", and the /System/Volumes/Data firmlink prefix before comparing.
+    public static func classify(path: String, home: String = NSHomeDirectory()) -> BundleLocation {
+        guard !path.isEmpty else { return .unknown }
+        func normal(_ raw: String) -> String {
+            var p = URL(fileURLWithPath: raw).resolvingSymlinksInPath().standardized.path
+            if p.hasPrefix("/System/Volumes/Data/") { p.removeFirst("/System/Volumes/Data".count) }
+            return p
+        }
+        let marker = "/AppTranslocation/"
+        if path.contains(marker) || normal(path).contains(marker) { return .translocated }
+        let p = normal(path)
+        func under(_ dir: String) -> Bool { p.range(of: dir.hasSuffix("/") ? dir : dir + "/", options: [.anchored, .caseInsensitive]) != nil }
+        if under("/Applications") { return .applications }
+        if !home.isEmpty, under(normal(home) + "/Applications") { return .userApplications }
+        return .elsewhere
+    }
+}
+
 /// Modern app-bundle route only. Bare executables report unsupported and never
 /// write a LaunchAgent. Neither initialization nor observation registers anything.
 @MainActor public final class PulseLoginItem {
     private let isAppBundle: Bool
     private let service: any PulseLoginService
-    public init(isAppBundle: Bool, service: any PulseLoginService) {
-        self.isAppBundle = isAppBundle; self.service = service
+    public let location: BundleLocation
+    public init(isAppBundle: Bool, service: any PulseLoginService, location: BundleLocation = .unknown) {
+        self.isAppBundle = isAppBundle; self.service = service; self.location = location
     }
     public convenience init(bundle: Bundle = .main) {
         self.init(isAppBundle: bundle.bundleIdentifier != nil && bundle.bundlePath.hasSuffix(".app"),
-                  service: MainAppLoginService())
+                  service: MainAppLoginService(), location: .classify(path: bundle.bundleURL.path))
     }
     public var state: PulseLoginState { isAppBundle ? service.state : .unavailable }
     /// D87 / G3-69: the system said the app was not found, as opposed to any other unavailable cause.
-    public var isNotFound: Bool { isAppBundle && service.isNotFound }
+    public var isNotFound: Bool { isAppBundle && service.isNotFound && location.isOutsideApplications && location != .translocated }
+    /// Launched from a quarantined copy macOS runs from a randomized read-only path.
+    public var isTranslocated: Bool { isAppBundle && location == .translocated }
     public func request(enabled: Bool, origin: PulseLoginOrigin) -> PulseLoginResult {
         guard isAppBundle else { return .unsupported }
         let observed = service.state
