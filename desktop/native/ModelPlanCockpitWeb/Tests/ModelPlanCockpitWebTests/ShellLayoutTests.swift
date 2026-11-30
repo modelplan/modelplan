@@ -392,6 +392,35 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(try placed(width: 2560, height: 1440, bar: 25, size: .percent85).scale, 0.85)
         XCTAssertEqual(try placed(width: 1470, height: 1100, bar: 37, size: .percent100).scale, 1)
     }
+    /// b8-owner-13 (owner 11-30, build 7): "the cockpit opens at 85 %, text is small, 100 % fits on my MacBook Air M5". The scale
+    /// per screen, menu bar 37 pt, Dock hidden or shown (56 pt: the owner's shots), for Auto and for a chosen 100 %. The room is
+    /// height - bar - Dock - the 10 pt gap, over 1017 page px (905 root + the 112 px flame reserve of D454). Finding: no 13 or
+    /// 14 inch laptop has the 1064 pt that 100 % needs, so a chosen 100 % draws at the same room scale as Auto except where
+    /// Auto's laptop cap (85 %, D66) is below the room (Dock hidden: 1470x956 89.4 %, 1512x982 91.9 %). Widening Auto to fill the
+    /// room is a D66 / D454 decision and is NOT in this test; this pins what each screen gets today.
+    func testB8Owner13ScalePerScreenForAutoAndAChosenHundredPercent() throws {
+        // width, height, Dock, Auto scale, chosen-100 % scale.
+        let table: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (1470, 956, 0, 0.85, 909 / 1017), (1470, 956, 56, 853 / 1017, 853 / 1017),
+            (1440, 900, 0, 853 / 1017, 853 / 1017), (1440, 900, 56, 797 / 1017, 797 / 1017),
+            (1512, 982, 0, 0.85, 935 / 1017), (1512, 982, 56, 0.85, 879 / 1017),
+            (1728, 1117, 0, 1, 1), (1728, 1117, 56, 1014 / 1017, 1014 / 1017),
+            (1920, 1080, 0, 1, 1), (1920, 1080, 56, 977 / 1017, 977 / 1017),
+        ]
+        for (width, height, dock, auto, hundred) in table {
+            let label = "\(Int(width))x\(Int(height)) Dock \(Int(dock))"
+            let automatic = try placed(width: width, height: height, bar: 37, macDock: dock)
+            let chosen = try placed(width: width, height: height, bar: 37, macDock: dock, size: .percent100)
+            XCTAssertEqual(automatic.scale, auto, accuracy: 1e-9, label)
+            XCTAssertEqual(chosen.scale, hundred, accuracy: 1e-9, label)
+            XCTAssertEqual(chosen.sizeFellBack, hundred < 1, label)
+            XCTAssertEqual(chosen.frame.maxY, height - 37 - 10, label)
+            assertHoldsThePage(automatic, label); assertHoldsThePage(chosen, label)
+        }
+        // The page needs 1017 pt and the 10 pt gap and the 37 pt menu bar: a 956 pt screen is 108 pt short of 100 %.
+        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1017)
+        XCTAssertLessThan(956 - 37 - 10, 1017)
+    }
     /// D51: the drag region scales with the page so it stays on the strip at every size.
     func testD51DragRegionScalesWithThePage() throws {
         let value = try placed(width: 1440, height: 900, bar: 24, macDock: 70)
