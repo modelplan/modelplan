@@ -44,6 +44,8 @@ public enum WidgetCardText {
     public static func estimateOut(_ duration: String) -> SettingsText {
         SettingsText(RunOutWording.relative(duration, english: true), RunOutWording.relative(duration, english: false))
     }
+    /// D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast. Line 2, cockpit teal.
+    public static let plentyHint = SettingsText("Resets soon · plenty left", "临近重置，余量充足")
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
     public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")

@@ -21,13 +21,25 @@ public struct DockCardRow:Equatable,Sendable {
     /// ("预计 2d16h 后用完", always red), or "已用完" in red; a window that lasts to its reset has none (D522: silence means fine). Empty for every other row.
     public var secondLine:String=""
     public var secondLineTone:DockQuotaStatus = .unknown
+    /// D504: the second line is the "resets soon, plenty left" hint, drawn in the cockpit teal (never red, amber or blue).
+    public var secondLinePlenty:Bool=false
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
 }
+/// D504: the "resets soon, plenty left" hint. ONE definition, repeated identically by the cockpit cell (engine-model.js plentyHint):
+/// a weekly or monthly window, reset within 12 h (inclusive), at least 25 % left, no run-out forecast before the reset.
+public enum DockPlentyHint {
+    public static let resetWithinMinutes:Double=720,minimumRemainingPercent:Double=25
+    public static func applies(period:DockQuotaPeriod,remainingPercent:Double?,minutesToReset:Double?,runsOutBeforeReset:Bool)->Bool{
+        guard period == .week || period == .month,!runsOutBeforeReset,let remaining=remainingPercent,remaining >= minimumRemainingPercent,
+              let minutes=minutesToReset,minutes > 0,minutes <= resetWithinMinutes else {return false}
+        return true
+    }
+}
 /// The second line of a quota row, before its colour is known (the projection colours it from the window's status).
 public struct DockCardSecondLine:Equatable,Sendable {
-    public enum Kind:Equatable,Sendable {case estimate,usedUp}
+    public enum Kind:Equatable,Sendable {case estimate,usedUp,plenty}
     public let kind:Kind,text:String
     public init(kind:Kind,text:String){self.kind=kind;self.text=text}
 }
@@ -80,6 +92,7 @@ public enum DockCardProjection {
                 switch second.kind {
                 case .estimate: row.secondLineTone = RunOutWording.tone
                 case .usedUp: row.secondLineTone = .critical
+                case .plenty: row.secondLineTone = .unknown; row.secondLinePlenty = true
                 }
             }
             rows.append(row)

@@ -110,8 +110,12 @@ public struct DockContentRow: Sendable {
         guard cardReadingState == .ok else { return [:] }
         return input.windows.reduce(into: [:]) { result, window in
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return }
+            let resetDate = resetTimes[window.id] ?? window.resetsAt
+            let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
             if remaining <= 0 {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
+            } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {
+                result[window.id] = .init(kind: .plenty, text: WidgetCardText.plentyHint.value(language))
             } else if let runOut = runOutTimes[window.id], let m = Self.minutes(until: runOut, now: now) {
                 result[window.id] = .init(kind: .estimate, text: WidgetCardText.estimateOut(DockWidgetFigures.duration(minutes: m)).value(language))
             }

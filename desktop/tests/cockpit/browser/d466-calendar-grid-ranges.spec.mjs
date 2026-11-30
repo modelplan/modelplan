@@ -64,10 +64,10 @@ test(`D466 D145 D138 the 日历 tab never shows a plain day list: ${range}, ${on
  const xs=await mo.locator('.mo-day').evaluateAll(es=>[...new Set(es.map(e=>Math.round(e.getBoundingClientRect().left)))]);
  expect(xs.length).toBe(7);
  await expect(mo.locator('.mo-day.today')).toHaveCount(1);
- // Picking a day moves the word list; the list sits under the grid, not instead of it.
+ // D499: a click on a day opens that day's list as a popover; the grid stays under it.
  await mo.locator('.mo-day[data-day="4"]').click();
  await expect(cal.locator('.mo-day.sel')).toHaveAttribute('data-day','4');
- await expect(cal.locator('.w7-lh')).toBeVisible();
+ await expect(cal.locator('.cal-pop.day .cp-h')).toBeVisible();await expect(mo).toBeVisible();
  if(!only){// the reserve (two days out) and the weekly reset (Tue) appear as marks inside their day cells
   await expect(mo.locator('.mo-day[data-day="2"] .mo-m.reserve')).toHaveCount(1);
   await expect(mo.locator('.mo-day .mo-m.resetWeek').first()).toBeVisible();
