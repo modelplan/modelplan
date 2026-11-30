@@ -586,8 +586,10 @@ struct StatusNoticePresentation {
             let helper = engineConfiguration.executableURL, environment = engineConfiguration.allowedEnvironment
             exportDiagnostics = { language, about in
                 let summary = about.diagnosticText
+                let size = CockpitSize(settings.editor.snapshot?.preferences.cockpitSize ?? .automatic)
+                let cockpitLine = CockpitShellLayout.diagnosticLine(size: size, screens: CockpitScreenSelection.system()) ?? ""
                 DiagnosticsExportFlow.present(language: language) {
-                    DiagnosticsBundleInputs.live(helper: helper, helperEnvironment: environment, summary: summary)
+                    DiagnosticsBundleInputs.live(helper: helper, helperEnvironment: environment, summary: summary, cockpitLine: cockpitLine)
                 }
             }
         }

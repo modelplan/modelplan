@@ -433,6 +433,30 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1017)
         XCTAssertEqual(CockpitShellLayout.fitBody, 951)
     }
+    /// b8-owner-13 follow-up: the size really drawn for a chosen size (what Settings shows beside the choice) and the diagnostics
+    /// line, on the owner's 13-inch Air at its default and at a scaled resolution (1710x1112), with and without the Dock.
+    func testB8Owner13ActualSizeAndDiagnosticsLine() throws {
+        func screen(_ width: CGFloat, _ height: CGFloat, bar: CGFloat, dock: CGFloat) -> CockpitScreen {
+            CockpitScreen(frame: CGRect(x: 0, y: 0, width: width, height: height), visibleFrame: CGRect(x: 0, y: dock, width: width, height: height - bar - dock))
+        }
+        let air = [screen(1470, 956, bar: 37, dock: 0)], airDock = [screen(1470, 956, bar: 37, dock: 70)], scaled = [screen(1710, 1112, bar: 37, dock: 0)]
+        XCTAssertEqual(CockpitShellLayout.actualPercent(size: .percent100, screens: air), 96, "909 / 951")
+        XCTAssertEqual(CockpitShellLayout.actualPercent(size: .automatic, screens: air), 96)
+        XCTAssertEqual(CockpitShellLayout.actualPercent(size: .percent90, screens: air), 90, "a size that fits is drawn as chosen")
+        XCTAssertEqual(CockpitShellLayout.actualPercent(size: .percent100, screens: airDock), 88, "839 / 951")
+        XCTAssertEqual(CockpitShellLayout.actualPercent(size: .percent100, screens: scaled), 100, "1075 pt of room holds the body")
+        XCTAssertNil(CockpitShellLayout.actualPercent(size: .percent100, screens: []))
+        // Settings and the real fit agree.
+        for (set, size) in [(air, CockpitSize.percent100), (airDock, .automatic), (scaled, .percent85)] {
+            let basis = try XCTUnwrap(CockpitSizeBasis(screens: set)), usable = set[0].visibleFrame
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: CockpitShellLayout.hiddenIconAnchor(usable: usable), shutterClosed: false,
+                                                          size: size, screenWidth: set[0].frame.width, basis: basis))
+            XCTAssertEqual(fit.scale, CockpitShellLayout.actualScale(size: size, basis: basis), accuracy: 1e-9)
+        }
+        XCTAssertEqual(CockpitShellLayout.diagnosticLine(size: .percent100, screens: air), "visible 1470x919 chosen 100 actual 96")
+        XCTAssertEqual(CockpitShellLayout.diagnosticLine(size: .automatic, screens: scaled), "visible 1710x1075 chosen auto actual 100")
+        XCTAssertNil(CockpitShellLayout.diagnosticLine(size: .automatic, screens: []))
+    }
     /// D51: the drag region scales with the page so it stays on the strip at every size.
     func testD51DragRegionScalesWithThePage() throws {
         let value = try placed(width: 1440, height: 900, bar: 24, macDock: 70)

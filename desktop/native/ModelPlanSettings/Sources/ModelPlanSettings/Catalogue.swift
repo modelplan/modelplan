@@ -194,6 +194,9 @@ public struct SettingsPageContext: Sendable {
     /// G3-22: the menu-bar icon is covered (full menu bar); Settings shows how to bring it back.
     public var statusItemNotice: SettingsText?
     public var displays: [SettingsDisplayChoice] = []
+    /// b8-owner-13 / D500: the percent the cockpit is really drawn at on this screen for an option's raw value ("automatic",
+    /// "100", ...), read when Settings draws; nil where the host does not know. Settings shows it beside a choice that does not fit.
+    public var cockpitActualPercent: (@MainActor (String) -> Int?)?
     public var subscriptions: [SettingsSubscription] = []
     public var readerDiagnostics: [SettingsReaderDiagnostic] = []
     /// Nil until the engine provides its admitted bounded history.

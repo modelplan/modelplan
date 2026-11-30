@@ -345,3 +345,24 @@ public struct CockpitShellLayout: Equatable, Sendable {
         if origins.count > 8 { origins.removeFirst() }
     }
 }
+
+extension CockpitShellLayout {
+    /// b8-owner-13 / D500: the scale a chosen size is really drawn at, given the connected displays: the choice, or less when the
+    /// smallest display's visible frame cannot hold the 951 pt body (`fit`'s rule, without the placement).
+    public static func actualScale(size: CockpitSize, basis: CockpitSizeBasis) -> CGFloat {
+        let room = (basis.visibleHeight - menuBarGap).rounded(.down), narrowest = basis.visibleWidth.rounded(.down)
+        return max(0, min(size.scale(screenWidth: basis.screenWidth), narrowest / width, room / fitBody))
+    }
+    /// The same, as whole percent for the Settings control ("100 % (96 % on this screen)"); nil without a usable display.
+    public static func actualPercent(size: CockpitSize, screens: [CockpitScreen]) -> Int? {
+        CockpitSizeBasis(screens: screens).map { Int((actualScale(size: size, basis: $0) * 100).rounded()) }
+    }
+    /// One diagnostics line (versions.txt, `cockpit=`): the smallest visible frame the size is judged on and the chosen and
+    /// drawn percent, e.g. "visible 1710x1070 chosen auto actual 96", so an owner's real screen can be checked. Sizes only.
+    public static func diagnosticLine(size: CockpitSize, screens: [CockpitScreen]) -> String? {
+        guard let basis = CockpitSizeBasis(screens: screens) else { return nil }
+        let chosen = size == .automatic ? "auto" : size.rawValue
+        let actual = (actualScale(size: size, basis: basis) * 100).rounded()
+        return "visible \(Int(basis.visibleWidth.rounded(.down)))x\(Int(basis.visibleHeight.rounded(.down))) chosen \(chosen) actual \(Int(actual))"
+    }
+}
