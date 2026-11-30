@@ -311,6 +311,35 @@ import XCTest
     assertInside(clamped, a.visibleFrame, "clamped into the display it overlaps most")
   }
 
+  /// macrev2-1349-1 (D500/D204): a FRESH controller (no layout yet) judges a remembered detached origin by the fit of the display
+  /// that holds it. A short display A beside a taller B: A's window is shorter than B's, so a probe at B's size overlapped B
+  /// more and replayed the larger size onto A, shifting the window 20 pt and raising its top into A's menu-bar band.
+  func testAColdDetachedReplayOnAShortDisplayKeepsItsOriginAndSize() throws {
+    let shortA = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1024, height: 576), visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 546))
+    let tallB = CockpitScreen(frame: CGRect(x: 1024, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1024, y: 0, width: 1920, height: 1050))
+    let shortIcon = CGRect(x: 900, y: 546, width: 28, height: 30)
+    let displays = [shortA, tallB]
+    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: shortA.visibleFrame, anchor: shortIcon, shutterClosed: false,
+                                                        screenWidth: shortA.frame.width, basis: CockpitSizeBasis(screens: displays)))
+    // Flush to A's right edge, at the permitted flame overhang: a legitimate remembered frame.
+    let origin = CGPoint(x: shortA.visibleFrame.maxX - attached.frame.width, y: attached.frame.minY)
+    XCTAssertLessThan(origin.y, shortA.visibleFrame.minY, "only the flame is below A")
+    let session = CockpitShellSession()
+    session.detached = true
+    let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
+    let fresh = CockpitWindowController(bundle: try bundle(), context: context, appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: false),
+                                        shellSession: session, anchor: { shortIcon }, openPoint: { nil })
+    fresh.screens = { displays }
+    session.remember(origin, arrangement: fresh.arrangement)
+    let (usable, _) = try XCTUnwrap(fresh.environment())
+    XCTAssertEqual(usable, shortA.visibleFrame, "the display that holds the remembered window, not the taller one")
+    let placed = try XCTUnwrap(fresh.placement())
+    XCTAssertEqual(placed.fit.scale, attached.scale, accuracy: 1e-9, "A's real fit")
+    XCTAssertEqual(placed.frame.size, attached.frame.size)
+    XCTAssertEqual(placed.frame.origin, origin, "the valid origin is kept")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: shortA.visibleFrame))
+  }
+
   func testReopeningAfterABottomEdgeDragKeepsTheTargetDisplayAndSize() throws {
     let session = CockpitShellSession()
     let drag = try page(session: session, click: nil)
