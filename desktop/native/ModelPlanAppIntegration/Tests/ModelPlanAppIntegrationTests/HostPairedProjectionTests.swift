@@ -226,7 +226,10 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(paired.isCurrent(second.sourceToken))
     }
     /// A keyboard reorder pressed while another save is in flight waits for it and is saved, not rejected with editInProgress.
-    func testOptionArrowPressedDuringAnotherSaveIsSavedAfterIt() async throws {
+    func testOptionArrowPressedDuringAnotherSaveIsSavedAfterIt() async throws { try await optionArrowDuringSave(holdMilliseconds: 50, saved: true) }
+    /// Held past the two-second deadline, the reorder is rejected and never applied later.
+    func testOptionArrowHeldPastTheDeadlineIsRejectedNotAppliedLate() async throws { try await optionArrowDuringSave(holdMilliseconds: 2300, saved: false) }
+    private func optionArrowDuringSave(holdMilliseconds: Int, saved expectSaved: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dock-keyboard-busy-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -261,16 +264,18 @@ actor EntrySyntheticClient: EngineClient {
             timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
             isARepeat: false, keyCode: 125))
         view.keyDown(with: key)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(holdMilliseconds))
         continuation?.resume(); _ = try await busy.value
         editor.removeCommitObserver(observer)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while (view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") != true && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        if expectSaved {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while (view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") != true && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        } else { try await Task.sleep(for: .milliseconds(300)) }
         let saved = await settings.snapshot()
-        XCTAssertEqual(saved.preferences.subscriptions.order, [second, first])
-        XCTAssertTrue((view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") == true)
+        XCTAssertEqual(saved.preferences.subscriptions.order == [second, first], expectSaved)
+        XCTAssertEqual((view.accessibilityValue() as? String)?.hasSuffix("position 2 of 2") == true, expectSaved)
     }
     func testD18NormalOptionArrowsSaveAndAnnounceWithEitherReduceMotionSource() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dock-keyboard-" + UUID().uuidString)
