@@ -54,9 +54,9 @@ for(const [locale,cols,l1,est,lasts] of [
   await expect(page.locator('.eng-lcd')).toHaveClass(new RegExp(`cls-${cols<=3?'wide':'narrow'}`));
   const weekly=cell(page,0,'second');
   await expect(weekly.locator('.ql1')).toHaveText(l1);await expect(weekly.locator('.ql2')).toHaveText(est);
-  await expect(weekly.locator('.ql2')).toHaveClass(/\bwarn\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
+  await expect(weekly.locator('.ql2')).toHaveClass(/\bcrit\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
   const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-muted)');expect(ink,'the reset line is never coloured').toBe(muted);
-  const [amber,mid]=await colour(weekly.locator('.ql2'),'var(--st-mid)');expect(amber).toBe(mid);
+  const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-low)');expect(red,'D514: the run-out estimate is always red').toBe(low);
   const five=cell(page,0,'first');
   await expect(five.locator('.ql2')).toHaveText(lasts);
   const [faint,ink3]=await colour(five.locator('.ql2'),'var(--lcd-muted)');expect(faint,'够用 is ink-3').toBe(ink3);
