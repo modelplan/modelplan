@@ -976,12 +976,20 @@ export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null
     && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
     && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
 }
+// D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
+export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
 // The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   const leg = guiPoolState(jobs);
-  return leg.missing ? { state: PENDING, why: "covering run's GUI leg has not run" } : leg;
+  if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
+  if (leg.state !== SUCCESS) return leg;
+  const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
+  const bad = H.filter((j) => j.conclusion !== "success");
+  if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  return leg;
 }
 export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
   const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });
