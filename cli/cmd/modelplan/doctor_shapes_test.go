@@ -4,6 +4,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +63,7 @@ func TestDoctorShapesDefaultFolderAndZip(t *testing.T) {
 	names := map[string]bool{}
 	for _, f := range zr.File {
 		names[filepath.Base(f.Name)] = true
-		if !strings.HasPrefix(f.Name, "modelplan-shapes-") {
+		if !strings.HasPrefix(f.Name, shapesZipRoot+"/") {
 			t.Errorf("entry outside the folder: %s", f.Name)
 		}
 	}
@@ -141,6 +142,126 @@ func TestDoctorShapesPromptYesAndFlag(t *testing.T) {
 		}
 		if strings.Contains(string(b), "CANARY") || !strings.Contains(string(b), "enc:v1:<sealed>") {
 			t.Fatalf("store sample %s", b)
+		}
+	}
+}
+
+func zipEntries(t *testing.T, path string) map[string]string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	out := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		out[f.Name] = string(b)
+	}
+	return out
+}
+
+// #914 review macrev2-914-1 and -2, through the ordinary entry: a ZCode home and Antigravity
+// responses carrying project markers, written to an output folder named for a project. No marker
+// reaches any zip entry name or content; public vendor values stay readable; README, manifest and
+// samples are all under the fixed root.
+func TestDoctorShapesZipHasNoProjectMarkers(t *testing.T) {
+	home := shapesPromptHome(t)
+	v2 := filepath.Join(home, ".zcode", "v2")
+	if err := os.WriteFile(filepath.Join(v2, "provider_config.json"), []byte(`{"schemaVersion":1,"config":{
+		"defaultModelSelection":{"providerId":"custom:acme-launch","modelId":"acme-launch-model"},
+		"providerConfigRules":{"providerRules":[
+		{"providerId":"custom:acme-launch","templateId":"acme","config":{"access":{"type":"api-key","apiKey":"k"},"api":{"baseUrl":"https://api.openai.com/v1/projects/acme-launch"}}},
+		{"providerId":"builtin:zai-coding-plan","config":{"access":{"type":"zhipu-coding-plan-api-key"},"api":{"baseUrl":"https://api.z.ai/api/anthropic"}},"models":[{"modelId":"GLM-5.3-Flash"}]}]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	shapesLive = func(string) func([]string) map[string][]byte {
+		return func(ms []string) map[string][]byte {
+			out := map[string][]byte{}
+			for _, m := range ms {
+				if m == "GetUserStatus" {
+					out[m] = []byte(`{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Acme Launch Pro","modelOrAlias":{"model":"acme-launch-model"}},{"label":"Gemini 3 Pro (High)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M26"}}]}}}`)
+				} else {
+					out[m] = []byte(`{"response":{"groups":[{"displayName":"Acme Launch","buckets":[{"bucketId":"acme-weekly","window":"weekly"}]},{"displayName":"Claude and GPT models","buckets":[]}]}}`)
+				}
+			}
+			return out
+		}
+	}
+	out := filepath.Join(t.TempDir(), "acme-launch-alice")
+	var o, e bytes.Buffer
+	if rc := doctorShapes(nil, &o, &e, "all", out, true); rc != 0 {
+		t.Fatal(rc, e.String())
+	}
+	entries := zipEntries(t, out+".zip")
+	all := ""
+	for name, body := range entries {
+		if !strings.HasPrefix(name, shapesZipRoot+"/") {
+			t.Errorf("entry outside the fixed root: %s", name)
+		}
+		all += name + "\n" + body + "\n"
+	}
+	low := strings.ToLower(all)
+	for _, marker := range []string{"acme", "launch", "alice", "projects"} {
+		if strings.Contains(low, marker) {
+			t.Errorf("zip carries %q", marker)
+		}
+	}
+	for _, want := range []string{shapesZipRoot + "/README.txt", shapesZipRoot + "/manifest.json", shapesZipRoot + "/zcode/provider-config-1.shape.json",
+		shapesZipRoot + "/antigravity/user-status-1.shape.json", shapesZipRoot + "/antigravity/quota-summary-1.shape.json"} {
+		if _, ok := entries[want]; !ok {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, public := range []string{"builtin:zai-coding-plan", "GLM-5.3-Flash", "<url:api.z.ai/api/anthropic>", "<url:api.openai.com>",
+		"MODEL_PLACEHOLDER_M26", "Gemini 3 Pro (High)", "Claude and GPT models", "custom:<id>"} {
+		if !strings.Contains(all, public) {
+			t.Errorf("public value %q lost", public)
+		}
+	}
+}
+
+// #914 review macrev2-914-3, through the ordinary entry: each answer order of the two live
+// prompts requests exactly the approved responses; declines are recorded as skipped.
+func TestDoctorShapesLivePromptsMixedAnswers(t *testing.T) {
+	old := shapesLive
+	defer func() { shapesLive = old }()
+	for _, c := range []struct{ answers, want string }{
+		{"y\nn\n", "RetrieveUserQuotaSummary"}, {"n\ny\n", "GetUserStatus"}, {"n\nn\n", ""}, {"y\ny\n", "RetrieveUserQuotaSummary,GetUserStatus"},
+	} {
+		shapesPromptHome(t)
+		var calls []string
+		shapesLive = func(string) func([]string) map[string][]byte {
+			return func(ms []string) map[string][]byte {
+				calls = append(calls, strings.Join(ms, ","))
+				out := map[string][]byte{}
+				for _, m := range ms {
+					out[m] = []byte(`{"response":{"groups":[]}}`)
+				}
+				return out
+			}
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(c.answers), &o, &e, "antigravity", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		got := strings.Join(calls, "|")
+		if got != c.want {
+			t.Errorf("answers %q: requested %q, want %q", c.answers, got, c.want)
+		}
+		m := shapesManifest(t, out)
+		skips := strings.Count(m, `"skipped": "skipped by user"`)
+		wantSkips := 2 - len(strings.FieldsFunc(c.want, func(r rune) bool { return r == ',' }))
+		if skips != wantSkips {
+			t.Errorf("answers %q: %d skipped, want %d: %s", c.answers, skips, wantSkips, m)
 		}
 	}
 }

@@ -65,6 +65,22 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	if t.Root != nil {
 		toolRoot = t.Root(env)
 	}
+	// Live sources: every prompt is answered first, then only the approved responses are
+	// requested, in one reader run (#914 review macrev2-914-3: a declined response is never fetched).
+	approved := map[string]bool{}
+	var methods []string
+	if env.Live != nil {
+		for _, s := range t.Sources {
+			if s.Format == "live" && s.Live != "" && safeLabel.MatchString(s.Label) && confirmed(t.Name, s, env) {
+				approved[s.Label] = true
+				methods = append(methods, s.Live)
+			}
+		}
+	}
+	var live map[string][]byte
+	if len(methods) > 0 {
+		live = env.Live(methods)
+	}
 	for _, s := range t.Sources {
 		if !safeLabel.MatchString(s.Label) {
 			continue
@@ -73,11 +89,11 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			if env.Live == nil {
 				continue
 			}
-			if !confirmed(t.Name, s, env) {
+			if !approved[s.Label] {
 				m.Files = append(m.Files, skipped(s))
 				continue
 			}
-			mf, err := captureLive(s, env, dir, t.Name, now)
+			mf, err := captureLive(s, live, dir, t.Name, now)
 			if err != nil {
 				return m, err
 			}
@@ -199,12 +215,9 @@ func decode(b []byte) (any, error) {
 }
 
 // captureLive shapes one in-memory reader response; nil when the reader gave none.
-func captureLive(s Source, env Env, dir, tool string, now time.Time) (*ManifestFile, error) {
-	if env.Live == nil || s.Live == "" {
-		return nil, nil
-	}
-	b, ok := env.Live(s.Live)
-	if !ok {
+func captureLive(s Source, live map[string][]byte, dir, tool string, now time.Time) (*ManifestFile, error) {
+	b, ok := live[s.Live]
+	if !ok || s.Live == "" {
 		return nil, nil
 	}
 	r := NewRedactor(s.Allow, now)

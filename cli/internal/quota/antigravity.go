@@ -256,7 +256,7 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			conn.Close()
 			return nil, err
 		}
-		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwned(dialCtx, s, la.Port)) {
+		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwner(dialCtx, s, la.Port)) {
 			conn.Close() // send no bytes, hence no token, to a socket the pid does not own
 			return nil, errors.New("Antigravity socket owner unverified")
 		}
@@ -266,8 +266,14 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 	defer local.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	sink, _ := ctx.Value(antigravityRawKey{}).(antigravityRawSink)
+	allowed, _ := ctx.Value(antigravityRawMethodsKey{}).(map[string]bool)
 	rpc := func(method, body string) ([]byte, *codexbarEntry) {
 		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+		if sink != nil && !allowed[method] {
+			// a shape capture requests only the responses its user approved
+			fail.ErrorCode = "not_requested"
+			return nil, &fail
+		}
 		rctx, cancel := context.WithTimeout(ctx, nativeTimeout)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(rctx, http.MethodPost, base+method, strings.NewReader(body))
@@ -321,6 +327,7 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 }
 
 type antigravityRawKey struct{}
+type antigravityRawMethodsKey struct{}
 
 // antigravityRawSink receives a response body in memory (doctor shapes only).
 type antigravityRawSink func(method string, body []byte)
@@ -330,7 +337,7 @@ type antigravityRawSink func(method string, body []byte)
 // modelplan doctor shapes, which keeps only their structure. It runs only when the reader is
 // admitted (the same grant a refresh needs); otherwise it returns nil and the fixed code
 // "not_admitted". Nothing is cached, published, logged or written here.
-func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time) (map[string][]byte, string) {
+func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time, methods []string) (map[string][]byte, string) {
 	if p.ReaderAccess == nil {
 		return nil, "not_admitted"
 	}
@@ -338,7 +345,23 @@ func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time) (map[s
 	if !ok || (g.StillValid != nil && !g.StillValid()) {
 		return nil, "not_admitted"
 	}
+	return antigravityRaw(ctx, now, methods)
+}
+
+// antigravityRaw: the admitted part of AntigravityRawResponses. Only the named RPC methods are
+// ever requested (RetrieveUserQuotaSummary, GetUserStatus); none named, nothing runs.
+func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[string][]byte, string) {
+	allowed := map[string]bool{}
+	for _, m := range methods {
+		if m == "RetrieveUserQuotaSummary" || m == "GetUserStatus" {
+			allowed[m] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, "not_requested"
+	}
 	out := map[string][]byte{}
+	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
 	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
 		out[method] = append([]byte(nil), body...)
 	}))
@@ -542,6 +565,9 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 	// Models are Antigravity pools; no Claude Code/Codex plan or account binding.
 	return e
 }
+
+// antigravitySocketOwner checks a hub connection's socket owner (a variable for tests only).
+var antigravitySocketOwner = antigravitySocketOwned
 
 // A supplied descriptor is not authority by itself. Re-read the current process
 // nonce/port and the OS listener owner; never send the nonce to an unrelated PID.

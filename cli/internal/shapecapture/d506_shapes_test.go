@@ -55,7 +55,7 @@ func TestRefSelectorsKeepVendorPartsOnly(t *testing.T) {
 		"custom:Acme":                         "custom:<id>",
 		"account-provider:coding-plan:account:zai-individual-coding-plan:account:alice%40example.com:api-key": "account-provider:coding-plan:account:zai-individual-coding-plan:account:<id>:api-key",
 		"oauth:zai:user_info":                  "oauth:zai:user_info",
-		"oauth:deadbeef01:x":                   "oauth:<id>:x",
+		"oauth:deadbeef01:x":                   "oauth:<id>:<id>",
 		"11111111-2222-3333-4444-555555555555": "<id>",
 	} {
 		if got := refValue(in); got != want {
@@ -67,7 +67,7 @@ func TestRefSelectorsKeepVendorPartsOnly(t *testing.T) {
 func TestEndpointsNameOnlyVendorHosts(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://api.z.ai/api/anthropic":               "<url:api.z.ai/api/anthropic>",
-		"https://open.bigmodel.cn/api/coding/paas/v4/": "<url:open.bigmodel.cn/api/coding/paas/v4/>",
+		"https://open.bigmodel.cn/api/coding/paas/v4/": "<url:open.bigmodel.cn/api/coding/paas/v4>",
 		"https://relay.example.com/v1":                 "<url>",
 		"https://user:pw@api.z.ai/api/anthropic":       "<url>",
 		"https://api.z.ai:8443/api/anthropic":          "<url>",
@@ -202,7 +202,15 @@ func TestAntigravityLiveShapes(t *testing.T) {
 		"GetUserStatus": `{"userStatus":{"name":"Alice Example","email":"alice@example.com","planStatus":{"planInfo":{"planName":"Pro","teamsTier":"teams_tier_pro"}},
 			"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini 3 Pro (High)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M26"},"quotaInfo":{"remainingFraction":0.5,"resetTime":"2026-11-12T17:00:00Z"}}]}}}`,
 	}
-	env := Env{CacheDir: t.TempDir(), Home: t.TempDir(), Live: func(n string) ([]byte, bool) { s, ok := live[n]; return []byte(s), ok },
+	env := Env{CacheDir: t.TempDir(), Home: t.TempDir(), Live: func(ms []string) map[string][]byte {
+		out := map[string][]byte{}
+		for _, n := range ms {
+			if s, ok := live[n]; ok {
+				out[n] = []byte(s)
+			}
+		}
+		return out
+	},
 		Confirm: func(string, Source) bool { return true }}
 	out := t.TempDir()
 	m, err := Capture(toolByName(t, "antigravity"), env, out, now)
@@ -247,7 +255,7 @@ func TestConfirmSourcesNotReadWithoutYes(t *testing.T) {
 		out := t.TempDir()
 		live := 0
 		env := Env{Home: home, Getenv: func(string) string { return "" }, Confirm: confirm,
-			Live: func(string) ([]byte, bool) { live++; return nil, false }}
+			Live: func([]string) map[string][]byte { live++; return nil }}
 		m, err := Capture(toolByName(t, "zcode"), env, out, now)
 		if err != nil {
 			t.Fatal(err)
@@ -312,6 +320,88 @@ func TestEveryReaderHasATool(t *testing.T) {
 	for _, id := range []string{"antigravity", "grok", "gemini", "claude", "zcode", "kimi", "cursor", "minimax", "opencodego", "kiro", "copilot", "codex", "opencode"} {
 		if !names[id] {
 			t.Errorf("no capture entry for reader %s", id)
+		}
+	}
+}
+
+// #914 review macrev2-914-3: each live response has its own prompt, and only the approved ones
+// are requested; a declined one is recorded as skipped and never fetched.
+func TestLiveResponsesRequestedOnlyWhenApproved(t *testing.T) {
+	for _, c := range []struct {
+		summary, status bool
+	}{{true, false}, {false, true}, {false, false}, {true, true}} {
+		var requested [][]string
+		env := Env{CacheDir: t.TempDir(), Home: t.TempDir(),
+			Confirm: func(_ string, s Source) bool {
+				return (s.Label == "quota-summary" && c.summary) || (s.Label == "user-status" && c.status)
+			},
+			Live: func(ms []string) map[string][]byte {
+				requested = append(requested, append([]string(nil), ms...))
+				out := map[string][]byte{}
+				for _, m := range ms {
+					out[m] = []byte(`{"response":{"groups":[]}}`)
+				}
+				return out
+			}}
+		m, err := Capture(toolByName(t, "antigravity"), env, t.TempDir(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		if c.summary {
+			want = append(want, "RetrieveUserQuotaSummary")
+		}
+		if c.status {
+			want = append(want, "GetUserStatus")
+		}
+		switch {
+		case len(want) == 0 && len(requested) != 0:
+			t.Errorf("%+v: requested %v", c, requested)
+		case len(want) > 0 && (len(requested) != 1 || strings.Join(requested[0], ",") != strings.Join(want, ",")):
+			t.Errorf("%+v: requested %v, want one call with %v", c, requested, want)
+		}
+		for _, f := range m.Files {
+			declined := (f.Source == "quota-summary" && !c.summary) || (f.Source == "user-status" && !c.status)
+			if declined && (f.Skipped != SkippedByUser || f.Output != "") {
+				t.Errorf("%+v: %s not recorded as skipped: %+v", c, f.Source, f)
+			}
+			if !declined && f.Skipped != "" && (f.Source == "quota-summary" || f.Source == "user-status") {
+				t.Errorf("%+v: approved %s skipped", c, f.Source)
+			}
+		}
+	}
+}
+
+// #914 review macrev2-914-1: project markers in selectors, model aliases, labels and endpoint
+// paths never survive, even with the right shape; public vendor identifiers stay readable.
+func TestProjectMarkersNeverSurvive(t *testing.T) {
+	a := Allow{"providerId": Ref, "modelId": Model, "label": Label, "baseUrl": Endpoint}
+	for _, in := range []string{
+		`{"providerId":"custom:acme-launch"}`, `{"providerId":"builtin:acme"}`, `{"providerId":"acme-launch-plan"}`,
+		`{"modelId":"acme-launch-model"}`, `{"modelId":"claude-acme-launch"}`, `{"modelId":"glm-4.6-acmelaunch"}`, `{"modelId":"acme/glm-4.6"}`,
+		`{"label":"Acme Launch Pro"}`, `{"label":"Gemini Acme"}`,
+		`{"baseUrl":"https://api.openai.com/v1/projects/acme-launch"}`, `{"baseUrl":"https://api.z.ai/acme-launch/api/anthropic"}`,
+	} {
+		got := strings.ToLower(shape(t, a, in))
+		if strings.Contains(got, "acme") || strings.Contains(got, "launch") || strings.Contains(got, "projects") {
+			t.Errorf("%s kept a project marker: %s", in, got)
+		}
+	}
+	for in, want := range map[string]string{
+		`{"providerId":"builtin:zai-coding-plan"}`:              `{"providerId":"builtin:zai-coding-plan"}`,
+		`{"providerId":"zhipuai-coding-plan"}`:                  `{"providerId":"zhipuai-coding-plan"}`,
+		`{"modelId":"GLM-5.3-Flash"}`:                           `{"modelId":"GLM-5.3-Flash"}`,
+		`{"modelId":"claude-opus-4-5-20251101"}`:                `{"modelId":"claude-opus-4-5-20251101"}`,
+		`{"modelId":"MODEL_PLACEHOLDER_M26"}`:                   `{"modelId":"MODEL_PLACEHOLDER_M26"}`,
+		`{"modelId":"zai/glm-4.6"}`:                             `{"modelId":"zai/glm-4.6"}`,
+		`{"modelId":"gpt-5.1-codex-max"}`:                       `{"modelId":"gpt-5.1-codex-max"}`,
+		`{"label":"Gemini 3 Pro (High)"}`:                       `{"label":"Gemini 3 Pro (High)"}`,
+		`{"label":"Claude and GPT models"}`:                     `{"label":"Claude and GPT models"}`,
+		`{"baseUrl":"https://api.z.ai/api/anthropic"}`:          `{"baseUrl":"<url:api.z.ai/api/anthropic>"}`,
+		`{"baseUrl":"https://api.openai.com/v1/projects/acme"}`: `{"baseUrl":"<url:api.openai.com>"}`,
+	} {
+		if got := shape(t, a, in); got != want {
+			t.Errorf("%s: got %s want %s", in, got, want)
 		}
 	}
 }

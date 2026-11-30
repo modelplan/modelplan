@@ -44,9 +44,10 @@ type Env struct {
 	Home     string
 	CacheDir string
 	Getenv   func(string) string
-	// Live returns a reader's own in-memory response by name (doctor shapes wires the Antigravity
-	// reader here, under that reader's consent); nil or false skips the live sources.
-	Live func(name string) ([]byte, bool)
+	// Live runs a reader once for exactly the named responses (methods) and returns their
+	// in-memory bodies; doctor shapes wires the Antigravity reader here, under that reader's
+	// consent. It is called only with methods whose prompts were answered yes; nil skips them.
+	Live func(methods []string) map[string][]byte
 	// Confirm asks before a Source with Confirm set is read; nil or false skips it unread.
 	Confirm func(tool string, s Source) bool
 }

@@ -231,7 +231,7 @@ func TestReaderOverridesAreHonoured(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(alt, "g", "tmp", "h", "chats"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(alt, "g", "tmp", "h", "chats", "c.json"), []byte(`{"messages":[{"type":"gemini","model":"gemini-redirected"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(alt, "g", "tmp", "h", "chats", "c.json"), []byte(`{"messages":[{"type":"gemini","model":"gemini-2.5-flash-lite"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	zdb := filepath.Join(alt, "custom.sqlite")
@@ -239,7 +239,7 @@ func TestReaderOverridesAreHonoured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`CREATE TABLE model_usage(model_id TEXT, output_tokens INTEGER)`, `INSERT INTO model_usage VALUES('glm-redirected', 5)`} {
+	for _, q := range []string{`CREATE TABLE model_usage(model_id TEXT, output_tokens INTEGER)`, `INSERT INTO model_usage VALUES('glm-4.5-air', 5)`} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -256,10 +256,10 @@ func TestReaderOverridesAreHonoured(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(out, "gemini", "chats-1.shape.json")); !strings.Contains(string(b), "gemini-redirected") {
+	if b, _ := os.ReadFile(filepath.Join(out, "gemini", "chats-1.shape.json")); !strings.Contains(string(b), "gemini-2.5-flash-lite") {
 		t.Fatalf("gemini override ignored: %s", b)
 	}
-	if b, _ := os.ReadFile(filepath.Join(out, "zcode", "db-1.shape.json")); !strings.Contains(string(b), "glm-redirected") {
+	if b, _ := os.ReadFile(filepath.Join(out, "zcode", "db-1.shape.json")); !strings.Contains(string(b), "glm-4.5-air") {
 		t.Fatalf("zcode override ignored: %s", b)
 	}
 }

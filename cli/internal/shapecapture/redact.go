@@ -199,7 +199,7 @@ func refValue(s string) string {
 		after := i > 0 && parts[i-1] == "account"
 		switch {
 		case p == "":
-		case !refSegment.MatchString(p) || shortDigit.MatchString(p) || hexRun.MatchString(p) || GuardHit(p):
+		case !refSegment.MatchString(p) || shortDigit.MatchString(p) || hexRun.MatchString(p) || GuardHit(p) || !refPublic(p):
 			parts[i] = idPlace
 		case after && !planFamily.MatchString(p):
 			parts[i] = idPlace
@@ -210,6 +210,16 @@ func refValue(s string) string {
 		return idPlace
 	}
 	return out
+}
+
+// refPublic: every hyphen or underscore part of the segment is a public selector word.
+func refPublic(p string) bool {
+	for _, w := range strings.FieldsFunc(p, func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
+		if !refParts[w] && !versionToken.MatchString(w) {
+			return false
+		}
+	}
+	return true
 }
 
 // vendorHosts: endpoints a capture may name. Any other host (a relay, a company gateway, a local
@@ -236,6 +246,11 @@ func endpointValue(s string) string {
 		host = "http:" + host
 	}
 	path := strings.ToLower(u.Path)
+	if p := strings.TrimSuffix(path, "/"); p == "" || vendorPaths[p] {
+		path = p
+	} else {
+		return "<url:" + host + ">"
+	}
 	if u.RawQuery != "" || u.Fragment != "" || !cleanPath.MatchString(path) {
 		return "<url:" + host + ">"
 	}
@@ -350,13 +365,13 @@ func (r *Redactor) str(s string, kind Kind) any {
 			}
 		}
 	case Model:
-		if modelShape.MatchString(s) && !digitRun.MatchString(s) && !GuardHit(s) {
+		if modelShape.MatchString(s) && !digitRun.MatchString(s) && !GuardHit(s) && modelPublic(s) {
 			return s
 		}
 	case Ref:
 		return refValue(s)
 	case Label:
-		if labelShape.MatchString(s) && !shortDigit.MatchString(s) && len(strings.Fields(s)) <= 6 && !GuardHit(s) {
+		if labelShape.MatchString(s) && !shortDigit.MatchString(s) && len(strings.Fields(s)) <= 6 && !GuardHit(s) && labelPublic(s) {
 			return s
 		}
 	case Endpoint:
