@@ -40,6 +40,8 @@ type ManifestFile struct {
 	Kept        []ManifestField `json:"keptFields"`
 	DroppedKeys int             `json:"droppedKeyCount"`
 	Withheld    string          `json:"withheld,omitempty"`
+	// Present: a "presence" source exists (nothing of it is opened).
+	Present bool `json:"present,omitempty"`
 }
 
 // Manifest lists exactly which fields a tool's samples kept.
@@ -57,15 +59,35 @@ var safeLabel = regexp.MustCompile(`^[a-z0-9_-]+$`)
 func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	m := Manifest{Schema: "modelplan-shape-manifest/1", Tool: t.Name, Note: t.Note, Files: []ManifestFile{}}
 	dir := filepath.Join(out, t.Name)
-	root := t.Root(env)
-	if root == "" {
-		return m, nil
-	}
+	toolRoot := t.Root(env)
 	for _, s := range t.Sources {
 		if !safeLabel.MatchString(s.Label) {
 			continue
 		}
+		if s.Format == "live" {
+			mf, err := captureLive(s, env, dir, t.Name, now)
+			if err != nil {
+				return m, err
+			}
+			if mf != nil {
+				m.Files = append(m.Files, *mf)
+			}
+			continue
+		}
+		root := toolRoot
+		if s.Root != nil {
+			root = s.Root(env)
+		}
+		if root == "" {
+			continue
+		}
 		paths := newest(root, s.Glob, s.Newest)
+		if s.Format == "presence" {
+			if len(paths) > 0 {
+				m.Files = append(m.Files, ManifestFile{Source: s.Label, Present: true, Kept: []ManifestField{}})
+			}
+			continue
+		}
 		if s.File != nil {
 			if f := s.File(env); f != "" {
 				paths = nil
@@ -85,7 +107,7 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			case "sqlite":
 				doc, records, err = shapeSQLite(path, s, r)
 			default:
-				doc, records, err = shapeJSON(path, r)
+				doc, records, err = shapeJSON(path, r, s.RootKind)
 			}
 			mf := ManifestFile{Source: s.Label, Records: records}
 			rep := r.Report()
@@ -143,7 +165,48 @@ func decode(b []byte) (any, error) {
 	return v, nil
 }
 
-func shapeJSON(path string, r *Redactor) ([]byte, int, error) {
+// captureLive shapes one in-memory reader response; nil when the reader gave none.
+func captureLive(s Source, env Env, dir, tool string, now time.Time) (*ManifestFile, error) {
+	if env.Live == nil || s.Live == "" {
+		return nil, nil
+	}
+	b, ok := env.Live(s.Live)
+	if !ok {
+		return nil, nil
+	}
+	r := NewRedactor(s.Allow, now)
+	mf := ManifestFile{Source: s.Label, Kept: []ManifestField{}}
+	var doc []byte
+	v, err := decode(b)
+	if err == nil {
+		doc, err = marshal(r.Shape(v), true)
+	}
+	rep := r.Report()
+	mf.DroppedKeys = rep.Dropped
+	for k, kind := range rep.Kept {
+		mf.Kept = append(mf.Kept, ManifestField{k, kind})
+	}
+	sort.Slice(mf.Kept, func(a, b int) bool { return mf.Kept[a].Name < mf.Kept[b].Name })
+	switch {
+	case err != nil:
+		mf.Withheld = "unreadable"
+	case Verify(doc) != nil:
+		mf.Withheld = Verify(doc).Error()
+	default:
+		mf.Records = 1
+		name := s.Label + "-1.shape.json"
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), doc, 0o600); err != nil {
+			return nil, err
+		}
+		mf.Output = tool + "/" + name
+	}
+	return &mf, nil
+}
+
+func shapeJSON(path string, r *Redactor, rootKind Kind) ([]byte, int, error) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() > maxFileBytes {
 		return nil, 0, fmt.Errorf("unreadable")
@@ -152,15 +215,25 @@ func shapeJSON(path string, r *Redactor) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	if rootKind == RefMap && (len(b) == 0 || b[0] != '{') {
+		return nil, 0, fmt.Errorf("unreadable")
+	}
 	if len(bytes.TrimSpace(b)) > 0 && b[0] != '{' && b[0] != '[' {
 		// a JSONL chat file under a .json glob
 		return shapeLines(bytes.NewReader(b), r)
 	}
 	v, err := decode(b)
 	if err != nil {
+		if rootKind == RefMap {
+			return nil, 0, err // a store that is not one JSON object is not sampled line by line
+		}
 		return shapeLines(bytes.NewReader(b), r)
 	}
-	out, err := marshal(r.Shape(v), true)
+	shaped := r.Shape(v)
+	if rootKind == RefMap {
+		shaped = r.ShapeRefMap(v)
+	}
+	out, err := marshal(shaped, true)
 	return out, 1, err
 }
 

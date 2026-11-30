@@ -265,6 +265,7 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 	client.Transport = local
 	defer local.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	sink, _ := ctx.Value(antigravityRawKey{}).(antigravityRawSink)
 	rpc := func(method, body string) ([]byte, *codexbarEntry) {
 		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 		rctx, cancel := context.WithTimeout(ctx, nativeTimeout)
@@ -296,12 +297,16 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			fail.ErrorCode = "schema_changed"
 			return nil, &fail
 		}
+		if sink != nil {
+			sink(method, b)
+		}
 		return b, nil
 	}
 	if s.Hub {
 		// Token Monitor@417f84d2 probe.js:783-797: RetrieveUserQuotaSummary first, GetUserStatus as the fallback.
 		if b, fail := rpc("RetrieveUserQuotaSummary", `{"forceRefresh":true}`); fail == nil {
-			if got := parseAntigravitySummary(b, now); got.Status == "ok" {
+			// A shape capture asks for both responses, so it goes on to GetUserStatus.
+			if got := parseAntigravitySummary(b, now); got.Status == "ok" && sink == nil {
 				return got
 			}
 		} else if fail.ErrorCode == "unauthorized" || fail.Error == antigravityNext("expired_login") {
@@ -313,6 +318,39 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		return *fail
 	}
 	return parseAntigravity(b, now)
+}
+
+type antigravityRawKey struct{}
+
+// antigravityRawSink receives a response body in memory (doctor shapes only).
+type antigravityRawSink func(method string, body []byte)
+
+// AntigravityRawResponses runs the Antigravity reader once through its own discovery, process and
+// listener verification and loopback RPCs, and returns each RPC's response body in memory for
+// modelplan doctor shapes, which keeps only their structure. It runs only when the reader is
+// admitted (the same grant a refresh needs); otherwise it returns nil and the fixed code
+// "not_admitted". Nothing is cached, published, logged or written here.
+func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time) (map[string][]byte, string) {
+	if p.ReaderAccess == nil {
+		return nil, "not_admitted"
+	}
+	g, ok := p.ReaderAccess.Grants["antigravity"]
+	if !ok || (g.StillValid != nil && !g.StillValid()) {
+		return nil, "not_admitted"
+	}
+	out := map[string][]byte{}
+	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
+		out[method] = append([]byte(nil), body...)
+	}))
+	e := fetchAntigravity(ctx, nil, "", "", now)
+	if len(out) == 0 {
+		code := e.ErrorCode
+		if code == "" {
+			code = "no_response"
+		}
+		return nil, code
+	}
+	return out, ""
 }
 
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.

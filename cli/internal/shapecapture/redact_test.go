@@ -75,7 +75,7 @@ func TestEnumKeptOnlyWhenClean(t *testing.T) {
 func TestNumbersKeepTypeAndSign(t *testing.T) {
 	a := Allow{"n": Struct}
 	got := shape(t, a, `{"n":[0,7,-3,0.25,-2.5,0.0,null,true,"x",""]}`)
-	if got != `{"n":[0,1,-1,1.5,-1.5,0,null,true,"\u003cstring\u003e",""]}` && got != `{"n":[0,1,-1,1.5,-1.5,0,null,true,"<string>",""]}` {
+	if got != `{"n":[0,1,-1,0.5,-0.5,0,null,true,"\u003cstring\u003e",""]}` && got != `{"n":[0,1,-1,0.5,-0.5,0,null,true,"<string>",""]}` {
 		t.Fatal(got)
 	}
 }

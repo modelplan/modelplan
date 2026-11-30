@@ -124,7 +124,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        --preview renders a sample without recording it)
   modelplan sync [--force]             refresh the local cache from the verified publication
   modelplan doctor                     show base URL, cache and publication state
-  modelplan doctor shapes --tool T --out DIR  write structure-only samples of local reader inputs (no values)
+  modelplan doctor shapes [--tool T] [--out DIR]  structure-only samples of reader inputs, folder + zip (no values)
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
@@ -264,7 +264,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	refreshReaders := fs.Bool("refresh", false, "doctor readers: explicitly refresh admitted readers within request budgets")
 	share := fs.Bool("share", false, "doctor: print a sanitised share report")
 	shapeTool := fs.String("tool", "", "doctor shapes: tool to sample (codex, claude, gemini, grok, antigravity, kiro, opencode, zcode, or all)")
-	shapeOut := fs.String("out", "", "doctor shapes: empty output directory")
+	shapeOut := fs.String("out", "", "doctor shapes: empty output directory (default: a new folder on the Desktop)")
 	if err := fs.Parse(reorder(rest)); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, "invalid command flags")
@@ -290,8 +290,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		c.offline = true
 	}
 	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "shapes" {
-		if fs.NArg() != 1 || *share || *refreshReaders || *shapeTool == "" || *shapeOut == "" {
-			fmt.Fprintln(stderr, "usage: modelplan doctor shapes --tool NAME|all --out DIR")
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor shapes [--tool NAME|all] [--out DIR]")
 			return exitUsage
 		}
 		return doctorShapes(stdout, stderr, *shapeTool, *shapeOut)
