@@ -175,7 +175,9 @@ struct StatusNoticePresentation {
     public var loginServiceAdapter: CommunityLoginServiceAdapter?
     public var notificationAuthorizationService: (any SettingsNotificationAuthorizationServing)?
     /// Injection point for opening System Settings; the normal entry uses NSWorkspace.
-    public var openSystemSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    public var openSystemSettings: (URL) -> Void = {
+        if $0 == SettingsSystemPane.loginItems.url { openLoginItemsSettings() } else { NSWorkspace.shared.open($0) }
+    }
     /// Every public link from a menu or Settings leaves through here; tests read the URL instead of a browser.
     public var openPublicURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Injection point for the cache action; the normal entry clears the app's own folder.
@@ -716,6 +718,7 @@ struct StatusNoticePresentation {
         context.capabilities.login = loginServiceAdapter?.observedState ?? .unavailable
         settings.editor.observeLogin = { [weak self] in self?.loginServiceAdapter?.observedState ?? .unavailable }
         context.capabilities.loginNotInApplications = loginServiceAdapter?.observedNotInApplications ?? false
+        context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
         context.notificationAuthorization = observedAuthorization
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
         // D41: the Keychain card still asks for Keychain access. DOCK-3.8-53 (WP-15): any other unreadable card's button is
@@ -739,6 +742,7 @@ struct StatusNoticePresentation {
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
         // The choice stays visible; a service macOS refuses gets an honest reason and the fallback row.
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
+        else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
         else if context.capabilities.loginNotInApplications { context.unavailableControls[.login] = .init("ModelPlan isn't in the Applications folder (for example opened from Downloads), so it can't be a login item.", "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。") }
         else { context.unavailableControls[.login] = .init("Unavailable for this copy of the app. Use Login Items in System Settings.", "此应用副本不可用，请使用系统设置中的登录项。") }
         if notificationAuthorizationService != nil && observedAuthorization != .unavailable {
@@ -947,6 +951,7 @@ struct StatusNoticePresentation {
             if result != .unhandled {
                 var context = settings.editor.context
                 context.capabilities.login = adapter.observedState
+                context.capabilities.loginFailureReason = adapter.registrationFailureReason
                 settings.update(context: context)
             }
         }
