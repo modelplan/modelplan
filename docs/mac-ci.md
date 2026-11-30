@@ -82,7 +82,7 @@ Jobs proven reliable on GitHub-hosted macOS run there (free, parallel); jobs tha
 known to fail or time out on hosted, stay on the owner Macs. The caller picks the route through the `os` input of the
 pinned `trusted-mac.yml`: only `os: macos-latest` reaches the owner Macs (for the tasks and owner gate above), every
 other value (`macos-15`, `macos-14`, `ubuntu-latest`) is hosted, so routing needs no edit to the pinned file and no
-runner-group change. Callers never name a self-hosted label. `scripts/mac-ci-routing.json` is the machine-readable form of
+runner-group change. The owner route is conditional: the pinned expression falls back to a hosted Mac when the task is not an owner task, `MAC_CI_GUI` is not `enabled` (GUI tasks), `MAC_CI_RUNNER_V2` is not `self-hosted`, the owner gate does not match, or a probe is dispatched from a tag. An owner-only job must never silently run hosted, so its caller carries the admission term itself (`vars.MAC_CI_GUI == 'enabled'` on `native` and `native-owner-gui`, a `refs/heads/` ref on `runner-probe`) and the guard test checks the term and the task. One pinned exception: `u11-native` with `os: macos-15` can select an owner runner (`modelplan-mac-nongui`) when `MAC_CI_NONGUI=enabled` and the owner gate matches; it is listed as hosted because that variable is disabled. Callers never name a self-hosted label. `scripts/mac-ci-routing.json` is the machine-readable form of
 this table; `scripts/tests/mac-ci-routing.test.mjs` fails if a self-hosted-only job is routed to hosted (or the reverse)
 or if a row is missing here. Evidence window 2026-11-16 to 2026-11-30: `transport` queued up to 82 min on the owner Mac
 (21 min median run, 60 max) against 3 to 5 min hosted; `sequences` queued up to 281 min against 1 to 2 min hosted.
@@ -91,9 +91,9 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 
 | Workflow | Job | Runner | Reason |
 | --- | --- | --- | --- |
-| `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
-| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
-| `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
+| `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted. Owner route only while MAC_CI_GUI=enabled, MAC_CI_RUNNER_V2=self-hosted and the owner gate match; with MAC_CI_GUI disabled the caller skips the job |
+| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts). Same admission as native; skipped when MAC_CI_GUI is disabled |
+| `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners; the pinned route admits probes only from a branch ref, so the caller skips tag dispatches |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |

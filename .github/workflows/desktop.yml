@@ -570,7 +570,7 @@ jobs:
     # waited behind routine ones. When it runs is decided by gui-scope above. pull_request events never
     # start a GUI leg; the draft clause is redundant and kept for scripts/workflow-policy.mjs.
     needs: [gui-scope, gui-defer]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && !(inputs.gui_pool == 'hosted' || (inputs.gui_pool != 'owner-mac' && vars.MAC_CI_GUI_POOL == 'hosted')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && !(inputs.gui_pool == 'hosted' || (inputs.gui_pool != 'owner-mac' && vars.MAC_CI_GUI_POOL == 'hosted')) && vars.MAC_CI_GUI == 'enabled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -605,7 +605,7 @@ jobs:
     # The ownerGui classes of native-test-partition.json (they cannot finish on a hosted Mac) on the owner's GUI Mac,
     # paired with native-hosted above: together they are exactly the GUI leg.
     needs: [gui-scope, gui-defer]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && (inputs.gui_pool == 'hosted' || (inputs.gui_pool != 'owner-mac' && vars.MAC_CI_GUI_POOL == 'hosted')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && (inputs.gui_pool == 'hosted' || (inputs.gui_pool != 'owner-mac' && vars.MAC_CI_GUI_POOL == 'hosted')) && vars.MAC_CI_GUI == 'enabled' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
     with:
       task: native-owner-gui
@@ -622,7 +622,7 @@ jobs:
       os: macos-latest
 
   runner-probe:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' && startsWith(github.ref, 'refs/heads/') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}

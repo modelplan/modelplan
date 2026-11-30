@@ -1,5 +1,5 @@
 {
-  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = must keep the owner Mac path (never hosted); hosted = must not name a self-hosted label.",
+  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = must keep the owner Mac path (never hosted); hosted = must not name a self-hosted label. requires = caller if: terms without which the pinned trusted-mac.yml falls back to a hosted Mac (owner-only jobs then decline to run instead); tasks = the only task values the pinned route sends to the owner Macs.",
   "jobs": [
     {
       "workflow": "desktop.yml",
@@ -7,7 +7,13 @@
       "route": "self-hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted"
+      "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted. Owner route only while MAC_CI_GUI=enabled, MAC_CI_RUNNER_V2=self-hosted and the owner gate match; with MAC_CI_GUI disabled the caller skips the job",
+      "requires": [
+        "vars.MAC_CI_GUI == 'enabled'"
+      ],
+      "tasks": [
+        "native"
+      ]
     },
     {
       "workflow": "desktop.yml",
@@ -15,7 +21,13 @@
       "route": "self-hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts)"
+      "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts). Same admission as native; skipped when MAC_CI_GUI is disabled",
+      "requires": [
+        "vars.MAC_CI_GUI == 'enabled'"
+      ],
+      "tasks": [
+        "native-owner-gui"
+      ]
     },
     {
       "workflow": "desktop.yml",
@@ -23,7 +35,14 @@
       "route": "self-hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "probes the owner runners themselves"
+      "reason": "probes the owner runners; the pinned route admits probes only from a branch ref, so the caller skips tag dispatches",
+      "requires": [
+        "startsWith(github.ref, 'refs/heads/')"
+      ],
+      "tasks": [
+        "gui-probe",
+        "probe"
+      ]
     },
     {
       "workflow": "mac-compile.yml",

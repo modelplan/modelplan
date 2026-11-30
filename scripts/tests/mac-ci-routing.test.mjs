@@ -18,6 +18,36 @@ function jobLines(workflow, job) {
 }
 const osOf = (lines) => (lines.find((l) => /^\s+os:/.test(l)) ?? "").trim();
 
+// The pinned trusted-mac.yml sends a job to the owner Macs only for these tasks, os macos-latest and its admission terms;
+// anything else (another task such as native-hosted-gui or native-headless, another os, a disabled GUI switch, a tag ref)
+// runs on a hosted Mac. An owner-only caller must therefore name an owner task and decline the inadmissible events itself.
+export function ownerRouteProblems(e, lines) {
+  const code = lines.filter((l) => !/^\s*#/.test(l));
+  const text = code.join("\n");
+  const problems = [];
+  if (!/^\s+os: macos-latest\s*$|^\s+- macos-latest\s*$/m.test(text)) problems.push("os must stay macos-latest");
+  if (/macos-15|macos-14|ubuntu/.test(text)) problems.push("must not be routed to a hosted os");
+  const task = code.find((l) => /^\s+task:/.test(l)) ?? "";
+  const literals = [...task.replace(/^.*?\s&&\s(?='[\w-]+'\s*\|\|)/, "").matchAll(/'([\w-]+)'|task:\s*([\w-]+)\s*$/g)].map((m) => m[1] ?? m[2]);
+  if (!literals.length || !literals.every((x) => e.tasks.includes(x))) problems.push("task " + task.trim() + " is not an owner task " + e.tasks.join("/"));
+  const ifLine = code.find((l) => /^\s{4}if:/.test(l)) ?? "";
+  for (const term of e.requires) if (!ifLine.includes(term)) problems.push("if: must carry " + term + " so a hosted fallback never runs it");
+  return problems;
+}
+
+test("the owner-route check catches hosted-task substitution, disabled admission and tag probes", () => {
+  const ok = ["  native:", "    if: ${{ x && vars.MAC_CI_GUI == 'enabled' }}", "    uses: a/b/.github/workflows/trusted-mac.yml@" + "0".repeat(40), "    with:", "      task: native", "      os: macos-latest"];
+  const e = { tasks: ["native"], requires: ["vars.MAC_CI_GUI == 'enabled'"] };
+  assert.deepEqual(ownerRouteProblems(e, ok), []);
+  assert.notDeepEqual(ownerRouteProblems(e, ok.map((l) => l.replace("task: native", "task: native-hosted-gui"))), []);
+  assert.notDeepEqual(ownerRouteProblems(e, ok.map((l) => l.replace(" && vars.MAC_CI_GUI == 'enabled'", ""))), []);
+  assert.notDeepEqual(ownerRouteProblems(e, ok.map((l) => l.replace("os: macos-latest", "os: macos-15"))), []);
+  const probe = { tasks: ["gui-probe", "probe"], requires: ["startsWith(github.ref, 'refs/heads/')"] };
+  const p = ["  runner-probe:", "    if: ${{ a && startsWith(github.ref, 'refs/heads/') }}", "    with:", "      task: ${{ b && 'gui-probe' || 'probe' }}", "      os: macos-latest"];
+  assert.deepEqual(ownerRouteProblems(probe, p), []);
+  assert.notDeepEqual(ownerRouteProblems(probe, p.map((l) => l.replace(" && startsWith(github.ref, 'refs/heads/')", ""))), []);
+});
+
 test("every routed job exists and follows its declared route", () => {
   for (const e of routing.jobs) {
     const lines = jobLines(e.workflow, e.job);
@@ -33,9 +63,7 @@ test("every routed job exists and follows its declared route", () => {
     assert.doesNotMatch(text, /self-hosted|modelplan-mac/, label + ": callers never hard-code a self-hosted label");
     const os = osOf(lines);
     if (e.route === "self-hosted") {
-      // The pinned workflow sends only os macos-latest to the owner Macs; any other os (macos-15, macos-14, ubuntu) is hosted.
-      assert.match(text, /^\s+os: macos-latest\s*$|^\s+- macos-latest\s*$/m, label + ": self-hosted only, so its os must stay macos-latest");
-      assert.doesNotMatch(text, /macos-15|macos-14|ubuntu/, label + ": self-hosted only, must not be routed to hosted");
+      assert.deepEqual(ownerRouteProblems(e, lines), [], label);
     } else if (e.os === "macos-15") {
       assert.match(os, /macos-15/, label + ": hosted macos-15");
     } else if (e.os === "matrix-macos-15") {
