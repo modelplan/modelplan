@@ -73,3 +73,18 @@ test(`D466 D145 D138 the 日历 tab never shows a plain day list: ${range}, ${on
   await expect(mo.locator('.mo-day .mo-m.resetWeek').first()).toBeVisible();
  }
 });
+
+// b8-owner-2 (build-7 report): the 日历 page had an empty bottom key bar; it carries the 今天 / 7天 / 30天 key like the other pages.
+for(const locale of ['zh-CN','en'])
+test(`b8-owner-2 the calendar footer has the range key wired to the app range (${locale})`,async({page})=>{
+ const {cal,send,receive}=await openCalendar(page,locale,'today',false);
+ const key=page.locator('.mfd-ok [data-opt="range"]');await expect(key).toHaveCount(1);
+ const labels=locale==='en'?['Today','7d','30d']:['今天','7天','30天'];
+ expect(await key.locator('b[data-choice]').allTextContents()).toEqual(labels);
+ await expect(key.locator('b[data-choice="today"]')).toHaveClass(/\bon\b/);
+ await key.locator('b[data-choice="30d"]').click();
+ const asked=await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='rangeSelect'));
+ expect(asked.length).toBeGreaterThan(0);expect(JSON.stringify(asked.at(-1))).toContain('30d');
+ await expect(cal).toHaveAttribute('data-view','30d');
+ await expect(key.locator('b[data-choice="30d"]')).toHaveClass(/\bon\b/);
+});

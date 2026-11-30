@@ -398,6 +398,52 @@ func TestUsageRankingByTotalTokensWithSharesCostAndBackgroundReview(t *testing.T
 
 func (t TokenSums) Tokens() int64 { return t.Total }
 
+// b8-owner-7: a session whose days were recorded before token kinds (so its day total is unknown) but whose
+// responses are in the accounting ledger is priced from those responses. Its tokens, cost and share must agree:
+// tokens are summed from the same responses, never 0 next to a non-zero cost.
+func TestUsageTokensFollowTheResponsesThatPriceARowWhoseDaysLackKinds(t *testing.T) {
+	utc(t)
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	today := day(now)
+	legacy := SessionDay{Day: today, Model: "opus", EffortStatus: "unreported", ObservedRequests: 2, ObservedOutputTokens: 60} // no Kinds
+	sess := []PerfSession{
+		{Ref: "1111111111111111", Key: "k1", Source: "claude-code", ProjectRef: "pa", ProjectLabel: "alpha", ProjectKind: KindRepo, ProjectRule: projectRule, LastAt: now, Days: []SessionDay{legacy}},
+		{Ref: "2222222222222222", Key: "k2", Source: "claude-code", ProjectRef: "pa", ProjectLabel: "alpha", ProjectKind: KindRepo, ProjectRule: projectRule, LastAt: now, Days: []SessionDay{usageDay(today, "opus", 100, 100, 700, 100)}},
+	}
+	resp := func(in, cr, out int64) SessionResponse {
+		return SessionResponse{Source: "claude-code", Model: "opus", Response: Response{At: now.Add(-time.Hour), Tier: "standard", Buckets: tokenacct.Buckets{Input: in, CacheRead: cr, Output: out}}}
+	}
+	v := PerfView{OK: true, Recording: true, Now: now, Ledger: PerfLedger{Sessions: sess, UsageSessions: map[string][]SessionResponse{
+		"k1": {resp(1000, 8000, 40), resp(500, 0, 20)},
+	}}}
+	w := v.Usage(fixedPricer()).Today
+	var row UsageRow
+	for _, r := range w.SessionRows {
+		if r.Ref == "1111111111111111" {
+			row = r
+		}
+	}
+	if row.Cost.USD == nil || *row.Cost.USD <= 0 {
+		t.Fatalf("fixture must be priced: %+v", row.Cost)
+	}
+	if row.Tokens.Total != 9560 || row.Tokens.Input != 1500 || row.Tokens.CacheRead != 8000 || row.Tokens.Output != 60 || !row.Tokens.Complete {
+		t.Fatalf("tokens: %+v", row.Tokens)
+	}
+	if row.Share <= 0 {
+		t.Fatalf("share: %v", row.Share)
+	}
+	sum := 0.0
+	for _, r := range w.SessionRows {
+		sum += r.Share
+	}
+	if sum < 0.999999 || sum > 1.000001 {
+		t.Fatalf("shares add up to %v", sum)
+	}
+	if p := w.ProjectRows[0]; p.Tokens.Total != 9560+1000 || p.Share < 0.999999 {
+		t.Fatalf("project: %+v", p)
+	}
+}
+
 func TestUsageRowCapSumsTheRestIntoOther(t *testing.T) {
 	utc(t)
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)

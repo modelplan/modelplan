@@ -29,6 +29,7 @@ import {plans,subjectOf} from '../study/rocket-r1/mfd-pages/plans.js';
 import {relativeMoment,tok,until,md} from '../study/rocket-r1/mfd-pages/fmt.js';
 import {tune} from '../study/rocket-r1/mfd-pages/tune.js';
 import {where} from '../study/rocket-r1/mfd-pages/where.js';
+import {rangeKey} from '../study/rocket-r1/mfd-pages/scope.js';
 import {alertsPage} from '../study/rocket-r1/mfd-pages/alerts.js';
 import {shortLabel} from '../study/rocket-r1/short-label.js';
 import {compareSpeedTiers} from './speed-tiers.js';
@@ -46,7 +47,8 @@ const SEG_CHEVRON='<svg class="ch" viewBox="0 0 4 7" width="4" height="7" aria-h
 const SEG_OVERVIEW='<svg class="ic" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 8.5V5.5M5 8.5V2M8 8.5V4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 // D466: 日历 is the fixed 5th page (总览 · 订阅 · 模型 · 去向 · 日历), no longer a plugin screen, so it has no "‹ 总览 │ 日历"
 // switch. Its body is drawn by calendar-page.ts (DOM, not study markup); the module only names it.
-const calendarPage:Page=Object.freeze({id:'calendar',title:'cal.tab',render:()=>''});
+// b8-owner-2: the bottom range key (今天 / 7天 / 30天) is the same app range the header and the other pages show; it picks the view.
+const calendarPage:Page=Object.freeze({id:'calendar',title:'cal.tab',render:()=>'',optionKeys:(ui:unknown)=>[rangeKey(ui as {range?:unknown})]});
 const cockpitPageRegistry=Object.freeze([Object.freeze({module:overview,key:'host.pageOverview'}),Object.freeze({module:plans,key:'host.pageSubscription'}),Object.freeze({module:tune,key:'host.pageEffort'}),Object.freeze({module:where,key:'host.pageBreakdown'}),Object.freeze({module:calendarPage,key:'cal.tabAria'})]);
 export const cockpitPageIds=Object.freeze(cockpitPageRegistry.map(p=>p.module.id));
 export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boolean,fixture:PrototypeDetailsFixture=unavailablePrototypeDetailsFixture(),redBelow:()=>number=()=>effectiveRedBelow(undefined),reportPins:(ids:string[])=>void=()=>{},onSettings:()=>boolean=()=>false,onRange?:(range:CockpitRange)=>boolean,onRefresh:(key:string)=>boolean=()=>false,appRange?:()=>CockpitRange,isRefreshing:()=>boolean=()=>false,onOpenCompare:()=>boolean=()=>false,beforeRedraw:()=>void=()=>{}){

@@ -50,7 +50,13 @@ test('b7-owner-5 a day without hourly rows is drawn from the daily total as a da
  for(const c of [4,5,6])assert.ok(byDay[c].some(x=>x.recorded&&!x.band),`day ${c} keeps its hourly cells`);
  assert.ok(g.cells.filter(x=>x.col>=4).every(x=>!x.band),'hourly days are never bands');
  const html=overview.render(d,gridUi(7));
- assert.equal((html.match(/<rect class="hm band /g)||[]).length,4,'one band rect per daily-only day');
+ // b8-owner-5: the same small cells as an hourly day (six per day, one row each), never one tall bar.
+ const nh=[...html.matchAll(/<rect class="hm nohour s\d" x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"/g)].map(m=>m.slice(1).map(Number));
+ assert.equal(nh.length,4*6,'six cells per daily-only day');
+ assert.equal(new Set(nh.map(r=>r[1])).size,6,'one row per four-hour band');
+ const hr=html.match(/<rect class="hm s\d [^"]*" x="\d+" y="\d+" width="\d+" height="(\d+)"/);
+ assert.ok(nh.every(r=>r[3]===nh[0][3]&&(!hr||Number(hr[1])===r[3])),'same cell height as the hourly cells');
+ assert.doesNotMatch(html,/<rect class="hm band/);
  assert.match(html,/data-tip="[^"]*Oct 29[^"]*60/,'the band says its day and its daily total');
 });
 test('b7-owner-5 the cost series fills days the token series misses, so no day is empty while the bars have data',()=>{
