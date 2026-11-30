@@ -1,0 +1,1 @@
+The attached cockpit now opens on the display you acted on (the widget's red button, the menu bar you clicked, or the pointer for the shortcut and reopen) and stays there even when that display's menu bar has no room for the ModelPlan icon; it no longer hangs from a guessed icon position over the app menus or jumps to another display.

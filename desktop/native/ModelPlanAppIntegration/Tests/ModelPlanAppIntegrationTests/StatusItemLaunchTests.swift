@@ -317,10 +317,11 @@ import XCTest
         XCTAssertEqual(press.rect.width, button.bounds.width, accuracy: 0.5)
     }
 
-    /// Build 6 (owner 11-27): every open entry with a synthetic notch display (the item's copy there is behind the
-    /// notch) and an external display. Invariant: the cockpit opens on the display the user acted on, and never under
-    /// the notch-covered copy. On main each of these anchored to that copy, on the built-in display.
-    func testBuild6EveryOpenEntryAvoidsTheCopyBehindTheNotch() async throws {
+    /// b8-owner-20 (owner 11-30, supersedes build 6's jump to the display that shows the item): every open entry with a
+    /// synthetic notch display (the item's copy there is behind the notch) and an external display. Invariant: the
+    /// cockpit opens on the display the user acted on (the click's, the widget's, else the pointer's) and hangs only from
+    /// that display's own reported copy; where that display hides the item it has no anchor (D378) and never moves.
+    func testOwner20EveryOpenEntryStaysOnTheDisplayActedOn() async throws {
         let console = TogglingStatusConsole()
         let app = try await application(cockpitEntryEnabled: true, console: console)
         defer { app.removeStatusItem(); app.composition.dock.close() }
@@ -334,49 +335,52 @@ import XCTest
         let external = StatusItemAnchor.Display(frame: CGRect(x: left + 1512, y: 0, width: 2560, height: 1440),
                                                 visibleFrame: CGRect(x: left + 1512, y: 0, width: 2560, height: 1415))
         app.statusDisplays = { [laptop, external] }
-        // The external display shows the item (an occlusion notification must not re-read the runner's real windows).
         app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
         let hidden = CGRect(x: left + 769, y: 945, width: width, height: 37)
-        var copies = [StatusItemAnchor.Known(hidden)]
+        let externalCopy = CGRect(x: left + 3860, y: 1415, width: width, height: 25)
+        var copies = [StatusItemAnchor.Known(hidden), StatusItemAnchor.Known(externalCopy)]
         app.statusCopyFrames = { copies }
         let onLaptop = CGPoint(x: left + 400, y: 500), onExternal = CGPoint(x: left + 2500, y: 700)
-        func assertExternal(_ entry: String, file: StaticString = #filePath, line: UInt = #line) throws {
-            XCTAssertEqual(app.cockpitStatusScreen, external.frame, entry, file: file, line: line)
-            let anchor = try XCTUnwrap(app.cockpitAnchor, entry, file: file, line: line)
-            XCTAssertEqual(StatusItemAnchor.menuBarDisplay(of: anchor, displays: [laptop, external], menuHeight: 24), external, entry, file: file, line: line)
-            XCTAssertFalse(anchor.intersects(hidden), entry, file: file, line: line)
+        var pointer = onExternal
+        app.statusPointerLocation = { pointer }
+        func assertOn(_ display: StatusItemAnchor.Display, anchor: CGRect?, _ entry: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(app.cockpitStatusScreen, display.frame, entry, file: file, line: line)
+            XCTAssertEqual(app.cockpitAnchor, anchor, entry, file: file, line: line)
         }
-        // Red button on the notch display.
+        // Red button on the notch display: stays there, right of the notch (D378). Pointer elsewhere does not matter.
         app.pressIgnition(at: onLaptop); XCTAssertEqual(console.shows, 1)
-        try assertExternal("red button, notch display")
+        assertOn(laptop, anchor: nil, "red button, notch display")
         console.pageClosed()
-        // Red button on the external display.
-        app.pressIgnition(at: onExternal); try assertExternal("red button, external display")
+        app.pressIgnition(at: onExternal); assertOn(external, anchor: externalCopy, "red button, external display")
         console.pageClosed()
-        // Shortcut, status menu item / app menu, and reopening the app (restore).
-        app.performShortcut(.openCockpit); try assertExternal("shortcut")
+        // Shortcut, status menu item / app menu, and reopening the app: the pointer's display at the open.
+        pointer = onLaptop
+        app.performShortcut(.openCockpit); assertOn(laptop, anchor: nil, "shortcut, pointer on the MacBook")
+        pointer = onExternal
+        assertOn(laptop, anchor: nil, "a pointer moved after the open does not move the cockpit")
         console.pageClosed()
-        app.showConsole(); try assertExternal("menu item")
+        app.showConsole(); assertOn(external, anchor: externalCopy, "menu item, pointer on the external display")
         console.pageClosed()
-        _ = app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false); try assertExternal("reopen")
+        _ = app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false); assertOn(external, anchor: externalCopy, "reopen")
         console.pageClosed()
         // Status-item click on the external copy: the press's display, even though AppKit's window is elsewhere.
-        let pressed = CGPoint(x: left + 3860, y: 1427)
+        pointer = onLaptop
+        let pressed = CGPoint(x: externalCopy.midX, y: 1427)
         app.statusPressLocation = { _ in pressed }
         let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
-        try assertExternal("status item click")
+        XCTAssertEqual(app.cockpitStatusScreen, external.frame, "status item click")
         XCTAssertEqual(app.cockpitAnchor?.midX ?? 0, pressed.x, accuracy: 0.5)
         console.pageClosed()
-        // The laptop's copy comes out from behind the notch: a red button there opens under it; with no point the
-        // last click (on the external) still decides.
+        // The laptop's copy comes out from behind the notch: a red button there opens under it.
         let shown = CGRect(x: left + 1300, y: 945, width: width, height: 37)
         copies = [StatusItemAnchor.Known(shown)]
-        app.pressIgnition(at: onLaptop)
-        XCTAssertEqual(app.cockpitStatusScreen, laptop.frame); XCTAssertEqual(app.cockpitAnchor, shown)
+        app.pressIgnition(at: onLaptop); assertOn(laptop, anchor: shown, "red button, copy shown on the MacBook")
         console.pageClosed()
-        app.performShortcut(.openCockpit); try assertExternal("shortcut after an external click")
+        // Only the laptop's window is reported: the external display is never anchored to a projected copy.
+        pointer = onExternal
+        app.performShortcut(.openCockpit); assertOn(external, anchor: nil, "no projected copy on the external display")
         console.pageClosed()
     }
 
@@ -395,6 +399,9 @@ import XCTest
         if let button = app.statusButtonForTesting, let window = button.window, window.isVisible, window.occlusionState.contains(.visible),
            StatusItemAnchor.menuBarDisplay(of: window.convertToScreen(button.convert(button.bounds, to: nil)),
                                            displays: StatusItemAnchor.Display.system(), menuHeight: NSStatusBar.system.thickness) != nil {
+            // b8-owner-20: the anchor is the copy on the display acted on; put the pointer on the button's display.
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            app.statusPointerLocation = { CGPoint(x: frame.midX, y: frame.midY) }
             XCTAssertNotNil(app.cockpitAnchor, "a visible, placed icon anchors again")
         }
     }

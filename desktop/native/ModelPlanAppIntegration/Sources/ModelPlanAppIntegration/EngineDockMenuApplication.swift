@@ -464,7 +464,7 @@ struct StatusNoticePresentation {
             StatusItemAnchor.Known(window.convertToScreen(button.convert(button.bounds, to: nil)), drawn: Self.drawn(window))
         }
         return StatusItemAnchor.placement(window: window, copies: statusCopyFrames?() ?? otherStatusWindowFrames(button: button),
-                                          click: statusClickAnchor, actedAt: cockpitOpenPoint, lastClick: lastStatusClick,
+                                          click: statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
                                           itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
     }
     /// The frames of the item's other status-bar windows (one per menu bar with separate Spaces), when AppKit lists them.
@@ -475,9 +475,17 @@ struct StatusNoticePresentation {
     private static func drawn(_ window: NSWindow) -> Bool { window.isVisible && window.occlusionState.contains(.visible) }
     /// Test seam: the other copies' frames and drawn state (nil reads the real status-bar windows).
     var statusCopyFrames: (@MainActor () -> [StatusItemAnchor.Known])?
-    /// Build 6: the last completed status-item click, kept after the cockpit closes; opens without a click (shortcut,
-    /// menu, reopen, a red button whose display hides the item) go to its display while the arrangement is the same.
-    private(set) var lastStatusClick: StatusItemAnchor?
+    /// b8-owner-20: the point the latest open acted at: the red button's press, else the pointer at the open (shortcut,
+    /// menu item, reopen, auto-show at ready). Kept while the cockpit is open, so a relayout (a display change, wake)
+    /// stays on that display while it exists; the pointer now only when that point is on no display any more.
+    private(set) var cockpitActedPoint: CGPoint?
+    /// Test seam for the pointer (production: the window server's cursor position).
+    var statusPointerLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    private func cockpitActedDisplayPoint() -> CGPoint? {
+        let displays = statusDisplays()
+        if let point = cockpitActedPoint, StatusItemAnchor.display(at: point, in: displays) != nil { return point }
+        return statusPointerLocation()
+    }
     /// Test seam for the press point; production reads the window server (`StatusItemAnchor.eventScreenPoint`).
     var statusPressLocation: @MainActor (NSEvent) -> CGPoint? = { StatusItemAnchor.eventScreenPoint($0) }
     /// The press on the status item that opened the cockpit; nil for every other entry and after the cockpit closes.
@@ -512,6 +520,7 @@ struct StatusNoticePresentation {
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint) }
         cockpitOpenPoint = openPoint
+        cockpitActedPoint = openPoint ?? statusPointerLocation()
         composition.dock.acknowledgeCockpitOpening()
         if console == nil {
             console = makeConsole?(composition) ?? EngineRowsConsole(composition: composition)
@@ -1261,7 +1270,7 @@ struct StatusNoticePresentation {
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } } else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
-                    if let press { statusClickAnchor = press; lastStatusClick = press }
+                    if let press { statusClickAnchor = press }
                     toggleConsole()
                 }
             }
@@ -1291,7 +1300,7 @@ struct StatusNoticePresentation {
         guard let status else { return }
         self.status = nil
         if let statusClickMonitor { NSEvent.removeMonitor(statusClickMonitor) }
-        statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; lastStatusClick = nil
+        statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActedPoint = nil
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)

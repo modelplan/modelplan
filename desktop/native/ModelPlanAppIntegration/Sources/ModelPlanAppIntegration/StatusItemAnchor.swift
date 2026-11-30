@@ -16,9 +16,9 @@ import AppKit
 /// - the click that opened the cockpit: the mouse-down's own screen point and where in the button it was pressed, which
 ///   names the copy the user actually clicked, even if AppKit later reports the item's window elsewhere.
 /// While the click is current (same display arrangement), the anchor stays on the clicked display whatever the item's
-/// width (see `resolve`). Without one, `placement` picks the display the user acted on and that display's copy, and
-/// never a copy behind the notch (build 6, owner 11-27): AppKit reports such a copy as visible and on screen, and the
-/// cockpit then opened just left of the notch on the built-in display. With no visible copy the anchor is nil (D378:
+/// width (see `resolve`). Without one, `placement` picks the display the user acted on and only that display's own
+/// reported copy (b8-owner-20: never a projected one), and never a copy behind the notch (build 6, owner 11-27):
+/// AppKit reports such a copy as visible and on screen, and the cockpit then opened just left of the notch on the built-in display. With no visible copy the anchor is nil (D378:
 /// the notch fallback on the status item's display).
 ///
 /// Reference: Pulse@7668384cbcf357bba7dee4af85b4052a59c6e35d Sources/Pulse/Panel/PanelPlacement.swift (placement is
@@ -160,18 +160,23 @@ struct StatusItemAnchor: Equatable {
     }
 
     /// Where the attached cockpit opens: the display and the icon rect it hangs from (nil anchor: D378's fallback on
-    /// `display`). Invariant (owner 11-27): the cockpit opens on the display the user acted on, and never hangs from a
-    /// copy that is behind the notch or not drawn.
+    /// `display`).
+    ///
+    /// b8-owner-20 (owner 11-30, three displays with separate Spaces; the item fits on one menu bar and overflows on
+    /// the other two). Invariant: the cockpit opens on the display the user acted on and hangs only from a copy of the
+    /// item that AppKit reports drawn in that display's menu bar; it never jumps to another display, and never hangs
+    /// from a copy projected onto a menu bar (a projection cannot know that the item was dropped there: on a crowded
+    /// menu bar it landed over the app menus, which is the owner's screenshot).
     /// - A current status-item click: the clicked display, anchored by `resolve`; when the item's current copy there is
     ///   undrawn or behind the notch, or the resolved rect is (a width change moved it), no anchor on that display.
-    /// - An open from a point (`actedAt`: the widget's red button or its Open Cockpit action): that display's copy when
-    ///   the menu bar shows it there.
-    /// - Otherwise, or when that copy is hidden: the display of the last status-item click (same arrangement), then a
-    ///   display without a notch (primary first), then any display that shows the copy.
-    /// - No visible copy anywhere: no anchor, on the acted-on display, else the window's.
+    /// - Any other open (`actedAt`): the widget's red button press, else the pointer at the open (shortcut, menu item,
+    ///   reopen, auto-show), else the pointer now. The item's reported copy on that display when it is drawn and not
+    ///   behind the notch, else no anchor on that display.
+    /// - `actedAt` on no display: the display of the button window, else the first display.
+    /// Supersedes build 6's "go to the display that shows the item" and its last-click and no-notch preferences.
     struct Placement: Equatable { let display: Display?; let anchor: CGRect? }
     static func placement(window: Known?, copies others: [Known] = [], click: StatusItemAnchor?, actedAt: CGPoint?,
-                          lastClick: StatusItemAnchor?, itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat) -> Placement {
+                          itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat) -> Placement {
         let reported = (window.map { [$0] } ?? []) + others
         if let click, let clicked = clickedDisplay(click, displays: displays, menuHeight: menuHeight) {
             let hiddenHere = Placement(display: clicked, anchor: nil)
@@ -183,32 +188,18 @@ struct StatusItemAnchor: Equatable {
                   !(window.map { $0.rect == rect && !$0.drawn } ?? false) else { return hiddenHere }
             return Placement(display: clicked, anchor: rect)
         }
-        let lastDisplay = clickedDisplay(lastClick, displays: displays, menuHeight: menuHeight)
-        let width = itemWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        // The last click's rect, at the item's current width about its right edge, while some reported copy is drawn or
-        // hidden only by the notch (with every copy occluded the click proves nothing about now).
-        let evidence = reported.contains { item in
-            menuBarDisplay(of: item.rect, displays: displays, menuHeight: menuHeight).map { item.drawn || underNotch(item.rect, on: $0) } ?? false
-        }
-        var lastRect: Known?
-        if evidence, lastDisplay != nil, let last = lastClick {
-            let w = width ?? last.rect.width
-            lastRect = Known(CGRect(x: last.rect.maxX - w, y: last.rect.minY, width: w, height: last.rect.height))
-        }
-        let all = copies(known: reported + (lastRect.map { [$0] } ?? []), itemWidth: width, displays: displays, menuHeight: menuHeight)
-        func shown(_ display: Display?) -> Placement? {
-            guard let display, let copy = all.first(where: { $0.display == display && $0.visible }) else { return nil }
-            return Placement(display: display, anchor: copy.rect)
-        }
-        var acted: Display?
-        if let point = actedAt, point.x.isFinite, point.y.isFinite {
-            acted = displays.first { $0.frame.minX <= point.x && point.x <= $0.frame.maxX && $0.frame.minY <= point.y && point.y <= $0.frame.maxY }
-        }
-        if let found = shown(acted) { return found }
-        if let found = shown(lastDisplay) { return found }
-        for display in displays where display.notchRightEdge == nil { if let found = shown(display) { return found } }
-        for display in displays { if let found = shown(display) { return found } }
-        return Placement(display: acted ?? window.flatMap { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }, anchor: nil)
+        let acted = actedAt.flatMap { display(at: $0, in: displays) }
+        guard let target = acted ?? window.flatMap({ menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }) ?? displays.first
+        else { return Placement(display: nil, anchor: nil) }
+        guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target }),
+              own.drawn, !underNotch(own.rect, on: target) else { return Placement(display: target, anchor: nil) }
+        return Placement(display: target, anchor: own.rect)
+    }
+
+    /// The display under `point` (edges count; the first listed wins where two touch), nil when it is on none.
+    static func display(at point: CGPoint, in displays: [Display]) -> Display? {
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        return displays.first { $0.frame.minX <= point.x && point.x <= $0.frame.maxX && $0.frame.minY <= point.y && point.y <= $0.frame.maxY }
     }
 
     /// The display the click was made on, while the display arrangement is the one it was made in. macrev2-1251-1:

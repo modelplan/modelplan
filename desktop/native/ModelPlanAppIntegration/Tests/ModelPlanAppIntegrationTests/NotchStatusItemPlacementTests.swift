@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 /// Build 6 (owner 11-27, fourth report after #1038, #1196 and #1251). Invariant: the cockpit opens on the display the
-/// user acted on; a status-item copy behind the notch is never visible and never anchors it. Pure geometry with a
+/// user acted on; a status-item copy behind the notch is never visible and never anchors it. b8-owner-20 (11-30): the
+/// display acted on is kept even when it hides the item; the cockpit never jumps to a display that shows it. Pure geometry with a
 /// synthetic notch display (the housing between the auxiliary top areas) and an external display, one test per open
-/// entry. On main the click-free anchor was `resolve(window:click: nil)`, which returns the notch-covered copy, so each
+/// entry. Before build 6 the click-free anchor was `resolve(window:click: nil)`, which returns the notch-covered copy, so each
 /// red-button / shortcut / restore case below opened just left of the notch on the built-in display.
 final class NotchStatusItemPlacementTests: XCTestCase {
     typealias Display = StatusItemAnchor.Display
@@ -31,11 +33,11 @@ final class NotchStatusItemPlacementTests: XCTestCase {
     }
     /// `drawn` is the button window's; `undrawn` lists other copies AppKit reports as not drawn (occluded).
     private func place(window: CGRect?, drawn: Bool = true, copies: [CGRect] = [], undrawn: [CGRect] = [],
-                       click: StatusItemAnchor? = nil, at point: CGPoint? = nil, last: StatusItemAnchor? = nil,
+                       click: StatusItemAnchor? = nil, at point: CGPoint? = nil,
                        itemWidth: CGFloat? = nil, on arrangement: [Display]? = nil) -> StatusItemAnchor.Placement {
         let reported: [StatusItemAnchor.Known] = copies.map { StatusItemAnchor.Known($0) } + undrawn.map { StatusItemAnchor.Known($0, drawn: false) }
         return StatusItemAnchor.placement(window: window.map { StatusItemAnchor.Known($0, drawn: drawn) }, copies: reported,
-                                   click: click, actedAt: point, lastClick: last,
+                                   click: click, actedAt: point,
                                    itemWidth: itemWidth ?? width, displays: arrangement ?? displays, menuHeight: menuHeight)
     }
 
@@ -49,48 +51,32 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(StatusItemAnchor.resolve(window: hiddenCopy, click: nil, itemWidth: width, displays: displays, menuHeight: menuHeight), hiddenCopy)
     }
 
-    /// ENTRY red button on the notch display whose copy is behind the notch: the display that shows the item.
-    func testRedButtonOnTheNotchDisplayOpensWhereTheItemIsShown() {
-        let projected = place(window: hiddenCopy, at: onLaptop)
-        XCTAssertEqual(projected.display, external)
-        XCTAssertEqual(projected.anchor, projectedExternal)
-        // AppKit also lists the external copy's own window: that rect wins over the projection.
-        XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], at: onLaptop), .init(display: external, anchor: externalCopy))
-        // The button window is the external copy and the laptop's own copy is the hidden one.
-        XCTAssertEqual(place(window: externalCopy, copies: [hiddenCopy], at: onLaptop), .init(display: external, anchor: externalCopy))
+    /// b8-owner-20, ENTRY red button (the owner's usual entry): the widget on the MacBook, the item hidden behind the
+    /// notch there and shown on the external display. The cockpit opens on the MacBook, with no anchor (D378, right of
+    /// the notch), never on the external display. On main (build 6's rule) it jumped to the external display.
+    func testRedButtonOnTheNotchDisplayStaysThereWhenTheItemIsHidden() {
+        XCTAssertEqual(place(window: hiddenCopy, at: onLaptop), .init(display: laptop, anchor: nil))
+        XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: nil))
+        XCTAssertEqual(place(window: externalCopy, copies: [hiddenCopy], at: onLaptop), .init(display: laptop, anchor: nil))
     }
 
-    /// ENTRY red button where the widget's display shows the item: that display, under its own copy.
-    func testRedButtonOpensOnTheWidgetsDisplayWhenItShowsTheItem() throws {
+    /// ENTRY red button where the widget's display shows the item: that display, under its own reported copy. A display
+    /// AppKit lists no window for gets no anchor: a projected copy is never hung from.
+    func testRedButtonOpensOnTheWidgetsDisplayUnderItsOwnCopyOnly() {
         XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: laptopCopy))
         XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onExternal), .init(display: external, anchor: externalCopy))
-        // Only one window known: the other display's copy is projected (same right-edge offset).
-        let projected = try XCTUnwrap(place(window: laptopCopy, at: onExternal).anchor)
-        XCTAssertEqual(projected.maxX, 4072 - (1512 - laptopCopy.maxX), accuracy: 0.5)
-        XCTAssertEqual(place(window: externalCopy, at: onLaptop).anchor?.maxX ?? 0, 1512 - (4072 - externalCopy.maxX), accuracy: 0.5)
-        // A red button on the external display while the last click was on the laptop: still the external.
-        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onExternal, last: try click(laptopCopy)).display, external)
+        XCTAssertEqual(place(window: laptopCopy, at: onExternal), .init(display: external, anchor: nil))
+        XCTAssertEqual(place(window: externalCopy, at: onLaptop), .init(display: laptop, anchor: nil))
     }
 
-    /// ENTRY red button on the notch display, hidden copy, and the last status-item click was on the external display.
-    func testRedButtonFallsBackToTheLastClickedDisplay() throws {
-        let last = try click(externalCopy)
-        XCTAssertEqual(place(window: hiddenCopy, at: onLaptop, last: last), .init(display: external, anchor: last.rect))
-    }
-
-    /// ENTRY shortcut, status menu item and reopen (no point): the last clicked display, then a display without a notch.
-    func testOpensWithoutAPointUseTheLastClickThenADisplayWithoutANotch() throws {
-        XCTAssertEqual(place(window: hiddenCopy).display, external, "hidden on the laptop: the external")
-        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy]), .init(display: external, anchor: externalCopy),
-                       "both show it, no click yet: the display without a notch")
-        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], last: try click(laptopCopy)), .init(display: laptop, anchor: laptopCopy),
-                       "the last click named the laptop's copy")
-        XCTAssertEqual(place(window: hiddenCopy, last: try click(laptopCopy)).display, external,
-                       "the laptop's copy has since gone behind the notch: not the last clicked display")
-        // A click from another arrangement is forgotten.
-        let stale = try XCTUnwrap(StatusItemAnchor.click(pointer: CGPoint(x: laptopCopy.midX, y: laptopCopy.midY), local: CGPoint(x: 16, y: 12),
-            buttonBounds: CGRect(x: 0, y: 0, width: width, height: 24), flipped: false, displays: [laptop]))
-        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], last: stale).display, external)
+    /// ENTRY shortcut, status menu item, reopen and auto-show: the caller passes the pointer at the open as `actedAt`.
+    /// Without any point on a display: the button window's display, else the first display; never a guess elsewhere.
+    func testOpensWithoutAClickUseThePointersDisplay() {
+        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: laptopCopy))
+        XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: nil))
+        XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onExternal), .init(display: external, anchor: externalCopy))
+        XCTAssertEqual(place(window: externalCopy, at: CGPoint(x: -5000, y: 0)), .init(display: external, anchor: externalCopy), "pointer on no display")
+        XCTAssertEqual(place(window: nil, at: nil), .init(display: laptop, anchor: nil), "nothing known: the first display")
     }
 
     /// ENTRY status-item click: the display that holds the press, even when AppKit's window is the notch-covered copy.
@@ -107,7 +93,7 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(place(window: hiddenCopy, at: onLaptop, on: [laptop]), .init(display: laptop, anchor: nil))
         XCTAssertEqual(place(window: hiddenCopy, on: [laptop]), .init(display: laptop, anchor: nil))
         XCTAssertEqual(place(window: laptopCopy, at: onLaptop, on: [laptop]), .init(display: laptop, anchor: laptopCopy))
-        XCTAssertEqual(place(window: CGRect(x: 0, y: -22, width: width, height: 44), on: [laptop]), .init(display: nil, anchor: nil), "parked: no anchor")
+        XCTAssertEqual(place(window: CGRect(x: 0, y: -22, width: width, height: 44), on: [laptop]), .init(display: laptop, anchor: nil), "parked: no anchor")
     }
 
     /// statusItemHidden: a drawn window behind the notch is not visible; another display without a window of its own
@@ -130,19 +116,16 @@ final class NotchStatusItemPlacementTests: XCTestCase {
 
     /// macrevc-1283-1: AppKit reports both copies undrawn (the built-in one behind the notch, the external one occluded).
     /// No copy is visible, so there is no anchor and D378 runs on the display acted on; the external display's own
-    /// window is never replaced by a projection, and a last click proves nothing about now.
+    /// window is never replaced by a projection.
     func testEveryCopyUndrawnFallsBackToD378OnTheActedOnDisplay() throws {
         for drawn in [false, true] {
             XCTAssertEqual(place(window: hiddenCopy, drawn: drawn, undrawn: [externalCopy], at: onLaptop), .init(display: laptop, anchor: nil), "drawn \(drawn)")
-            XCTAssertEqual(place(window: hiddenCopy, drawn: drawn, undrawn: [externalCopy], at: onLaptop, last: try click(externalCopy)),
-                           .init(display: laptop, anchor: nil))
             XCTAssertEqual(place(window: hiddenCopy, drawn: drawn, undrawn: [externalCopy], at: onExternal), .init(display: external, anchor: nil))
             XCTAssertEqual(place(window: hiddenCopy, drawn: drawn, undrawn: [externalCopy]).anchor, nil, "shortcut")
         }
         // The button window itself occluded on the external display, nothing else known: no anchor.
         XCTAssertEqual(place(window: externalCopy, drawn: false, at: onExternal), .init(display: external, anchor: nil))
         XCTAssertEqual(place(window: externalCopy, drawn: false, at: onLaptop), .init(display: laptop, anchor: nil))
-        XCTAssertEqual(place(window: externalCopy, drawn: false, last: try click(externalCopy)).anchor, nil)
         // statusItemHidden sees the same: no visible copy.
         let states = StatusItemAnchor.copyVisibilities(windows: [(frame: hiddenCopy, drawn: true), (frame: externalCopy, drawn: false)],
                                                        itemWidth: width, displays: displays, menuHeight: menuHeight)
@@ -174,5 +157,75 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(StatusItemAnchor.windowServerPoint(event: nil, cursor: CGPoint(x: 10, y: 10)), CGPoint(x: 10, y: 10))
         XCTAssertEqual(StatusItemAnchor.windowServerPoint(event: CGPoint(x: CGFloat.nan, y: 0), cursor: CGPoint(x: 10, y: 10)), CGPoint(x: 10, y: 10))
         XCTAssertNil(StatusItemAnchor.windowServerPoint(event: nil, cursor: CGPoint(x: CGFloat.infinity, y: 0)))
+    }
+
+    // MARK: b8-owner-20 (owner 11-30): three displays with separate Spaces; the item fits on one menu bar only.
+
+    /// The MacBook (notch), a large external display where every icon fits, and a second external display whose menu bar
+    /// overflows (the system drops our item there; AppKit lists no window for it).
+    private let big = Display(frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440),
+                              visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415))
+    private let crowded = Display(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+                                  visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
+    private var three: [Display] { [laptop, big, crowded] }
+    private var bigCopy: CGRect { CGRect(x: 2600, y: 1415, width: width, height: 25) }
+    private let onCrowded = CGPoint(x: -1000, y: 500), onBig = CGPoint(x: 2500, y: 700)
+
+    /// The owner's screenshot: the red button on the overflowing display. Main projected the big display's copy (same
+    /// distance from the right edge) onto it and hung the cockpit there, over the app menus. Now: that display, no
+    /// anchor. This assertion fails on main.
+    func testOwner20ThreeDisplaysIconHiddenOnTwoNeverHangsFromAProjection() {
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onCrowded, on: three), .init(display: crowded, anchor: nil))
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onLaptop, on: three), .init(display: laptop, anchor: nil))
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onBig, on: three), .init(display: big, anchor: bigCopy))
+    }
+
+    /// The shortcut with the pointer on the MacBook (its copy behind the notch): the MacBook, never the big display that
+    /// shows the item (main's "display without a notch" preference picked it).
+    func testOwner20HotkeyWithThePointerOnTheMacBook() {
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onLaptop, on: three), .init(display: laptop, anchor: nil))
+        XCTAssertEqual(place(window: bigCopy, copies: [laptopCopy], at: onLaptop, on: three), .init(display: laptop, anchor: laptopCopy),
+                       "the MacBook shows it: hang from its own copy")
+    }
+
+    /// A click on the crowded display's menu bar while the item was shown there; AppKit's window is the big display's
+    /// copy. The cockpit hangs from the pressed copy on the clicked display.
+    func testOwner20MenuBarClickedOnTheSecondaryDisplay() throws {
+        let shown = CGRect(x: -400, y: 1055, width: width, height: 25)
+        let press = try XCTUnwrap(StatusItemAnchor.click(pointer: CGPoint(x: shown.midX, y: shown.midY), local: CGPoint(x: width / 2, y: 12),
+            buttonBounds: CGRect(x: 0, y: 0, width: width, height: 24), flipped: false, displays: three))
+        XCTAssertEqual(place(window: bigCopy, click: press, at: onBig, on: three), .init(display: crowded, anchor: press.rect))
+    }
+
+    /// Displays rearranged while the cockpit is open: the click is stale, so the relayout follows the point the open
+    /// acted at (the caller keeps it while it is on a display) and never another display's copy.
+    func testOwner20DisplayRearrangedWhileOpen() throws {
+        let press = try click(laptopCopy)
+        let moved = Display(frame: CGRect(x: -2560, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: -2560, y: 0, width: 2560, height: 1415))
+        let movedCopy = CGRect(x: -500, y: 1415, width: width, height: 25)
+        XCTAssertEqual(place(window: movedCopy, click: press, at: press.point, on: [laptop, moved]), .init(display: laptop, anchor: nil),
+                       "the laptop's copy is not reported yet after the change")
+        XCTAssertEqual(place(window: movedCopy, copies: [laptopCopy], click: press, at: press.point, on: [laptop, moved]),
+                       .init(display: laptop, anchor: laptopCopy))
+    }
+
+    /// The status item's frame arrives late (parked at x 0 or below the screen at the first layout, then placed): the
+    /// display never changes, only the anchor appears on it.
+    func testOwner20LateStatusItemFrameKeepsTheDisplay() {
+        let parked = CGRect(x: 1512, y: -22, width: width, height: 44)
+        XCTAssertEqual(place(window: parked, at: onExternal), .init(display: external, anchor: nil))
+        XCTAssertEqual(place(window: CGRect(x: 1512, y: 1415, width: width, height: 25), at: onExternal), .init(display: external, anchor: nil),
+                       "parked at the left edge of the menu bar")
+        XCTAssertEqual(place(window: externalCopy, at: onExternal), .init(display: external, anchor: externalCopy))
+    }
+
+    /// A frame saved on a display that is gone is not replayed (detached), and the attached cockpit never reads a saved
+    /// frame: it follows the placement's display.
+    func testOwner20FrameSavedOnAnotherDisplayIsNotRestoredAttached() {
+        let screens = [laptop, external].map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: $0.notchRightEdge) }
+        XCTAssertNil(CockpitScreenSelection.replayFrame(origin: CGPoint(x: -1500, y: 200), size: CGSize(width: 600, height: 800), screens: screens),
+                     "saved on the crowded display, now unplugged")
+        let placed = place(window: externalCopy, copies: [hiddenCopy], at: onLaptop)
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: placed.anchor, statusScreen: placed.display?.frame, screens: screens)?.frame, laptop.frame)
     }
 }
