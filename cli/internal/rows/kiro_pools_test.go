@@ -20,7 +20,7 @@ func TestKiroPoolsAreDistinctRows(t *testing.T) {
 	for _, w := range ws {
 		labels[w.LimitKey] = w.Label.EN
 	}
-	if labels["kiro_credits"] != "Credits" || labels["kiro_agentic_requests"] != "Agentic requests" || len(labels) != 2 {
+	if labels["kiro_credits"] != "Credit" || labels["kiro_agentic_requests"] != "Agent" || len(labels) != 2 {
 		t.Fatalf("labels = %v", labels)
 	}
 }
