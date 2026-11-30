@@ -953,8 +953,10 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // that actually ran green. Anything missing or unreadable fails.
 // The marker gui-defer.mjs looks for in main's rules.mjs before it defers (merge-gates.yml runs main's evaluator, so a
 // group may only skip its GUI leg once main can verify the cover). Keep the line exactly; change the value only together
-// with gui-defer.mjs COVER_MARKER.
-export const GUI_COVER_MARKER = "D488-v1";
+// with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
+// green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
+// before main can verify its cover.
+export const GUI_COVER_MARKER = "D524-v1";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";

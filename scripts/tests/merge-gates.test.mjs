@@ -1944,7 +1944,17 @@ test("D524: native-headless waits for gui-defer and skips only on an explicit ow
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
   assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
-  assert.match(job, /github\.event_name != 'merge_group' \|\| needs\.gui-defer\.outputs\.own != 'false'/);
+  const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
+  // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
+  const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;
+  assert.match(cond, clause);
+  const runs = (result, own) => result !== "success" || own !== "false";
+  assert.equal(runs("success", "false"), false, "covered: defers");
+  assert.equal(runs("failure", "false"), true, "own=false written but the job failed: runs");
+  assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
+  assert.equal(runs("success", "true"), true);
+  // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
+  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
   assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
 });
 
@@ -2125,6 +2135,9 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
   assert.equal(old.polls, 0);
   // The old evaluator really would fail a deferred group: the reason this guard exists (the skip reads as missing).
   assert.equal(R.guiLegState(deferred, { cover: null }).state, R.FAILURE);
+  // D524 mixed-revision replay: a main that only advertises D488-v1 cannot verify the head's native-headless, so no group defers.
+  const d488 = await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v1";')));
+  assert.equal(d488.own, true, d488.why);
   // Unreadable main rules: own GUI leg.
   assert.equal((await runDefer(covered(null))).own, true);
   // Both components active: the same group is covered, and the gate passes it only with the authenticated run.
