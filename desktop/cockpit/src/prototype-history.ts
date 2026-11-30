@@ -4,6 +4,7 @@
 // stays null, never zero, and the page says nothing about days before the recording began.
 import {ht} from './host-text.js';
 import {costView} from './prototype-cost.js';
+import {cardUsage} from './model-card.js';
 import type {WireCockpitData,WireCockpitHistory,WireCockpitUsageWindow} from '../generated/wire.js';
 import {overviewCost,type OverviewCost} from './overview-cost.js';
 
@@ -21,6 +22,8 @@ function hourSeries(grid:number[],rows:ReadonlyArray<{at:string;source:string;ob
 }
 const startOfDay=(key:string)=>{const [y,m,d]=key.split('-').map(Number);return new Date(y!,m!-1,d!).getTime();};
 
+/** One range's model usage: tokens (descending), ≈cost per model id and the range's total ≈cost (null: none). */
+export interface ModelUse {readonly top:{name:string;tokens:number}[];readonly cost:Readonly<Record<string,number>>;readonly total:number|null}
 export interface HistoryView {
  readonly daily:readonly {accountId:string;values:(number|null)[];imported:(number|null)[];coverageStart:number}[];
  readonly hourly:readonly {accountId:string;instants:number[];values:(number|null)[]}[];
@@ -34,6 +37,8 @@ export interface HistoryView {
  readonly modelRanking:{recent7d:{top:{name:string;tokens:number}[]};recent30d:{top:{name:string;tokens:number}[]}};
  /** WP-13 + WP-06: the producer's ≈cost (US dollars) per model id for the 7- and 30-day ranges, and each range's total; absent without price data. */
  readonly modelCost:{recent7d:Readonly<Record<string,number>>;recent30d:Readonly<Record<string,number>>;total:{recent7d:number|null;recent30d:number|null}};
+ /** b8-owner-21: the Models page's usage inside one subscription scope (account id): the cost rows of that subscription's own sources, tokens and ≈cost per model id, per range. */
+ readonly modelUseBySub?:Readonly<Record<string,Readonly<Record<'recent7d'|'recent30d',ModelUse>>>>;
  /** D470 `history.usage`: every project and session ranked by total tokens for today, 7 and 30 days (the 去向 page); null from an older producer. */
  readonly usage:UsageView|null;
 }
@@ -97,10 +102,21 @@ export function historyView(data:WireCockpitData|null|undefined,ids:ReadonlyMap<
   const accountId=ids.get(group.subscriptionRef),kind=kinds[group.kind];if(!accountId||!kind)continue;
   (paceHistory[accountId]??={})[kind]=group.cycles.map(c=>({start:c.startedAt,end:c.resetsAt,points:c.points,hadDrop:c.hadDrop,spent:c.spent.map(s=>({model:s.model??'',effort:s.effort,fast:s.fast,points:s.points}))}));
  }
- const models=(w:{top:ReadonlyArray<{name:string;observedOutputTokens:number}>})=>({top:w.top.map(e=>({name:e.name,tokens:e.observedOutputTokens}))});
+ // b8-owner-21: the Models page's tokens are the lever cards' (cardUsage: priced + unpriced tokens from the cost rows, else the ranking's output tokens).
+ const models=(range:'7d'|'30d')=>({top:[...cardUsage(h as Parameters<typeof cardUsage>[0],range)].sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,u])=>({name,tokens:u.tokens}))});
  const cv=costView(data,now),costOf=(range:'last7d'|'last30d')=>Object.fromEntries((cv?.models[range]??[]).flatMap(r=>r.cost&&r.cost.usd>=0&&r.model!=='unknown'?[[r.model,r.cost.usd] as const]:[]));
 
- return {daily,hourly,hourlyLong,projectRanking:{recent7d:projects(h.projects.recent7d),recent30d:projects(h.projects.recent30d)},paceHistory,cost:overviewCost(data,ids,now),modelRanking:{recent7d:models(h.models.recent7d),recent30d:models(h.models.recent30d)},
+ // Inside a subscription scope the cost rows (one per source and model) are narrowed to that subscription's own sources.
+ const modelUseBySub:Record<string,Record<'recent7d'|'recent30d',ModelUse>>={};
+ if(h.cost&&h.cost.basis==='api-list-price'&&h.cost.currency==='USD')for(const sub of h.subscriptions){
+  const accountId=ids.get(sub.subscriptionRef);if(!accountId)continue;
+  const sources=new Set(sub.sources.map(s=>s.source)),mine=(rows:typeof h.cost.models.today)=>rows.filter(r=>sources.has(r.source));
+  const narrowed={...h,cost:{...h.cost,models:{today:mine(h.cost.models.today),recent7d:mine(h.cost.models.recent7d),recent30d:mine(h.cost.models.recent30d)}}};
+  const use=(range:'7d'|'30d'):ModelUse=>{const u=[...cardUsage(narrowed as Parameters<typeof cardUsage>[0],range)];const costs=u.flatMap(([n,x])=>x.cost!==undefined?[[n,x.cost] as const]:[]);
+   return {top:u.sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,x])=>({name,tokens:x.tokens})),cost:Object.fromEntries(costs),total:costs.length?costs.reduce((n,[,c])=>n+c,0):null};};
+  modelUseBySub[accountId]={recent7d:use('7d'),recent30d:use('30d')};
+ }
+ return {daily,hourly,hourlyLong,modelUseBySub,projectRanking:{recent7d:projects(h.projects.recent7d),recent30d:projects(h.projects.recent30d)},paceHistory,cost:overviewCost(data,ids,now),modelRanking:{recent7d:models('7d'),recent30d:models('30d')},
   modelCost:{recent7d:costOf('last7d'),recent30d:costOf('last30d'),total:{recent7d:cv?.total.last7d.cost?.usd??null,recent30d:cv?.total.last30d.cost?.usd??null}},usage:usageView(h.usage,ids)};
 }
 

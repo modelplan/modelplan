@@ -56,6 +56,10 @@ function nameLabels(items, width, height, taken) {
       spot ??= {x: Math.max(1, width - w - 1), y: Math.max(8, Math.min(height - 2, item.y))};
       leader = `<line class="fc-lead" x1="${(item.x - 6).toFixed(1)}" y1="${(item.y - 4).toFixed(1)}" x2="${(spot.x - 1).toFixed(1)}" y2="${(spot.y - 3).toFixed(1)}"/>`;
     }
+    // b8-owner-22: a name never floats away from its ★: when its spot is not right beside the point, a thin leader runs back to it.
+    if (!leader && (Math.abs(spot.x - item.x) > 4 || Math.abs(spot.y - item.y) > 12) && Math.abs(spot.x + w / 2 - item.x) > w / 2 + 8) {
+      leader = `<line class="fc-lead" x1="${(item.x - 6).toFixed(1)}" y1="${(item.y - 4).toFixed(1)}" x2="${(spot.x - 1).toFixed(1)}" y2="${(spot.y - 3).toFixed(1)}"/>`;
+    }
     boxes.push({x0: spot.x, x1: spot.x + w, y0: spot.y - 8, y1: spot.y + 2});
     const title = text !== item.text ? `<title>${esc(item.text)}</title>` : '';
     labels.push(`${leader}<text class="fc-l ${item.dim ? 'dim' : ''}" x="${spot.x.toFixed(1)}" y="${spot.y.toFixed(1)}">${title}${esc(text)}</text>`);
@@ -75,11 +79,20 @@ export function frontierSvg(models, {w: width, h: height, current = {}, axis = {
   const front = frontierPoints(models);
   // Coincident recommendations share one line vertex but all remain on the frontier.
   const leaders = new Set(models.filter(m => {const row = starRow(m);return row && front.some(p => p.row[1] === row[1] && p.row[2] === row[2]);}).map(m => m.id));
-  const curves = models.map(m => `<polyline class="fc-m ${leaders.has(m.id) ? '' : 'dim'} ${m.id === selected ? 'focus' : ''}" points="${plotted(m).map(at).join(' ')}"/>`).join('');
+  // b8-owner-22: each model's ladder is ONE thin line through its own effort points (a small dot each); the chosen or hovered model is
+  // bright, the others dimmed, and only the gold frontier stays bold. A line never leaves its plotted points.
+  const curves = models.map(m => { const pts = plotted(m).map(at); if (!pts.length) return '';
+    return `<g class="fc-g ${m.id === selected ? 'focus' : ''}" data-model="${esc(m.id)}"><polyline class="fc-m" points="${pts.join(' ')}"/>${plotted(m).filter(row => row[0] !== m.rec).map(row => `<circle class="fc-pt" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="1.6"/>`).join('')}<polyline class="fc-hit" points="${pts.join(' ')}"/></g>`; }).join('');
   // A session reports the wire key ("high"), a row names its label ("High"): the model's labels map one to the other
   // (audit F 4); a study model without them already reports labels.
   const isCurrent = (m, row) => !!current[m.id] && row[0] === (m.labels?.[current[m.id]] ?? current[m.id]);
   const seen = m => m.e.find(row => isCurrent(m, row)) ?? null;
+  // Light scale marks: the lowest and highest published ability (left) and cost per task (bottom) among the plotted points.
+  const aLo = Math.min(...abilities), aHi = Math.max(...abilities), cLo = Math.min(...all.map(p => p.row[2])), cHi = Math.max(...all.map(p => p.row[2]));
+  const money = v => '$' + (v >= 100 ? Math.round(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+  const ticks = [[aLo, 'y'], [aHi, 'y'], [cLo, 'x'], [cHi, 'x']].map(([v, k]) => k === 'y'
+    ? `<path class="fc-tk" d="M${left - 3} ${Y(v).toFixed(1)}H${left}"/><text class="fc-tl" x="${left - 5}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${Math.round(v)}</text>`
+    : `<path class="fc-tk" d="M${X(v).toFixed(1)} ${height - bottom}v3"/><text class="fc-tl" x="${X(v).toFixed(1)}" y="${height - 3}" text-anchor="middle">${money(v)}</text>`).join('');
   const marks = models.map(m => {
     const star = starRow(m), dot = seen(m);if (!star) return '';
     return `<path class="fc-star ${leaders.has(m.id) ? '' : 'dim'}" d="${starPath(X(star[2]), Y(star[1]), 4)}"/>${dot ? `<circle class="fc-cur" cx="${X(dot[2]).toFixed(1)}" cy="${Y(dot[1]).toFixed(1)}" r="3"/>` : ''}`;
@@ -91,5 +104,5 @@ export function frontierSvg(models, {w: width, h: height, current = {}, axis = {
     const label = t('rev49.point', {m: m.name, e: row[0], a: row[1], c: row[2], s: roles});
     return `<circle class="fc-inspect" cx="${X(row[2]).toFixed(1)}" cy="${Y(row[1]).toFixed(1)}" r="5" fill="transparent" stroke="none" role="img" aria-label="${esc(label)}" data-tip="${esc(label)}"/>`;
   }).join('');
-  return `<svg class="fc" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="group" aria-label="${esc(aria)}"><path class="fc-ax" d="M${left} ${top}V${height - bottom}H${width - 2}"/><text class="fc-al" x="${left + 4}" y="${top + 8}">${esc(axis.ability || '')}</text><text class="fc-al" x="${width - 2}" y="${height - 3}" text-anchor="end">${esc(axis.cost || '')}</text>${curves}<polyline class="fc-front" points="${front.map(p => at(p.row)).join(' ')}"/>${marks}${names}${points}</svg>`;
+  return `<svg class="fc" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="group" aria-label="${esc(aria)}"><path class="fc-ax" d="M${left} ${top}V${height - bottom}H${width - 2}"/><text class="fc-al" x="${left + 4}" y="${top + 8}">${esc(axis.ability || '')}</text><text class="fc-al" x="${width - 2}" y="${height - 3}" text-anchor="end">${esc(axis.cost || '')}</text>${ticks}${curves}<polyline class="fc-front" points="${front.map(p => at(p.row)).join(' ')}"/>${marks}${names}${points}</svg>`;
 }
