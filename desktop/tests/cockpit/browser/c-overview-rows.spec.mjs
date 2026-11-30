@@ -44,16 +44,16 @@ test('CKP-MFD-62 the Grid key draws days by four-hour bands for the 7-day range,
  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toBeVisible();
  await expect(heat).toHaveAttribute('aria-label','Output tokens by day and hour, last 7 days');await expect(heat).not.toHaveClass(/\bvendor\b/);
  // Four-hour bands stay where hourly rows exist.
- const cells=await heat.locator('rect.hm:not(.band)').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),y:Number(e.getAttribute('y')),step:[...e.classList].find(c=>/^s\d$/.test(c)),today:e.classList.contains('today'),tip:e.dataset.tip})));
+ const cells=await heat.locator('rect.hm:not(.nohour)').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),y:Number(e.getAttribute('y')),step:[...e.classList].find(c=>/^s\d$/.test(c)),today:e.classList.contains('today'),tip:e.dataset.tip})));
  // Today 08-12h (800) and 20-24h yesterday (1400), plus yesterday's recorded zero 12-16h.
  expect(cells.length).toBe(3);expect(new Set(cells.map(c=>c.x)).size).toBe(2);
  expect(cells.find(c=>c.tip.startsWith('Nov 4')).tip).toBe('Nov 4 08:00-12:00\nCodex 800');
  expect(cells.find(c=>c.step==='s0')).toBeTruthy();
  // b7-owner-5: a day with a daily total but no hourly rows (Nov 2 zero, Nov 1 4k, Oct 30 9k) is one day band, never empty;
  // Nov 3 and Oct 31 have no record at all and stay empty.
- const bands=await heat.locator('rect.hm.band').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),h:Number(e.getAttribute('height')),step:[...e.classList].find(c=>/^s\d$/.test(c)),tip:e.dataset.tip})));
- expect(bands.length).toBe(3);expect(new Set(bands.map(b=>b.x)).size).toBe(3);
- expect(Math.min(...bands.map(b=>b.h))).toBeGreaterThan(20);
+ const bands=await heat.locator('rect.hm.nohour').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),h:Number(e.getAttribute('height')),step:[...e.classList].find(c=>/^s\d$/.test(c)),tip:e.dataset.tip})));
+ expect(bands.length).toBe(3*6);expect(new Set(bands.map(b=>b.x)).size).toBe(3);
+ expect(Math.max(...bands.map(b=>b.h))).toBeLessThanOrEqual(20);
  expect(bands.find(b=>b.tip.startsWith('Nov 1')).tip).toBe('Nov 1 · whole day\nCodex 4k\nNo hourly record this day; drawn from the daily total');
  expect(bands.find(b=>b.tip.startsWith('Nov 2')).step).toBe('s0');
  await expect(page.locator('[data-opt="range"]')).toHaveCount(1);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
@@ -81,10 +81,10 @@ test('CKP-MFD-62 without hourly rows the grid draws day bands from the daily tot
  await open(page,history(),'zh-CN');
  await page.locator('[data-opt="chart"] b',{hasText:/^点阵$/}).click();
  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toBeVisible();
- await expect(heat.locator('rect.hm:not(.band)')).toHaveCount(0);
+ await expect(heat.locator('rect.hm:not(.nohour)')).toHaveCount(0);
  // Today, Nov 3 (1k), Nov 2 (0), Nov 1 and Oct 30 have a daily record: five bands; the two days with none stay empty.
- await expect(heat.locator('rect.hm.band')).toHaveCount(5);
- expect(await heat.locator('rect.hm.band').first().getAttribute('data-tip')).toContain('这天没有按小时的记录');
+ await expect(heat.locator('rect.hm.nohour')).toHaveCount(5*6);
+ expect(await heat.locator('rect.hm.nohour').first().getAttribute('data-tip')).toContain('这天没有按小时的记录');
  await expect(page.locator('.pg-overview .ov-heat-empty')).toHaveCount(0);
 });
 test('CKP-MFD-62 with neither hourly rows nor daily totals the grid says there is no hourly record',async({page})=>{

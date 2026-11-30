@@ -251,6 +251,13 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 				last = d.Day
 			}
 		}
+		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
+		// then come from those same responses, so tokens, cost and share agree.
+		if !row.Tokens.Complete {
+			if t, ok := v.responseTokens(s, from); ok {
+				row.Tokens = t
+			}
+		}
 		if row.Tokens.Output == 0 && row.Tokens.Total == 0 {
 			continue
 		}
@@ -457,6 +464,25 @@ func projectRows(sessions []UsageRow, share func(int64) float64) (int, []UsageRo
 
 // sessionCost prices a session's window. Responses its log recorded (Codex, Claude Code) are priced one by one,
 // each as the Pricer prices a single request; a session without them is priced by its days' totals.
+// responseTokens sums the window's recorded responses of a session, the ones sessionCost prices. ok is false when
+// the session has none in the window.
+func (v PerfView) responseTokens(s PerfSession, from string) (TokenSums, bool) {
+	t := TokenSums{Complete: true}
+	found := false
+	for _, r := range v.Ledger.UsageSessions[s.Key] {
+		d := day(r.At)
+		if d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+			continue
+		}
+		found = true
+		b := r.Buckets
+		t.Input, t.CacheRead, t.CacheWrite = sat(t.Input, max(0, b.Input)), sat(t.CacheRead, max(0, b.CacheRead)), sat(t.CacheWrite, max(0, b.CacheWrite))
+		t.Output = sat(t.Output, sat(max(0, b.Output), max(0, b.Reasoning)))
+		t.Total = sat(t.Total, b.Sum())
+	}
+	return t, found
+}
+
 func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 	var c Cost
 	if p == nil {
