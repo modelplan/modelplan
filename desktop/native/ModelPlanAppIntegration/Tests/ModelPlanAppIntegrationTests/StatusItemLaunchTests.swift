@@ -390,6 +390,65 @@ import XCTest
         console.pageClosed()
     }
 
+    /// macrev2-1362-1/-2: the acted-on display is kept by identity through a swap of two connected displays (immediate
+    /// and settled display signals), and a bring-forward (shortcut, menu item, reopen) of the shown cockpit with the
+    /// pointer elsewhere keeps it; a fresh open after a close follows the new action.
+    func testOwner20ActedDisplaySurvivesSwapAndBringForward() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let frameA = CGRect(x: left, y: 0, width: 1920, height: 1080), frameB = CGRect(x: left + 1920, y: 0, width: 1920, height: 1080)
+        func display(_ frame: CGRect, _ id: UInt32) -> StatusItemAnchor.Display {
+            .init(frame: frame, visibleFrame: CGRect(x: frame.minX, y: 0, width: frame.width, height: 1055), id: id)
+        }
+        var swapped = false
+        app.statusDisplays = { swapped ? [display(frameA, 2), display(frameB, 1)] : [display(frameA, 1), display(frameB, 2)] }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        let onA = CGPoint(x: left + 900, y: 500), onB = CGPoint(x: left + 2900, y: 500)
+        var pointer = onA
+        app.statusPointerLocation = { pointer }
+        func screenOfA() -> CGRect { swapped ? frameB : frameA }
+        func swapAndSignal(_ entry: String, file: StaticString = #filePath, line: UInt = #line) {
+            swapped = true; app.displayParametersChanged()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): immediate", file: file, line: line)
+            app.checkStatusItemVisibility()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): settled", file: file, line: line)
+            swapped = false; app.displayParametersChanged()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): swapped back", file: file, line: line)
+        }
+        // Widget red button on A.
+        app.pressIgnition(at: onA); XCTAssertEqual(app.cockpitStatusScreen, frameA)
+        swapAndSignal("widget")
+        // Bring-forward entries with the pointer on B keep A.
+        pointer = onB
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameA, "shortcut bring-forward")
+        app.showConsole(); XCTAssertEqual(app.cockpitStatusScreen, frameA, "menu bring-forward")
+        _ = app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true); XCTAssertEqual(app.cockpitStatusScreen, frameA, "reopen bring-forward")
+        console.pageClosed()
+        // A fresh open follows its own action.
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameB, "fresh shortcut on B")
+        console.pageClosed()
+        // Shortcut on A, then the swap.
+        pointer = onA
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameA)
+        pointer = onB
+        swapAndSignal("shortcut")
+        console.pageClosed()
+        // Menu-bar click on A's copy.
+        let pressed = CGPoint(x: left + 1700, y: 1067)
+        app.statusPressLocation = { _ in pressed }
+        let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
+        XCTAssertEqual(app.cockpitStatusScreen, frameA, "click on A")
+        swapAndSignal("click")
+        console.pageClosed()
+    }
+
     /// G3-46: when macOS hides the icon behind a full menu bar, the cockpit has no anchor to open under and
     /// uses the top-right fallback; once the icon shows again it anchors on the icon.
     func testG3_46HiddenIconGivesNoCockpitAnchor() async throws {
@@ -399,7 +458,17 @@ import XCTest
         var visible = false
         app.statusItemVisibility = { visible }
         app.checkStatusItemVisibility()
+        app.statusMenuBarItems = { [] }
         XCTAssertNil(app.cockpitAnchor, "a hidden icon is not an anchor")
+        // macrev2-1362-3 (D513): hidden on every display, a display without a notch with other status items still gets
+        // the slot left of its leftmost item.
+        if let display = StatusItemAnchor.Display.system().first, display.notchRightEdge == nil, let button = app.statusButtonForTesting {
+            let item = CGRect(x: display.frame.maxX - 300, y: display.frame.maxY - 20, width: 30, height: 18)
+            app.statusMenuBarItems = { [item] }
+            app.statusPointerLocation = { CGPoint(x: display.frame.midX, y: display.frame.midY) }
+            XCTAssertEqual(app.cockpitAnchor, CGRect(x: item.minX - button.bounds.width, y: item.minY, width: button.bounds.width, height: 18))
+            app.statusMenuBarItems = { [] }
+        }
         visible = true
         app.checkStatusItemVisibility()
         if let button = app.statusButtonForTesting, let window = button.window, window.isVisible, window.occlusionState.contains(.visible),

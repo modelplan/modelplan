@@ -449,7 +449,8 @@ struct StatusNoticePresentation {
     /// Build 6 (owner 11-27): the copy on the display the user acted on (`StatusItemAnchor.placement`); a copy behind
     /// the notch never anchors, so the red button no longer opens the cockpit just left of the notch.
     var cockpitAnchor: CGRect? {
-        guard !statusItemHidden, let status, status.isVisible, status.button != nil else { return nil }
+        // macrev2-1362-3: a hidden item (every copy hidden) still gets the per-display fallback from `placement`.
+        guard let status, status.isVisible, status.button != nil else { return nil }
         return cockpitPlacement?.anchor
     }
     /// The status item's display even when the item is squeezed out: the clicked copy's display while that click is
@@ -460,10 +461,13 @@ struct StatusNoticePresentation {
     private var cockpitPlacement: StatusItemAnchor.Placement? {
         guard let button = status?.button else { return nil }
         // macrevc-1283-1: every reported copy carries whether it is drawn, so an occluded one never anchors.
+        // While the item is hidden on every display (`statusItemHidden`), no own copy counts as drawn.
+        let hidden = statusItemHidden
         let window = button.window.map { window in
-            StatusItemAnchor.Known(window.convertToScreen(button.convert(button.bounds, to: nil)), drawn: Self.drawn(window))
+            StatusItemAnchor.Known(window.convertToScreen(button.convert(button.bounds, to: nil)), drawn: !hidden && Self.drawn(window))
         }
-        return StatusItemAnchor.placement(window: window, copies: statusCopyFrames?() ?? otherStatusWindowFrames(button: button),
+        let copies = (statusCopyFrames?() ?? otherStatusWindowFrames(button: button)).map { StatusItemAnchor.Known($0.rect, drawn: !hidden && $0.drawn) }
+        return StatusItemAnchor.placement(window: window, copies: copies,
                                           click: statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
                                           itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness,
                                           menuBarItems: { self.statusMenuBarItems() })
@@ -478,16 +482,20 @@ struct StatusNoticePresentation {
     private static func drawn(_ window: NSWindow) -> Bool { window.isVisible && window.occlusionState.contains(.visible) }
     /// Test seam: the other copies' frames and drawn state (nil reads the real status-bar windows).
     var statusCopyFrames: (@MainActor () -> [StatusItemAnchor.Known])?
-    /// b8-owner-20: the point the latest open acted at: the red button's press, else the pointer at the open (shortcut,
-    /// menu item, reopen, auto-show at ready). Kept while the cockpit is open, so a relayout (a display change, wake)
-    /// stays on that display while it exists; the pointer now only when that point is on no display any more.
-    private(set) var cockpitActedPoint: CGPoint?
+    /// b8-owner-20: where the latest open acted: the red button's press, the status-item press, else the pointer at the
+    /// open (shortcut, menu item, reopen; a kept launch open keeps the one taken when it was kept). Recorded with the
+    /// display's identity (macrev2-1362-1), so a relayout (display change, swap, wake) stays on that display while it
+    /// is connected; a bring-forward of a shown cockpit keeps it (macrev2-1362-2).
+    private(set) var cockpitActed: StatusItemAnchor.Acted?
+    /// The acted-on point of a launch open kept through the pause, replayed with it at ready (macrev2-1362-2).
+    private var launchActed: StatusItemAnchor.Acted?
     /// Test seam for the pointer (production: the window server's cursor position).
     var statusPointerLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     private func cockpitActedDisplayPoint() -> CGPoint? {
-        let displays = statusDisplays()
-        if let point = cockpitActedPoint, StatusItemAnchor.display(at: point, in: displays) != nil { return point }
-        return statusPointerLocation()
+        StatusItemAnchor.actedPoint(cockpitActed, displays: statusDisplays(), pointer: statusPointerLocation())
+    }
+    private func actedNow(openPoint: CGPoint?) -> StatusItemAnchor.Acted {
+        .at(openPoint ?? statusClickAnchor?.point ?? statusPointerLocation(), displays: statusDisplays())
     }
     /// Test seam for the press point; production reads the window server (`StatusItemAnchor.eventScreenPoint`).
     var statusPressLocation: @MainActor (NSEvent) -> CGPoint? = { StatusItemAnchor.eventScreenPoint($0) }
@@ -512,19 +520,21 @@ struct StatusNoticePresentation {
         openConsole(rackEntrance: fromStatusItem, openPoint: fromStatusItem ? nil : openPoint)
     }
 
-    private func openConsole(rackEntrance: Bool, openPoint: CGPoint?) {
+    private func openConsole(rackEntrance: Bool, openPoint: CGPoint?, kept: StatusItemAnchor.Acted? = nil) {
         guard cockpitEntryEnabled, !terminating else { return }
         if lifecyclePaused {
             // An OS pause (sleep, lock, displays off) keeps refusing; only the launch keeps the click.
             guard inLaunchPause else { return }
-            launchOpen = (rackEntrance, openPoint)
+            launchOpen = (rackEntrance, openPoint); launchActed = actedNow(openPoint: openPoint)
             refreshStatusTooltip()
             return
         }
+        let acted = kept ?? actedNow(openPoint: openPoint)
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
-        if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint) }
+        if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
         cockpitOpenPoint = openPoint
-        cockpitActedPoint = openPoint ?? statusPointerLocation()
+        // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
+        if console?.isShowing != true || cockpitActed == nil { cockpitActed = acted }
         composition.dock.acknowledgeCockpitOpening()
         if console == nil {
             console = makeConsole?(composition) ?? EngineRowsConsole(composition: composition)
@@ -758,7 +768,8 @@ struct StatusNoticePresentation {
                 self.allowDockPresentation(); self.dockHelp?.resume(); self.renderMenu()
                 if let open = self.launchOpen {
                     self.launchOpen = nil
-                    if self.console?.isShowing != true, !self.setupActive { self.openConsole(rackEntrance: open.rackEntrance, openPoint: open.openPoint) }
+                    let kept = self.launchActed; self.launchActed = nil
+                    if self.console?.isShowing != true, !self.setupActive { self.openConsole(rackEntrance: open.rackEntrance, openPoint: open.openPoint, kept: kept) }
                     self.refreshStatusTooltip()
                 }
                 Task { [weak self] in await self?.restoreFirstRunIfNeeded() }
@@ -1304,7 +1315,7 @@ struct StatusNoticePresentation {
         guard let status else { return }
         self.status = nil
         if let statusClickMonitor { NSEvent.removeMonitor(statusClickMonitor) }
-        statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActedPoint = nil
+        statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActed = nil; launchActed = nil
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)

@@ -26,15 +26,19 @@ import AppKit
 struct StatusItemAnchor: Equatable {
     struct Display: Equatable {
         let frame: CGRect, visibleFrame: CGRect
+        /// b8-owner-20 (macrev2-1362-1): the display's stable identity (`NSScreenNumber`), nil for synthetic displays.
+        /// An acted-on display is followed by it, not by a global point another display can take over after a swap.
+        let id: UInt32?
         /// Build 6 (owner 11-27): the global x of the camera housing's right edge on a display with a notch, nil
         /// without one. The menu bar shows status items only right of it; a copy at or left of it is behind the notch.
         let notchRightEdge: CGFloat?
-        init(frame: CGRect, visibleFrame: CGRect, notchRightEdge: CGFloat? = nil) {
-            self.frame = frame; self.visibleFrame = visibleFrame; self.notchRightEdge = notchRightEdge
+        init(frame: CGRect, visibleFrame: CGRect, notchRightEdge: CGFloat? = nil, id: UInt32? = nil) {
+            self.frame = frame; self.visibleFrame = visibleFrame; self.notchRightEdge = notchRightEdge; self.id = id
         }
         /// `NSScreen.screens` order: the first is the primary display (the one with the menu bar in the arrangement).
         @MainActor static func system() -> [Display] {
-            NSScreen.screens.map { Display(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: notchRightEdge($0)) }
+            NSScreen.screens.map { Display(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: notchRightEdge($0),
+                                           id: ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value) }
         }
         /// The unobscured top-right area ends at the notch; measured from the right edge by that area's width, so it
         /// does not depend on the coordinate space AppKit reports the area in (same rule as `CockpitScreen`, D378).
@@ -181,17 +185,23 @@ struct StatusItemAnchor: Equatable {
     static func placement(window: Known?, copies others: [Known] = [], click: StatusItemAnchor?, actedAt: CGPoint?,
                           itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat, menuBarItems: () -> [CGRect] = { [] }) -> Placement {
         let reported = (window.map { [$0] } ?? []) + others
-        if let click, let clicked = clickedDisplay(click, displays: displays, menuHeight: menuHeight) {
-            let hiddenHere = Placement(display: clicked, anchor: nil)
+        let acted = actedAt.flatMap { display(at: $0, in: displays) }
+        // macrev2-1362-1: a click is honoured only while it names the display acted on (a swap can hand its old rect to
+        // another display).
+        if let click, let clicked = clickedDisplay(click, displays: displays, menuHeight: menuHeight), acted == nil || acted == clicked {
+            // macrev2-1362-3: the clicked copy went undrawn or behind the notch: the same per-display fallback (D513).
+            func hiddenHere() -> Placement {
+                Placement(display: clicked, anchor: squeezedSlot(on: clicked, items: clicked.notchRightEdge == nil ? menuBarItems() : [], itemWidth: itemWidth,
+                                                                 displays: displays, menuHeight: menuHeight))
+            }
             // The item's current copy on the clicked display, as AppKit reports it now.
             if let current = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == clicked }),
-               !current.drawn || underNotch(current.rect, on: clicked) { return hiddenHere }
+               !current.drawn || underNotch(current.rect, on: clicked) { return hiddenHere() }
             guard let rect = resolve(window: window?.rect, click: click, itemWidth: itemWidth, displays: displays, menuHeight: menuHeight),
                   menuBarDisplay(of: rect, displays: displays, menuHeight: menuHeight) == clicked, !underNotch(rect, on: clicked),
-                  !(window.map { $0.rect == rect && !$0.drawn } ?? false) else { return hiddenHere }
+                  !(window.map { $0.rect == rect && !$0.drawn } ?? false) else { return hiddenHere() }
             return Placement(display: clicked, anchor: rect)
         }
-        let acted = actedAt.flatMap { display(at: $0, in: displays) }
         guard let target = acted ?? window.flatMap({ menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }) ?? displays.first
         else { return Placement(display: nil, anchor: nil) }
         guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target }),
@@ -226,6 +236,25 @@ struct StatusItemAnchor: Equatable {
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 0, rect.height > 0 else { return nil }
             return CGRect(x: rect.minX, y: primary.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
+    }
+
+    /// b8-owner-20 (macrev2-1362-1/-2): where an open acted, kept as the display's identity plus the point.
+    struct Acted: Equatable {
+        let display: UInt32?, point: CGPoint
+        static func at(_ point: CGPoint, displays: [Display]) -> Acted {
+            Acted(display: StatusItemAnchor.display(at: point, in: displays)?.id, point: point)
+        }
+    }
+    /// The point placement uses for `acted` now: on the same display (by identity) after any rearrangement, its
+    /// recorded point while that display still holds it, else that display's centre; a display that is gone, or no
+    /// acted open at all, gives the pointer's display. Synthetic displays without identity fall back to the point.
+    static func actedPoint(_ acted: Acted?, displays: [Display], pointer: CGPoint) -> CGPoint {
+        guard let acted else { return pointer }
+        if let id = acted.display {
+            guard let same = displays.first(where: { $0.id == id }) else { return pointer }
+            return display(at: acted.point, in: [same]) != nil ? acted.point : CGPoint(x: same.frame.midX, y: same.frame.midY)
+        }
+        return display(at: acted.point, in: displays) != nil ? acted.point : pointer
     }
 
     /// The display under `point` (edges count; the first listed wins where two touch), nil when it is on none.

@@ -195,7 +195,7 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         let shown = CGRect(x: -400, y: 1055, width: width, height: 25)
         let press = try XCTUnwrap(StatusItemAnchor.click(pointer: CGPoint(x: shown.midX, y: shown.midY), local: CGPoint(x: width / 2, y: 12),
             buttonBounds: CGRect(x: 0, y: 0, width: width, height: 24), flipped: false, displays: three))
-        XCTAssertEqual(place(window: bigCopy, click: press, at: onBig, on: three), .init(display: crowded, anchor: press.rect))
+        XCTAssertEqual(place(window: bigCopy, click: press, at: press.point, on: three), .init(display: crowded, anchor: press.rect))
     }
 
     /// Displays rearranged while the cockpit is open: the click is stale, so the relayout follows the point the open
@@ -262,5 +262,41 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertTrue(laptop.frame.contains(CGPoint(x: edge.midX, y: edge.midY)))
         let other = CockpitScreen(frame: external.frame, visibleFrame: external.visibleFrame)
         XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: nil, statusScreen: laptop.frame, screens: [other, screen]), screen)
+    }
+
+    // MARK: review round 1 (macrev2-1362-1/-3)
+
+    /// macrev2-1362-1: two connected displays swap places. The acted-on display is followed by its identity: its recorded
+    /// point now lies on the other display, so the acted point becomes the same display's centre; a stale click whose
+    /// rect now lies on the other display is not honoured. A display that is gone gives the pointer's display.
+    func testOwner20SwappedDisplaysKeepTheActedDisplayByIdentity() throws {
+        let a = Display(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055), id: 1)
+        let b = Display(frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1920, y: 0, width: 1920, height: 1055), id: 2)
+        let acted = StatusItemAnchor.Acted.at(CGPoint(x: 1700, y: 1067), displays: [a, b])
+        XCTAssertEqual(acted.display, 1)
+        let a2 = Display(frame: b.frame, visibleFrame: b.visibleFrame, id: 1), b2 = Display(frame: a.frame, visibleFrame: a.visibleFrame, id: 2)
+        let point = StatusItemAnchor.actedPoint(acted, displays: [b2, a2], pointer: CGPoint(x: 100, y: 100))
+        XCTAssertEqual(point, CGPoint(x: a2.frame.midX, y: a2.frame.midY))
+        let aCopy = CGRect(x: 1700, y: 1055, width: width, height: 25)
+        let press = try XCTUnwrap(StatusItemAnchor.click(pointer: CGPoint(x: aCopy.midX, y: aCopy.midY), local: CGPoint(x: width / 2, y: 12),
+            buttonBounds: CGRect(x: 0, y: 0, width: width, height: 24), flipped: false, displays: [b2, a2]))
+        XCTAssertEqual(place(window: aCopy, click: press, at: point, on: [b2, a2]), .init(display: a2, anchor: nil), "the old rect is on B now: not honoured")
+        XCTAssertEqual(StatusItemAnchor.actedPoint(acted, displays: [b2], pointer: CGPoint(x: 100, y: 100)), CGPoint(x: 100, y: 100), "A unplugged")
+        XCTAssertEqual(StatusItemAnchor.actedPoint(nil, displays: [a, b], pointer: CGPoint(x: 5, y: 5)), CGPoint(x: 5, y: 5))
+    }
+
+    /// macrev2-1362-3: a click opened the cockpit from a visible copy on a display without a notch; the menu bar then
+    /// overflowed and the copy went undrawn. The cockpit drops just left of the leftmost visible status item there
+    /// (D513), not the nominal spot; on a notch display it stays the notch edge (nil anchor), and with no item known nil.
+    func testOwner20ClickedCopyGoneUndrawnUsesTheLeftmostItemSlot() throws {
+        let shown = CGRect(x: -400, y: 1055, width: width, height: 25)
+        let press = try XCTUnwrap(StatusItemAnchor.click(pointer: CGPoint(x: shown.midX, y: shown.midY), local: CGPoint(x: width / 2, y: 12),
+            buttonBounds: CGRect(x: 0, y: 0, width: width, height: 24), flipped: false, displays: three))
+        let slot = CGRect(x: -1100 - width, y: 1055, width: width, height: 25)
+        XCTAssertEqual(place(window: shown, drawn: false, click: press, at: press.point, items: crowdedItems, on: three), .init(display: crowded, anchor: slot))
+        XCTAssertEqual(place(window: shown, drawn: false, click: press, at: press.point, on: three), .init(display: crowded, anchor: nil))
+        let laptopPress = try click(laptopCopy)
+        XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], click: laptopPress, at: laptopPress.point,
+                             items: [CGRect(x: 1400, y: 945, width: 30, height: 37)]), .init(display: laptop, anchor: nil), "notch: D378")
     }
 }
