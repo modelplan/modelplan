@@ -26,6 +26,9 @@ export const ROOT = "desktop/native";
 // queue (a shared compile Mac delivers other events first; GUI CI runs them). GeneratedDecoderTests and
 // GeneratedConsentPortTests are frozen (#315); hosted CI skips them too.
 export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTests", "CockpitContextMenuAndReloadTests", "GeneratedDecoderTests", "GeneratedConsentPortTests"]);
+// D480 (11-27): hosted macos-15 measures SettingsB5GridTests a consistent +7 px off (it passes on the owner's GUI runner), so the
+// hosted pool (compile-hosted, D486) never runs these classes; the owner pool and the GUI legs still do.
+export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
 // Past this many touched classes a "targeted" run is just the broad suite again, which overran the 45 minute limit.
@@ -174,6 +177,16 @@ export function withTestTargets(rows, files, changed, read, { seed = false } = {
   return out;
 }
 
+// The rows for the hosted pool: HOSTED_NEVER_RUN classes leave every filter and join every skip pattern. A filter left
+// empty only builds its tests.
+export function forHosted(rows) {
+  return rows.map((r) => {
+    const keep = r.filter && r.filter !== "-" ? r.filter.split("|").filter((c) => !HOSTED_NEVER_RUN.includes(c)).join("|") : r.filter;
+    const mode = r.mode === "filter" && !keep ? "build-tests" : r.mode;
+    return { ...r, filter: keep, mode, skip: [...new Set([...String(r.skip).split("|").filter(Boolean), ...HOSTED_NEVER_RUN])].join("|") };
+  });
+}
+
 export function toTsv(rows) {
   return rows.map((r) => [r.dir, r.scratch, r.mode, r.filter || "-", r.skip, r.flags || "-"].join("\t")).join("\n");
 }
@@ -182,6 +195,8 @@ export function toTsv(rows) {
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
 
 function main(argv) {
+  const hosted = argv.includes("--hosted");
+  argv = argv.filter((a) => a !== "--hosted");
   const seed = argv[0] === "--seed";
   const [base, head] = seed ? [null, argv[1]] : argv;
   if (!head || (!seed && !base)) throw new Error("usage: plan.mjs <base> <head> | plan.mjs --seed <head>");
@@ -196,7 +211,8 @@ function main(argv) {
   const files = list("ls-tree", "-r", "-z", "--name-only", head, "--", ...TREES);
   // PR files are only read as text (git show), never checked out or run here.
   const read = (f) => git("show", `${head}:${f}`);
-  const rows = withTestTargets(plan(changed, files, read), files, changed, read);
+  const owner = withTestTargets(plan(changed, files, read), files, changed, read);
+  const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }
 
