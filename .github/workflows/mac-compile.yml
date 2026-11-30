@@ -120,6 +120,7 @@ jobs:
         env:
           SHA: ${{ steps.pr.outputs.sha }}
           SEED: ${{ steps.pr.outputs.seed }}
+          POOL: ${{ steps.pr.outputs.pool }}
         run: |
           set -eu
           git fetch -q --no-tags --filter=blob:none origin "$SHA"
@@ -127,7 +128,9 @@ jobs:
             # Every package a PR run can build, tests built (not run), each in its own scratch (plan.mjs --seed).
             plan=$(node scripts/mac-compile/plan.mjs --seed "$SHA")
           else
-            plan=$(node scripts/mac-compile/plan.mjs "$(git merge-base origin/main "$SHA")" "$SHA")
+            # D480: the hosted pool leaves out the classes that only pass on the owner's runner (HOSTED_NEVER_RUN in plan.mjs).
+            hosted=; [ "$POOL" != hosted ] || hosted=--hosted
+            plan=$(node scripts/mac-compile/plan.mjs $hosted "$(git merge-base origin/main "$SHA")" "$SHA")
           fi
           { echo "plan<<MAC_COMPILE_PLAN_EOF"; printf '%s\n' "$plan"; echo "MAC_COMPILE_PLAN_EOF"; } >> "$GITHUB_OUTPUT"
           if [ -n "$plan" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
