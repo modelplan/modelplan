@@ -176,6 +176,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let displayName = name(tool.tool)
             if tool.detected {
                 if tool.canRead && isReading(tool.tool) {
+                    // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: the switch reads off
+                    // (it used to read on while disabled, and could not be unticked). It appears on once the account exists.
                     // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
                     // D322: a reader that failed before any account exists says why, with the table's cause and next step.
                     // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
@@ -183,7 +185,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                     let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
                     let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
                     pending.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .added,
-                                                   consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: true,
+                                                   consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
                                                    position: nil, addedCount: ordered.count,
                                                    status: failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
                                                    needsAttention: failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false))

@@ -533,6 +533,8 @@ struct StatusNoticePresentation {
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
         refreshStatusTooltip()
         dockHelp?.refresh()
+        // b8-owner-27: the attach item's checkmark follows a detach or put back made anywhere else.
+        renderMenu()
     }
     /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (G3-128: it
     /// opens under the status item, on the status item's display, whichever display the widget is on). Detached, it always brings the cockpit to the front like a Dock icon
@@ -545,6 +547,11 @@ struct StatusNoticePresentation {
         if let console, console.isShowing, !console.isDetached { console.requestClose(); refreshStatusTooltip(); return }
         statusClickAnchor = nil
         openConsole(rackEntrance: true, openPoint: point)
+    }
+    /// b8-owner-27: the menu bar menu's attach item; the same switch as the cockpit's own detach / put-back key.
+    func toggleCockpitAttachment() {
+        guard let console, console.isShowing else { return }
+        console.setAttached(console.isDetached)
     }
     /// G3-40: the status icon toggles the cockpit where it is, attached or detached. Every other
     /// entry (menu item, shortcut, reopening the app) only ever opens; the ignition follows D204 (`pressIgnition`).
@@ -1429,6 +1436,15 @@ struct StatusNoticePresentation {
             .init(title: nil),
             // WP-17: the item stays enabled during the launch pause; the open is kept until the engine is ready.
             .init(title: cockpitEntryEnabled ? label("Open Cockpit", "打开驾驶舱") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
+        ]
+        // b8-owner-27: while the cockpit is open, one checkable item switches it between attached and detached, like the
+        // strip's detach / put-back key. A constant title; the checkmark is the state.
+        if cockpitEntryEnabled, available, let console, console.isShowing {
+            menuItems.append(.init(title: EngineRowsText.attachToMenuBar.value(language), accessibilityID: "status.attachToMenuBar",
+                                   checked: !console.isDetached,
+                                   action: { [weak self] in self?.toggleCockpitAttachment() }))
+        }
+        menuItems += [
             .init(title: showTitle, accessibilityID: "status.showQuotaWidget", checked: widgetShown,
                   action: showAvailability == .ready ? { [weak self] in Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) } } : nil),
             // D56: shows where the widget is; it turns the widget on first when it is off.

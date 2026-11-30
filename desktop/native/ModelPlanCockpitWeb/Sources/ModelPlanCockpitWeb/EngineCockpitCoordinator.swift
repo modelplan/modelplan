@@ -39,6 +39,8 @@ import ModelPlanWire
   func selectModel(_ id:String?)
   /// Owner 11-19 (#1062): the enlarged field closed.
   func fieldClosed()
+  /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
+  func setAttached(_ attached: Bool)
   /// G3-56: the acknowledged caution identities to restore; applied before the page loads.
   func setAckedCautions(_ ids:[String])
   /// D136: the favourite model ids to restore; applied before the page loads.
@@ -78,6 +80,7 @@ public extension CockpitPageSurface {
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
+  func setAttached(_ attached: Bool) {}
   func setAckedCautions(_ ids:[String]) {}
   func setPinnedModels(_ ids:[String]) {}
   func setPlugins(_ json: Data) {}
@@ -630,6 +633,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func selectModel(_ id: String?) { page?.selectModel(id) }
   /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
   public func fieldClosed() { page?.fieldClosed() }
+  /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
+  public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {

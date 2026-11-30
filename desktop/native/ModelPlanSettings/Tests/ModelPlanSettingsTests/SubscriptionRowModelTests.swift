@@ -166,6 +166,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertEqual(model.detected.map(\.id), ["cursor", "grok"], "a tool already added or already read is not offered again")
         XCTAssertEqual(model.added.map(\.id), ["claude", "codex"], "a tool that reads by default but has no row yet is listed as added")
         XCTAssertEqual(model.added[1].status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertFalse(model.added[1].visible, "b8-owner-25: a reading tool with no subscription yet is never auto-ticked")
         XCTAssertTrue(model.added[1].isPending); XCTAssertFalse(model.added[1].canMoveUp); XCTAssertFalse(model.added[1].canMoveDown)
         XCTAssertEqual(model.detected.map(\.canAdd), [true, false], "a signed-out tool cannot be added yet")
         XCTAssertEqual(model.detected[1].fix?.target, .openTool)

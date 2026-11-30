@@ -2084,7 +2084,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// first spot fully on screen while the rack retracts into the icon; a put back lights the nozzles at the press, the
   /// rack extends from the press while the cockpit flies home (G3-130), catches it, and the nozzles go out once it is
   /// latched.
-  func setAttached(_ attached: Bool) {
+  public func setAttached(_ attached: Bool) {
     guard let window, shellSession.detached == attached else { return }
     finishEntrance()
     if !attached { keyDetach(window) } else { keyPutBack(window) }
