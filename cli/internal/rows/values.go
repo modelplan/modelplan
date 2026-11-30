@@ -208,7 +208,7 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		r, _ := role(v.Kind)
 		key := limitKey(v.Limit)
 		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
-		label := windowLabel(r, key, scope)
+		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
 		mode := ResetModeUnknown
 		switch v.ResetMode {
 		case "fixed":

@@ -4,6 +4,7 @@ package quota
 import (
 	"encoding/json"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -29,6 +30,10 @@ func TestClaudeScopedWeeklyShapes(t *testing.T) {
 			[]string{"weekly//", "weekly/Zephyr 9/unknown"}},
 		{"unknown flat bucket surfaces by name", `{"seven_day":{"utilization":9},"seven_day_haiku_x":{"utilization":3}}`,
 			[]string{"weekly//", "weekly/Haiku x/unknown"}},
+		{"all-models id with a different display name", `{"seven_day":{"utilization":9},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":9,"scope":{"model":{"id":"claude/all_models","display_name":"Weekly"}}},{"kind":"weekly_scoped","group":"weekly","percent":1,"scope":{"model":{"id":"m-1","display_name":"Fable"}}}]}`,
+			[]string{"weekly//", "weekly/Fable/fable"}},
+		{"weekly group with another kind is no scoped entry", `{"seven_day":{"utilization":9},"limits":[{"kind":"weekly_pool","group":"weekly","percent":4,"scope":{"model":{"display_name":"Fable"}}},{"kind":"weekly","group":"weekly","percent":4,"scope":{"model":{"display_name":"Zephyr"}}}]}`,
+			[]string{"weekly//"}},
 		{"opus in limits", `{"seven_day":{"utilization":9},"limits":[{"group":"weekly","kind":"weekly_scoped","percent":5,"scope":{"model":{"display_name":"Opus"}}}]}`,
 			[]string{"weekly//", "weekly/Opus/opus"}},
 	}
@@ -64,5 +69,52 @@ func TestClaudeFableWindowReachesRows(t *testing.T) {
 	}
 	if ids := rows.SanitizeModelIDs([]string{"zephyr 9"}); !reflect.DeepEqual(ids, []string{"unknown"}) {
 		t.Fatalf("unreviewed scope: %v", ids)
+	}
+}
+
+// Invariant: an unreviewed scoped model still names itself on the cockpit/widget row (safe, short form),
+// keeps the "unknown" model scope, and the all-models weekly stays the only primary pool.
+func TestClaudeScopedWindowsProjectToNamedExtras(t *testing.T) {
+	const reset = "2099-01-01T00:00:00Z"
+	for _, c := range []struct{ name, body string }{
+		{"limits list", `{"seven_day":{"utilization":9,"resets_at":"`+reset+`"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":30,"resets_at":"`+reset+`","scope":{"model":{"id":"z9","display_name":"Zephyr 9 <b>x</b>"}}},{"kind":"weekly_scoped","group":"weekly","percent":9,"scope":{"model":{"id":"claude/all_models","display_name":"Weekly"}}},{"kind":"weekly_scoped","group":"weekly","percent":2,"resets_at":"`+reset+`","scope":{"model":{"display_name":"Fable"}}}]}`},
+		{"flat", `{"seven_day":{"utilization":9,"resets_at":"`+reset+`"},"seven_day_zephyr_9":{"utilization":30,"resets_at":"`+reset+`"},"seven_day_overage_included":{"utilization":2,"resets_at":"`+reset+`"}}`},
+	} {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(c.body), &raw); err != nil {
+			t.Fatal(err)
+		}
+		ws, ok := parseClaudeUsage(raw, claudeTestNow)
+		if !ok {
+			t.Fatalf("%s: rejected", c.name)
+		}
+		data, _ := json.Marshal(ws) // through the managed cache, as production does
+		var cached []Window
+		if err := json.Unmarshal(data, &cached); err != nil {
+			t.Fatal(err)
+		}
+		acc := managedRowsAccount("claude", "profile", &Account{Windows: cached}, t.TempDir(), claudeTestNow, false)
+		in := rows.Input{Now: claudeTestNow, ConsentGeneration: 1,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "claude", Generation: 1, State: rows.ConsentAllowed}},
+			Accounts:  []rows.AccountInput{acc}}
+		p := rows.Build(in)
+		if err := rows.Validate(in, p); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var labels []string
+		for _, row := range p.Rows {
+			for _, a := range row.Accounts {
+				for _, w := range a.Windows {
+					if w.LimitKey == "other" {
+						labels = append(labels, w.Label.EN+"/"+strings.Join(w.ModelScope.Models, ","))
+					}
+				}
+			}
+		}
+		sort.Strings(labels)
+		if want := []string{"Fable/fable", "Zephyr/unknown"}; !reflect.DeepEqual(labels, want) {
+			t.Errorf("%s: extras %v want %v", c.name, labels, want)
+		}
 	}
 }
