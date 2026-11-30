@@ -170,13 +170,16 @@ struct StatusItemAnchor: Equatable {
     /// - A current status-item click: the clicked display, anchored by `resolve`; when the item's current copy there is
     ///   undrawn or behind the notch, or the resolved rect is (a width change moved it), no anchor on that display.
     /// - Any other open (`actedAt`): the widget's red button press, else the pointer at the open (shortcut, menu item,
-    ///   reopen, auto-show), else the pointer now. The item's reported copy on that display when it is drawn and not
-    ///   behind the notch, else no anchor on that display.
+    ///   reopen, auto-show), else the pointer now.
+    /// On that display (owner 11-30, D378 per display): the item's reported copy when it is drawn and not behind the
+    /// notch; else, on a display with a notch, no anchor (D378: the cockpit drops from the notch's right edge); else,
+    /// on a display without one whose full menu bar squeezed the item out, the slot just left of the leftmost visible
+    /// status item there (`menuBarItems`, read only then: other apps' status items, ours being the leftmost); else no anchor.
     /// - `actedAt` on no display: the display of the button window, else the first display.
     /// Supersedes build 6's "go to the display that shows the item" and its last-click and no-notch preferences.
     struct Placement: Equatable { let display: Display?; let anchor: CGRect? }
     static func placement(window: Known?, copies others: [Known] = [], click: StatusItemAnchor?, actedAt: CGPoint?,
-                          itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat) -> Placement {
+                          itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat, menuBarItems: () -> [CGRect] = { [] }) -> Placement {
         let reported = (window.map { [$0] } ?? []) + others
         if let click, let clicked = clickedDisplay(click, displays: displays, menuHeight: menuHeight) {
             let hiddenHere = Placement(display: clicked, anchor: nil)
@@ -192,8 +195,37 @@ struct StatusItemAnchor: Equatable {
         guard let target = acted ?? window.flatMap({ menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }) ?? displays.first
         else { return Placement(display: nil, anchor: nil) }
         guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target }),
-              own.drawn, !underNotch(own.rect, on: target) else { return Placement(display: target, anchor: nil) }
+              own.drawn, !underNotch(own.rect, on: target) else {
+            return Placement(display: target, anchor: squeezedSlot(on: target, items: target.notchRightEdge == nil ? menuBarItems() : [], itemWidth: itemWidth, displays: displays, menuHeight: menuHeight))
+        }
         return Placement(display: target, anchor: own.rect)
+    }
+
+    /// Owner 11-30: where a squeezed-out item would sit on a display without a notch: just left of the leftmost status
+    /// item shown in that display's menu bar (new items join the menu bar at the left end), at the item's width. Nil on
+    /// a display with a notch (D378 drops from the notch) or when no status item is known there.
+    static func squeezedSlot(on display: Display, items: [CGRect], itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat) -> CGRect? {
+        guard display.notchRightEdge == nil,
+              let leftmost = items.filter({ menuBarDisplay(of: $0, displays: displays, menuHeight: menuHeight) == display }).min(by: { $0.minX < $1.minX })
+        else { return nil }
+        let width = itemWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? leftmost.width
+        let slot = CGRect(x: leftmost.minX - width, y: leftmost.minY, width: width, height: leftmost.height)
+        return menuBarDisplay(of: slot, displays: [display], menuHeight: menuHeight) == nil ? nil : slot
+    }
+
+    /// Other apps' status items on screen, from the window server (status-window layer, bounds only: no Screen
+    /// Recording permission is needed for them), in AppKit's global bottom-left coordinates.
+    @MainActor static func systemMenuBarItems() -> [CGRect] {
+        guard let primary = NSScreen.screens.first?.frame,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+        let layer = Int(CGWindowLevelForKey(.statusWindow)), own = Int(ProcessInfo.processInfo.processIdentifier)
+        return list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int) == layer, (info[kCGWindowOwnerPID as String] as? Int) != own,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 0, rect.height > 0 else { return nil }
+            return CGRect(x: rect.minX, y: primary.maxY - rect.maxY, width: rect.width, height: rect.height)
+        }
     }
 
     /// The display under `point` (edges count; the first listed wins where two touch), nil when it is on none.

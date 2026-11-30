@@ -343,6 +343,8 @@ import XCTest
         let onLaptop = CGPoint(x: left + 400, y: 500), onExternal = CGPoint(x: left + 2500, y: 700)
         var pointer = onExternal
         app.statusPointerLocation = { pointer }
+        var items = [CGRect]()
+        app.statusMenuBarItems = { items }
         func assertOn(_ display: StatusItemAnchor.Display, anchor: CGRect?, _ entry: String, file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertEqual(app.cockpitStatusScreen, display.frame, entry, file: file, line: line)
             XCTAssertEqual(app.cockpitAnchor, anchor, entry, file: file, line: line)
@@ -381,6 +383,10 @@ import XCTest
         // Only the laptop's window is reported: the external display is never anchored to a projected copy.
         pointer = onExternal
         app.performShortcut(.openCockpit); assertOn(external, anchor: nil, "no projected copy on the external display")
+        console.pageClosed()
+        // The external menu bar is full: the cockpit drops just left of its leftmost status item, on that display.
+        items = [CGRect(x: left + 3000, y: 1415, width: 40, height: 25), CGRect(x: left + 3500, y: 1415, width: 40, height: 25)]
+        app.performShortcut(.openCockpit); assertOn(external, anchor: CGRect(x: left + 3000 - width, y: 1415, width: width, height: 25), "squeezed out")
         console.pageClosed()
     }
 

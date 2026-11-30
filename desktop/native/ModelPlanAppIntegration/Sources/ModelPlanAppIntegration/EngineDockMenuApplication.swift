@@ -465,8 +465,11 @@ struct StatusNoticePresentation {
         }
         return StatusItemAnchor.placement(window: window, copies: statusCopyFrames?() ?? otherStatusWindowFrames(button: button),
                                           click: statusClickAnchor, actedAt: cockpitActedDisplayPoint(),
-                                          itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
+                                          itemWidth: button.bounds.width, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness,
+                                          menuBarItems: { self.statusMenuBarItems() })
     }
+    /// Test seam: other apps' status items on screen (production: the window server's list).
+    var statusMenuBarItems: @MainActor () -> [CGRect] = { StatusItemAnchor.systemMenuBarItems() }
     /// The frames of the item's other status-bar windows (one per menu bar with separate Spaces), when AppKit lists them.
     private func otherStatusWindowFrames(button: NSStatusBarButton) -> [StatusItemAnchor.Known] {
         statusItemWindows().filter { $0 !== button.window && abs($0.frame.width - button.bounds.width) < 1 }
@@ -496,8 +499,9 @@ struct StatusNoticePresentation {
     var statusDisplays: @MainActor () -> [StatusItemAnchor.Display] = { StatusItemAnchor.Display.system() }
 
     /// Build 14c (G3-79): the screen point the latest open came from (the widget's ignition click). Nil for the menu
-    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (build 6, owner 11-27) the
-    /// cockpit opens under the icon on its display, or on the display that shows the icon when the notch hides it there.
+    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (b8-owner-20) the cockpit
+    /// opens on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
+    /// moves to another display (build 6 moved it to the display that showed the icon).
     var cockpitOpenPoint: CGPoint?
     /// D88: `fromStatusItem` is the menu bar icon's own click: the attached cockpit grows out of the icon.
     /// `openPoint` is the click that opened it elsewhere (the widget's ignition): a detached cockpit with no remembered

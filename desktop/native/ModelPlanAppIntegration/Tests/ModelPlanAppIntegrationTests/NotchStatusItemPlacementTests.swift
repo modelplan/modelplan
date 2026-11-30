@@ -33,12 +33,13 @@ final class NotchStatusItemPlacementTests: XCTestCase {
     }
     /// `drawn` is the button window's; `undrawn` lists other copies AppKit reports as not drawn (occluded).
     private func place(window: CGRect?, drawn: Bool = true, copies: [CGRect] = [], undrawn: [CGRect] = [],
-                       click: StatusItemAnchor? = nil, at point: CGPoint? = nil,
+                       click: StatusItemAnchor? = nil, at point: CGPoint? = nil, items: [CGRect] = [],
                        itemWidth: CGFloat? = nil, on arrangement: [Display]? = nil) -> StatusItemAnchor.Placement {
         let reported: [StatusItemAnchor.Known] = copies.map { StatusItemAnchor.Known($0) } + undrawn.map { StatusItemAnchor.Known($0, drawn: false) }
         return StatusItemAnchor.placement(window: window.map { StatusItemAnchor.Known($0, drawn: drawn) }, copies: reported,
                                    click: click, actedAt: point,
-                                   itemWidth: itemWidth ?? width, displays: arrangement ?? displays, menuHeight: menuHeight)
+                                   itemWidth: itemWidth ?? width, displays: arrangement ?? displays, menuHeight: menuHeight,
+                                   menuBarItems: { items })
     }
 
     func testACopyInTheNotchHousingOrLeftOfItIsNotVisible() {
@@ -227,5 +228,39 @@ final class NotchStatusItemPlacementTests: XCTestCase {
                      "saved on the crowded display, now unplugged")
         let placed = place(window: externalCopy, copies: [hiddenCopy], at: onLaptop)
         XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: placed.anchor, statusScreen: placed.display?.frame, screens: screens)?.frame, laptop.frame)
+    }
+
+    // MARK: owner 11-30 correction: D378 per display. Visible icon > notch edge > left of the leftmost status item.
+
+    /// Other apps' status items on the crowded display's full menu bar (ours, the newest, was squeezed out at the left).
+    private var crowdedItems: [CGRect] { [CGRect(x: -1100, y: 1055, width: 40, height: 25), CGRect(x: -1060, y: 1055, width: 30, height: 25),
+                                          CGRect(x: -200, y: 1055, width: 60, height: 25)] }
+
+    /// A display without a notch whose menu bar squeezed the item out: the cockpit drops just left of the leftmost
+    /// visible status item there, on that display. Main hung it from a projection over the app menus.
+    func testOwner20SqueezedOnADisplayWithoutANotchDropsLeftOfTheLeftmostItem() {
+        let slot = CGRect(x: -1100 - width, y: 1055, width: width, height: 25)
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onCrowded, items: crowdedItems, on: three), .init(display: crowded, anchor: slot))
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onCrowded, items: crowdedItems + [bigCopy.offsetBy(dx: -300, dy: 0)], on: three),
+                       .init(display: crowded, anchor: slot), "items on other displays do not count")
+        XCTAssertEqual(place(window: bigCopy, at: onCrowded, items: [], on: three), .init(display: crowded, anchor: nil), "no item known: D378 nominal spot")
+    }
+
+    /// A display with a notch hiding the item: no anchor (D378 drops from the notch's right edge), whatever other items
+    /// sit right of the notch; never the squeezed slot and never another display.
+    func testOwner20NotchDisplayDropsFromTheNotchEvenWithItemsKnown() {
+        let laptopItems = [CGRect(x: 900, y: 945, width: 30, height: 37), CGRect(x: 1400, y: 945, width: 30, height: 37)]
+        XCTAssertEqual(place(window: bigCopy, copies: [hiddenCopy], at: onLaptop, items: laptopItems, on: three), .init(display: laptop, anchor: nil))
+    }
+
+    /// D378 geometry on the built-in display: the edge anchor starts at the notch's right edge and spans the taller
+    /// menu bar (982 - 945 = 37 pt), directly under which the cockpit hangs; on that display, not another.
+    func testOwner20NotchAnchorGeometry() {
+        let screen = CockpitScreen(frame: laptop.frame, visibleFrame: laptop.visibleFrame, notchRightEdge: laptop.notchRightEdge)
+        let edge = CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
+        XCTAssertEqual(edge.minX, 856); XCTAssertEqual(edge.minY, 945); XCTAssertEqual(edge.height, 37)
+        XCTAssertTrue(laptop.frame.contains(CGPoint(x: edge.midX, y: edge.midY)))
+        let other = CockpitScreen(frame: external.frame, visibleFrame: external.visibleFrame)
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: nil, statusScreen: laptop.frame, screens: [other, screen]), screen)
     }
 }
