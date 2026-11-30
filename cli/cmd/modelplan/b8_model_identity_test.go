@@ -62,3 +62,36 @@ func TestB8AntigravityReportedModelsResolve(t *testing.T) {
 		}
 	}
 }
+
+// macrevb-1352-6: the slug of a reviewed Antigravity enum (no picker label) reaches the published roster; an unknown
+// enum adds nothing.
+func TestB8AntigravityReviewedEnumReachesTheRoster(t *testing.T) {
+	models := b8Catalog(t)
+	d := &digest.Digest{Source: digest.ComponentClient, Models: models}
+	var published []wire.CockpitPublicationModel
+	for _, m := range models {
+		published = append(published, wire.CockpitPublicationModel{ID: m.ID})
+	}
+	got := reportedPublishedModels(d, reportedHarnessKey("native:antigravity"), []string{"MODEL_PLACEHOLDER_M318", "gemini-3.8-flash-high", "MODEL_PLACEHOLDER_M999"}, published)
+	if len(got) != 1 || got[0] != "auto:google:0bb591b009df2469" {
+		t.Fatalf("reported = %v, want Gemini 3.8 Flash only", got)
+	}
+	if reportedPublishedModels(d, reportedHarnessKey("native:antigravity"), []string{"MODEL_PLACEHOLDER_M999"}, published) != nil {
+		t.Fatal("an unknown enum produced a roster entry")
+	}
+}
+
+// macrevb-1352-3: the unattributed history ranking never picks an identity by harness map order: an alias two
+// harnesses give to different models drops the row on every run.
+func TestB8UnattributedRankingConflictDropsTheRow(t *testing.T) {
+	models := []digest.Model{
+		{ID: "a", HarnessIDs: map[string][]string{"codex": {"shared-alias"}}},
+		{ID: "b", HarnessIDs: map[string][]string{"claude-code": {"shared-alias"}}},
+	}
+	for i := 0; i < 50; i++ {
+		r := wire.CockpitEntityRanking{Recent7d: wire.CockpitEntityWindow{Top: []wire.CockpitRankedEntity{{Name: "shared-alias"}}}}
+		if got := cockpitPublishedModels(r, models).Recent7d.Top; len(got) != 0 {
+			t.Fatalf("run %d: conflicting aliases ranked as %q", i, got[0].Name)
+		}
+	}
+}

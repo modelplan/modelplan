@@ -480,6 +480,9 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		if slug := antigravityLabelSlug(m.Label); slug != "" {
 			reported = append(reported, slug)
 		}
+		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
+			reported = append(reported, slug)
+		}
 	}
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
@@ -583,4 +586,22 @@ func antigravityLabelSlug(label string) string {
 		return ""
 	}
 	return slug
+}
+
+// antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
+// ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
+// table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
+// opaque and adds nothing.
+var antigravityEnumSlugs = map[string]string{
+	"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
+	"model_placeholder_m298": "gemini-3.7-flash-high", "model_placeholder_m299": "gemini-3.7-flash-medium", "model_placeholder_m300": "gemini-3.7-flash-low",
+	"model_placeholder_m71": "gemini-3.6-flash-high", "model_placeholder_m72": "gemini-3.6-flash-medium", "model_placeholder_m73": "gemini-3.6-flash-low",
+	"model_placeholder_m417": "gemini-4-argon", "model_placeholder_m418": "gemini-4-argon", "model_placeholder_m419": "gemini-4-argon",
+	"model_placeholder_m402": "claude-opus-5-5", "model_placeholder_m50": "gemini-3.1-flash-lite",
+	"model_placeholder_m26": "claude-opus-4-6", "model_placeholder_m35": "claude-sonnet-4-6",
+	"model_placeholder_m36": "gemini-3.1-pro", "model_placeholder_m37": "gemini-3.1-pro", "model_placeholder_m16": "gemini-3.1-pro",
+	"model_placeholder_m18": "gemini-3-flash-preview", "model_placeholder_m84": "gemini-3-flash-preview", "model_placeholder_m47": "gemini-3-flash-preview",
+	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
+	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
+	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
 }

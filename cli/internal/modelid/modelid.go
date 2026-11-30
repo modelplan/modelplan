@@ -131,20 +131,39 @@ func New(models []digest.Model) *Index {
 
 // Resolve maps a raw id a reader recorded for source to a published model id: the reviewed alias for that harness,
 // the published id itself, the shared key, then the key without routing variants. ok is false for an unknown id.
+//
+// An empty source is an unattributed observation (a history ranking row): a reviewed alias then counts only when
+// every harness that lists it names the same model. Any ambiguity stops resolution: a key two models share never
+// falls through to the base key or to another harness's alias (macrevb-1352-3).
 func (x *Index) Resolve(source, raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if x == nil || raw == "" || len(raw) > maxRaw {
 		return "", false
 	}
-	if id, ok := x.exact[Harness(source)][raw]; ok {
-		return id, true
+	if source != "" {
+		if id, ok := x.exact[Harness(source)][raw]; ok {
+			return id, true
+		}
+	} else {
+		found := ""
+		for _, aliases := range x.exact {
+			if id, ok := aliases[raw]; ok {
+				if found != "" && found != id {
+					return "", false
+				}
+				found = id
+			}
+		}
+		if found != "" {
+			return found, true
+		}
 	}
 	if x.ids[raw] {
 		return raw, true
 	}
 	k := Key(raw)
-	if id := x.keys[k]; id != "" {
-		return id, true
+	if id, seen := x.keys[k]; seen {
+		return id, id != ""
 	}
 	if b := Base(k); b != k {
 		if id := x.keys[b]; id != "" {

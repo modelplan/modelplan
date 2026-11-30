@@ -18,11 +18,23 @@ func TestB8AntigravityReportsLabelSlugs(t *testing.T) {
 {"label":"private-label-canary","modelOrAlias":{"model":"MODEL_X"}}]}}}`
 	e := parseAntigravity([]byte(body), now)
 	got := strings.Join(e.ReportedModels, ",")
-	want := "MODEL_OPENAI_GPT_OSS_120B_MEDIUM,MODEL_PLACEHOLDER_M402,MODEL_PLACEHOLDER_M501,MODEL_X,claude-opus-5.5,gemini-4-hydrogen,gpt-oss-120b"
+	want := "MODEL_OPENAI_GPT_OSS_120B_MEDIUM,MODEL_PLACEHOLDER_M402,MODEL_PLACEHOLDER_M501,MODEL_X,claude-opus-5-5,claude-opus-5.5,gemini-4-hydrogen,gpt-oss-120b,gpt-oss-120b-medium"
 	if got != want {
 		t.Fatalf("reportedModels = %q, want %q", got, want)
 	}
 	if len(e.Windows) != 1 || e.Windows[0].Limit != "MODEL_PLACEHOLDER_M501" {
 		t.Fatalf("quota windows changed: %+v", e.Windows)
+	}
+}
+
+// macrevb-1352-6: a model enum ccusage's reviewed table names reports its slug without any label; an enum outside the
+// table adds nothing.
+func TestB8AntigravityReviewedEnumWithoutLabel(t *testing.T) {
+	body := `{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
+{"modelOrAlias":{"model":"MODEL_PLACEHOLDER_M318"},"quotaInfo":{"remainingFraction":0.5,"resetTime":"2026-12-01T00:00:00Z"}},
+{"label":"","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M999"}}]}}}`
+	e := parseAntigravity([]byte(body), now)
+	if got := strings.Join(e.ReportedModels, ","); got != "MODEL_PLACEHOLDER_M318,MODEL_PLACEHOLDER_M999,gemini-3.8-flash-high" {
+		t.Fatalf("reportedModels = %q", got)
 	}
 }

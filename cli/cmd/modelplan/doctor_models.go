@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -76,11 +77,12 @@ func doctorModels(stdout, stderr io.Writer, c common) int {
 		fmt.Fprintln(stderr, "doctor models: publication_unavailable; run modelplan sync")
 		return exitErr
 	}
-	ledger, _ := speed.LoadPerf(st.Dir)
-	rows := unlistedModels(modelid.New(d.Models), ledger, quota.ReadPermitted(quotaPaths(st), time.Now().UTC()).Accounts)
-	message := "Model ids the catalog does not list yet. Paste this output back to the coordinator; it contains no personal data."
+	now := time.Now().UTC()
+	rows := unlistedModels(modelid.New(d.Models), admittedModelLedger(st.Dir, now), quota.ReadPermitted(quotaPaths(st), now).Accounts)
+	// Raw ids are this machine's own records, so the output never claims to be safe to share (macrevb-1352-1).
+	message := "Model ids your tools recorded that the catalog does not list yet. They are local records: review them before sharing."
 	if c.lang == "zh" {
-		message += "\n目录尚未收录的模型 ID。请将完整输出粘贴给协调者；其中不含个人数据。"
+		message += "\n你的工具记录了、但目录尚未收录的模型 ID。这些是本机记录，分享前请先检查。"
 	}
 	if c.json {
 		return printJSON(stdout, struct {
@@ -99,4 +101,18 @@ func doctorModels(stdout, stderr io.Writer, c common) int {
 	}
 	fmt.Fprintln(stdout, message)
 	return 0
+}
+
+// admittedModelLedger is the session ledger exactly as the history view admits it (macrevb-1352-1): nothing while
+// history is off, and only sessions recorded in the current grant epoch of a scope that is allowed now. A denied,
+// revoked or stale-epoch record never reaches the diagnostic.
+func admittedModelLedger(dir string, now time.Time) speed.PerfLedger {
+	if speed.Off() {
+		return speed.PerfLedger{}
+	}
+	ledger, ok := speed.LoadPerf(dir)
+	if !ok {
+		return speed.PerfLedger{}
+	}
+	return speed.PerfView{Ledger: ledger, OK: ok, Now: now}.Admitted(consent.Capture()).Ledger
 }

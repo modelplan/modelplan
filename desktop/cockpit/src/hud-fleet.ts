@@ -32,7 +32,10 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
  const usable=(id:string)=>[...lists.values()].some(l=>carries(l,id));
  // WP-14 (V1-FINAL §5): a session adds its model only when its subscription carries it; a subscription that names neither a model list nor a developer
  // (OpenCode Go, Cursor) cannot say, so its sessions still count. A Claude Code session pointed at another vendor's model is not that subscription's model.
- const recent=[...(data?.details?.sessions??[])].filter(s=>{const at=Date.parse(s.lastObservedAt),bound=sessionMember(members,s),l=bound?lists.get(bound.key):undefined;return !!l&&(!l.list&&l.developer===undefined||carries(l,s.model))&&at>=now-WEEK&&at<=now;}).sort((a,b)=>Date.parse(b.lastObservedAt)-Date.parse(a.lastObservedAt));
+ // macrevb-1352-2: a verified recorded session (its own subscriptionRef) of the week counts like a live one for scope
+ // membership, the same rule as the faders; it is never "running".
+ const observed:readonly {readonly source:string;readonly subscriptionRef:string|null;readonly model:string;readonly effort:string|null;readonly lastObservedAt:string;readonly state?:string}[]=[...(data?.details?.sessions??[]),...(data?.details?.recentSessions??[]).filter(s=>!!s.subscriptionRef)];
+ const recent=[...observed].filter(s=>{const at=Date.parse(s.lastObservedAt),bound=sessionMember(members,s),l=bound?lists.get(bound.key):undefined;return !!l&&(!l.list&&l.developer===undefined||carries(l,s.model))&&at>=now-WEEK&&at<=now;}).sort((a,b)=>Date.parse(b.lastObservedAt)-Date.parse(a.lastObservedAt));
  const latest=new Map<string,string|null>();for(const s of recent)if(!latest.has(s.model))latest.set(s.model,s.effort);
  const running=new Set(recent.filter(s=>s.state==='running').map(s=>s.model));
  const candidates=published.flatMap(m=>{const f=fieldModel(m,shortLabel);return f&&(usable(m.id)||latest.has(m.id))?[f]:[];});

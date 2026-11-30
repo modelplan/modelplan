@@ -128,6 +128,41 @@ func TestSharedKeyIsNeverGuessed(t *testing.T) {
 	}
 }
 
+// macrevb-1352-3: a key two models share stops resolution; it never falls through to a distinct model at the base
+// key. A key no model has may still fall back to the base.
+func TestAmbiguousKeyNeverFallsToBase(t *testing.T) {
+	x := New([]digest.Model{{ID: "a", Name: "Foo 1 High"}, {ID: "b", Name: "foo-1-high"}, {ID: "base", Name: "Foo 1"}})
+	for i := 0; i < 20; i++ {
+		if id, ok := x.Resolve("codex", "foo-1-high"); ok {
+			t.Fatalf("ambiguous key resolved to %q", id)
+		}
+	}
+	if id, ok := x.Resolve("codex", "foo-1-medium"); !ok || id != "base" {
+		t.Fatalf("absent key must fall back to the base model, got %q", id)
+	}
+}
+
+// macrevb-1352-3: an unattributed observation (no source) uses a reviewed alias only when every harness listing it
+// names the same model; two harnesses naming different models leave it unknown on every run (no map order).
+func TestUnattributedAliasConflictStaysUnknown(t *testing.T) {
+	x := New([]digest.Model{
+		{ID: "a", HarnessIDs: map[string][]string{"codex": {"shared-alias"}, "api": {"only-a"}}},
+		{ID: "b", HarnessIDs: map[string][]string{"claude-code": {"shared-alias"}, "copilot": {"only-a"}}},
+		{ID: "c", HarnessIDs: map[string][]string{"codex": {"just-c"}, "api": {"just-c"}}},
+	})
+	for i := 0; i < 50; i++ {
+		if id, ok := x.Resolve("", "shared-alias"); ok {
+			t.Fatalf("conflicting aliases resolved to %q", id)
+		}
+	}
+	if id, ok := x.Resolve("", "just-c"); !ok || id != "c" {
+		t.Fatalf("agreeing aliases: got %q", id)
+	}
+	if id, _ := x.Resolve("codex", "shared-alias"); id != "a" {
+		t.Fatalf("the reader's own harness alias still decides: got %q", id)
+	}
+}
+
 // The reviewed alias for the reader's own harness wins over a key match.
 func TestReviewedAliasFirst(t *testing.T) {
 	x := New([]digest.Model{{ID: "one", Name: "Thing 2"}, {ID: "two", Name: "Other", HarnessIDs: map[string][]string{"codex": {"thing-2"}}}})
