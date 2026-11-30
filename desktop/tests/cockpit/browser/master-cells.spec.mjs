@@ -58,7 +58,7 @@ for(const [locale,cols,l1,est,lasts] of [
   const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-muted)');expect(ink,'the reset line is never coloured').toBe(muted);
   const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-crit-text)');expect(red,'D519: the run-out estimate is always red text (#ff5f5f)').toBe(low);
   const five=cell(page,0,'first');
-  await expect(five.locator('.ql2')).toHaveText(lasts);// D522: a window that lasts to its reset has an empty line 2
+  await expect(five.locator('.ql2')).toHaveCount(0);// D522: a window that lasts to its reset has an empty line 2
   expect(await page.locator('.ck-eng').innerText()).not.toMatch(/够用|lasts/);
   await expect(five).toHaveClass(/\blv-ok\b/);
   // No forecast: no line 2 at all; nothing is ever cut with an ellipsis or says 约.
