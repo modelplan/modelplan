@@ -90,7 +90,11 @@ import XCTest
             XCTAssertEqual(app.cockpitAnchor, StatusItemAnchor.resolve(window: icon, click: nil, itemWidth: button.bounds.width,
                 displays: StatusItemAnchor.Display.system(), menuHeight: NSStatusBar.system.thickness), "the anchor is the icon itself")
         } else {
-            XCTAssertNil(app.cockpitAnchor, "an undrawn icon is no anchor")
+            // D513: an undrawn icon is no anchor; on a display without a notch the slot left of the leftmost other
+            // status item takes its place (the runner's real items gave one), so pin the item list to see the icon alone.
+            XCTAssertNotEqual(app.cockpitAnchor, icon, "an undrawn icon is no anchor")
+            app.statusMenuBarItems = { [] }
+            XCTAssertNil(app.cockpitAnchor, "an undrawn icon and no other item: no anchor (D378)")
         }
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         try await Task.sleep(for: .milliseconds(700)) // longer than a hold would need: there is no hold in v1
