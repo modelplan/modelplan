@@ -100,3 +100,85 @@ func TestB8Owner37ZCodeScanLoginRowNeverSaysKeyMissing(t *testing.T) {
 		})
 	}
 }
+
+// macrevb-1390-1: an upgrade keeps a GLM grant that recorded the default environment-key name while the variable was
+// unset (code before b8-owner-38). Once QR sign-in is complete and allowed with its Keychain choice, the saved-login
+// route is selected and the row leaves key_missing. A working key still takes precedence.
+func TestB8Owner38LegacyUnsetKeyDescriptorYieldsToTheSignIn(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".zcode", "v2")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "setting.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	paths := func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) }
+	b, err := NewSharedBackend(SharedConfig{Detect: func() detect.Report {
+		return detect.Report{Tools: []detect.Tool{{Entry: detect.Entry{ProviderID: "zai", Preferred: "native", ReaderID: "native:zai"}, Detected: true}}}
+	}, Paths: paths, ManualKeyPresent: func(provider string) bool { return quota.ManualKeyPresent(cache, provider) },
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(id string, allow []string, keychain map[string]wire.KeychainChoice) {
+		t.Helper()
+		state := consent.Capture().State()
+		if _, err := b.Grant(context.Background(), wire.ConsentGrantParams{RequestID: id, ExpectStoreEpoch: state.StoreEpoch,
+			ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: allow, Keychain: keychain}); err != nil {
+			t.Fatalf("%s: grant: %v", id, err)
+		}
+	}
+	reason := func(step string) rows.Code {
+		t.Helper()
+		view, err := b.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range view.Projection.Rows {
+			if row.ID == "zai" {
+				return row.Reason.Code
+			}
+		}
+		t.Fatalf("%s: no ZCode row", step)
+		return ""
+	}
+	// Seed the consent the old code wrote: the GLM grant recorded Z_AI_API_KEY as the chosen source.
+	t.Setenv("Z_AI_API_KEY", "fake-legacy-key-0001")
+	grant("legacy", []string{consent.ScopeZaiLocalHistory, consent.ScopeZaiAccountUsageAPIKey}, nil)
+	if got := consent.Capture().State().Tools["zai"].KeyEnv; got != "Z_AI_API_KEY" {
+		t.Fatalf("seed: the legacy descriptor was not recorded: %q", got)
+	}
+	t.Setenv("Z_AI_API_KEY", "")
+	// ZCode then completes its QR sign-in.
+	for _, name := range []string{"config.json", "credentials.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := reason("signed in"); got != rows.CodeConsentRequired {
+		t.Fatalf("signed in: row reason %q, want %q", got, rows.CodeConsentRequired)
+	}
+	grant("allow-login", []string{consent.ScopeZaiAccountUsageSavedLogin}, map[string]wire.KeychainChoice{consent.ScopeZaiAccountUsageSavedLogin: wire.KeychainAllow})
+	if got := reason("allowed"); got != rows.CodeNotReadYet {
+		t.Fatalf("allowed: row reason %q, want %q", got, rows.CodeNotReadYet)
+	}
+	g, ok := paths(consent.Capture()).ReaderAccess.Grants["zai"]
+	if !ok || g.ConfigSource == nil || g.ConfigSource.Tool == "zcode" || g.ConfigSource.SettingsPath != quota.ZCodeLoginDir(home) {
+		t.Fatalf("the saved-login route was not selected: %+v", g.ConfigSource)
+	}
+	// A working explicit key still wins.
+	t.Setenv("Z_AI_API_KEY", "fake-working-key-0002")
+	if g, ok := paths(consent.Capture()).ReaderAccess.Grants["zai"]; ok && g.ConfigSource != nil && g.ConfigSource.SettingsPath == quota.ZCodeLoginDir(home) {
+		t.Fatal("a set environment key must take precedence over the sign-in")
+	}
+	if got := reason("key set"); got == rows.CodeKeyMissing {
+		t.Fatalf("key set: row reason %q", got)
+	}
+}

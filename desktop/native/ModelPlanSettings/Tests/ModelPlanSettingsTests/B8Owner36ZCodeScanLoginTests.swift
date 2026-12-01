@@ -20,14 +20,14 @@ import ModelPlanWire
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
         }).controller
     }
-    private func facts(login state: String = "unset") throws -> WireConsentFacts {
+    private func facts(login state: String = "unset", keychain: String = "unset", standard: String = "unset") throws -> WireConsentFacts {
         var root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
         while root.path != "/", !FileManager.default.fileExists(atPath: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json").path) { root.deleteLastPathComponent() }
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json"))) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         let paths: [Path] = [
-            ("zai.local_history", "zai", "local_log", "unset", true, true),
-            ("zai.account_usage.api_key", "zai", "api_key_api", "unset", true, true),
+            ("zai.local_history", "zai", "local_log", standard, true, true),
+            ("zai.account_usage.api_key", "zai", "api_key_api", standard, true, true),
             (login, "zai", "saved_login_api", state, true, false),
         ]
         object["scopes"] = paths.map { path -> [String: Any] in
@@ -35,7 +35,7 @@ import ModelPlanWire
             value["scope"] = path.scope; value["tool"] = path.tool; value["route"] = path.route; value["state"] = path.state
             value["detected"] = path.detected; value["retired"] = false; value["defaultCheck"] = path.defaultCheck; value["cleanupPending"] = false
             value.removeValue(forKey: "disabledReason")
-            if path.scope == login { value["keychain"] = "unset" } else { value.removeValue(forKey: "keychain") }
+            if path.scope == login { value["keychain"] = keychain } else { value.removeValue(forKey: "keychain") }
             return value
         }
         return try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
@@ -122,6 +122,61 @@ import ModelPlanWire
         let keyRoute = try XCTUnwrap(controller.requestToolChoice("zai", on: true))
         XCTAssertFalse(keyRoute.intent.allowIDs.contains(login), "a reading key route never widens to the sign-in")
     }
+    // MARK: macrevb-1390-2 a standing refusal is never replaced by the inherited tool tick
+
+    func testUntouchedDonePreservesAStandingKeychainDenial() throws {
+        // History allowed, the sign-in allowed with an app-level Keychain denial, first run reopened, Done untouched.
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts(login: "allowed", keychain: "deny", standard: "allowed"))
+        controller.setRowForTesting("zai", state: .needsKeychain, code: "keychain_denied")
+        XCTAssertFalse(controller.savedLoginFollowsTool("zai"))
+        let untouched = controller.firstRunChoiceIntent()
+        XCTAssertFalse(untouched?.keychainIDs.contains(login) ?? false, "the inherited tick sends no saved-login Keychain grant")
+        XCTAssertFalse(untouched?.allowIDs.contains(login) ?? false)
+        let on = controller.requestToolChoice("zai", on: true)
+        XCTAssertFalse(on?.intent.keychainIDs.contains(login) ?? false, "the tool switch does not replace the denial either")
+        controller.cancelConfirmation()
+        // Only the sign-in's own deliberate choice replaces it.
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        let chosen = try XCTUnwrap(controller.firstRunChoiceIntent())
+        XCTAssertTrue(chosen.allowIDs.contains(login)); XCTAssertEqual(chosen.keychainIDs, [login])
+    }
+    func testUntouchedDonePreservesADeniedSignInUntilItIsTickedOnPurpose() throws {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts(login: "denied", standard: "allowed"))
+        controller.setRowForTesting("zai", state: .needsConsent, code: "consent_denied")
+        XCTAssertFalse(controller.isFirstRunOptInChosen(login), "a refused sign-in shows unticked")
+        let untouched = controller.firstRunChoiceIntent()
+        XCTAssertFalse(untouched?.allowIDs.contains(login) ?? false)
+        XCTAssertFalse(untouched?.keychainIDs.contains(login) ?? false)
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        let chosen = try XCTUnwrap(controller.firstRunChoiceIntent())
+        XCTAssertTrue(chosen.allowIDs.contains(login), "the deliberate tick replaces the refusal")
+        XCTAssertEqual(chosen.keychainIDs, [login])
+    }
+
+    // MARK: macrevb-1390-3 the compact switch reflects the sign-in permission and withdraws it
+
+    func testTheSwitchIsOnForAnAllowedSignInAndItsPressWithdrawsIt() throws {
+        // Standard paths refused, only the sign-in granted (the row's Allow reading button).
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts(login: "allowed", keychain: "allow", standard: "denied"))
+        controller.setRowForTesting("zai", state: .fresh, code: "not_read_yet")
+        XCTAssertTrue(controller.isToolReading("zai"), "the switch shows On while the sign-in may be read")
+        let off = try XCTUnwrap(controller.requestToolChoice("zai", on: !controller.isToolReading("zai")))
+        XCTAssertTrue(off.intent.denyIDs.contains(login), "the press is the withdrawal")
+        XCTAssertFalse(off.intent.allowIDs.contains(login))
+        controller.cancelConfirmation()
+        controller.receiveAcceptedFacts(try facts(login: "denied", keychain: "allow", standard: "denied"))
+        XCTAssertFalse(controller.isToolReading("zai"))
+    }
+    func testTheRowButtonNeedsTheSignInPath() throws {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts())
+        XCTAssertTrue(controller.canAllowKeychain(tool: "zai"))
+        XCTAssertFalse(controller.canAllowKeychain(tool: "kimi"), "no saved-login path for that press to grant")
+    }
+
     func testTheOptInLineSaysMacOSMayAskForTheKeychain() {
         XCTAssertTrue(SettingsScopeConsentView.zcodeOptInTitle.chinese.contains("钥匙串"))
         XCTAssertTrue(SettingsScopeConsentView.zcodeOptInTitle.english.contains("Keychain"))

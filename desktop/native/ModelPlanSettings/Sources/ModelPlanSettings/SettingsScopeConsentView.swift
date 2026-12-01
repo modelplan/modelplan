@@ -944,7 +944,7 @@ import ModelPlanWire
     private func canPerformFix(_ row: SubscriptionRow) -> Bool {
         guard let fix = row.fix else { return false }
         switch fix.target {
-        case .allowKeychain: return controller.canMutate
+        case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
         case .retry: return rowActions.retry != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil

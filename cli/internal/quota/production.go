@@ -206,7 +206,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	if g, granted := p.ReaderAccess.Grants["zai"]; keyAllowed && granted && g.ConfigSource != nil && !staleProviderFile {
 		return
 	}
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordChoseSource(r)) {
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, p.Cache))) {
 		return
 	}
 	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(p.Cache, "zai")) {
@@ -342,6 +342,16 @@ func defaultZCodeGrant(home string, state consent.State, mode string, configured
 // route existed; only a recorded key, profile or other backend is a choice of source.
 func zaiRecordChoseSource(r consent.Record) bool {
 	return r.KeyEnv != "" || len(r.Profiles) > 0 || (r.Backend != "" && r.Backend != BackendNative)
+}
+
+// zaiStaleDefaultKeyEnv (macrevb-1390-1): a GLM grant from before b8-owner-38 recorded the default environment-key
+// name although that variable was unset (the app has none). That descriptor names no key that can be read, so it does
+// not take the route from ZCode's QR-code sign-in, which still reads only after its own permission and Keychain choice.
+// A key that is set (or a pasted key), another variable name, a profile or another backend stays a chosen source.
+func zaiStaleDefaultKeyEnv(r consent.Record, cache string) bool {
+	name := nativeReaders["zai"].KeyEnv
+	return r.KeyEnv == name && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) &&
+		os.Getenv(name) == "" && !ManualKeyPresent(cache, "zai")
 }
 
 // glmSourceConfigured: a GLM (Z.ai) source the user already chose in connections.json or
