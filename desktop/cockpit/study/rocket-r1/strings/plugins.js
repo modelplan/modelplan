@@ -110,7 +110,7 @@ register('plugin', {
   calWn5: ['lcd', '五', 'F'],
   calWn6: ['lcd', '六', 'S'],
   // The resource plugin (D324, D327). Lists read CPU · memory · disk.
-  resourcesTitle: ['lcd', '资源占用', 'Resource use'],
+  resourcesTitle: ['lcd', '资源占用', 'Resources'],
   resourcesTitleShort: ['silk', '资源', 'Resources'],
   resourcesSummary: ['text', '显示这台 Mac 的 CPU、内存和磁盘，只在看得见时采样。', 'CPU, memory and disk of this Mac; sampled only while shown.'],
   resourcesCpu: ['lcd', 'CPU', 'CPU'],

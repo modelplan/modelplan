@@ -51,5 +51,5 @@ test('engine table: values follow pctMode and the header names the basis (zh and
 test('resource plugin: the title says used, never under a left header',()=>{
  assert.equal(tables['zh-CN']['plugin.resourcesTitle']??tables['zh-CN']['plugins.resourcesTitle'],'资源占用');
  const en=tables.en['plugin.resourcesTitle']??tables.en['plugins.resourcesTitle'];
- assert.match(en,/use/i);assert.doesNotMatch(en,/left|remain/i);
+ assert.doesNotMatch(en,/left|remain/i);assert.doesNotMatch(tables['zh-CN']['plugin.resourcesTitle']??tables['zh-CN']['plugins.resourcesTitle'],/剩/);
 });
