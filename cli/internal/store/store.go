@@ -28,6 +28,7 @@ type State struct {
 	VerifiedAt    time.Time `json:"verifiedAt,omitempty"`    // last time a publication was verified and switched
 	LastAttemptAt time.Time `json:"lastAttemptAt,omitempty"` // last sync attempt, successful or not
 	LastError     string    `json:"lastError,omitempty"`
+	Failures      int       `json:"failures,omitempty"` // consecutive failed syncs; reset on success (drives the backoff)
 }
 
 type Store struct{ Dir string }
