@@ -22,6 +22,9 @@ COMMITTED_PIN = re.compile(r'"(community|official)"\s*:\s*"[a-f0-9]{64}"')
 RESERVED_SOURCES = (
     ('runtime/', 'runtime/'),
     ('assets/bells/SOURCES.md', 'cockpit/bells/SOURCES.md'),
+    # D454: the owner's blue flame set ships beside the bells (build.mjs) but has its own reserved source folder.
+    ('assets/bells/FLAMES-SOURCES.md', 'cockpit/flames/SOURCES.md'),
+    ('assets/bells/flame-', 'cockpit/flames/assets/flame-'),
     ('assets/hull/SOURCES.md', 'cockpit/hull/SOURCES.md'),
     ('assets/bells/', 'cockpit/bells/assets/'),
     ('assets/hull/', 'cockpit/hull/assets/'),
@@ -162,7 +165,7 @@ def check_app(repo, app):
     _, built = inventory(repo / 'desktop/cockpit/.tmp' / edition, edition)
     if pin != pins[edition] or files != built:
         raise ValueError('Packaged cockpit differs from the canonical build')
-    if pins[edition].encode() not in (app / 'Contents/MacOS/ModelPlanCommunity').read_bytes():
+    if pins[edition].encode() not in (app / 'Contents/MacOS/ModelPlan').read_bytes():
         raise ValueError('Packaged executable does not carry the build pin of its cockpit')
     return {'edition': edition, 'manifestSHA256': pin, 'files': len(files)}
 

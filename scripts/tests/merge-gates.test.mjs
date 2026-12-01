@@ -31,8 +31,11 @@ const pr = (over = {}) => ({
   base: { ref: "main", repo: { full_name: "modelplan/modelplan" } },
   ...over,
 });
-const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [], verified = () => false, prove, p = pr() } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf });
+// D374: a native head also needs the mac-compile success status; the default statuses carry it so unrelated tests stay green.
+const compileOk = { context: "mac-compile", state: "success" };
+const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests });
+const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV, DESIGN and non-GPT verdict blocks are
 // advisory. They never change the PR state; the status description names them after "info:". advisory() reads the
 // evidence part back out of a result: PENDING when the description reports missing or unreadable evidence.
@@ -55,29 +58,19 @@ test("trust needs the login and the numeric id; deleted authors and drafts never
   assert.deepEqual(items.map((x) => x.body), ["z"]);
 });
 
-test("sticky REVIEWER: only the assigned lane's verdict counts; others are advisory", () => {
+test("D395 stateless landing: a REVIEWER assignment never changes what lands; any counting block at the head blocks", () => {
   const t2 = [file("cli/internal/quota/x.go")];
   const rv = (lane) => `REVIEWER: ${lane}`;
   const mixed = [comment(v("block", H, "macrev2")), comment(v("block", H, "macrevb")), comment(v("merge", H, "macrevd"))];
-  assert.equal(evalPr({ files: t2, comments: mixed }).state, R.FAILURE, "no REVIEWER: old behaviour, any block stops it");
-  const ok = evalPr({ files: t2, comments: [comment(rv("macrevd")), ...mixed] });
-  assert.equal(ok.state, R.SUCCESS, "sticky merge passes over other lanes' blocks");
-  assert.match(ok.why, /info: .*\(macrev2\) block/);
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd")), comment(v("block", H, "macrevd")), comment(v("merge", H, "macrev2"))] }).state, R.FAILURE, "sticky block fails");
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd")), comment(v("merge", H, "macrev2"))] }).state, R.PENDING, "other lane merge does not satisfy");
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrev2")), comment(rv("macrevd")), ...mixed] }).state, R.SUCCESS, "latest REVIEWER wins");
-  assert.equal(evalPr({ files: t2, comments: mixed, reviews: [review(rv("macrevd"))] }).state, R.FAILURE, "a REVIEWER line in a review never assigns");
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd")), ...mixed], reviews: [review(rv("macrev2"))] }).state, R.SUCCESS, "a review cannot reassign");
-  for (const bad of ["sonnet", "nosuchlane"]) {
-    const r = evalPr({ files: [file("docs/a.md")], comments: [comment(rv(bad)), comment(v("block", H, "macrev2"))] });
-    assert.equal(r.state, R.FAILURE, `${bad} assignment hides no GPT block`);
-    assert.equal(evalPr({ files: [file("docs/a.md")], comments: [comment(rv(bad))] }).state, R.PENDING, `${bad} assignment holds the PR`);
-    assert.equal(evalPr({ files: t2, comments: [comment(rv(bad)), comment(v("merge", H, bad)), comment(v("merge", H, "macrevd"))] }).state, R.PENDING, `${bad} cannot pass tier 2`);
-  }
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevc")), comment(v("merge", H, "macrevc")), comment(v("merge", H, "macrevd"))] }).state, R.PENDING, "Terra assignment is invalid on tier 2");
-  const stranger = { login: "mallory", id: 5 };
-  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd"), stranger), ...mixed] }).state, R.FAILURE, "untrusted REVIEWER ignored");
+  assert.equal(evalPr({ files: t2, comments: mixed }).state, R.FAILURE, "any block stops it");
+  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd")), ...mixed] }).state, R.FAILURE, "an assignment hides no block");
+  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevd")), comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "any Sol lane's merge lands, whoever is assigned");
+  assert.equal(evalPr({ files: t2, comments: [comment(rv("nosuchlane")), comment(v("merge", H, "macrevd"))] }).state, R.SUCCESS, "an invalid assignment holds nothing");
+  assert.equal(evalPr({ files: t2, comments: [comment(rv("macrevc")), comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "Terra never admits tier 2");
+  assert.equal(evalPr({ files: [file("docs/a.md")], comments: [comment(rv("sonnet")), comment(v("block", H, "macrev2"))] }).state, R.FAILURE, "a GPT block stops tier 0");
+  assert.equal(evalPr({ files: [file("docs/a.md")], comments: [comment(rv("sonnet"))] }).state, R.SUCCESS, "tier 0 needs no verdict, whatever is assigned");
 });
+
 
 test("tier: path rules, test-only rule, override and gate self-protection", () => {
   assert.equal(R.pathTier(["docs/a.md", ".github/workflows/ci.yml", "x.png"]), 0);
@@ -91,6 +84,16 @@ test("tier: path rules, test-only rule, override and gate self-protection", () =
   assert.equal(R.pathTier([R.TIER_TABLE]), 2, "the tier table decides which scenarios need evidence");
   assert.equal(R.pathTier(["docs/a.md", R.TIER_TABLE]), 2);
   assert.equal(R.pathTier([".github/workflows/release.yml"]), 2);
+  // D491 (owner 2026-11-28): cockpit web, the engine store and the cockpit bridge are ordinary code; seams and credentials stay tier 2.
+  for (const p of ["desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController.swift",
+    "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/Store.swift", "desktop/cockpit/src/bridge/host.ts"]) assert.equal(R.pathTier([p]), 1, p);
+  for (const p of ["desktop/native/ModelPlanEngineClient/Sources/ModelPlanEngineClient/Client.swift", "cli/internal/readers/transport.go",
+    "cli/internal/quota/x.go", "cli/internal/connections/c.go", "schema/app-cli/a.json", "cli/internal/swiftwire/w.go", "clients/swift/a.swift"]) assert.equal(R.pathTier([p]), 2, p);
+  // a renamed file contributes its old path (prPaths): the old path under schema/app-cli keeps tier 2, an ordinary rename is tier 1
+  assert.equal(R.pathTier(R.prPaths([{ filename: "docs/moved.json", previous_filename: "schema/app-cli/a.json", status: "renamed" }])), 2);
+  assert.equal(R.pathTier(R.prPaths([{ filename: "desktop/cockpit/src/bridge/b.ts", previous_filename: "desktop/cockpit/src/bridge/a.ts", status: "renamed" }])), 1);
+  // a long list is not tier 2 by itself (the evaluator pages the full REST list)
+  assert.equal(R.pathTier(Array.from({ length: 150 }, (_, k) => `cli/internal/render/f${k}.go`)), 1);
   assert.deepEqual(R.prPaths([file("docs/new.md", { previous_filename: "cli/old.go" })]), ["docs/new.md", "cli/old.go"]);
   const items = R.feed([comment("REVIEW-TIER: 2"), comment("note\nREVIEW-TIER: 0"), comment("REVIEW-TIER: 0", { login: "x", id: 3 })], [review("REVIEW-TIER: 1")]);
   assert.equal(R.tierOverride(items), 2, "override must start the comment; reviews and strangers do not count");
@@ -117,7 +120,7 @@ test("tier gates: tier 1 needs a GPT merge, tier 2 needs a Sol lane, macrev is a
   const t2 = [file("clients/swift/Wire.swift")];
   const glm = comment(`GLMREV: OK @ ${H}`);
   assert.equal(evalPr({ files: t2, comments: [comment(v("merge", H, "macrev")), glm] }).state, R.PENDING);
-  assert.equal(evalPr({ files: t2, comments: [comment(v("block", H, "macrev")), comment(v("merge", H, "macrev2")), glm] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: t2, comments: [comment(v("block", H, "macrev")), comment(v("merge", H, "macrev2")), glm] }).state, R.FAILURE, "D395 stateless: a Terra block blocks tier 2 too");
   // D243: one review gate. A GLM or (sonnet) block is reviewer input, shown in the description, never a FAILURE.
   const glmBlock = evalPr({ files: t2, comments: [comment(v("merge", H, "macrev2")), comment(v("block", H, "glm")), glm] });
   assert.equal(glmBlock.state, R.SUCCESS);
@@ -138,6 +141,30 @@ test("tier gates: tier 1 needs a GPT merge, tier 2 needs a Sol lane, macrev is a
   assert.equal(evalPr({ comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "tier 1 Sol");
 });
 
+test("R13/D482: a PR with a Ledger: G3-nn line is IMPORTANT (at least tier 1), so only a Sol lane lands it", () => {
+  const body = "Ledger: G3-65\nScenarios: V-01";
+  const ledger = pr({ body });
+  assert.ok(R.ledgerPr(ledger));
+  assert.ok(R.ledgerPr(pr({ body: "Summary\n\n- Ledger: G3-26, G3-27 (fix)\nScenarios: none" })));
+  assert.ok(!R.ledgerPr(pr({ body: "Scenarios: none" })));
+  assert.ok(!R.ledgerPr(pr({ body: "Ledger: none\nSee G3-65 elsewhere" })), "only the Ledger line counts");
+  const glm = comment(`GLMREV: OK @ ${H}`);
+  const av = comment(`AUTO-VERIFIED: V-01 @ ${H} gates=ci,gui,review`);
+  const e = (comments, p) => evalPr({ p, files: [file("scripts/tool.mjs")], comments: [...comments, glm, av] });
+  assert.equal(R.pathTier(["scripts/tool.mjs"]), 1, "the files alone are tier 1");
+  assert.equal(e([comment(v("merge", H, "macrevc"))], ledger).state, R.PENDING, "Terra alone is not enough");
+  assert.equal(e([comment(v("merge", H, "macrevc"))], ledger).tier, 1, "D482: no tier-2 floor; the class carries R13");
+  assert.equal(e([comment(v("merge", H, "macrevc"))], ledger).review, R.IMPORTANT);
+  assert.equal(e([comment(v("merge", H, "ghglm"))], ledger).state, R.PENDING, "D482: GLM alone is not enough either");
+  assert.equal(R.evaluatePr({ pr: ledger, items: R.feed([comment(v("merge", H, "ghglm")), glm, av]), files: [file("scripts/tool.mjs")], runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, glmTiers: [1, 2] }).state, R.PENDING, "D482: REVIEW_GLM_TIERS does not widen it");
+  const docsLedger = R.evaluatePr({ pr: ledger, items: R.feed([glm, av]), files: [file("docs/a.md")], runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf });
+  assert.equal(docsLedger.tier, 1, "a docs-only ledger PR is tier 1 (ledgerMinTier)"); assert.equal(docsLedger.state, R.PENDING);
+  assert.equal(e([comment(v("merge", H, "macrev2"))], ledger).state, R.SUCCESS, "Sol lands it");
+  assert.equal(e([comment(v("merge", H, "macrevb"))], ledger).state, R.SUCCESS);
+  assert.equal(e([comment("REVIEW-TIER: 0"), comment(v("merge", H, "macrevc"))], ledger).state, R.PENDING, "an override cannot lower it below tier 1 or make it normal");
+  assert.equal(e([comment(v("merge", H, "macrevc"))], pr({ body: "Scenarios: none" })).state, R.SUCCESS, "a non-ledger PR stays tier 1");
+});
+
 test("workflow reviewer (gh-terra pilot): a Terra lane; its shadow name and other hyphenated names count for nothing", () => {
   assert.ok(R.TERRA_LANES.includes("(gh-terra)"));
   assert.ok(!R.SOL_LANES.includes("(gh-terra)"));
@@ -150,8 +177,7 @@ test("workflow reviewer (gh-terra pilot): a Terra lane; its shadow name and othe
   assert.equal(evalPr({ comments: [comment(v("block", H, "gh-terra")), comment(v("merge", H, "macrevc"))] }).state, R.FAILURE, "a gh-terra block stops tier 1");
   assert.equal(evalPr({ files: t2, comments: [comment(v("merge", H, "gh-terra"))] }).state, R.PENDING, "tier 2 needs Sol");
   const t2Block = evalPr({ files: t2, comments: [comment(v("block", H, "gh-terra")), comment(v("merge", H, "macrev2"))] });
-  assert.equal(t2Block.state, R.SUCCESS, "on tier 2 a Terra block is advice");
-  assert.match(t2Block.why, /info: .*\(gh-terra\) block/);
+  assert.equal(t2Block.state, R.FAILURE, "D395 stateless: any GPT block at the head blocks, Terra on tier 2 too");
   assert.equal(evalPr({ comments: [comment(v("merge", H, "gh-terra-shadow"))] }).state, R.PENDING, "shadow never counts");
   const shadow = evalPr({ comments: [comment(v("block", H, "gh-terra-shadow")), comment(v("merge", H, "macrevc"))] });
   assert.equal(shadow.state, R.SUCCESS, "a shadow block is input");
@@ -159,6 +185,43 @@ test("workflow reviewer (gh-terra pilot): a Terra lane; its shadow name and othe
   assert.equal(evalPr({ comments: [comment(v("merge", H, "gh-terra"), { login: "github-actions[bot]", id: 41898282 })] }).state, R.PENDING, "only the trusted account posts verdicts");
   assert.equal(R.pathTier([".github/workflows/pr-review.yml"]), 2, "the reviewer workflow is gate-self");
   assert.equal(R.pathTier(["scripts/pr-review/brief.mjs"]), 2);
+});
+
+test("Sol workflow reviewer (ghsol, D352): a Sol lane for tiers 1 and 2 and a valid sticky REVIEWER; ghsolshadow counts for nothing", () => {
+  assert.ok(R.SOL_LANES.includes("(ghsol)"));
+  assert.ok(!R.TERRA_LANES.includes("(ghsol)"));
+  assert.ok(!R.SOL_LANES.includes("(ghsolshadow)"));
+  const t2 = [file("clients/swift/Wire.swift")];
+  const rv = (lane) => comment(`REVIEWER: ${lane}`);
+  // tier 1 here is an IMPORTANT path (D395: on a NORMAL PR an assignment pins nothing, see the D395-5 test)
+  for (const files of [[file("scripts/refresh-tool.mjs")], t2]) {
+    const tier = files === t2 ? 2 : 1;
+    assert.equal(evalPr({ files, comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS, `tier ${tier}: ghsol merge passes`);
+    assert.equal(evalPr({ files, comments: [comment(v("block", H, "ghsol")), comment(v("merge", H, "macrev2"))] }).state, R.FAILURE, `tier ${tier}: a ghsol block stops it`);
+    // D395 stateless: an assignment changes nothing; another lane's block blocks, another Sol lane's merge lands.
+    const sticky = evalPr({ files, comments: [rv("ghsol"), comment(v("block", H, "macrevb")), comment(v("merge", H, "ghsol"))] });
+    assert.equal(sticky.state, R.FAILURE, `tier ${tier}: another lane's block stops it whoever is assigned`);
+    assert.match(sticky.why, /reviewer \(ghsol\)/);
+    assert.equal(evalPr({ files, comments: [rv("(ghsol)"), comment(v("merge", H, "macrevb"))] }).state, R.SUCCESS, `tier ${tier}: any Sol lane's merge lands`);
+    assert.equal(evalPr({ files, comments: [rv("ghsol"), comment(v("block", H, "ghsol")), comment(v("merge", H, "macrevb"))] }).state, R.FAILURE, `tier ${tier}: sticky ghsol block fails`);
+    // Shadow: never counts, never assigns; its block is reported only.
+    assert.equal(evalPr({ files, comments: [comment(v("merge", H, "ghsolshadow"))] }).state, R.PENDING, `tier ${tier}: shadow never counts`);
+    const shadow = evalPr({ files, comments: [comment(v("block", H, "ghsolshadow")), comment(v("merge", H, "macrev2"))] });
+    assert.equal(shadow.state, R.SUCCESS, `tier ${tier}: a shadow block is advice`);
+    assert.match(shadow.why, /info: .*\(ghsolshadow\) block/);
+    const badSticky = evalPr({ files, comments: [rv("ghsolshadow"), comment(v("merge", H, "ghsolshadow")), comment(v("merge", H, "macrev2"))] });
+    assert.equal(badSticky.state, R.SUCCESS, `tier ${tier}: a shadow assignment holds nothing (D395 stateless); macrev2's merge lands`);
+  }
+  assert.equal(evalPr({ comments: [comment(v("merge", H, "ghsol"), { login: "github-actions[bot]", id: 41898282 })] }).state, R.PENDING, "only the trusted account posts verdicts");
+  // The comment format the workflow posts: the record and quoted answer first, the VERDICT as the last line.
+  const posted = `**Sol workflow review** (ghsol)\n\n> FOLLOW-UP F1: x\n> Record: ${H}\n> VERDICT: block\n\nVERDICT: merge @ ${H} (ghsol)`;
+  assert.deepEqual([...R.verdicts(R.feed([comment(posted)]), H, [])], [["(ghsol)", "merge"]], "only the unquoted last line is read");
+  // Data-sync admission honours a ghsol assignment on tier 1 and tier 2.
+  assert.equal(evalSync({ comments: [comment("REVIEWER: ghsol"), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  assert.equal(evalSync({ comments: [comment("REVIEW-TIER: 2"), comment("REVIEWER: ghsol"), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  assert.equal(evalSync({ comments: [comment("REVIEWER: ghsol"), comment(v("merge", H, "macrev2"))] }).state, R.FAILURE, "another lane's merge does not admit");
+  assert.equal(R.pathTier([".github/workflows/pr-review-sol.yml"]), 2, "the Sol reviewer workflow is gate-self");
+  assert.equal(R.pathTier(["scripts/pr-review/sol.mjs"]), 2);
 });
 
 test("evidence: an exact-head trusted deferral to #470 clears a scenario, nothing looser does", () => {
@@ -173,6 +236,8 @@ test("evidence: an exact-head trusted deferral to #470 clears a scenario, nothin
 
 test("D97 AUTO-VERIFIED: trusted first line at the exact head clears the listed scenarios, ledger and G3 rows included", () => {
   const docs = [file("docs/evidence.md")];
+  // R13: a ledger PR is tier 2, so every case below also carries the Sol verdict and the GLM review it now needs.
+  const evalPr = (o) => evalPrBase({ ...o, comments: [...(o.comments ?? []), comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)] });
   const ledger = (body) => pr({ title: "Fix G3-07", body: `Ledger: G3-07\n${body}` });
   const av = (ids, sha = H, gates = "ci,gui,review") => `AUTO-VERIFIED: ${ids} @ ${sha} gates=${gates}`;
   assert.equal(evalPr({ p: ledger("Scenarios: V-01, V-02"), files: docs, comments: [comment(`${av("V-01, V-02")}\n\nchecked`)] }).state, R.SUCCESS);
@@ -345,7 +410,7 @@ test("GLM-out fallback: (sonnet) DESIGN/GLMREV pass only inside the window, exac
   const UNTIL = "2026-11-14T12:17:50Z", until = Date.parse(UNTIL);
   const inside = Date.parse("2026-11-09T12:00:00Z"), after = until + 1000;
   const evalFb = ({ comments, files, now = inside, u = until }) => {
-    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmFallbackUntil: u, now });
+    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, glmFallbackUntil: u, now });
     return { ...r, state: marker(r, files === seam ? "GLMREV" : "DESIGN") };
   };
   // window parsing: strict UTC form, at most 8 days ahead
@@ -386,7 +451,7 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
   const until = Date.parse("2026-11-14T12:17:50Z"), now = Date.parse("2026-11-09T12:00:00Z");
   const ui = [file("desktop/native/ModelPlanSettings/Pane.swift")], seam = [file("cli/main.go")];
   const evalFb = ({ comments, files, verified = () => false }) => {
-    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: verified, conf, glmFallbackUntil: until, now });
+    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: verified, conf, glmFallbackUntil: until, now });
     return { ...r, state: marker(r, files === seam ? "GLMREV" : "DESIGN") };
   };
   const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
@@ -413,7 +478,7 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
 test("DESIGN-ACCEPTED: coordinator lift of a GLM or (sonnet) DESIGN fail, exact head, trusted comment first line only", () => {
   const until = Date.parse("2026-11-14T12:17:50Z"), now = Date.parse("2026-11-09T12:00:00Z");
   const evalD = ({ comments, reviews = [], verified = () => false, u = until }) => {
-    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments, reviews), files: [file("desktop/native/ModelPlanSettings/Pane.swift")], runs: greenCi, statuses: [], verifiedEdge: verified, conf, glmFallbackUntil: u, now });
+    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments, reviews), files: [file("desktop/native/ModelPlanSettings/Pane.swift")], runs: greenCi, statuses: [compileOk], verifiedEdge: verified, conf, glmFallbackUntil: u, now });
     return { ...r, state: marker(r, "DESIGN") };
   };
   const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
@@ -691,8 +756,13 @@ test("merge-group evaluation: the group's own CI replaces any stale-base rule", 
   const step = (o = {}) => ({ pr: 7, prResult: ok, mergeProof: { ok: true }, ...o });
   const qci = greenQueue;
   assert.ok(R.QUEUE_WORKFLOWS.includes(".github/workflows/desktop.yml"), "the queue must test the Mac build class");
-  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/official-visuals.yml",
-    ".github/workflows/transport-fuzz.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-harness.yml"], "queue membership is pinned");
+  // D508: every workflow that runs on a push to main is in the queue (scripts/tests/queue-parity.test.mjs enforces the parity).
+  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/dock-host-port.yml",
+    ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml", ".github/workflows/official-visuals.yml", ".github/workflows/repo-checks.yml",
+    ".github/workflows/transport-fuzz.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11-native.yml",
+    ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-harness.yml", ".github/workflows/u14-macos.yml",
+    ".github/workflows/u4-swift-wire.yml", ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+    ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml", ".github/workflows/verification-pointer-helper.yml"], "queue membership is pinned");
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: qci }).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [], queueRuns: qci }).state, R.FAILURE);
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: [] }).state, R.PENDING, "queue CI not started yet");
@@ -849,7 +919,8 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   // desktop/ prefix from the anchored match and let a group skip its Mac checks. Runs the shipped command.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
-  const command = /^\s+elif (git diff .+); then$/m.exec(desktop)[1];
+  // The shipped comparison function (D508: fail closed), then a call to it.
+  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -861,7 +932,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -890,14 +961,19 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope\])/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer)?\])/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
-  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop)\.yml$/.test(p))) {
+  // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
+  // repo-checks has no path filter at all (it runs in full on every push, so in every group).
+  const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
+  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
-    assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
-    const block = /^  pull_request:\n    paths:\n((?:      - .*\n)+)/m.exec(text);
+    if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
+    // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
+    const section = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
+    const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
-    const list = block[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
+    const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
     const re = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]);
     for (const p of list) assert.match(p.replace(/\*\*$/, "x"), re, `${path}: queue-scope misses ${p}`);
     assert.doesNotMatch("docs/unrelated.md", re, `${path}: queue-scope is too wide`);
@@ -906,8 +982,10 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     assert.ok(names.includes("queue-scope") && names.length >= 2, `${path}: queue-scope plus the checked job(s)`);
     for (const job of names.filter((n) => n !== "queue-scope")) {
       const body = new RegExp(`^  ${job}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)[1];
-      assert.match(body, /needs: queue-scope/, `${path}: ${job} must wait for queue-scope`);
-      assert.match(body, /needs\.queue-scope\.outputs\.run == 'true'/, `${path}: ${job} must follow queue-scope`);
+      assert.match(body, /needs: (queue-scope|\[queue-scope, [\w-]+\])/, `${path}: ${job} must wait for queue-scope`);
+      // D489 (macrevb-1320-3): U11's visual job follows queue-scope's own `visual` output, which never reuses the PR head's run.
+      const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'/;
+      assert.match(body, gate, `${path}: ${job} must follow queue-scope`);
     }
   }
   const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
@@ -1366,6 +1444,22 @@ test("no carry without tree equality: hand-resolved conflicts, tree tweaks, octo
   } finally { r.done(); }
 });
 
+test("auto-carry: a shadow lane's verdict never changes the carry or the gate state (Sol SOL-6)", () => {
+  const base = [comment(v("merge", OLD, "macrevc"))];
+  const ref = evalPr({ comments: base, prove: proved() });
+  assert.equal(ref.state, R.SUCCESS);
+  assert.equal(ref.autoCarried, OLD);
+  for (const lane of ["ghsolshadow", "ghglmshadow", "gh-terra-shadow"])
+    for (const sha of [H, OLD])
+      for (const verdict of ["merge", "block"]) {
+        const r = evalPr({ comments: [...base, comment(v(verdict, sha, lane))], prove: proved() });
+        assert.equal(r.state, ref.state, `${lane} ${verdict} @ ${sha.slice(0, 1)}`);
+        assert.equal(r.autoCarried, ref.autoCarried, `${lane} ${verdict} @ ${sha.slice(0, 1)}`);
+      }
+  // Control: a counting or other named lane at the current head still stops the carry.
+  assert.equal(evalPr({ comments: [...base, comment(v("merge", H, "glm"))], prove: proved() }).autoCarried, undefined);
+});
+
 test("auto-carry: the latest posted verdict head is the only candidate; when it is the current head nothing carries, whatever the lane (macrevb-946-1)", () => {
   const t2 = [file("scripts/merge-gates/rules.mjs")];
   const ok = () => ({ ok: true, between: [H] });
@@ -1393,4 +1487,775 @@ test("auto-carry: the latest posted verdict head is the only candidate; when it 
   assert.equal(evalPr({ files: t2, comments: [comment("REVIEWER: macrev2"), oldSol], prove: ok }).state, R.SUCCESS);
   const cur = comment(v("merge", H, "macrevc")), later = comment(v("merge", OLD, "macrev2"));
   assert.equal(R.autoCarry(R.feed([cur, later], []), H, ok)?.from, OLD, "an old-head verdict posted after the current-head one is the candidate");
+});
+
+// macrevb-1108-4: a workflow shadow lane never admits a data-sync PR, and (ghglm) never decides tier 0 (or a tier outside REVIEW_GLM_TIERS).
+test("gh lanes: shadow lanes never admit data-sync; ghglm counts only on its configured tiers, never tier 0", () => {
+  for (const lane of ["ghsolshadow", "ghglmshadow", "gh-terra-shadow"])
+    assert.equal(evalSync({ comments: [comment(v("merge", H, lane))] }).state, R.FAILURE, `${lane} merge does not admit a data-sync PR`);
+  assert.equal(evalSync({ comments: [comment(v("merge", H, "ghsolshadow")), comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "an eligible lane still admits beside a shadow");
+  assert.equal(evalSync({ comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS, "ghsol admits");
+  assert.equal(evalSync({ comments: [comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "ghglm never admits by default (D358/D361: GLM is advisory)");
+  assert.equal(evalSync({ files: [file("cli/internal/quota/x.go")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "ghglm does not admit tier 2 by default");
+  assert.deepEqual(R.eligibleLanes(0), R.eligibleLanes(0, [1, 2]), "tier 0 has no GLM lane for any configuration");
+  assert.ok(!R.eligibleLanes(0, [1, 2]).includes("(ghglm)") && !R.eligibleLanes(0).includes("(ghglm)"));
+  assert.ok(!R.eligibleLanes(1).includes("(ghglm)") && R.eligibleLanes(1, [1]).includes("(ghglm)") && !R.eligibleLanes(2, [1]).includes("(ghglm)") && R.eligibleLanes(2, [2]).includes("(ghglm)"));
+  const docs = [file("docs/a.md")];
+  assert.equal(evalPr({ files: docs, comments: [comment(v("block", H, "ghglm"))] }).state, R.SUCCESS, "a tier-0 ghglm block is advice");
+  // an IMPORTANT tier-1 PR (D482: a credentials/token path); on a NORMAL PR the GLM verdict counts (see the D395 tests)
+  assert.equal(evalPr({ files: [file("cli/internal/setup/oauth_flow.go")], comments: [comment(v("block", H, "ghglm"))] }).state, R.PENDING, "a ghglm block never vetoes an important PR by default");
+  assert.ok(R.isShadowLane("(ghsolshadow)") && R.isShadowLane("gh-terra-shadow") && !R.isShadowLane("(ghsol)"));
+});
+
+// owner D367 addendum: on a PR labelled review:gpt the GPT verdict decides; (ghglm) is advisory whatever REVIEW_GLM_TIERS says.
+test("review:gpt: GLM is advisory and a REVIEWER: ghglm assignment pins nothing on a labelled PR", () => {
+  const labelled = pr({ labels: [{ name: "review:gpt" }] });
+  const files = [file("cli/internal/quota/x.go")];   // tier 2
+  const glmTiers = [1, 2];
+  const ev = (p, comments) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers });
+  // labelled: GLM block + GPT merge -> merge
+  assert.equal(ev(labelled, [comment(v("block", H, "ghglm")), comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  // labelled: GLM merge only -> pending (does not count for merge, even on a tier GLM may decide)
+  assert.equal(ev(labelled, [comment(v("merge", H, "ghglm"))]).state, R.PENDING);
+  // labelled: GLM block alone does not block either
+  assert.equal(ev(labelled, [comment(v("block", H, "ghglm"))]).state, R.PENDING);
+  // unlabelled: unchanged (GLM counts on its tiers: its block vetoes, its merge decides)
+  assert.equal(ev(pr(), [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS);
+  assert.notEqual(ev(pr(), [comment(v("block", H, "ghglm")), comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  // sticky: REVIEWER: ghglm pins an unlabelled PR, but not a labelled one, where ghsol's merge counts
+  const pin = comment("REVIEWER: ghglm");
+  assert.equal(R.reviewerLane(R.feed([pin])), "(ghglm)");
+  assert.equal(R.reviewerLane(R.feed([pin]), true), null);
+  assert.equal(ev(labelled, [pin, comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  // D396: REVIEWER: ghglm / ghsol assigns the workflow reviewer pair, so ghsol's merge counts there too; another lane's does not
+  assert.equal(ev(pr(), [pin, comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  assert.equal(ev(pr(), [pin, comment(v("merge", H, "macrev2"))]).state, R.SUCCESS, "D395 stateless: any Sol lane's merge lands");
+  // a REVIEWER: assignment to another lane still pins a labelled PR
+  assert.equal(R.reviewerLane(R.feed([comment("REVIEWER: ghsol")]), true), "(ghsol)");
+});
+
+// macrev2-1254 (supersedes owner 2026-11-21): a GLM fallback verdict NEVER counts on an IMPORTANT PR; a review:gpt label makes a
+// PR IMPORTANT. The workflow no longer writes the marker and the gate ignores it, marked or not, labelled or not.
+test("review:gpt / IMPORTANT: a GLM fallback verdict (marked or not) is advisory; only an exact-head Sol merge lands the PR", () => {
+  const labelled = pr({ labels: [{ name: "review:gpt" }] });
+  const files = [file("cli/internal/keychain/x.go")];   // tier 2 and IMPORTANT (credentials)
+  const ev = (p, comments) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf });   // REVIEW_GLM_TIERS empty
+  const M = R.GPT_FALLBACK_MARKER;
+  assert.equal(R.gptFallbackVerdict(R.feed([comment(`x\n${M}\nVERDICT: merge @ ${H} (ghglm)`)]), H), null);
+  const marked = (verdict, sha = H) => comment(`GLM review\n\n${M}\n\nVERDICT: ${verdict} @ ${sha} (ghglm)`);
+  for (const p of [labelled, pr()]) {
+    assert.equal(ev(p, [marked("merge")]).state, R.PENDING, "marked GLM merge does not count");
+    assert.equal(ev(p, [comment(v("merge", H, "ghglm"))]).state, R.PENDING, "unmarked GLM merge does not count");
+    assert.equal(ev(p, [marked("block")]).state, R.PENDING, "an advisory GLM block does not veto");
+    assert.equal(ev(p, [marked("merge"), comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "an exact-head Sol merge satisfies it");
+    assert.equal(ev(p, [marked("merge"), comment(v("block", H, "ghsol"))]).state, R.FAILURE, "a Sol block still blocks");
+  }
+  assert.equal(R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers: [2] }).state, R.PENDING, "D482: REVIEW_GLM_TIERS never widens an IMPORTANT PR");
+  assert.equal(R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: [file("cli/internal/quota/x.go")], runs: greenCi, statuses: [], verifiedEdge: () => false, conf }).state, R.SUCCESS, "D482: a tier-2 NORMAL PR lands on the GLM verdict");
+});
+
+test("D374: a native head cannot merge without a mac-compile success status at its head", () => {
+  const native = [file("desktop/native/ModelPlanSettings/Pane.swift")];
+  const merge = [comment(v("merge"))];
+  const r = (o) => evalPr({ files: native, comments: merge, ...o });
+  assert.equal(r({ statuses: [compileOk] }).state, R.SUCCESS, "compile green: the gate passes");
+  const missing = r({ statuses: [] });
+  assert.equal(missing.state, R.PENDING);
+  assert.match(missing.why, /^waiting for mac-compile at this head/);
+  assert.equal(r({ statuses: [{ context: "mac-compile", state: "pending" }] }).state, R.PENDING, "a running compile holds it");
+  assert.equal(r({ statuses: [{ context: "mac-compile", state: "failure" }] }).state, R.FAILURE, "a failed compile blocks it");
+  assert.equal(r({ statuses: [{ context: "other", state: "success" }] }).state, R.PENDING, "only the mac-compile context counts");
+  // A rename out of desktop/native is native too; a PR with no native file never waits for it.
+  assert.equal(evalPr({ files: [file("cli/x.swift", { previous_filename: "desktop/native/x.swift" })], comments: merge, statuses: [] }).state, R.PENDING);
+  assert.equal(evalPr({ files: [file("scripts/tool.mjs")], comments: merge, statuses: [] }).state, R.SUCCESS);
+  // A truncated file list could hide a native file: it waits for the compile too.
+  const many = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`));
+  assert.equal(evalPr({ files: many, comments: merge, statuses: [] }).state, R.PENDING);
+});
+
+// ---- D395/D396 review routing (owner 2026-11-24) ----
+test("D482 routing: privacy/consent/credentials/security, gates/CI/release and ledger PRs are IMPORTANT; the rest is NORMAL", () => {
+  const cls = (paths, extra = {}) => R.reviewClass({ paths, ...extra }).cls;
+  for (const p of [
+    "cli/cmd/modelplan/consent_scopes.go", "cli/internal/keychain/security.go", "cli/internal/diagnostics/bundle.go",
+    "cli/internal/cliupdate/update.go", "claude-code/cli-pin.json", "desktop/native/credential-agent-artifact-pin.json",
+    ".github/workflows/pr-review-sol.yml", ".github/workflows/trusted-mac.yml", ".github/workflows/merge-gates.yml", ".github/workflows/mac-compile.yml",
+    ".github/workflows/cli-release.yml", ".github/actions/build/action.yml", "scripts/merge-gates/rules.mjs", "cli/go.sum",
+    "desktop/native/ModelPlanApp/ModelPlan.entitlements", "cli/internal/setup/oauth_flow.go", "cli/internal/zai/api_key.go",
+  ]) assert.equal(cls([p]), R.IMPORTANT, p);
+  // D482: wire, the Swift<->Go seam, readers, timing/lifecycle and path tier 2 alone are NORMAL now
+  for (const p of [
+    "desktop/native/Sources/ModelPlanCore/Wire.swift", "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/HostDeadlineFence.swift",
+    "cli/internal/readers/transport.go", "cli/internal/appserver/server.go", "cli/internal/quota/x.go",
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineLifecycleController.swift",
+    "desktop/native/Sources/ModelPlanCore/CLITransport.swift", "cli/internal/speed/lock_unix.go", "cli/internal/localusage/codex.go",
+    "desktop/native/ModelPlanShell/MainThreadHangWatchdog.swift", "desktop/cockpit/src/bridge/host.ts",
+    "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift", "cli/internal/render/quota.go",
+    "desktop/cockpit/src/screens/today.ts", "scripts/tool.mjs", "cli/internal/advise/advise.go", "desktop/tests/cockpit/a.spec.mjs",
+    "desktop/tests/cockpit/browser/deadline-refresh.spec.mjs", "desktop/official-visuals/cockpit/throttle/throttle.css",
+    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml", ".github/workflows/e2e-journey.yml",
+  ]) assert.equal(cls([p]), R.NORMAL, p);
+  assert.equal(R.pathTier(["cli/internal/quota/x.go"]), 2, "a tier-2 path ...");
+  assert.equal(cls(["cli/internal/quota/x.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");
+  // spanning native Swift and cockpit web is NORMAL
+  assert.equal(cls(["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StatusItemAnchor.swift", "desktop/cockpit/src/screens/today.ts"]), R.NORMAL);
+  // mixed: one important path makes the whole PR important
+  assert.equal(cls(["scripts/tool.mjs", "desktop/cockpit/src/screens/today.ts", "cli/cmd/modelplan/consent_scopes.go"]), R.IMPORTANT);
+  assert.match(R.reviewClass({ paths: ["scripts/tool.mjs", "cli/cmd/modelplan/consent_scopes.go"] }).why, /^consent: cli\/cmd\/modelplan\/consent_scopes\.go$/);
+  // labels, the ledger line, a trusted REVIEW-TIER: 2, an empty or long file list
+  assert.equal(cls(["scripts/tool.mjs"], { labels: [{ name: "review:codex" }] }), R.IMPORTANT);
+  assert.equal(cls(["scripts/tool.mjs"], { labels: ["review:gpt"] }), R.IMPORTANT);
+  assert.equal(cls(["scripts/tool.mjs"], { ledger: true }), R.IMPORTANT);
+  assert.equal(cls(["scripts/tool.mjs"], { override: 2 }), R.IMPORTANT);
+  assert.equal(cls(["scripts/tool.mjs"], { override: 1 }), R.NORMAL, "a lower override never makes a PR important");
+  assert.equal(cls(["cli/cmd/modelplan/consent_scopes.go"], { override: 1 }), R.IMPORTANT, "... nor normal");
+  assert.equal(cls([]), R.IMPORTANT);
+  assert.equal(cls(["scripts/tool.mjs"], { fileCount: R.REVIEW_ROUTING.maxFiles }), R.IMPORTANT);
+  // the table is valid for Python too (the coordinator reads it): no lookbehind, no named groups, no flags inside
+  for (const a of R.REVIEW_ROUTING.areas) assert.doesNotMatch(a.re, /\(\?[<=!:P]/, a.area);
+  assert.doesNotMatch(R.REVIEW_ROUTING.ledger, /\(\?[<=!:P]/);
+});
+
+test("macrevb-1311-1: an IMPORTANT PR is at least tier 1 (prReview); a NORMAL tier-0 PR needs no verdict", () => {
+  assert.deepEqual(R.prReview({ paths: [".github/workflows/trusted-mac.yml"] }), { tier: 1, cls: R.IMPORTANT, why: "gates-ci: .github/workflows/trusted-mac.yml" });
+  assert.deepEqual(R.prReview({ paths: [".github/workflows/ci.yml"] }), { tier: 1, cls: R.IMPORTANT, why: "gates-ci: .github/workflows/ci.yml" }, "ci is a required gate input");
+  assert.equal(R.prReview({ paths: [".github/workflows/repo-checks.yml"] }).cls, R.IMPORTANT, "repo checks is a required gate input");
+  assert.deepEqual(R.prReview({ paths: [".github/workflows/desktop.yml"] }), { tier: 0, cls: R.NORMAL, why: "no important path" }, "a desktop.yml test leg is NORMAL");
+  assert.equal(R.prReview({ paths: ["docs/a.md"], labels: ["review:gpt"] }).tier, 1);
+  assert.equal(R.prReview({ paths: ["docs/a.md"], renamed: true }).tier, 1);
+  assert.equal(R.prReview({ paths: ["docs/a.md"], override: 0, ledger: true }).tier, 1);
+  assert.deepEqual(R.prReview({ paths: ["docs/a.md"] }), { tier: 0, cls: R.NORMAL, why: "no important path" });
+  // macrevb-1311-4: every workflow that triggers, labels, dispatches or posts reviews or gate inputs is IMPORTANT
+  for (const w of R.prPaths([file(".github/workflows/review-label.yml"), file(".github/workflows/pr-review.yml"), file(".github/workflows/pr-review-sol.yml"),
+    file(".github/workflows/merge-gates.yml"), file(".github/workflows/merge-gates-probe.yml"), file(".github/workflows/mac-compile.yml"),
+    file(".github/workflows/mac-compile-trigger.yml"), file(".github/workflows/mac-compile-sweep.yml"), file(".github/workflows/trusted-mac.yml"),
+    file(".github/workflows/data-sync.yml"), file(".github/workflows/post-merge-hosted.yml"), file(".github/workflows/ci.yml"), file(".github/workflows/repo-checks.yml"), file(".github/workflows/release.yml"),
+    file(".github/workflows/macos-distribution.yml"), file(".github/workflows/u10-candidate.yml")]))
+    assert.equal(R.prReview({ paths: [w] }).cls, R.IMPORTANT, w);
+  const rl = evalPr({ files: [file(".github/workflows/review-label.yml")], comments: [comment(v("merge", H, "ghglm"))] });
+  assert.deepEqual([rl.state, rl.tier, rl.review], [R.PENDING, 1, R.IMPORTANT], "a review-label-only PR waits for Sol");
+  assert.equal(evalPr({ files: [file(".github/workflows/review-label.yml")], comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  const wf = evalPr({ files: [file(".github/workflows/trusted-mac.yml")] });
+  assert.deepEqual([wf.state, wf.tier, wf.review], [R.PENDING, 1, R.IMPORTANT], wf.why);
+  assert.equal(evalPr({ files: [file(".github/workflows/trusted-mac.yml")], comments: [comment(v("merge", H, "macrevb"))] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: [file(".github/workflows/desktop.yml"), file("desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift")], comments: [comment(v("merge", H, "ghglm"))] }).review, R.NORMAL, "a feature PR with a desktop.yml test leg is NORMAL");
+  assert.equal(evalPr({ files: [file("docs/a.md")] }).state, R.SUCCESS, "normal tier 0: no review");
+});
+
+// The shared vectors: decide.py review_class (the coordinator) runs the same "examples" of review-routing.json.
+test("D482 shared examples: reviewClass answers every example of review-routing.json", () => {
+  assert.equal(R.REVIEW_ROUTING.version, 2);
+  assert.ok(R.REVIEW_ROUTING.examples.length >= 20);
+  for (const x of R.REVIEW_ROUTING.examples) {
+    const r = R.reviewClass({ paths: x.paths, labels: x.labels ?? [], override: x.override ?? null, ledger: R.ledgerPr({ body: x.body ?? "" }), renamed: x.renamed ?? false });
+    assert.equal(r.cls, x.cls, JSON.stringify(x));
+    if (x.why) assert.ok(r.why.startsWith(x.why) || r.why.includes(x.why), `${JSON.stringify(x)} -> ${r.why}`);
+  }
+});
+
+test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
+  const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
+  const ui = [file("desktop/cockpit/study/rocket-r1/strings/calendar.js"), file("desktop/cockpit/web/cockpit.css")];
+  const u = evalPr({ p: led, files: ui, comments: [comment(v("merge", H, "ghglm"))] });
+  assert.equal(u.state, R.SUCCESS); assert.equal(u.review, R.NORMAL); assert.equal(u.tier >= 1, true, "still tier 1 or more: a verdict is needed");
+  assert.equal(evalPr({ p: led, files: ui, comments: [] }).state, R.PENDING, "no verdict, no merge");
+  assert.equal(evalPr({ p: led, files: ui, comments: [comment(v("block", H, "ghglm"))] }).state, R.FAILURE);
+  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/web/cockpit.css"), file("cli/internal/localusage/codex.go")]]) {
+    const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
+    assert.equal(r.state, R.PENDING, files[0].filename); assert.equal(r.review, R.IMPORTANT);
+    assert.equal(evalPr({ p: led, files, comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "Sol lands it");
+  }
+});
+
+test("D520 macrevb-1367-1: owner PRs on bridge, validation, admission, clock and navigation files stay IMPORTANT, alone or mixed with UI", () => {
+  const led = pr({ body: "Ledger: G3-130\nScenarios: none" });
+  const hot = ["desktop/cockpit/src/main.ts", "desktop/cockpit/src/schema.ts", "desktop/cockpit/src/session-binding.ts", "desktop/cockpit/src/news-clock.ts", "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWebView.swift", "desktop/cockpit/web/index.html", "desktop/cockpit/web/field.html", "desktop/cockpit/src/field-page.ts", "desktop/cockpit/src/calendar-page.ts", "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsProviderHostText.swift"];
+  for (const f of hot) for (const files of [[file(f)], [file("desktop/cockpit/web/cockpit.css"), file(f)]]) {
+    const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
+    assert.equal(r.state, R.PENDING, f); assert.equal(r.review, R.IMPORTANT, f);
+  }
+  assert.equal(evalPr({ p: led, files: [file("desktop/cockpit/study/rocket-r1/strings/calendar.js")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS, "strings positive control");
+});
+
+test("D520 macrevb-1367-2: a table missing or emptying either pattern keeps ledger PRs IMPORTANT", () => {
+  const t = R.REVIEW_ROUTING, p = ["desktop/cockpit/web/cockpit.css"];
+  assert.equal(R.ledgerUiOnlyWith(t, p), true);
+  assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerUiOnly: undefined }, ["scripts/unknown.mjs"]), false);
+  assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerUiOnly: "" }, ["scripts/unknown.mjs"]), false);
+  assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerHard: undefined }, p), false);
+  assert.equal(R.ledgerUiOnlyWith({ ...t, ledgerHard: "" }, p), false);
+  assert.equal(R.ledgerUiOnlyWith({}, p), false);
+});
+
+test("D395 gate: a NORMAL PR lands on the GLM verdict; an IMPORTANT one still needs a GPT lane", () => {
+  const normal = [file("scripts/tool.mjs")], important = [file("cli/cmd/modelplan/consent_scopes.go")];
+  const mixed = [file("scripts/tool.mjs"), file("cli/internal/setup/oauth_flow.go")];
+  // normal: the exact-head (ghglm) merge is enough; its block blocks; a stale-head GLM verdict is not enough
+  const n = evalPr({ files: normal, comments: [comment(v("merge", H, "ghglm"))] });
+  assert.equal(n.state, R.SUCCESS); assert.equal(n.review, R.NORMAL); assert.match(n.why, /D482 normal/);
+  assert.equal(evalPr({ files: normal, comments: [comment(v("block", H, "ghglm"))] }).state, R.FAILURE);
+  assert.equal(evalPr({ files: normal, comments: [comment(v("merge", "b".repeat(40), "ghglm"))] }).state, R.PENDING);
+  // important (tier 2 here) and mixed (tier 1 + one token path): GLM is advice, a GPT lane decides
+  for (const files of [important, mixed]) {
+    const r = evalPr({ files, comments: [comment(v("merge", H, "ghglm"))] });
+    assert.equal(r.state, R.PENDING); assert.equal(r.review, R.IMPORTANT);
+    assert.equal(evalPr({ files, comments: [comment(v("merge", H, "ghglm")), comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS);
+  }
+  // review:codex makes a normal PR important
+  assert.equal(evalPr({ files: normal, p: pr({ labels: [{ name: "review:codex" }] }), comments: [comment(v("merge", H, "ghglm"))] }).state, R.PENDING);
+});
+
+test("D395 fallback: a NORMAL PR also lands on a Codex verdict, and a GLM verdict counts again on the next head (no sticky state)", () => {
+  const normal = [file("scripts/tool.mjs")], H2 = "c".repeat(40);
+  // GLM out at head A: a Codex lane reviewed it and became the sticky reviewer; its merge counts
+  const codexA = [comment("REVIEWER: macrevb"), comment(v("merge", H, "macrevb"))];
+  assert.equal(evalPr({ files: normal, comments: codexA }).state, R.SUCCESS);
+  // GLM back at head B: the GLM verdict counts although macrevb is still assigned; a GLM block still blocks
+  const atB = (extra) => evalPr({ files: normal, p: pr({ head: { ...pr().head, sha: H2 } }), comments: [...codexA, ...extra] });
+  assert.equal(atB([comment(v("merge", H2, "ghglm"))]).state, R.SUCCESS);
+  assert.equal(atB([comment(v("block", H2, "ghglm")), comment(v("merge", H2, "macrevb"))]).state, R.FAILURE);
+  assert.equal(atB([]).state, R.PENDING);
+  // on an IMPORTANT PR any Sol lane lands it too (D395 stateless), but never Terra or GLM outside a D366 fallback
+  const imp = [file("cli/cmd/modelplan/consent_scopes.go")];
+  assert.equal(evalPr({ files: imp, comments: [comment("REVIEWER: macrevb"), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: [file("cli/internal/setup/oauth_flow.go")], comments: [comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "important tier 1: Terra does not admit");
+  assert.equal(evalPr({ files: [file("cli/internal/quota/x.go")], comments: [comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "D482: normal tier 2: Terra does not admit (D149)");
+});
+
+test("D396 sticky ghsol: the workflow pair accepts the GLM quota-fallback verdict wherever GLM may decide", () => {
+  const pin = comment("REVIEWER: ghsol");
+  // normal PR: counts
+  assert.equal(evalPr({ files: [file("scripts/tool.mjs")], comments: [pin, comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS);
+  // D482: an important PR never lands on GLM, REVIEW_GLM_TIERS=1,2 (D366/D469) included
+  const imp = [file("cli/cmd/modelplan/consent_scopes.go")];
+  const ev = (glmTiers) => R.evaluatePr({ pr: pr(), items: R.feed([pin, comment(v("merge", H, "ghglm"))]), files: imp, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, glmTiers });
+  assert.equal(ev([1, 2]).state, R.PENDING);
+  // important PR outside a fallback: GLM is advice
+  assert.equal(ev([]).state, R.PENDING);
+  assert.deepEqual(R.stickyLanes("(ghsol)", R.eligibleLanes(1, [], R.NORMAL)), ["(ghsol)", "(ghglm)"]);
+  assert.deepEqual(R.stickyLanes("(ghsol)", R.eligibleLanes(1)), ["(ghsol)"]);
+  assert.deepEqual(R.stickyLanes("(macrevb)", R.eligibleLanes(1, [], R.NORMAL)), ["(macrevb)"]);
+});
+
+test("D395-5/6: on a NORMAL PR no assignment pins a lane (a Codex verdict counts under a workflow sticky); any rename is IMPORTANT", () => {
+  const normal = [file("scripts/tool.mjs")];
+  assert.equal(evalPr({ files: normal, comments: [comment("REVIEWER: ghsol"), comment(v("merge", H, "macrevb"))] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: normal, comments: [comment("REVIEWER: ghsol"), comment(v("block", H, "macrevb")), comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "any counting block blocks");
+  // an important PR: no pin either (D395 stateless); any Sol lane's merge lands it
+  assert.equal(evalPr({ files: [file("cli/cmd/modelplan/consent_scopes.go")], comments: [comment("REVIEWER: ghsol"), comment(v("merge", H, "macrevb"))] }).state, R.SUCCESS);
+  // a rename out of an important area, or any rename at all, is important on both gates (the coordinator sees no old path)
+  const mv = [file("cli/internal/metrics/frame.go", { status: "renamed", previous_filename: "cli/internal/appserver/frame.go" })];
+  const r = evalPr({ files: mv, comments: [comment(v("merge", H, "ghglm"))] });
+  assert.equal(r.review, R.IMPORTANT); assert.equal(r.state, R.PENDING);
+  assert.equal(R.reviewClass({ paths: ["src/b.ts"], renamed: R.hasRename([{ filename: "src/b.ts", status: "renamed", previous_filename: "src/a.ts" }]) }).why, "renamed file");
+});
+
+// ---- D481: PR GUI leg ----
+const GM = await import("../merge-gates/gui-map.mjs");
+const guiMap = GM.parseMap(readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json"), "utf8"));
+const RING = "desktop/native/ModelPlanDock/Native/DockInstrumentRenderer.swift";
+const guiRun = (conclusion = "success", id = 50, status = "completed", over = {}) => run(".github/workflows/desktop.yml", conclusion, id, status, {
+  event: "workflow_dispatch", pull_requests: [], display_title: `desktop PR GUI #7 @ ${H}`, actor: ME, triggering_actor: ME, ...over });
+const gjob = (name, conclusion = "success") => ({ name, conclusion });
+const guiJobs = [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)")];
+// What a green run's gui-scope recorded (the notice evaluate.mjs reads back): by default exactly the ring PR's classes.
+const ringRecord = R.requiredGuiClasses([RING], [guiMap]).join(",");
+const evalGui = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))] } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps });
+
+test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
+  const waiting = evalGui();
+  assert.equal(waiting.state, R.PENDING);
+  assert.match(waiting.why, /^waiting for PR GUI run \(classes: (?:\w+, ){2}\w+ \+\d+\)/);
+  assert.ok(waiting.guiClasses.includes("app-integration:D65ZeroQuotaTests"), "the full list is in the logged result");
+  assert.ok(R.description(waiting.why).length <= 140);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.SUCCESS);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun(null, 50, "in_progress")] }).state, R.PENDING, "running");
+  assert.match(evalGui({ runs: [...greenCi, guiRun(null, 50, "queued")] }).why, /^PR GUI run in progress/);
+  const failed = evalGui({ runs: [...greenCi, guiRun("failure")] });
+  assert.equal(failed.state, R.FAILURE);
+  assert.match(failed.why, /^PR GUI run failure \(classes: /);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("cancelled")] }).state, R.FAILURE, "a cancelled newest run is re-dispatched, not a pass");
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success")] }).state, R.PENDING, "jobs not read yet: not a pass");
+  // The run must actually have run a GUI leg: one pool green.
+  // A GUI job skipped before it expanded keeps its matrix expression in the name (gui-scope said run=false).
+  const skipped = evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: [gjob("gui-scope"), gjob("native (${{ matrix.os }})", "skipped")], guiRecord: ringRecord, guiAbsent: "none" })] });
+  assert.equal(skipped.state, R.FAILURE, "its selection found no class: disagrees with the gate's map");
+  assert.match(skipped.why, /^PR GUI run ran no GUI leg, but the map needs classes: /);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)", "skipped")], guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.FAILURE, "an expanded GUI job skipped");
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: [gjob("native (macos-latest) / native (macos-latest)")] })] }).state, R.FAILURE, "no gui-scope");
+  const hosted = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")];
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: hosted, guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.SUCCESS, "hosted pool pair");
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: hosted.slice(0, 2), guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.FAILURE, "half the pair");
+  // The newest bound run decides.
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" }), guiRun("failure", 51)] }).state, R.FAILURE);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("failure", 50), guiRun("success", 51, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.SUCCESS);
+});
+
+test("D481 (macrev2-1310-1): a green run counts only when its recorded class set covers the classes required now", () => {
+  const green = (guiRecord) => [...greenCi, guiRun("success", 50, "completed", { jobs: guiJobs, guiAbsent: "none", ...(guiRecord === undefined ? {} : { guiRecord }) })];
+  assert.equal(evalGui({ runs: green(ringRecord) }).state, R.SUCCESS);
+  assert.equal(evalGui({ runs: green(ringRecord + ",settings:SettingsB5GridTests") }).state, R.SUCCESS, "a larger record is fine");
+  // Same PR, same sha: main's map grows by one class after the run. The old run no longer satisfies the gate.
+  const grown = { ...guiMap, areas: guiMap.areas.map((a) => a.area !== "dock-ring-presentation" ? a
+    : { ...a, classes: { ...a.classes, "app-integration": [...a.classes["app-integration"], "StatusItemAnchorTests"].sort() } }) };
+  assert.equal(R.requiredGuiClasses([RING], [grown]).length, R.requiredGuiClasses([RING], [guiMap]).length + 1, "the requirement grew by one");
+  const stale = evalGui({ runs: green(ringRecord), maps: [grown] });
+  assert.equal(stale.state, R.PENDING);
+  assert.match(stale.why, /^re-run needed: PR GUI run did not cover StatusItemAnchorTests/);
+  // A re-run at the same head that records the grown set passes again.
+  assert.equal(evalGui({ runs: [...green(ringRecord), guiRun("success", 51, "completed", { jobs: guiJobs, guiRecord: R.requiredGuiClasses([RING], [grown]).join(","), guiAbsent: "none" })], maps: [grown] }).state, R.SUCCESS);
+  // No record, an unreadable one, or "none" while classes are required: never a pass.
+  for (const [why, rec] of [["no record", undefined], ["none", "none"], ["unqualified", "D65ZeroQuotaTests"], ["empty", ""], ["junk", "a:b;c"]]) {
+    const r = evalGui({ runs: green(rec) });
+    assert.equal(r.state, R.PENDING, why);
+    assert.match(r.why, /^re-run needed: /, why);
+  }
+});
+
+test("D481 (macrev2-1310-3): the newest same-head run decides whatever its state; its start re-evaluates the PR", () => {
+  const older = guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" });
+  assert.equal(evalGui({ runs: [...greenCi, older] }).state, R.SUCCESS, "first run green");
+  for (const status of ["requested", "queued", "waiting", "pending", "in_progress"]) {
+    const r = evalGui({ runs: [...greenCi, older, guiRun(null, 51, status)] });
+    assert.equal(r.state, R.PENDING, status);
+    assert.match(r.why, /^PR GUI run in progress/, status);
+  }
+  assert.equal(evalGui({ runs: [...greenCi, older, guiRun("failure", 51)] }).state, R.FAILURE, "the second run's completed result");
+  assert.equal(evalGui({ runs: [...greenCi, older, guiRun("success", 51, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.SUCCESS);
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  assert.match(gates, /^    types: \[completed, requested\]$/m, "a run's start is an event");
+  const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
+  // Only a PR GUI run re-evaluates on its start; every other workflow_run still waits for completion.
+  assert.match(jobIf, /\(github\.event_name == 'workflow_run' && github\.event\.action == 'completed' && contains\(fromJSON\('\["pull_request","pull_request_review","merge_group"\]'\)/);
+  const guiClause = /\|\| \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch'.*\n.*\n/.exec(jobIf)?.[0] ?? "";
+  assert.match(guiClause, /startsWith\(github\.event\.workflow_run\.display_title, 'desktop PR GUI #'\)\)/);
+  assert.doesNotMatch(guiClause, /event\.action/, "the PR GUI clause takes requested and completed");
+  const evaluate = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(evaluate, /\/check-runs\/\$\{scope\.id\}\/annotations/, "the record is read from gui-scope's annotations");
+});
+
+test("D481 (macrev2-1310-1 round 2): a required class undeclared at the head holds the PR with \"merge main first\"", () => {
+  // main's map gained StatusItemAnchorTests for the ring after the PR branched; gui-scope found it undeclared at the head,
+  // dropped it from the run and recorded it as absent. The other selected classes ran green: still not a pass.
+  const grown = { ...guiMap, areas: guiMap.areas.map((a) => a.area !== "dock-ring-presentation" ? a
+    : { ...a, classes: { ...a.classes, "app-integration": [...a.classes["app-integration"], "StatusItemAnchorTests"].sort() } }) };
+  const run = (guiAbsent, jobs = guiJobs) => [...greenCi, guiRun("success", 50, "completed", { jobs, guiRecord: ringRecord, guiAbsent })];
+  const r = evalGui({ runs: run("app-integration:StatusItemAnchorTests"), maps: [grown] });
+  assert.equal(r.state, R.PENDING);
+  assert.match(r.why, /^merge main first: class StatusItemAnchorTests does not exist at this head/);
+  // Every selected class absent: the GUI legs were skipped; it is still "merge main first", not a failure.
+  assert.match(evalGui({ runs: run("app-integration:StatusItemAnchorTests", [gjob("gui-scope"), gjob("native (${{ matrix.os }})", "skipped")]), maps: [grown] }).why, /^merge main first: /);
+  assert.match(evalGui({ runs: run("many:40") }).why, /^merge main first: 40 mapped classes do not exist at this head/);
+  // An absent class this gate does not require does not hold it; a missing or unreadable absent record does.
+  assert.equal(evalGui({ runs: run("app-integration:SomeOtherTests") }).state, R.SUCCESS);
+  for (const bad of [undefined, "", "Junk"]) assert.match(evalGui({ runs: run(bad) }).why, /^re-run needed: /, String(bad));
+});
+
+test("D481 (macrev2-1310-4): hashed records stay under the annotation limit and compare with the gate's own selection", () => {
+  const M = GM;
+  // The 3,000-file capped list: every class of the maps is required, and the run records "all@<hash>".
+  const many = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`));
+  const full = R.requiredGuiClasses([], [guiMap], { truncated: true });
+  const allRec = M.makeRecord(full, full);
+  assert.match(allRec, /^all@[0-9a-f]{64}$/);
+  assert.ok(full.join(",").length > 4096, "the plain list would be truncated by GitHub");
+  const cap = (guiRecord) => evalGui({ files: many, runs: [...greenCi, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord, guiAbsent: "none" })] });
+  assert.equal(cap(allRec).state, R.SUCCESS, "a complete capped run passes");
+  assert.match(cap(full.join(",").slice(0, 4096)).why, /^re-run needed: /, "a truncated plain record holds");
+  assert.match(cap(`all@${"0".repeat(64)}`).why, /^re-run needed: PR GUI run's hashed class set/, "another full set holds");
+  assert.match(cap(M.makeRecord(full.slice(1), full)).why, /^re-run needed: /, "one class short holds");
+  // A long selection that is not the full set: "sha256:<hash>:<count>" of exactly the required set.
+  const big = Array.from({ length: 160 }, (_, i) => `ZzLongGeneratedClassNameNumber${String(i).padStart(3, "0")}Tests`);
+  const extra = { ...guiMap, areas: [{ area: "cli-big", paths: ["cli/**"], classes: { "app-integration": big } }] };
+  const req = R.requiredGuiClasses(["cli/x.go"], [guiMap, extra]);
+  const hashRec = M.makeRecord(req, R.requiredGuiClasses([], [guiMap, extra], { truncated: true }));
+  assert.match(hashRec, /^sha256:[0-9a-f]{64}:160$/);
+  const ev = (guiRecord) => evalGui({ files: [file("cli/x.go")], maps: [guiMap, extra], runs: [...greenCi, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord, guiAbsent: "none" })] });
+  assert.equal(ev(hashRec).state, R.SUCCESS);
+  assert.match(ev(hashRec.replace(/:160$/, ":159")).why, /^re-run needed: /);
+  assert.match(ev(M.makeRecord(req.slice(1), [])).why, /^re-run needed: /, "a different set's hash holds");
+  for (const r of [allRec, hashRec, M.makeAbsent(big.map((c) => `app-integration:${c}`))]) assert.ok(r.length <= M.RECORD_MAX && r.length < 4096);
+});
+
+test("D481: only a run bound to this PR's exact head, branch and repository, dispatched by the trusted account, counts", () => {
+  const ok = { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" };
+  for (const [why, over] of [
+    ["another PR in the title", { display_title: `desktop PR GUI #8 @ ${H}` }],
+    ["another head in the title", { display_title: `desktop PR GUI #7 @ ${OLD}` }],
+    ["run at another commit", { head_sha: OLD }],
+    ["another branch", { head_branch: "feature/y" }],
+    ["a fork's run", { head_repository: { full_name: "fork/modelplan" } }],
+    ["untrusted actor", { actor: { login: "guanbear", id: 1 } }],
+    ["untrusted triggering actor", { triggering_actor: { login: "x", id: 2 } }],
+    ["not a dispatch", { event: "push" }],
+    ["another workflow", { path: ".github/workflows/ci.yml", workflow_id: ".github/workflows/ci.yml" }],
+    ["a D112 merge run", { display_title: "desktop PR #7 merged with main" }],
+  ]) assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { ...ok, ...over })] }).state, R.PENDING, why);
+  assert.equal(evalGui({ runs: [...greenCi, guiRun("success", 50, "completed", { ...ok, path: ".github/workflows/desktop.yml@refs/heads/feature/x" })] }).state, R.SUCCESS, "a path with @ref");
+});
+
+test("D481: PRs with no mapped class, drafts and maps-off are unaffected; a PR GUI run never stands in for the PR's own desktop run", () => {
+  assert.equal(evalGui({ files: [file("scripts/tool.mjs")] }).state, R.SUCCESS, "no mapped path");
+  assert.equal(evalGui({ files: [file("desktop/native/ModelPlanDock/README.md")] }).state, R.SUCCESS, "native but unmapped");
+  assert.equal(evalGui({ maps: null }).state, R.SUCCESS, "no map given");
+  assert.equal(evalGui({ maps: [] }).state, R.SUCCESS);
+  assert.match(evalGui({ p: pr({ draft: true }) }).why, /^draft/);
+  // mac-compile is reported first: the coordinator dispatches the PR GUI run only after it passed.
+  assert.match(evalGui({ statuses: [] }).why, /^waiting for mac-compile at this head/);
+  // The PR's pull_request desktop run failed: a newer green PR GUI run (same workflow) must not displace it in ciState.
+  const prDesktopRed = run(".github/workflows/desktop.yml", "failure", 40);
+  const r = evalGui({ runs: [...greenCi, prDesktopRed, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] });
+  assert.equal(r.state, R.FAILURE);
+  assert.match(r.why, /desktop\.yml failure/);
+  // ... and a failed PR GUI run is reported as such, not as a desktop CI failure; an unrequired one is ignored.
+  assert.match(evalGui({ runs: [...greenCi, run(".github/workflows/desktop.yml", "success", 40), guiRun("failure", 50)] }).why, /^PR GUI run failure/);
+  assert.equal(evalGui({ files: [file("scripts/tool.mjs")], runs: [...greenCi, guiRun("failure", 50)] }).state, R.SUCCESS);
+  // A cut-off file list could hide a mapped path: every mapped class is required.
+  const many = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`));
+  const cut = evalGui({ files: many });
+  assert.equal(cut.state, R.PENDING);
+  assert.ok(cut.guiClasses.length > 50);
+  // The head's own map (a PR adding an area) is unioned with main's.
+  const extra = { ...guiMap, areas: [{ area: "cli-test", paths: ["cli/**"], classes: { settings: ["SettingsB5GridTests"] } }] };
+  assert.match(evalGui({ files: [file("cli/main.go")], maps: [guiMap, extra] }).why, /^waiting for PR GUI run \(classes: SettingsB5GridTests\)/);
+});
+
+test("D481: desktop.yml's PR GUI title is what the gate binds, and merge-gates re-evaluates on it with the map checked out", () => {
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const fmt = /^run-name: .*format\('(desktop PR GUI #\{0\} @ \{1\})', inputs\.pr, inputs\.sha\)/m.exec(desktop)?.[1];
+  assert.ok(fmt, "run-name formats the PR GUI title from pr and sha");
+  assert.match(fmt.replace("{0}", "7").replace("{1}", H), R.PR_GUI_TITLE);
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const sparse = /sparse-checkout: \|\n((?:\s+\S+\n)+)/.exec(gates)[1].trim().split(/\s+/);
+  assert.ok(sparse.includes("desktop/native/tools/ci"), "main's GUI test map reaches the gate");
+  const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
+  assert.match(jobIf, /\|\| \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.path == '\.github\/workflows\/desktop\.yml'\n\s+&& startsWith\(github\.event\.workflow_run\.display_title, 'desktop PR GUI #'\)\)\n/);
+  // desktop.yml sets run-name, so workflow_run.name is the run title, never "desktop": match by path.
+  assert.doesNotMatch(jobIf, /workflow_run\.name == 'desktop'/, "the PR GUI clause must not match the workflow name");
+  assert.match(jobIf, /workflow_run\.path == '\.github\/workflows\/desktop\.yml'/);
+  const evaluate = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(evaluate, /guiMaps: maps/, "evaluate.mjs passes the maps");
+  assert.match(evaluate, /wr\.event === "workflow_dispatch"/, "a PR GUI run re-evaluates its PR");
+});
+
+// ---- D488 (owner 2026-11-28): merge-queue GUI leg for the group tail only ----
+const D = await import("../merge-gates/gui-defer.mjs");
+const GUI_JOB = "native (macos-latest) / native (macos-latest)";
+const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
+const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
+const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
+  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
+const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
+const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success")];
+const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
+  djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
+
+test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
+  const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
+  // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
+  const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;
+  assert.match(cond, clause);
+  const runs = (result, own) => result !== "success" || own !== "false";
+  assert.equal(runs("success", "false"), false, "covered: defers");
+  assert.equal(runs("failure", "false"), true, "own=false written but the job failed: runs");
+  assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
+  assert.equal(runs("success", "true"), true);
+  // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
+  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
+  assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
+});
+
+test("D488 gate: a deferred GUI leg passes only with a verified covering run", () => {
+  const cover = { record: { runId: 902, sha: SHA3 }, run: coverRun(), jobs: coverJobs, contains: true };
+  const leg = (jobs, c, o = {}) => R.guiLegState(jobs, { cover: c, groupSha: SHA1, runId: 901, ...o });
+  const ok = leg(deferred, cover);
+  assert.equal(ok.state, R.SUCCESS);
+  assert.equal(ok.why, "GUI leg covered by #1306 merge_group run 902");
+  // Not covered: every unverifiable piece fails closed.
+  assert.equal(leg(deferred, null).state, R.FAILURE, "cover not read");
+  assert.equal(leg(deferred, { ...cover, contains: false }).state, R.FAILURE, "covering commit does not contain the group");
+  assert.equal(leg(deferred, { ...cover, contains: undefined }).state, R.FAILURE, "containment not proven");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ event: "workflow_dispatch" }) }).state, R.FAILURE, "not a merge_group run");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ head_repository: { full_name: "fork/modelplan" } }) }).state, R.FAILURE, "another repository");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ path: ".github/workflows/ci.yml" }) }).state, R.FAILURE, "another workflow");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ head_branch: "feature/x" }) }).state, R.FAILURE, "not a queue branch");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ id: 901 }) }, {}).state, R.FAILURE, "this group's own run");
+  assert.equal(leg(deferred, { ...cover, run: coverRun({ head_sha: SHA1 }) }).state, R.FAILURE, "same commit");
+  assert.equal(leg(deferred, { ...cover, record: { runId: 903, sha: SHA3 } }).state, R.FAILURE, "record names another run");
+  assert.equal(leg(deferred, { ...cover, jobs: [djob("gui-scope", "success"), djob(GUI_JOB, "failure")] }).state, R.FAILURE, "covering GUI leg failed");
+  assert.equal(leg(deferred, { ...cover, jobs: [djob("gui-scope", "success"), djob(GUI_JOB, "in_progress")] }).state, R.FAILURE, "covering GUI leg unfinished");
+  assert.equal(leg(deferred, { ...cover, jobs: [djob("gui-scope", "success"), djob(GUI_JOB, "skipped")] }).state, R.FAILURE, "covering run skipped its GUI leg");
+  assert.equal(leg(deferred, { ...cover, jobs: [djob("queue-scope", "success", [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }]), djob(GUI_JOB, "skipped")] }).state, R.FAILURE, "'not needed' never covers");
+  assert.equal(leg(deferred, { ...cover, jobs: [djob(GUI_JOB, "success")] }).state, R.FAILURE, "covering run without gui-scope");
+  assert.equal(leg(deferred, { ...cover, jobs: null }).state, R.FAILURE, "covering jobs not read");
+  // D524: the deferred group skipped native-headless; the head's must be green too.
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], cover).state, R.SUCCESS, "non-head headless skipped, head's succeeded");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "failure") : j) }).state, R.FAILURE, "head's headless failed");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "skipped") : j) }).state, R.FAILURE, "head's headless skipped");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.filter((j) => j.name !== HL_JOB) }).state, R.FAILURE, "head's headless missing");
+  // The claim is the step, not the job: a green gui-defer without the covered step (own=true) needs its own GUI leg.
+  const noStep = deferred.map((j) => j.name === "gui-defer" ? djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "skipped" }]) : j);
+  assert.equal(leg(noStep, cover).state, R.FAILURE, "own=true but no GUI leg ran");
+  assert.equal(leg(deferred.map((j) => j.name === "gui-defer" ? { ...j, conclusion: "failure" } : j), cover).state, R.FAILURE, "defer failed");
+  // An own GUI leg still decides by itself; a cover cannot rescue a failed one.
+  assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "failure")], cover).state, R.FAILURE);
+  assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "success")], null).state, R.SUCCESS);
+  // Through evaluateGroup.
+  const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i }));
+  const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: deferred, guiCover: c, groupSha: SHA1, desktopRunId: 901 });
+  assert.equal(g(cover).state, R.SUCCESS);
+  assert.equal(g(null).state, R.FAILURE);
+  assert.equal(R.parseCoverRecord(`run=902 sha=${SHA3}`).runId, 902);
+  for (const bad of ["run=902", `run=0 sha=${SHA3}`, `run=902 sha=${SHA3} x`, null]) assert.equal(R.parseCoverRecord(bad), null, String(bad));
+  assert.equal(R.queuePrOf(`refs/heads/gh-readonly-queue/main/pr-12-${SHA1}`), 12);
+  assert.equal(R.queuePrOf("refs/heads/gh-readonly-queue/main/pr-12-x"), null);
+});
+
+// A stub GitHub: a scripted queue per poll (last one repeats), merge_group runs, jobs per run id, compare per head.
+// mainRules: the text of main's scripts/merge-gates/rules.mjs the defer reads (default: this checkout's, which carries
+// the D488 marker); a function gets the call count; null = unreadable.
+const NEW_RULES = readFileSync(join(root, "scripts/merge-gates/rules.mjs"), "utf8");
+function stubGh({ queues, runs = () => [], jobs = {}, compare = {}, graphqlFail = 0, mainRules = NEW_RULES }) {
+  let rulesReads = 0;
+  let poll = 0, gfails = 0;
+  const calls = [];
+  return {
+    calls,
+    graphql: async (q) => {
+      calls.push("graphql");
+      if (gfails++ < graphqlFail) throw new Error("graphql down");
+      const nodes = queues[Math.min(poll++, queues.length - 1)];
+      return { repository: { mergeQueue: { entries: { nodes } } } };
+    },
+    all: async (path) => {
+      calls.push(path);
+      if (/\/workflows\/desktop\.yml\/runs\?event=merge_group/.test(path)) return runs(poll);
+      const m = /\/runs\/(\d+)\/jobs/.exec(path);
+      if (m) { const j = jobs[m[1]]; if (typeof j === "function") return j(poll); if (!j) throw new Error("404"); return j; }
+      throw new Error(`unexpected ${path}`);
+    },
+    get: async (path) => {
+      calls.push(path);
+      if (path === "/contents/scripts/merge-gates/rules.mjs?ref=main") {
+        const text = typeof mainRules === "function" ? mainRules(rulesReads++) : mainRules;
+        if (text == null) throw new Error("HTTP 404");
+        return { content: Buffer.from(text, "utf8").toString("base64"), encoding: "base64" };
+      }
+      const m = /\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(path);
+      if (m && compare[m[2]]) return compare[m[2]];
+      throw new Error(`404 ${path}`);
+    },
+  };
+}
+const entry = (pr, position, state = "AWAITING_CHECKS", oid = null) => ({ pullRequest: { number: pr }, position, state, headCommit: oid ? { oid } : null });
+const REF = `refs/heads/gh-readonly-queue/main/pr-1302-${SHA2}`;
+async function runDefer(gh, over = {}) {
+  let t = Date.parse("2026-11-28T09:33:30Z");
+  const slept = [];
+  const r = await D.defer({ gh, repo: "modelplan/modelplan", sha: SHA1, runId: 901, ref: REF, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; },
+    deadlineMs: 10 * 60000, intervalMs: 60000, settleMs: 90000, ...over });
+  return { ...r, polls: slept.length };
+}
+
+test("D488 defer: the tail runs its own GUI leg after the settle time; doubt runs it too", async () => {
+  const tail = await runDefer(stubGh({ queues: [[entry(1234, 1, "MERGEABLE"), entry(1302, 2)]] }));
+  assert.equal(tail.own, true, tail.why);
+  assert.match(tail.why, /tail of the building window/);
+  assert.equal(tail.polls, 2, "waits out the 90 s settle before deciding (later entries may still be joining)");
+  // A QUEUED or UNMERGEABLE later entry is outside the build window or failing: still the tail.
+  const outside = await runDefer(stubGh({ queues: [[entry(1302, 1), entry(1306, 2, "QUEUED"), entry(1307, 3, "UNMERGEABLE")]] }));
+  assert.equal(outside.own, true);
+  // The queue unreadable three times in a row: own GUI leg (today's behaviour), never a cover.
+  const down = await runDefer(stubGh({ queues: [[entry(1302, 1), entry(1306, 2)]], graphqlFail: 3 }));
+  assert.equal(down.own, true);
+  assert.match(down.why, /unreadable/);
+  // Not a queue branch.
+  assert.equal((await runDefer(stubGh({ queues: [[]] }), { ref: "refs/heads/main" })).own, true);
+  // Found by its group commit when the PR number does not match.
+  assert.equal(D.queuePosition([entry(9, 1, "AWAITING_CHECKS", SHA1), entry(10, 2)], { pr: 1302, sha: SHA1 }).tail, false);
+});
+
+test("D488 defer: a non-tail entry is covered only by a later group containing it with a green GUI leg", async () => {
+  const later = coverRun();
+  const queue = [[entry(1302, 1), entry(1306, 2)]];
+  // Covered at the third poll: the later group's GUI leg finishes then.
+  const gh = stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } },
+    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null)] } });
+  const covered = await runDefer(gh);
+  assert.equal(covered.own, false, covered.why);
+  assert.equal(covered.cover.id, 902);
+  assert.equal(covered.why, "covered by #1306 merge_group run 902");
+  assert.equal(gh.calls.filter((c) => c.startsWith("/compare/")).length, 1, "containment is asked once per commit");
+  // Not covered: the later commit does not contain this group (e.g. a re-formed group on another base).
+  const apart = await runDefer(stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "diverged", ahead_by: 1, behind_by: 1 } }, jobs: { 902: coverJobs } }));
+  assert.equal(apart.fail, true, "never covered, never the tail: fails at the deadline");
+  assert.match(apart.why, /no verified covering GUI run within 10 min/);
+  // Not covered: the containing run's GUI leg failed, was skipped, or the jobs cannot be read.
+  for (const jobs of [[djob("gui-scope", "success"), djob(GUI_JOB, "failure")], [djob("gui-scope", "success"), djob(GUI_JOB, "skipped")], undefined]) {
+    const r = await runDefer(stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: jobs ? { 902: jobs } : {} }));
+    assert.equal(r.own, undefined, JSON.stringify(jobs));
+    assert.equal(r.fail, true);
+  }
+  // Not covered: this group's own run, another repository, an older run, a non-merge_group run.
+  for (const run of [coverRun({ id: 901 }), coverRun({ head_repository: { full_name: "x/y" } }), coverRun({ created_at: "2026-11-28T08:00:00Z" }), coverRun({ event: "push" })]) {
+    const r = await runDefer(stubGh({ queues: queue, runs: () => [run], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: { 902: coverJobs, 901: coverJobs } }));
+    assert.equal(r.fail, true, JSON.stringify(run));
+  }
+  // identical commit is not "later".
+  const same = await runDefer(stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "identical", ahead_by: 0, behind_by: 0 } }, jobs: { 902: coverJobs } }));
+  assert.equal(same.fail, true);
+});
+
+test("D488 defer: when the later entries leave, the entry becomes the tail and runs its own GUI leg", async () => {
+  // Poll 1-2: #1306 behind us; then #1306 is removed (its GUI leg failed): we are the tail.
+  const failedLater = coverRun();
+  const gh = stubGh({ queues: [[entry(1302, 1), entry(1306, 2)], [entry(1302, 1), entry(1306, 2)], [entry(1302, 1), entry(1306, 2, "UNMERGEABLE")], [entry(1302, 1)]],
+    runs: () => [failedLater], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: { 902: [djob("gui-scope", "success"), djob(GUI_JOB, "failure")] } });
+  const r = await runDefer(gh);
+  assert.equal(r.own, true, r.why);
+  assert.equal(r.polls, 2);
+  // The entry itself left the queue (dequeued) without any cover: fail, never pass.
+  const gone = await runDefer(stubGh({ queues: [[entry(1302, 1), entry(1306, 2)], [entry(1306, 1)]] }));
+  assert.equal(gone.fail, true);
+  assert.match(gone.why, /left the merge queue/);
+  // ...but a verified cover found meanwhile still counts (HEADGREEN merged the whole group).
+  const merged = await runDefer(stubGh({ queues: [[entry(1302, 1), entry(1306, 2)], []], runs: (poll) => (poll >= 2 ? [coverRun()] : []),
+    compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: { 902: coverJobs } }));
+  assert.equal(merged.own, false, merged.why);
+});
+
+// macrevb-1317-1: merge-gates.yml judges a group with main's evaluator. Before main's rules.mjs can verify a cover
+// (rollout of D488 itself, or a revert), a group must keep its own GUI leg, even when a verified cover exists.
+test("D488 rollout: no deferral until main's evaluator carries the cover marker", async () => {
+  assert.ok(NEW_RULES.split("\n").includes(D.COVER_MARKER), "this rules.mjs carries the marker gui-defer looks for");
+  assert.equal(typeof R.guiCoverState, "function", "and the verifier the marker promises");
+  // main before D488: the real rules.mjs at the merge base with origin/main (no marker; old guiLegState).
+  const base = execFileSync("git", ["merge-base", "HEAD", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
+  const oldRules = execFileSync("git", ["show", `${base}:scripts/merge-gates/rules.mjs`], { cwd: root, encoding: "utf8" });
+  const preD488 = oldRules.split("\n").includes(D.COVER_MARKER) ? oldRules.replace(D.COVER_MARKER, "") : oldRules;
+  const covered = (mainRules) => stubGh({ queues: [[entry(1302, 1), entry(1306, 2)]], runs: () => [coverRun()],
+    compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: { 902: coverJobs }, mainRules });
+  // Mixed revision: new workflow and script, old main evaluator -> own GUI leg, decided at once (no wait).
+  const old = await runDefer(covered(preD488));
+  assert.equal(old.own, true, old.why);
+  assert.match(old.why, /cannot verify a GUI cover yet/);
+  assert.equal(old.polls, 0);
+  // The old evaluator really would fail a deferred group: the reason this guard exists (the skip reads as missing).
+  assert.equal(R.guiLegState(deferred, { cover: null }).state, R.FAILURE);
+  // D524 mixed-revision replay: a main that only advertises D488-v1 cannot verify the head's native-headless, so no group defers.
+  const d488 = await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v1";')));
+  assert.equal(d488.own, true, d488.why);
+  // Unreadable main rules: own GUI leg.
+  assert.equal((await runDefer(covered(null))).own, true);
+  // Both components active: the same group is covered, and the gate passes it only with the authenticated run.
+  const both = await runDefer(covered(NEW_RULES));
+  assert.equal(both.own, false, both.why);
+  assert.equal(both.cover.id, 902);
+  const cover = { record: { runId: 902, sha: SHA3 }, run: both.cover, jobs: coverJobs, contains: true };
+  assert.equal(R.guiLegState(deferred, { cover, groupSha: SHA1, runId: 901 }).state, R.SUCCESS);
+  assert.equal(R.guiLegState(deferred, { cover: { ...cover, contains: false }, groupSha: SHA1, runId: 901 }).state, R.FAILURE);
+  // main loses the marker (revert) while the entry waits: re-checked before the cover is used -> own GUI leg.
+  const reverted = await runDefer(covered((n) => (n === 0 ? NEW_RULES : preD488)));
+  assert.equal(reverted.own, true, reverted.why);
+  // A marker line with another value does not count.
+  assert.equal((await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v0";')))).own, true);
+});
+
+// ---- D493: approved decisions are protected by tests ----
+const patchFile = (filename, patch, extra = {}) => file(filename, { status: "modified", patch, ...extra });
+const withBody = (body) => pr({ body });
+const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body), decisionTests: true });
+
+test("D493 rule 1: removing or retitling a test that names a decision fails unless Supersedes names it", () => {
+  const removed = patchFile("scripts/tests/a.test.mjs", `@@ -1,3 +1,2 @@\n ctx\n-test("D337 small card shows the readout", () => {\n+test("other", () => {`);
+  const r = dt([removed]);
+  assert.equal(r.state, R.FAILURE);
+  assert.match(r.why, /D337/);
+  assert.match(r.why, /small card shows the readout/);
+  assert.match(r.why, /a\.test\.mjs/);
+  // retitled: the old title line is gone, a different one added
+  const retitled = patchFile("a.spec.ts", `@@ -1 +1 @@\n-  test("D12 old title", async () => {\n+  test("D12 new title", async () => {`);
+  assert.equal(dt([retitled]).state, R.FAILURE);
+  // a moved or unchanged title line is fine
+  const moved = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 same", () => {\n+test("D12 same", () => {`);
+  assert.notEqual(dt([moved]).state, R.FAILURE);
+  // exception
+  assert.notEqual(dt([removed], "Supersedes: D337 by D444").state, R.FAILURE);
+  assert.equal(dt([removed], "Supersedes: D12 by D444").state, R.FAILURE, "must name the same decision");
+  // not applied before the rollout point
+  assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
+});
+
+test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
+  const go = patchFile("cli/x_test.go", `@@ -1 +0,0 @@\n-func TestD177Overview(t *testing.T) {`);
+  assert.match(dt([go]).why, /TestD177Overview/);
+  const sw = patchFile("desktop/native/Tests/AppTests/A.swift", `@@ -1 +0,0 @@\n-    func testD464OverviewShowsChart() {`);
+  assert.match(dt([sw]).why, /D464/);
+  const cmt = patchFile("cli/x_test.go", `@@ -1,2 +1,1 @@\n-// D12 keeps the readout\n-func TestReadout(t *testing.T) {\n+func TestReadout(t *testing.T) {`);
+  assert.match(dt([cmt]).why, /D12/);
+  const prose = patchFile("scripts/tests/a.test.mjs", `@@ -1 +1 @@\n-  // see D12 for context\n+  // see D13`);
+  assert.notEqual(dt([prose]).state, R.FAILURE);
+  const notTest = patchFile("src/app.mjs", `@@ -1 +0,0 @@\n-test("D12 x", () => {`);
+  assert.notEqual(dt([notTest]).state, R.FAILURE);
+  assert.equal(dt([file("scripts/tests/gone.test.mjs", { status: "removed", patch: `@@ -1 +0,0 @@\n-test("D9 gone", () => {` })]).state, R.FAILURE);
+});
+
+test("D493 rule 2: a claimed decision needs an added test whose title names it", () => {
+  const added = patchFile("scripts/tests/a.test.mjs", `@@ -1 +1,2 @@\n ctx\n+test("D493 guard", () => {`);
+  assert.notEqual(dt([added], "Decisions: D493").state, R.FAILURE);
+  const none = dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Decisions: D493, D12");
+  assert.equal(none.state, R.FAILURE);
+  assert.match(none.why, /D493/);
+  assert.match(none.why, /D12/);
+  assert.match(dt([added], "Decisions: D49").why, /D49/, "D49 is not D493");
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Decisions: D12 (no-build), D13 (no-build)").state, R.FAILURE);
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "Intro\n**Decisions:** none").state, R.FAILURE);
+  assert.notEqual(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+x")], "no declaration").state, R.FAILURE);
+  assert.equal(dt([patchFile("src/app.mjs", "@@ -1 +1 @@\n+// D12 mention only")], "Decisions: D12").state, R.FAILURE, "a mention is not a test");
+  assert.equal(dt([file("scripts/tests/a.test.mjs")], "Decisions: D12").state, R.FAILURE, "no patch: not provable");
+});
+
+test("D493 review: identity is the title or name, not the whole physical line", () => {
+  const edit = (a, b, f = "a.test.mjs") => patchFile(f, `@@ -1 +1 @@\n-${a}\n+${b}`);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", async () => {`)]).state, R.FAILURE, "async callback");
+  assert.notEqual(dt([edit(`test("D12 title", () => assert.equal(f(), 1));`, `test("D12 title", () => assert.equal(f(), 2));`)]).state, R.FAILURE, "inline assertion");
+  assert.notEqual(dt([edit(`func TestD12Title(t *testing.T) { // a`, `func TestD12Title(t *testing.T) { // b`, "x_test.go")]).state, R.FAILURE, "Go name unchanged");
+  assert.equal(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)]).state, R.FAILURE, "real retitle");
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 title", () => {`)], "x").state, R.FAILURE);
+  assert.notEqual(dt([edit(`test("D12 title", () => {`, `test("D12 renamed", () => {`)], "Supersedes: D12 by D13").state, R.FAILURE, "control");
+  const inline = patchFile("a.test.mjs", `@@ -1 +1 @@\n+test("other title", () => assert.match(x, /D12/));`);
+  assert.equal(dt([inline], "Decisions: D12").state, R.FAILURE, "an ID only in an assertion is not a title");
+});
+
+test("D493 review: multi-ID Decisions lines", () => {
+  const go = patchFile("cli/x_test.go", `@@ -1 +1 @@\n-func TestCLID123Example(t *testing.T) {\n+func TestCLIExample(t *testing.T) {`);
+  assert.notEqual(dt([go]).state, R.FAILURE, "TestCLID123Example is not a decision test by the convention");
+  const t1 = (id) => `+test("${id} guard", () => {`;
+  const add = (...ids) => patchFile("a.test.mjs", `@@ -1 +1 @@\n${ids.map(t1).join("\n")}`);
+  const body = "Decisions: D1 and D2";
+  assert.equal(dt([add()], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], body).state, R.FAILURE);
+  assert.notEqual(dt([add("D1", "D2")], body).state, R.FAILURE);
+  assert.equal(dt([add("D1")], "Decisions: D1, D2 and D3").state, R.FAILURE);
+  assert.equal(dt([add()], "Decisions: D1 (no-build) and D2").state, R.FAILURE, "the neighbour stays required");
+  assert.notEqual(dt([add("D2")], "Decisions: D1 (no-build) and D2").state, R.FAILURE);
+});
+
+test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", () => {
+  const rm = (f, line) => patchFile(f, `@@ -1 +0,0 @@\n-${line}`);
+  assert.notEqual(dt([rm("a.test.mjs", `test("build A-D12B label", () => {`)]).state, R.FAILURE, "build label");
+  assert.notEqual(dt([rm("a.test.mjs", `test("ID12 thing", () => {`)]).state, R.FAILURE);
+  assert.notEqual(dt([rm("x_test.go", "func TestCLID123Example(t *testing.T) {")]).state, R.FAILURE);
+  assert.match(dt([rm("x_test.go", "func TestFoo_D493_Bar(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("x_test.go", "func TestD493Foo(t *testing.T) {")]).why, /D493/);
+  assert.match(dt([rm("A.swift", "    func testFoo_D77()")].map((f) => ({ ...f, filename: "Tests/A.swift" }))).why, /D77/);
+  assert.notEqual(dt([rm("Tests/A.swift", "    func testCLID77()")]).state, R.FAILURE);
+  assert.match(dt([rm("a.test.mjs", `test("title (D12)", () => {`)]).why, /D12/);
+  const asyncEdit = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 title", () => {\n+test("D12 title", async () => {`);
+  assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
+  assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });

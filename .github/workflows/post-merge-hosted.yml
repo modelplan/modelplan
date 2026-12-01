@@ -22,8 +22,6 @@ on:
       - U14 engine Drive L1
       - U14 macOS skeleton
       - U4 Swift wire
-      - U4b engine client
-      - U6 engine store core
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper

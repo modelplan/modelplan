@@ -46,9 +46,13 @@ extension ReaderCauseTable {
         let canon = canonical(rawCode)
         if rowIsKiro(tool) {
             switch canon {
-            case "not_found", "runtime_missing":
+            case "not_found":
                 return .init(reason: .init("kiro-cli was not found", "没有找到 Kiro 命令行工具"),
                              action: .init("Install kiro-cli", "安装 Kiro 命令行工具"), target: .installTool)
+            case "runtime_missing":
+                // Also the cause when the configured kiro-cli path names a file that cannot start: reinstalling would not help.
+                return .init(reason: .init("kiro-cli was not found or could not start", "没有找到 Kiro 命令行工具，或它无法启动"),
+                             action: .init("Install kiro-cli, or check the kiro-cli path you configured", "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径"), target: .installTool)
             case "not_signed_in", "login_expired", "unsupported_login":
                 return .init(reason: .init("Not signed in to kiro-cli", "尚未登录 Kiro 命令行工具"),
                              action: .init("Sign in to kiro-cli", "登录 Kiro 命令行工具"), target: .explain)
@@ -59,6 +63,15 @@ extension ReaderCauseTable {
             return .init(reason: rowIsGLM(tool) ? .init("No GLM Coding Plan sign-in found in ZCode", "ZCode 里没有找到 GLM 编程套餐的登录")
                                               : .init("No OpenCode Go key found", "没有找到 OpenCode Go 的密钥"),
                          action: .init("Add key", "添加密钥"), target: .addKey)
+        }
+        if rowIsGLM(tool), canon == "unsupported_login" || canon == "unknown_store_format" {
+            // Owner 11-22: the action opens the D90 key field on this row directly; without key entry it opens Settings.
+            return .init(reason: zcodeUnreadable.reason, action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
+        }
+        if rowIsGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
+            // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).
+            return .init(reason: .init("ZCode may keep its sign-in key in the Keychain", "ZCode 的登录密钥可能保存在钥匙串中"),
+                         action: .init("Allow reading", "允许读取"), target: .allowKeychain)
         }
         if canon == "region_refused", keyEntryAvailable, rowIsKeyProvider(tool) {
             // SET-9-41: a third-party relay address cannot be read, but the user can still enter a key of their own, which goes
@@ -75,9 +88,16 @@ extension ReaderCauseTable {
             else if let name { reason = .init("Install \(name), or make sure it runs from a terminal", "安装 \(name)，或确认它在命令行里能运行") }
             else { reason = .init("Install the tool, or make sure it runs from a terminal", "安装这个工具，或确认它在命令行里能运行") }
             return .init(reason: reason, action: .init("Open install page", "打开安装页面"), target: .installTool)
+        case "runtime_missing" where (tool ?? "").lowercased() == "antigravity":
+            // The app is not open (no Node.js involved): the row's button opens Antigravity.
+            return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
+                         action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool)
         case "runtime_missing":
             return .init(reason: .init("Node.js is required", "需要运行环境"),
                          action: .init("Install Node.js", "安装运行环境"), target: .installNode)
+        case "schema_changed" where (tool ?? "").lowercased() == "codex":
+            // Owner bad case 2026-11-28: the row's button opens the install page to update the Codex CLI.
+            return .init(reason: codexOutdated.reason, action: codexOutdated.action, target: .installTool)
         case "parse_error", "schema_changed":
             return .init(reason: .init("The saved reading could not be parsed", "无法解析保存的读数"),
                          action: .init("Open Settings", "打开设置"), target: .openSettings)
@@ -119,6 +139,11 @@ extension ReaderCauseTable {
             return .init(reason: .init("Not signed in", "未登录"),
                          action: .init(name.map { "Open \($0)" } ?? "Open the tool", name.map { "打开 \($0)" } ?? "打开工具"), target: .openTool)
         case "login_expired":
+            if rowIsGLM(tool) {
+                // D369: ZCode's QR-code sign-in has ended; ModelPlan never renews it.
+                return .init(reason: .init("The ZCode sign-in has ended", "ZCode 登录已失效"),
+                             action: .init("Sign in to ZCode again", "重新登录 ZCode"), target: .openTool)
+            }
             return .init(reason: .init("The sign-in has expired", "登录已过期"),
                          action: .init(name.map { "Open \($0)" } ?? "Open the tool", name.map { "打开 \($0)" } ?? "打开工具"), target: .openTool)
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
@@ -145,8 +170,21 @@ extension ReaderCauseTable {
             return .init(reason: .init("This address is a third-party relay, so its quota can't be read", "这个地址是第三方转发服务，查不到额度"),
                          action: .init("Why?", "了解原因"), target: .explain)
         case "consent_required":
+            if rowIsGLM(tool) {
+                // D369: ZCode's QR-code sign-in was found; its own permission is off by default.
+                return .init(reason: .init("ZCode sign-in found; reading it needs your permission", "已找到 ZCode 登录，读取需要你的授权"),
+                             action: .init("Allow in Settings", "在设置中允许"), target: .openSettings)
+            }
             return .init(reason: .init("Reading permission needed", "需要读取授权"),
                          action: .init("Review permission in Settings", "在设置检查授权"), target: .openSettings)
+        case "consent_denied":
+            // b7-owner-11g: a refused scope offers the way back, never a bare explanation.
+            if rowIsGLM(tool) {
+                return .init(reason: .init("ZCode sign-in found; reading it was not allowed", "已找到 ZCode 登录，但未允许读取"),
+                             action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
+            }
+            return .init(reason: .init("Reading was not allowed", "未允许读取"),
+                         action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
         default:
             return nil
         }

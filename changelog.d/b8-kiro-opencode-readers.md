@@ -1,0 +1,1 @@
+Kiro usage replies in the current shapes (no success flag, top-level payload, string numbers, unnamed pools) now read, and OpenCode Go found only in OpenCode's own key store now says no key was found instead of reading forever.

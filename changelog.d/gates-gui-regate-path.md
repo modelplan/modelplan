@@ -1,0 +1,1 @@
+Fix the merge-gates PR GUI re-evaluation clause: it matched the workflow name "desktop", but desktop.yml's run-name makes the run name the title, so PR GUI completions never re-evaluated the gate. It now matches the workflow path.

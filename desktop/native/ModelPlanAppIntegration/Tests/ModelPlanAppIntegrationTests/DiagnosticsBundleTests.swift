@@ -287,4 +287,14 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertTrue(DiagnosticsBundle.disclosure.chinese.contains("不会上传"))
         XCTAssertEqual(DiagnosticsBundle.title.chinese, "导出诊断包")
     }
+    /// b8-owner-13: versions.txt carries one cockpit size line (visible frame, chosen and drawn percent); anything else under
+    /// that key is omitted like every other unknown value.
+    func testVersionsKeepsTheCockpitSizeLineAndOmitsFreeText() {
+        let kept = DiagnosticsBundleFilter.versions("cockpit=visible 1710x1075 chosen auto actual 100\ncockpit=visible 1470x919 chosen 100 actual 96")
+        XCTAssertEqual(kept, "cockpit=visible 1710x1075 chosen auto actual 100\ncockpit=visible 1470x919 chosen 100 actual 96")
+        XCTAssertEqual(DiagnosticsBundleFilter.versions("cockpit=/Users/someone/screen"), "cockpit=<omitted>")
+        var inputs = DiagnosticsBundleInputs(logFiles: [], crashReports: URL(fileURLWithPath: "/nonexistent"), helper: nil, helperEnvironment: [:], summary: "app=1.2.3")
+        inputs.cockpitLine = "visible 1470x919 chosen 100 actual 96"
+        XCTAssertEqual(inputs.cockpitLine, "visible 1470x919 chosen 100 actual 96")
+    }
 }

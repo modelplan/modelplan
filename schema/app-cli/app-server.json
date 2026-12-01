@@ -276,6 +276,183 @@
       ],
       "type": "object"
     },
+    "CockpitBackgroundReview": {
+      "additionalProperties": false,
+      "properties": {
+        "costState": {
+          "enum": [
+            "priced",
+            "partial",
+            "unpriced"
+          ],
+          "type": "string"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelApprox": {
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "integer"
+        },
+        "share": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "runs",
+        "tokens",
+        "share",
+        "costUsd",
+        "costState",
+        "model",
+        "modelApprox",
+        "lastObservedAt"
+      ],
+      "type": "object"
+    },
+    "CockpitCost": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "daily": {
+          "items": {
+            "$ref": "#/$defs/CockpitCostBucket"
+          },
+          "maxItems": 480,
+          "type": "array"
+        },
+        "hourly": {
+          "items": {
+            "$ref": "#/$defs/CockpitCostBucket"
+          },
+          "maxItems": 384,
+          "type": "array"
+        },
+        "models": {
+          "$ref": "#/$defs/CockpitCostModels"
+        },
+        "pricesAsOf": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 10
+        }
+      },
+      "required": [
+        "basis",
+        "currency",
+        "pricesAsOf",
+        "daily",
+        "hourly",
+        "models"
+      ],
+      "type": "object"
+    },
+    "CockpitCostBucket": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "type": "boolean"
+        },
+        "at": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "estimatedUsd": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "pricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "unpricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "source",
+        "estimatedUsd",
+        "pricedTokens",
+        "unpricedTokens"
+      ],
+      "type": "object"
+    },
+    "CockpitCostModels": {
+      "additionalProperties": false,
+      "properties": {
+        "recent30d": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelCost"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "recent7d": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelCost"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "today": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelCost"
+          },
+          "maxItems": 64,
+          "type": "array"
+        }
+      },
+      "required": [
+        "today",
+        "recent7d",
+        "recent30d"
+      ],
+      "type": "object"
+    },
     "CockpitCredits": {
       "additionalProperties": false,
       "properties": {
@@ -678,6 +855,9 @@
     "CockpitHistory": {
       "additionalProperties": false,
       "properties": {
+        "cost": {
+          "$ref": "#/$defs/CockpitCost"
+        },
         "coverage": {
           "type": "string"
         },
@@ -709,7 +889,7 @@
           "items": {
             "$ref": "#/$defs/CockpitSourceBucket"
           },
-          "maxItems": 192,
+          "maxItems": 2884,
           "type": "array"
         },
         "models": {
@@ -746,6 +926,9 @@
         },
         "tools": {
           "$ref": "#/$defs/CockpitEntityRanking"
+        },
+        "usage": {
+          "$ref": "#/$defs/CockpitUsage"
         },
         "version": {
           "maximum": 1,
@@ -847,6 +1030,49 @@
         "generationTps",
         "observedRequests",
         "eligibleRequests"
+      ],
+      "type": "object"
+    },
+    "CockpitModelCost": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "type": "boolean"
+        },
+        "estimatedUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "unpricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "source",
+        "estimatedUsd",
+        "pricedTokens",
+        "unpricedTokens"
       ],
       "type": "object"
     },
@@ -994,6 +1220,9 @@
     "CockpitPublicationEffort": {
       "additionalProperties": false,
       "properties": {
+        "aaScore": {
+          "type": "number"
+        },
         "ability": {
           "anyOf": [
             {
@@ -1191,6 +1420,9 @@
     "CockpitRecentSession": {
       "additionalProperties": false,
       "properties": {
+        "costUsd": {
+          "type": "number"
+        },
         "effort": {
           "anyOf": [
             {
@@ -1206,6 +1438,19 @@
           "type": "string"
         },
         "model": {
+          "type": "string"
+        },
+        "modelApprox": {
+          "type": "boolean"
+        },
+        "projectKind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
           "type": "string"
         },
         "projectLabel": {
@@ -1246,6 +1491,15 @@
           ],
           "maxLength": 16,
           "pattern": "^[a-f0-9]{16}$"
+        },
+        "title": {
+          "maxLength": 96,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalTokens": {
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1326,6 +1580,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "projectKind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
+          "type": "string"
+        },
         "projectLabel": {
           "anyOf": [
             {
@@ -1381,6 +1645,11 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "maxLength": 96,
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -1744,6 +2013,465 @@
         "observedOutputTokens",
         "generationTps",
         "bindingBasis"
+      ],
+      "type": "object"
+    },
+    "CockpitUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "measure": {
+          "type": "string"
+        },
+        "recent30d": {
+          "$ref": "#/$defs/CockpitUsageWindow"
+        },
+        "recent7d": {
+          "$ref": "#/$defs/CockpitUsageWindow"
+        },
+        "today": {
+          "$ref": "#/$defs/CockpitUsageWindow"
+        }
+      },
+      "required": [
+        "measure",
+        "today",
+        "recent7d",
+        "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageOther": {
+      "additionalProperties": false,
+      "properties": {
+        "costState": {
+          "enum": [
+            "priced",
+            "partial",
+            "unpriced"
+          ],
+          "type": "string"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer"
+        },
+        "share": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "count",
+        "tokens",
+        "share",
+        "costUsd",
+        "costState"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageProject": {
+      "additionalProperties": false,
+      "properties": {
+        "costState": {
+          "enum": [
+            "priced",
+            "partial",
+            "unpriced"
+          ],
+          "type": "string"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firstObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelApprox": {
+          "type": "boolean"
+        },
+        "ref": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "integer"
+        },
+        "share": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "subscriptionRefs": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "label",
+        "sessions",
+        "sources",
+        "subscriptionRefs",
+        "firstObservedAt",
+        "lastObservedAt",
+        "running",
+        "tokens",
+        "share",
+        "costUsd",
+        "costState",
+        "model",
+        "modelApprox",
+        "effort"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageSession": {
+      "additionalProperties": false,
+      "properties": {
+        "costState": {
+          "enum": [
+            "priced",
+            "partial",
+            "unpriced"
+          ],
+          "type": "string"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firstObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "lastObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelApprox": {
+          "type": "boolean"
+        },
+        "projectKind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
+          "type": "string"
+        },
+        "projectLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 64
+        },
+        "projectState": {
+          "enum": [
+            "named",
+            "unnamed",
+            "hidden",
+            "none"
+          ],
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "sessionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "share": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "source": {
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "sessionRef",
+        "source",
+        "subscriptionRef",
+        "projectRef",
+        "projectKind",
+        "projectLabel",
+        "projectState",
+        "title",
+        "firstObservedAt",
+        "lastObservedAt",
+        "running",
+        "tokens",
+        "share",
+        "costUsd",
+        "costState",
+        "model",
+        "modelApprox",
+        "effort"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageTokens": {
+      "additionalProperties": false,
+      "properties": {
+        "cacheRead": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cacheWrite": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "input": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "backgroundReview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CockpitBackgroundReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costState": {
+          "enum": [
+            "priced",
+            "partial",
+            "unpriced"
+          ],
+          "type": "string"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "otherProjects": {
+          "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "otherSessions": {
+          "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "projectCount": {
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageProject"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "sessionCount": {
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageSession"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "tokens",
+        "costUsd",
+        "costState",
+        "sessionCount",
+        "projectCount",
+        "projects",
+        "sessions",
+        "otherProjects",
+        "otherSessions",
+        "backgroundReview"
       ],
       "type": "object"
     },
@@ -2972,6 +3700,7 @@
             "enum": [
               "gemini-2.5-flash",
               "gemini-2.5-pro",
+              "fable",
               "opus",
               "sonnet",
               "unknown"
@@ -3895,7 +4624,8 @@
             "antigravity.runtime_usage",
             "zai.account_usage.api_key",
             "minimax.account_usage.api_key",
-            "opencodego.account_usage.api_key"
+            "opencodego.account_usage.api_key",
+            "zai.account_usage.saved_login"
           ],
           "type": "string"
         }

@@ -27,6 +27,8 @@ type Input struct {
 	// Union of keys from local.json plans, windows and resetCards, not array positions.
 	DeclaredPlanIDs []string        `json:"-"`
 	KeychainBlocks  []KeychainBlock `json:"-"`
+	// Proven membership can outlive ZCode's windows, account identity, and detection.
+	ZaiSubscriptionEstablished bool `json:"-"`
 }
 
 // ActivityInput is admitted session provenance, not a provider-level working flag.
@@ -132,7 +134,9 @@ type CreditsInput struct {
 type WindowInput struct {
 	Source WindowSource
 	// ModelIDs is explicit provider scope; nil means plan-wide.
-	ModelIDs         []string
+	ModelIDs []string
+	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
+	ScopeName        string
 	Kind             string
 	DurationSeconds  *int64
 	Limit            string

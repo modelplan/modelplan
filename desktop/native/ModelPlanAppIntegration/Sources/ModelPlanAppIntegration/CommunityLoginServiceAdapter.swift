@@ -15,6 +15,9 @@ public enum CommunityLoginHandling: Equatable, Sendable {
     public var observedState: LoginServiceState { Self.map(item.state) }
     /// G3-69: `.unavailable` because SMAppService reported `.notFound` (not in Applications).
     public var observedNotInApplications: Bool { item.state == .unavailable && item.isNotFound }
+    /// The system's reason when the last switch-on did not stick; nil otherwise.
+    public var registrationFailureReason: String? { item.failureReason }
+    public var observedTranslocated: Bool { item.state == .unavailable && item.isTranslocated }
     public func handle(_ request: SettingsHostRequest, current: SettingsSnapshot,
                        mayChangeLoginItem: Bool = false) -> CommunityLoginHandling {
         let enabled: Bool, origin: PulseLoginOrigin

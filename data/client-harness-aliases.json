@@ -1,6 +1,6 @@
 {
-  "revision": "2026-11-09.1",
-  "checkedAt": "2026-11-09",
+  "revision": "2026-11-20.1",
+  "checkedAt": "2026-11-20",
   "records": [
     {
       "modelId": "opus",
@@ -46,6 +46,25 @@
         "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"
       ],
       "qualification": "Anthropic provider; compatible client and managed allowlists still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "auto:anthropic:a24a93ceda35e3ae",
+      "sourceModelId": "anthropic/claude-fable-5-2",
+      "harnessIds": {
+        "api": [
+          "claude-fable-5-2"
+        ],
+        "claude-code": [
+          "claude-fable-5-2"
+        ],
+        "codex": []
+      },
+      "sourceUrls": [
+        "https://platform.claude.com/docs/en/models/overview",
+        "https://code.claude.com/docs/en/model-config"
+      ],
+      "qualification": "Anthropic provider; needs Claude Code v2.1.321 or later; compatible client and managed allowlists still apply.",
       "requiredEndpoints": {}
     },
     {
@@ -113,6 +132,44 @@
         "https://developers.openai.com/api/docs/models",
         "https://learn.chatgpt.com/docs/models",
         "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"
+      ],
+      "qualification": "Codex sign-in, rollout, client and workspace restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "sol-6.2",
+      "sourceModelId": "openai/gpt-6.2-sol",
+      "harnessIds": {
+        "api": [
+          "gpt-6.2-sol"
+        ],
+        "claude-code": [],
+        "codex": [
+          "gpt-6.2-sol"
+        ]
+      },
+      "sourceUrls": [
+        "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        "https://learn.chatgpt.com/docs/models"
+      ],
+      "qualification": "Codex sign-in, rollout, client and workspace restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "astra-6.2",
+      "sourceModelId": "openai/gpt-6.2-astra",
+      "harnessIds": {
+        "api": [
+          "gpt-6.2-astra"
+        ],
+        "claude-code": [],
+        "codex": [
+          "gpt-6.2-astra"
+        ]
+      },
+      "sourceUrls": [
+        "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+        "https://learn.chatgpt.com/docs/models"
       ],
       "qualification": "Codex sign-in, rollout, client and workspace restrictions still apply.",
       "requiredEndpoints": {}

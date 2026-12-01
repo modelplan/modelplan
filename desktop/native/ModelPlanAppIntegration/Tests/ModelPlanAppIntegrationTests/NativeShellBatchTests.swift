@@ -24,7 +24,7 @@ import ModelPlanShell
     try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
     return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
   }
-  private func open(signals: CockpitSystemSignalSource? = nil) throws -> Fixture {
+  private func open(signals: CockpitSystemSignalSource? = nil, beforeOpen: ((CockpitWindowController) -> Void)? = nil) throws -> Fixture {
     _ = NSApplication.shared
     guard let screen = NSScreen.main else { throw XCTSkip("needs a display") }
     let usable = screen.visibleFrame
@@ -34,6 +34,7 @@ import ModelPlanShell
       appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true),
       shellSession: CockpitShellSession(), anchor: { icon }, systemSignals: signals)
     addTeardownBlock { @MainActor in page.discard() }
+    beforeOpen?(page)
     page.open()
     (page.window?.contentView?.subviews.first as? WKWebView)?.navigationDelegate = nil
     return Fixture(page: page, icon: icon, usable: usable)
@@ -88,6 +89,73 @@ import ModelPlanShell
     XCTAssertEqual(f.page.dismissal.request(.appResigned), .closed, "after the cancel the funnel closes again")
     XCTAssertNil(f.page.window, "closed at once with Reduce Motion")
     XCTAssertEqual(f.page.dismissal.request(.outsidePress), .ignored, "one close per show")
+  }
+
+  /// Spec 1.7 d (D244): a press on the widget while the attached cockpit is open is decided at its release. A carry
+  /// (ring or body, moved past the widget's 5 pt threshold) keeps the cockpit open, also through the carry's own key
+  /// change; a click on the widget closes it, at the release. Before, the press closed it at mouse-down, before any
+  /// carry could begin.
+  func testAWidgetCarryKeepsTheAttachedCockpitOpen() throws {
+    let f = try open()
+    let widget = CGRect(x: f.usable.minX + 40, y: f.usable.minY + 40, width: 160, height: 60)
+    XCTAssertFalse(try XCTUnwrap(f.page.window).frame.intersects(widget), "fixture: the widget is outside the cockpit")
+    f.page.widgetFrame = { widget }
+    let press = CGPoint(x: widget.midX, y: widget.midY)
+    f.page.outsidePress(press, eventType: .leftMouseDown)
+    XCTAssertNotNil(f.page.window, "a press on the widget does not close the cockpit at mouse-down")
+    XCTAssertEqual(f.page.dismissal.request(.keyResigned), .suppressed(.drag), "the carry's key change does not close it")
+    f.page.widgetPointer(.leftMouseDragged, at: CGPoint(x: press.x + 60, y: press.y + 20))
+    f.page.widgetPointer(.leftMouseDragged, at: press)
+    f.page.widgetPointer(.leftMouseUp, at: press)
+    XCTAssertNotNil(f.page.window, "a carry, even one dropped back where it started, keeps the cockpit open")
+    f.page.outsidePress(press, eventType: .leftMouseDown)
+    f.page.widgetPointer(.leftMouseDragged, at: CGPoint(x: press.x + 3, y: press.y))
+    f.page.widgetPointer(.leftMouseUp, at: CGPoint(x: press.x + 3, y: press.y))
+    XCTAssertNil(f.page.window, "a click on the widget (within the threshold) closes it at the release, as any outside press")
+  }
+
+  /// macrevd-1114-1: a press delivered to another app is never a widget press, even with the cursor inside the widget.
+  func testAnExternalPressInsideTheWidgetRectangleClosesOnce() throws {
+    let f = try open()
+    let widget = CGRect(x: f.usable.minX + 40, y: f.usable.minY + 40, width: 160, height: 60)
+    f.page.widgetFrame = { widget }
+    f.page.outsidePress(CGPoint(x: widget.midX, y: widget.midY), eventType: .leftMouseDown, external: true)
+    XCTAssertNil(f.page.window, "an external click closes the cockpit once, with no widget hold")
+  }
+
+  /// S15 (post-merge sampling 11-20, #1114 MP-1114-A): a Control-click on the expanded widget opens its context menu
+  /// (DockInstrumentView.mouseDown); menu tracking swallows the release. The local monitor took it as a widget press
+  /// with an untimed `.drag` hold that no release ever cleared, so the next desktop click left the cockpit open. It
+  /// is now the widget's right press: no carry hold. Fails before: the hold suppresses the next outside press.
+  func testAControlClickOnTheWidgetIsAContextPressNotACarry() throws {
+    let f = try open()
+    let widget = CGRect(x: f.usable.minX + 40, y: f.usable.minY + 40, width: 160, height: 60)
+    f.page.widgetFrame = { widget }
+    let press = CGPoint(x: widget.midX, y: widget.midY)
+    f.page.localPress(in: nil, at: press, eventType: .leftMouseDown, contextClick: true)
+    // No mouse-up follows (the menu took it). Whatever the menu did, no carry hold is left on this show.
+    XCTAssertNotEqual(f.page.dismissal.request(.outsidePress), .suppressed(.drag), "no widget carry hold after a Control-click")
+    XCTAssertNil(f.page.window, "the cockpit closes as for a right press on the widget")
+  }
+
+  /// S15: a plain left press on the widget still waits for its release (the carry path is unchanged).
+  func testAPlainLeftPressOnTheWidgetStillHoldsUntilItsRelease() throws {
+    let f = try open()
+    let widget = CGRect(x: f.usable.minX + 40, y: f.usable.minY + 40, width: 160, height: 60)
+    f.page.widgetFrame = { widget }
+    f.page.localPress(in: nil, at: CGPoint(x: widget.midX, y: widget.midY), eventType: .leftMouseDown, contextClick: false)
+    XCTAssertNotNil(f.page.window)
+    XCTAssertEqual(f.page.dismissal.request(.keyResigned), .suppressed(.drag))
+  }
+
+  /// The widget press hold never outlives the show: a release that never arrives cannot keep a later show open.
+  func testALostWidgetReleaseDoesNotHoldTheNextShow() throws {
+    let f = try open()
+    let widget = CGRect(x: f.usable.minX + 40, y: f.usable.minY + 40, width: 160, height: 60)
+    f.page.widgetFrame = { widget }
+    f.page.outsidePress(CGPoint(x: widget.midX, y: widget.midY), eventType: .leftMouseDown)
+    f.page.setAttached(false); f.page.setAttached(true)
+    XCTAssertEqual(f.page.dismissal.request(.outsidePress), .closed, "the put back re-arms without the old press's hold")
   }
 
   /// Spec 1.3: while one of our menus is tracked nothing closes the attached cockpit.
@@ -150,5 +218,33 @@ import ModelPlanShell
     XCTAssertNotNil(f.page.window)
     clock += 1
     XCTAssertEqual(f.page.dismissal.request(.appResigned), .closed, "after 250 ms a resign closes it again")
+  }
+
+  /// B6 (owner 11-21): a menu-bar app shows no Dock icon beside the attached cockpit. The icon follows the one
+  /// presence (Pulse DockPresence: while Settings or a detached cockpit is open). Fails before: an attached open never
+  /// re-read the presence, so a policy left regular by a window that went away without telling it stayed regular.
+  func testAnAttachedOpenDropsAStaleDockIcon() throws {
+    var policy: NSApplication.ActivationPolicy = .accessory, activations = 0
+    let presence = PulseDockPresence(currentPolicy: { policy }, setPolicy: { policy = $0 }, activate: { activations += 1 })
+    let settings = FakeWindow(); presence.track(settings)
+    settings.isVisible = true; presence.apply()
+    XCTAssertEqual(policy, .regular, "Settings open: the Dock icon (Pulse)")
+    settings.isVisible = false // it left the screen without a close notification: the presence was not told
+    XCTAssertEqual(policy, .regular, "stale")
+    var adapter: DetachedCockpitPresence?
+    let f = try open(beforeOpen: { page in
+      adapter = DetachedCockpitPresence(page: page); presence.track(adapter!)
+      page.onPresenceChanged = { presence.apply(activateIfRegular: $0) }
+    })
+    defer { withExtendedLifetime(adapter) {} }
+    XCTAssertTrue(f.page.isAttached)
+    XCTAssertEqual(policy, .accessory, "the attached cockpit opens with no Dock icon")
+    XCTAssertEqual(activations, 0, "an attached open never activates the app through the presence")
+    // Settings really open: the attached open keeps the icon (Pulse shows it while Settings is on screen).
+    settings.isVisible = true; presence.apply()
+    f.page.requestClose()
+    let g = try open(beforeOpen: { page in page.onPresenceChanged = { presence.apply(activateIfRegular: $0) } })
+    XCTAssertTrue(g.page.isAttached)
+    XCTAssertEqual(policy, .regular)
   }
 }

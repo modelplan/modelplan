@@ -237,8 +237,14 @@ actor S4RowsClient: EngineClient {
         entry.composition.dock.setPresentationAllowed(true)
         try require(!entry.cockpitEntryEnabled, "the interim beta must keep cockpit disabled")
         try await inspect?(entry)
+        // Master spec §5.1 (D474): revealing the widget is not a look, so the menu-bar dot stays; the first look clears it.
+        let before=entry.noticeIndicator.notice
         entry.composition.dock.acknowledgeDockReveal()
-        try require(entry.noticeIndicator.notice == nil, "opening the widget must clear the menu-bar indicator without cockpit")
+        try require(entry.noticeIndicator.notice == before, "revealing the widget must not clear the menu-bar indicator")
+        let keys=entry.composition.resetSignals.compactMap { $0.reset?.newsKey }
+        entry.composition.dock.newsClock?.look(keys,at:entry.composition.currentDate())
+        entry.composition.dock.newsLooksChanged()
+        try require(entry.noticeIndicator.notice == nil, "the first look must clear the menu-bar indicator without cockpit")
         await entry.composition.stop()
         return displayed
     }
@@ -267,11 +273,12 @@ actor S4RowsClient: EngineClient {
         entry.composition.setForecastNotificationDelivery { deliveries.append($0) }
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
-        for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
-        try require(deliveries.count == 1,"normal entry must deliver one notification for the forecast episode")
+        // ALR-52 (WP-11, supersedes SET-9-18): a forecast is shown on the ALERT lamp, never sent as a notification.
+        try await Task.sleep(for:.milliseconds(200))
+        try require(deliveries.isEmpty,"normal entry must not send a forecast notification (ALR-52)")
         guard let synthetic=entry.composition.client as? S4RowsClient else { throw Failure(description:"synthetic rows client missing") }
         try await synthetic.replaceRows(rows);try await Task.sleep(for:.milliseconds(50))
-        try require(deliveries.count == 1,"a repeated forecast must not produce a second notification")
+        try require(deliveries.isEmpty,"a repeated forecast must not produce a notification either")
     }
     /// G3-38 removed the Dock surface from a row with no value, and the shared fixture's Codex row has none. These
     /// journeys test how a reset event reaches the Dock and the menu, so they give that row its Dock surface back.
@@ -374,7 +381,11 @@ actor S4RowsClient: EngineClient {
         try require(entry.noticeIndicator.notice != nil, "normal entry must show the projected menu notice")
         entry.composition.dock.showConsole = {}
         entry.composition.dock.perform(NSSelectorFromString("openConsole"))
-        try require(entry.noticeIndicator.notice == nil, "cockpit acknowledgement must clear the menu indicator")
+        // Master spec C6 / §5.1 (D474): opening the cockpit is no look; the page's look (recorded in the clock) clears it.
+        try require(entry.noticeIndicator.notice != nil, "opening the cockpit alone must not clear the menu indicator")
+        entry.composition.dock.newsClock?.look(entry.composition.resetSignals.compactMap { $0.reset?.newsKey }, at: entry.composition.currentDate())
+        entry.composition.dock.newsLooksChanged()
+        try require(entry.noticeIndicator.notice == nil, "the first look must clear the menu indicator")
         let signals=entry.composition.presentedContent.signals
         guard let matching=signals.first(where:{$0.id == "0123456789abcdef"}),let unmatched=signals.first(where:{$0.id == "fedcba9876543210"}) else { throw Failure(description:"event members missing") }
         try require(matching.reset?.id == decoded[0].id && unmatched.reset == nil,"only the matching member must expose the event signal")
@@ -440,16 +451,40 @@ actor S4RowsClient: EngineClient {
         let originalProjection=captured["projection"] as! [String:Any]
         let originalRow=(originalProjection["rows"] as! [[String:Any]])[0]
         let originalAccount=(originalRow["accounts"] as! [[String:Any]])[0]
-        var restartedWindow=(originalAccount["windows"] as! [[String:Any]])[0]
-        restartedWindow.removeValue(forKey:"modelScope");restartedWindow["current"]=true
-        restartedWindow["observedAt"]=formatter.string(from:confirmationClock);restartedWindow["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(3600))
-        var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
-        eventAccounts[0]["valueState"]="current";eventAccounts[0]["windows"]=[restartedWindow]
-        eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
-        let restarted=try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
+        // macrev2-1289-4 (round 4), the shared rule (desktop/tests/shared/direct-reset-restart.json): only a window longer
+        // than 5 h whose cycle began within 60 s of the confirmation proves the reset. A 5-hour cycle restarting around the
+        // confirmation while the weekly cycle began a day earlier keeps the notice; then the weekly cycle restarts.
+        let template=(originalAccount["windows"] as! [[String:Any]])[0]
+        func window(_ id:String,_ role:String,duration:Int,cycleStart:TimeInterval) -> [String:Any] {
+            var w=template;w.removeValue(forKey:"modelScope");w["id"]=id;w["role"]=role;w["current"]=true;w["durationSeconds"]=duration
+            w["observedAt"]=formatter.string(from:confirmationClock)
+            w["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(cycleStart+TimeInterval(duration)))
+            return w
+        }
+        func reading(weeklyCycleStart:TimeInterval) throws -> WireRowsSnapshot {
+            var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
+            eventAccounts[0]["valueState"]="current"
+            eventAccounts[0]["windows"]=[window("five","session",duration:18000,cycleStart:-30),window("week","weekly",duration:604800,cycleStart:weeklyCycleStart)]
+            eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
+            return try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
+        }
+        try await synthetic.replaceRows(reading(weeklyCycleStart:-86400))
+        try await Task.sleep(for:.milliseconds(50))
+        guard let fiveHourOnly=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"member missing after the 5-hour restart") }
+        try require(fiveHourOnly.reset?.status == .confirmed && DockNoticeProjection.selected(for:fiveHourOnly,at:confirmationClock) != nil,"a 5-hour cycle restarting never clears the confirmed notice")
+        let restarted=try reading(weeklyCycleStart:0)
         try await synthetic.replaceRows(restarted)
-        guard let restartedSignal=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"restarted member missing") }
-        try require(restartedSignal.reset?.restartedReading == true && DockNoticeProjection.selected(for:restartedSignal,at:confirmationClock) == nil,"a current reading restarted after confirmation must clear the confirmed notice")
+        // DOCK-3.7-03 / C19 (D474, macrev2-1289-4): once the current reading shows the window restarted after the
+        // confirmation, the confirmed direct reset is no longer news on any surface: the signal carries no reset (so no
+        // dot, menu notice or card block), where D166 kept the event and only flagged the restart. Wait for that reading.
+        func restartedMember() -> DockSubscriptionSignal? { entry.composition.resetSignals.first(where:{$0.id == matching.id}) }
+        func cleared() -> Bool { restartedMember()?.reset == nil && entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty }
+        for _ in 0..<100 where !cleared() { try await Task.sleep(for:.milliseconds(10)) }
+        guard let restartedSignal=restartedMember() else { throw Failure(description:"restarted member missing") }
+        try require(restartedSignal.reset == nil && DockNoticeProjection.selected(for:restartedSignal,at:confirmationClock) == nil,"a current reading restarted after confirmation must clear the confirmed notice")
+        try require(entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty,"the restarted reading must leave no menu-bar notice")
+        let restartedCard=try entry.composition.dock.cardContent(for:matching.id)
+        try require(restartedCard?.rows.contains(where:{$0.id.hasPrefix("reset-event:"+decoded[0].id)}) != true,"the card news block must clear with the dot")
         events[0].removeValue(forKey:"confirms");projection["resetEvents"]=events;data["projection"]=projection
         let unlinked=try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
         try await synthetic.replaceRows(unlinked)
@@ -538,8 +573,8 @@ actor S4RowsClient: EngineClient {
         let rendered = entry.composition.dock.dockView.presentedReadingsForChecks[input.id]
         try require(rendered?.selectedWindowID == "month" && rendered?.readout == "12%","normal Dock must paint the selected monthly value")
         try require(input.windows.first(where:{$0.id == "month"})?.isGeneral == true,"a plan-wide monthly window must be general")
-        try require(reading.outer?.windowID.hasSuffix("five") == true,"outer must use the shortest general window")
-        try require(reading.inner?.windowID == "weekly","inner must use the remaining weekly window")
+        try require(reading.outer?.windowID == "weekly","D399: outer must use the weekly window")
+        try require(reading.inner?.windowID.hasSuffix("five") == true,"D399: inner must use the shortest general window")
         try require(input.windows.filter{["model","review","unknown"].contains($0.id)}.allSatisfy{!$0.isGeneral},"scoped, special and unknown limits must stay out of general windows")
         try require(input.windows.first(where:{$0.id.hasSuffix("month")})?.period == .month,"monthly role must survive")
         guard let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"normal card missing") }
@@ -547,7 +582,7 @@ actor S4RowsClient: EngineClient {
         try require(card.rows.contains{$0.id == "quota:extra" && $0.kind == .extraQuota && $0.value == "1%"},"extra quota belongs in the card only")
         let afterReset=Date(timeIntervalSince1970:4_102_444_800) // 2100-01-01
         let expired=try entry.composition.dock.cardContent(for:input.id,at:afterReset)
-        try require(expired?.rows.first(where:{$0.id == "quota:five"})?.detail.hasPrefix("Reset time passed") == true,"relative reset text must use presentation time, not cached projection time")
+        try require(expired?.rows.first(where:{$0.id == "quota:five"})?.detail == "","relative reset text must use presentation time, not cached projection time: no reset text once the reset has passed (WP-15, V1-FINAL §0)")
         var old=SettingsPreferences();old.subscriptionSettings["codex"] = .init(alias:"Saved",percentagePin:.week)
         old.subscriptions = .init(order:["codex"],hiddenIDs:["codex"])
         let migrated=entry.composition.accountMembers.migratingRowPreferences(old)
@@ -561,7 +596,7 @@ actor S4RowsClient: EngineClient {
             guard let preferences=entry.composition.dock.currentMenuBarPreferences else { throw Failure(description:"normal Dock lost Settings") }
             let pinned=try DockInstrumentProjection.evaluate(preferences.applying(to:input),now:Date())
             try require(pinned.remainingPercent == expected,"member-keyed window pin must select its semantic role")
-            try require(pinned.outer?.windowID == "five" && pinned.inner?.windowID == "weekly","pin must not swap ring roles")
+            try require(pinned.outer?.windowID == "weekly" && pinned.inner?.windowID == "five","pin must not swap ring roles")
         }
         guard let synthetic=entry.composition.client as? S4RowsClient else { throw Failure(description:"synthetic rows client missing") }
         var generalFive=window("general-five","session",63,18000);generalFive["limitKey"]="five_hour"
@@ -576,7 +611,7 @@ actor S4RowsClient: EngineClient {
             try await synthetic.replaceRows(snapshot)
             guard let next=entry.composition.presentedContent.snapshot.inputs.first else { throw Failure(description:"member disappeared on refresh") }
             let reading=try DockInstrumentProjection.evaluate(next,now:Date())
-            try require(reading.remainingPercent == 24 && reading.outer?.windowID == "general-five" && reading.inner?.windowID == "general-week","general role selection must not depend on order or include model, named or future pools")
+            try require(reading.remainingPercent == 24 && reading.outer?.windowID == "general-week" && reading.inner?.windowID == "general-five","general role selection must not depend on order or include model, named or future pools")
         }
         account["windows"]=[scopedFive,namedPool,future];row["accounts"]=[account];projection["rows"]=[row];root["projection"]=projection
         let restrictedOnly=try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root))
@@ -618,7 +653,8 @@ actor S4RowsClient: EngineClient {
         guard let firstCard=try entry.composition.dock.cardContent(for:"0123456789abcdef"),
               let secondCard=try entry.composition.dock.cardContent(for:"fedcba9876543210") else { throw Failure(description:"normal Dock must expose the actual member card content") }
         try require(firstCard.plan == "synthetic","card must carry the reported plan name")
-        try require(firstCard.sourceAndAge.hasPrefix("Local history · "),"card header must use the admitted window source, even when the account route differs")
+        // WP-15 (DOCK-3.8-50, amends DOCK-3.8-05): the header is only the reading's age; the source moved to Settings.
+        try require(firstCard.sourceAndAge.hasPrefix("Updated "),"card header must state the admitted reading's age")
         func reserveParts(_ row:DockCardRow)->[String]{row.value.components(separatedBy:" · ")}
         try require(firstCard.rows.contains{$0.kind == .reserve && reserveParts($0).contains("Credits 43")},"first card needs its own rounded credits")
         try require(secondCard.rows.contains{$0.kind == .reserve && reserveParts($0).contains("Credits 7")},"second card needs its own reported credits")
@@ -660,9 +696,8 @@ actor S4RowsClient: EngineClient {
               let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"unknown-facts member/card missing") }
         try require(card.plan.isEmpty && !card.rows.contains{$0.kind == .reserve},"unavailable plan/reserve must stay absent, not become zero or an inferred current value")
         try require(card.rows.first(where:{$0.kind == .quota})?.value == "--","unknown quota must not become zero fuel")
-        try require(card.rows.first(where:{$0.kind == .quota})?.detail == "--","unknown reset time must stay unknown")
-        try require(card.sourceAndAge == "Unknown source · Reading time unknown","unproved provenance must stay unknown in the header")
-        try require(card.sourceAndAge.contains("Reading time unknown"),"missing reading time must not use rendering time")
+        try require(card.rows.first(where:{$0.kind == .quota})?.detail == "","unknown reset time stays blank, never invented (board-3)")
+        try require(card.sourceAndAge == "Not read yet","missing reading time must not use rendering time")
         await entry.composition.stop()
     }
     static func collisions(capture:URL) async throws {
@@ -807,7 +842,7 @@ actor S4RowsClient: EngineClient {
         await entry.composition.stop()
     }
 
-    // MARK: SET-9-18 v1 notification delivery (quota reset and official extra reset)
+    // MARK: SET-9-18 v1 notification delivery (quota reset and official banked reset)
 
     @MainActor private final class FixedNotificationAuthorization:SettingsNotificationAuthorizationServing {
         let value:NotificationAuthorization
@@ -865,7 +900,7 @@ actor S4RowsClient: EngineClient {
         try require(deliveries.count == (kindOn ? 1:0),"a repeated reading must not deliver again: \(deliveries)")
         await entry.composition.stop()
     }
-    /// A public reset event is the "Official extra reset" kind: on → one delivery on its confirmation, off → none.
+    /// A public reset event is the "Official reset" kind: on → one delivery on its confirmation, off → none.
     /// D166: the forecast before it never notifies.
     static func officialResetDelivery(kindOn:Bool) async throws {
         let fixture=URL(fileURLWithPath:#filePath).deletingLastPathComponent()
@@ -899,10 +934,10 @@ actor S4RowsClient: EngineClient {
         try await client.replaceRows(confirmed)
         if kindOn {
             for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
-            try require(deliveries == ["official|"+id],"a public reset event must deliver one Official extra reset notice: \(deliveries)")
+            try require(deliveries == ["official|"+id],"a public reset event must deliver one Official reset notice: \(deliveries)")
         } else {
             try await Task.sleep(for:.milliseconds(100))
-            try require(deliveries.isEmpty,"Official extra reset off must not deliver: \(deliveries)")
+            try require(deliveries.isEmpty,"Official reset off must not deliver: \(deliveries)")
         }
         try await client.replaceRows(confirmed);try await Task.sleep(for:.milliseconds(50))
         try require(deliveries.count == (kindOn ? 1:0),"a repeated confirmation must not notify again: \(deliveries)")

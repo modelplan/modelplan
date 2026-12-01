@@ -10,7 +10,12 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
+import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
+import reviewRouting from "./review-routing.json" with { type: "json" };
+import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
+import { decisionTestProblem } from "./decision-tests.mjs";
+export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
 export const REPO = "modelplan/modelplan";
@@ -31,6 +36,14 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
+  // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
+  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
+  ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
+  ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",
+  ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+  ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
+  ".github/workflows/verification-pointer-helper.yml",
 ]);
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -58,13 +71,15 @@ const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));
 // 0 docs, assets, CI config only; 1 ordinary code and test-only PRs; 2 seams, credentials, privacy,
 // signing, release. A trusted comment that starts with "REVIEW-TIER: N" overrides; the latest one wins.
 const TEST_RE = /(^|\/)Tests\/|^desktop\/tests\/|(^|\/)tests?\/|_test\.go$|\.(test|spec)\.m?[jt]s$/;
-const TIER2_RE = /^schema\/app-cli\/|^cli\/internal\/appserver\/wire\/|^cli\/internal\/swiftwire\/|^clients\/swift\/|keychain|consent|credential|secret|privacy|signing|codesign|notari[sz]|sparkle|\.github\/workflows\/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|desktop\/native\/tools\/[^/]*(identity|sign|seal|bundle)[^/]*$|^scripts\/release|^cli\/internal\/(quota|readers|connections)\/|^desktop\/native\/ModelPlan(EngineStore|EngineClient|CockpitWeb)\/|^desktop\/cockpit\/src\/bridge/i;
+// D491 (owner 2026-11-28): ModelPlanCockpitWeb, ModelPlanEngineStore and desktop/cockpit/src/bridge are ordinary code (tier 1); the wire
+// schema/contracts, ModelPlanEngineClient, credentials/privacy, quota/readers/connections and signing/release stay tier 2.
+const TIER2_RE = /^schema\/app-cli\/|^cli\/internal\/appserver\/wire\/|^cli\/internal\/swiftwire\/|^clients\/swift\/|keychain|consent|credential|secret|privacy|signing|codesign|notari[sz]|sparkle|\.github\/workflows\/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|desktop\/native\/tools\/[^/]*(identity|sign|seal|bundle)[^/]*$|^scripts\/release|^cli\/internal\/(quota|readers|connections)\/|^desktop\/native\/ModelPlanEngineClient\//i;
 const TIER0_RE = /^docs\/|\.md$|^NOTICE|^LICEN|\.(png|jpe?g|svg|webp|woff2?|ttf|otf)$|^desktop\/official-visuals\/|^desktop\/third-party\/|^scripts\/check-[a-z-]+\.mjs$|^scripts\/tests\/(check-|[a-z-]+-pack\.test\.mjs$)|^\.github\/|^source-policy\.json$/;
 // Stricter: the gate's own rules and workflows are tier 2, so a PR cannot loosen the gate that judges it
 // with less review than a seam change gets. The tier table counts too: it decides which scenarios need evidence.
-// So does the workflow reviewer (pr-review.yml and scripts/pr-review/): it writes verdicts and runs next to the
-// owner's Codex login.
-const GATE_SELF_RE = /^scripts\/merge-gates\/|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review\.yml$|^scripts\/pr-review\//;
+// So do the workflow reviewers (pr-review.yml, pr-review-sol.yml and scripts/pr-review/): they write verdicts and
+// hold review credentials.
+const GATE_SELF_RE = /^scripts\/merge-gates\/|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review(-sol)?\.yml$|^scripts\/pr-review\//;
 
 export function tierOverride(items) {
   let t = null;
@@ -82,6 +97,28 @@ export function pathTier(paths) {
   if (!paths.length || paths.some((p) => !TIER0_RE.test(p))) return 1;
   return 0;
 }
+
+// R13 (2026-11-12): a ledger PR (its body has a "Ledger: ... G3-nn" line) needs a Sol verdict whatever it touches. Before
+// R13, tier-1 files let Terra alone land #785 #788 #848 #863 #865 #870 #884 #887. D482 (owner 2026-11-28): R13 lives in the
+// review class (reviewClass: a ledger PR is IMPORTANT, so only a Sol lane admits it), and its tier floor is
+// review-routing.json "ledgerMinTier" (1: a docs- or assets-only ledger PR still needs that verdict, and no override lowers it
+// to tier 0) instead of 2, so the gate and the coordinator compute the same tier (decide.py tier). The pattern is
+// review-routing.json "ledger" (multi-line, case-insensitive), which the coordinator reads too.
+const LEDGER_RE = new RegExp(reviewRouting.ledger, "im");
+export function ledgerPr(pr) {
+  return LEDGER_RE.test(pr?.body ?? "");
+}
+// The one tier rule both gates use: the trusted override, else the path tier; a ledger PR at least ledgerMinTier.
+export const prTier = (paths, override = null, ledger = false) => {
+  const t = override ?? pathTier(paths);
+  return ledger ? Math.max(reviewRouting.ledgerMinTier, t) : t;
+};
+
+// The paths mac-compile-trigger.yml starts the Mac compile for ("desktop/native/**"); the sol test keeps them in step.
+// A PR that changes (or renames away) a file there cannot merge without a mac-compile success status at its head.
+export const COMPILE_PATHS = /^desktop\/native\//;
+export const needsCompile = (paths) => paths.some((p) => COMPILE_PATHS.test(p));
+export const COMPILE_CONTEXT = "mac-compile";
 
 export function prPaths(files) {
   const out = [];
@@ -169,12 +206,103 @@ export function carryChain(edges, head, verified = () => false) {
 
 // ---- Verdicts ----
 // GPT reviewer lanes (owner D149): Sol = tier 2 (and tier 1), Terra = tier 1 only. macrevd is the third Sol lane
-// (owner 2026-11-12, until the v1 candidate).
-export const SOL_LANES = Object.freeze(["(macrev2)", "(macrevb)", "(macrevd)"]);
+// (owner 2026-11-12, until the v1 candidate). (ghsol) is the Sol workflow reviewer (pr-review-sol.yml, owner D352):
+// the official Sol review run in Actions. It is a Sol lane for tiers 1 and 2 and can be the sticky REVIEWER; the
+// workflow posts under it only once vars.PR_REVIEW_SOL_MODE is "count". Its shadow name (ghsolshadow) counts for
+// nothing, like any other named lane.
+export const SOL_LANES = Object.freeze(["(macrev2)", "(macrevb)", "(macrevd)", "(ghsol)"]);
 // (gh-terra) is the GitHub workflow reviewer (pr-review.yml, owner 2026-11-15 pilot): the same Terra model run by a
 // workflow on the owner's review runner instead of an interactive pane. Its shadow name (gh-terra-shadow) counts
-// for nothing, like any other named lane. A Sol workflow lane, (gh-sol), joins SOL_LANES only after the pilot.
+// for nothing, like any other named lane.
 export const TERRA_LANES = Object.freeze(["(macrevc)", "(macrev)", "(gh-terra)"]);
+// (ghglm) is the GLM provider of the workflow reviewer (pr-review-sol.yml, D352): it reviews as a fallback when
+// the OpenAI quota is out, or by routing (vars.REVIEW_PROVIDER_MODE). The tiers it may decide are configuration, not a
+// constant: the repository variable REVIEW_GLM_TIERS (default empty; D358/D361, D366 fallback) reaches evaluatePr as glmTiers,
+// and since D395 it also decides every tier-1/2 head of a NORMAL PR (reviewClass below).
+// On a tier it may not decide, its verdict (a block too) is advice. Its shadow name (ghglmshadow) counts for nothing.
+export const GLM_LANE = "(ghglm)";
+export const DEFAULT_GLM_TIERS = Object.freeze([]);   // D358/D361: GLM is advisory only unless REVIEW_GLM_TIERS names a tier
+// "1", "1,2", "2", "none" -> tiers; empty or malformed -> the default. Tier 0 needs no verdict, so it is never listed.
+export function parseGlmTiers(value) {
+  const v = String(value ?? "").trim().toLowerCase();
+  if (v === "none") return [];
+  if (!/^[12](\s*,\s*[12])*$/.test(v)) return [...DEFAULT_GLM_TIERS];
+  return [...new Set(v.split(",").map((x) => Number(x.trim())))].sort();
+}
+// ---- Review routing (owner D395/D396/D404, 2026-11-24; narrowed by D482, 2026-11-28) ----
+// Most PRs are reviewed by the GitHub GLM reviewer and its exact-head (ghglm) verdict counts. D482: only an IMPORTANT PR needs
+// a Sol-tier GPT lane verdict: (a) privacy, consent, credentials, tokens, security; (b) merge gates, CI workflows, release,
+// signing (the areas of review-routing.json); (c) an owner-reported fix PR (ledgerPr, R13), except (D520, 2026-11-30) one that
+// touches only UI/layout/copy paths (ledgerUiOnly, minus ledgerHard readers/adapters/placement): that one is NORMAL, GLM counts. A review:codex or review:gpt label,
+// a trusted "REVIEW-TIER: 2" comment, a file list of maxFiles or more (it may be cut), none at all, or a rename (fail closed)
+// make a PR important too. Path tier 2, spanning native Swift and cockpit web, and design-touching no longer do by themselves.
+// The coordinator classifies with the same file from main (decide.py review_class) and tests the same "examples", so the two
+// gates agree.
+export const REVIEW_ROUTING = reviewRouting;
+// macrevb-1367-2: the exception needs BOTH patterns as non-empty strings; a table missing either keeps every ledger PR IMPORTANT
+// (an empty JS regex would match every path).
+export function ledgerUiOnlyWith(table, paths) {
+  const ok = (s) => typeof s === "string" && s.length > 0;
+  if (!ok(table?.ledgerUiOnly) || !ok(table?.ledgerHard)) return false;
+  const ui = new RegExp(table.ledgerUiOnly, "i"), hard = new RegExp(table.ledgerHard, "i");
+  return paths.filter((x) => !TEST_RE.test(x)).every((p) => ui.test(p) && !hard.test(p));
+}
+const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
+const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
+export const NORMAL = "normal";
+export const IMPORTANT = "important";
+// paths: prPaths(files); labels: REST label objects or names; override: tierOverride(items) (only review-routing.json
+// overrideTier raises; a lower override never lowers); ledger: ledgerPr(pr); fileCount: files.length;
+// renamed: a file of the PR is a rename (the coordinator's GraphQL file list has no old path, so any rename is IMPORTANT on both
+// sides: the two gates classify alike). Returns { cls: "normal" | "important", why }. The tier does not take part (D482).
+export const hasRename = (files) => (files ?? []).some((f) => f?.status === "renamed" || f?.previous_filename);
+export function reviewClass({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false } = {}) {
+  const names = (labels ?? []).map((l) => (typeof l === "string" ? l : l?.name));
+  const lab = reviewRouting.labels.find((l) => names.includes(l));
+  if (lab) return { cls: IMPORTANT, why: `label ${lab}` };
+  if (override !== null && override !== undefined && Number(override) === reviewRouting.overrideTier) return { cls: IMPORTANT, why: `REVIEW-TIER: ${reviewRouting.overrideTier}` };
+  if (!paths.length) return { cls: IMPORTANT, why: "no file list" };
+  if (renamed) return { cls: IMPORTANT, why: "renamed file" };
+  if (fileCount >= reviewRouting.maxFiles || paths.length >= reviewRouting.maxFiles) return { cls: IMPORTANT, why: `${reviewRouting.maxFiles}+ files` };
+  for (const p of paths.filter((x) => !TEST_RE.test(x))) for (const a of ROUTING_AREAS) if (a.re.test(p)) return { cls: IMPORTANT, why: `${a.area}: ${p}` };
+  // D520: an owner-reported PR is IMPORTANT (R13) unless every non-test path is UI/layout/copy and none is a reader, adapter or placement path.
+  if (ledger) return ledgerUiOnly(paths) ? { cls: NORMAL, why: "ledger UI only (D520)" } : { cls: IMPORTANT, why: "ledger PR (R13)" };
+  return { cls: NORMAL, why: "no important path" };
+}
+// D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
+// coordinator (decide.py review_tier). An IMPORTANT PR is at least importantMinTier (1): a workflow-only or docs-only IMPORTANT PR
+// (path tier 0) still needs an exact-head Sol verdict. A NORMAL tier-0 PR keeps needing none.
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false } = {}) {
+  const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
+  const base = prTier(paths, override, ledger);
+  return { tier: route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base, cls: route.cls, why: route.why };
+}
+// The GPT/GLM lanes whose verdict decides a head of this tier: Sol always; Terra on tier 1 (never on an IMPORTANT PR,
+// macrevb-1311-2); (ghglm), by D395, on every
+// tier-1/2 head of a NORMAL PR (cls) and never on an IMPORTANT one (D482: a Sol verdict is required there, whatever
+// REVIEW_GLM_TIERS says). Without a class (cls null: a caller that has none) glmTiers (D366/D469) decides as before.
+export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null) {
+  // (ghglm) decides only tiers 1 and 2: tier 0 needs no verdict, so a GLM verdict never counts there.
+  const glm = (tier === 1 || tier === 2) && (cls === NORMAL || (cls !== IMPORTANT && glmTiers.includes(tier)));
+  return [...SOL_LANES, ...(tier === 2 || cls === IMPORTANT ? [] : TERRA_LANES), ...(glm ? [GLM_LANE] : [])];
+}
+// The workflow reviewer pair: "REVIEWER: ghsol" or "REVIEWER: ghglm" assigns the Actions workflow, whichever provider answers
+// (D396: GPT in the Zhipu peak, GLM otherwise, each the other's quota fallback). So a sticky (ghsol) also accepts the (ghglm)
+// verdict, and the reverse, wherever (ghglm) may decide; any other sticky lane stays the only one.
+export const stickyLanes = (sticky, eligible) =>
+  !sticky ? null : ["(ghsol)", GLM_LANE].includes(sticky) ? ["(ghsol)", GLM_LANE].filter((l) => eligible.includes(l)) : [sticky];
+// D482: "REVIEWER: ghglm" names the workflow pair (D396-1). Where (ghglm) may not decide (an IMPORTANT PR) the pair's Sol
+// provider (ghsol) is that assignment, so an assignment made before the PR became IMPORTANT never stalls the workflow review.
+// macrevb-1311-2: on an IMPORTANT PR any other assignment that cannot decide it (a stale Terra one) is dropped, so the workflow's
+// Sol reviewer takes the head (landing is stateless: assignments are dispatch hints only).
+export const pairLane = (assigned, eligible, cls = null) => {
+  const a = assigned === GLM_LANE && !eligible.includes(GLM_LANE) && eligible.includes("(ghsol)") ? "(ghsol)" : assigned;
+  return cls === IMPORTANT && a && !eligible.includes(a) ? null : a;
+};
+// Every lane that could be eligible on some tier (an assignment to anything else is never valid).
+// A shadow lane (any lane name ending in "shadow": (ghsolshadow), (gh-terra-shadow)) is advisory and counts nowhere.
+export const isShadowLane = (lane) => /shadow\)?$/i.test(String(lane));
+export const REVIEW_LANES = Object.freeze([...SOL_LANES, ...TERRA_LANES, GLM_LANE]);
 // "VERDICT: merge|block @ <40 hex> (<lane>)" on its own line, case-insensitive, in trusted comments and
 // reviews. Counts for the head or a carried head; per lane the latest wins. A lane name is lower-case letters,
 // digits and inner hyphens; any other parenthesised suffix leaves the verdict unnamed.
@@ -198,17 +326,21 @@ export function verdicts(items, head, carried) {
 
 // ---- Auto-carry (D243 G6, owner 2026-11-14) ----
 // A PR that only merged main keeps its review without a VERDICT-CARRY comment. The candidate is the head named by
-// the most recently posted VERDICT line (any lane, merge or block); when that names the current head, nothing carries. It carries when
+// the most recently posted VERDICT line (any lane except shadow lanes, merge or block); when that names the current head, nothing carries. It carries when
 // prove(old, head) (evaluate.mjs: git.verifyMainMerges) shows only main merges since it and an identical own diff,
 // and no VERDICT line names a commit between it and the head. Only the newest candidate is tried, so a later review
 // of another head is never skipped over. The carried head's verdicts then count under the same tier rules; a block
 // carries too. Returns { from, why } or null.
-export function autoCarry(items, head, prove = () => ({ ok: false })) {
+// ignore(lane): verdict lines of these lanes are skipped too (evaluatePr: (ghglm) on a tier it may not decide, whose
+// verdict can outlive a narrowed REVIEW_GLM_TIERS, SOL-8).
+export function autoCarry(items, head, prove = () => ({ ok: false }), ignore = () => false) {
   const named = [];
   for (const x of items)
     for (const l of lines(x.body)) {
-      const m = /^VERDICT: (?:merge|block) @ ([0-9a-f]{40})\b/i.exec(l);
-      if (m) named.push(m[1].toLowerCase());
+      const m = /^VERDICT: (?:merge|block) @ ([0-9a-f]{40})\b(?: \(([a-z0-9]+(?:-[a-z0-9]+)*)\))?/i.exec(l);
+      // A shadow lane (a name ending in -shadow, e.g. the workflow reviewers' pilots) counts for nothing anywhere, so it
+      // must not pick or block the carry candidate either (Sol SOL-6).
+      if (m && !isShadowLane(m[2] ?? "") && !ignore(m[2] ? `(${m[2].toLowerCase()})` : "(unnamed)")) named.push(m[1].toLowerCase());
     }
   // The latest posted head across all lanes is the only candidate. When it is the current head, the PR was reviewed
   // here and nothing carries, so an older verdict of another lane never stands in for it (macrevb-946-1).
@@ -223,7 +355,8 @@ export function autoCarry(items, head, prove = () => ({ ok: false })) {
 
 // Sticky reviewer (owner 2026-11-18): "REVIEWER: <lane>" on its own line in a trusted comment names the one GPT lane
 // whose VERDICT counts for the PR; the latest such line wins. Other lanes become advisory notes. Null = no sticky.
-export function reviewerLane(items) {
+// gpt: the PR carries review:gpt (gptLabelled); then an assignment to (ghglm) pins nothing, so ghsol reviews it.
+export function reviewerLane(items, gpt = false) {
   let lane = null;
   // Comments only: the workflow re-evaluates on issue_comment events, not on review submit/edit/dismiss, so a
   // review-borne assignment could leave a stale gate status.
@@ -232,8 +365,32 @@ export function reviewerLane(items) {
       const m = /^REVIEWER: \(?([a-z0-9]+(?:-[a-z0-9]+)*)\)?\s*$/i.exec(l);
       if (m) lane = `(${m[1].toLowerCase()})`;
     }
-  return lane;
+  return gpt && lane === GLM_LANE ? null : lane;
 }
+// Per-PR override (owner D367 addendum): the label review:gpt, read from the trusted REST pull request, never from a PR
+// file. On such a PR the GPT verdict decides: (ghglm) is advisory (counts for nothing, blocks nothing) whatever
+// REVIEW_GLM_TIERS says, and a REVIEWER: ghglm assignment pins nothing.
+export const GPT_LABEL = "review:gpt";
+// The one exception: when GPT is out of quota the workflow's GLM fallback verdict counts. It is a normal (ghglm) verdict
+// whose own comment also carries this exact marker line (posted by the workflow only: the model's text is defused),
+// at the exact head. Without the marker (ghglm) stays advisory on a labelled PR. Returns "merge" | "block" | null.
+export const GPT_FALLBACK_MARKER = "REVIEW-GPT-FALLBACK: GPT quota out; GLM verdict counts; mandatory nightly sampling";
+// macrev2-1254 (owner invariant): a GLM fallback answer NEVER counts for an IMPORTANT PR; a review:gpt label makes a PR IMPORTANT.
+// The marker is therefore no longer honoured (old marked comments included): the verdict stays advisory and a Sol/GPT verdict
+// is still required. The function is kept so callers and old comments still parse; it always answers null.
+export function gptFallbackVerdict(items, head) {
+  return null;
+  // eslint-disable-next-line no-unreachable
+  let out = null;
+  for (const x of items) {
+    const ls = lines(x.body);
+    if (!ls.includes(GPT_FALLBACK_MARKER)) continue;
+    const m = verdicts([x], head, []).get(GLM_LANE);
+    if (m) out = m;
+  }
+  return out;
+}
+export const gptLabelled = (pr) => (pr?.labels ?? []).some((l) => l?.name === GPT_LABEL);
 
 // ---- GLM-out fallback (owner 2026-11-09: "GLM fails -> there must be a fallback; mix them") ----
 // D243: GLMREV and DESIGN no longer gate. The rules below still decide which marker the description reports.
@@ -579,7 +736,7 @@ export function dataSyncRunId(pr) {
 }
 
 // Returns null when the PR is an admitted data-sync PR, else the first reason it is not.
-export function dataSyncProblem({ pr, files, items, sync }) {
+export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM_TIERS }) {
   const repo = pr.base?.repo?.full_name;
   if (!isBot(pr.user)) return "author is not the github-actions bot";
   if (repo !== REPO || pr.head?.repo?.full_name !== REPO) return `head and base must both be ${REPO}`;
@@ -601,13 +758,17 @@ export function dataSyncProblem({ pr, files, items, sync }) {
   // The commit sits directly on the main commit the run checked out (this also rules out a tag or branch that merely
   // shares the name "main").
   if (commit.parents[0].sha !== run.head_sha) return "head commit is not on the commit the data-sync run checked out";
-  // The assigned reviewer (REVIEWER:) is the only lane whose merge counts here too.
-  const sticky = reviewerLane(items);
-  if (sticky) {
-    const t = tierOverride(items) ?? pathTier(prPaths(files));
-    if (!(t === 2 ? SOL_LANES : [...SOL_LANES, ...TERRA_LANES]).includes(sticky)) return `assigned reviewer ${sticky} is not an eligible GPT lane for tier ${t}`;
-  }
-  if (![...verdicts(items, pr.head.sha, [])].some(([l, v]) => v === "merge" && (!sticky || l === sticky))) return "needs a trusted VERDICT: merge @ the exact head";
+  // The assigned reviewer (REVIEWER:) is the only lane whose merge counts here too. A shadow lane never admits, and
+  // (ghglm) only on a tier it may decide.
+  if (gptLabelled(pr)) glmTiers = [];
+  const sticky = reviewerLane(items, gptLabelled(pr));
+  const t = tierOverride(items) ?? pathTier(prPaths(files));
+  if (sticky && !eligibleLanes(t, glmTiers).includes(sticky)) return `assigned reviewer ${sticky} is not an eligible GPT lane for tier ${t}`;
+  const fbGlm = gptLabelled(pr) ? gptFallbackVerdict(items, pr.head.sha) : null;
+  const admits = (l) => !isShadowLane(l) && (l !== GLM_LANE || fbGlm !== null || eligibleLanes(t, glmTiers).includes(GLM_LANE));
+  const dsVerdicts = verdicts(items, pr.head.sha, []);
+  if (fbGlm) dsVerdicts.set(GLM_LANE, fbGlm);
+  if (![...dsVerdicts].some(([l, v]) => v === "merge" && admits(l) && (!sticky || l === sticky))) return "needs a trusted VERDICT: merge @ the exact head";
   return null;
 }
 
@@ -616,8 +777,13 @@ export function dataSyncProblem({ pr, files, items, sync }) {
 // verifiedEdge(old, new): carry proof; proveMainMerges(old, new): auto-carry proof (autoCarry); conf: parsed design-paths.conf; members: a train's member PRs;
 // tiers: parseTiers(); sync: dataSyncRunId's run and head commit (see dataSyncProblem).
 // glmFallbackUntil/now: the GLM-out fallback window (parseFallbackUntil); null keeps it closed.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now() }) {
+// glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
+// guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
+// PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false }) {
   const head = pr.head.sha;
+  const gpt = gptLabelled(pr);
+  if (gpt) glmTiers = [];
   const res = (state, why, extra = {}) => ({ state, why, head, ...extra });
   if (!SHA.test(head)) return res(FAILURE, "head is not a full sha");
   if (pr.state !== "open") return res(FAILURE, `PR is ${pr.state}`);
@@ -626,16 +792,24 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
   let dataSync = false;
   if (!isTrusted(pr.user) || pr.head.repo?.full_name !== pr.base.repo.full_name) {
-    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync }) : "not data-sync";
+    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers }) : "not data-sync";
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
     dataSync = true;
   }
   const design = designTouch(files, conf);
   const paths = prPaths(files);
   const override = tierOverride(items);
-  const tier = override ?? pathTier(paths);
+  // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
+  // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
+  // IMPORTANT one only Sol does.
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
+  const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
-  const auto = chain.length ? null : autoCarry(items, head, proveMainMerges);
+  // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
+  // labelled tier-0 GLM block never vetoes)
+  const fbGlm = gpt && tier !== 0 ? gptFallbackVerdict(items, head) : null;
+  const glmAdvice = !eligibleLanes(tier, glmTiers, route.cls).includes(GLM_LANE) && fbGlm === null;
+  const auto = chain.length ? null : autoCarry(items, head, proveMainMerges, (lane) => glmAdvice && lane === GLM_LANE);
   const carried = auto ? [auto.from] : chain;
   const fb = { until: glmFallbackUntil, now, used: [] };
 
@@ -644,15 +818,22 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // tier split: on tier 2 a macrev (Terra) verdict is advice. A block from a counting GPT lane, or an unnamed one, at the
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
   const allLanes = verdicts(items, head, carried);
-  const gptLanes = tier === 2 ? [...SOL_LANES, "(unnamed)"] : [...SOL_LANES, ...TERRA_LANES, "(unnamed)"];
-  const assigned = reviewerLane(items);
-  // An assignment naming a lane that cannot review this tier (Sonnet, unknown, Terra on tier 2) is invalid: it filters
-  // nothing, so no GPT block is hidden, and it holds the PR until the coordinator fixes it.
-  const sticky = assigned && [...SOL_LANES, ...TERRA_LANES].includes(assigned) && (tier !== 2 || SOL_LANES.includes(assigned)) ? assigned : null;
-  const lanes = new Map([...allLanes].filter(([l]) => gptLanes.includes(l) && (!sticky || l === sticky)));
+  if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
+  // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
+  // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
+  // verified carried) merge from ANY Sol lane, or (ghglm) inside a D366 fallback (glmTiers) / the review:gpt marked fallback; a NORMAL
+  // head on a (ghglm) merge or any GPT (Sol or Terra) merge. A block from ANY of these lanes, Terra included, or an unnamed one blocks.
+  const glmCounts = eligibleLanes(tier, glmTiers, route.cls).includes(GLM_LANE) || fbGlm !== null;
+  // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
+  const eligible = [...eligibleLanes(tier, glmTiers, route.cls).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : [])];
+  const blockers = [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), "(unnamed)"])];
+  const assigned = reviewerLane(items, gpt);
+  const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
+  const lanes = new Map([...allLanes].filter(([l]) => blockers.includes(l)));
   // Advisory notes, shortest and most useful first, so the 140-character description keeps them.
   const notes = [...allLanes].filter(([l, v]) => v === "block" && !lanes.has(l)).map(([l]) => `${l} block`);
   if (sticky) notes.unshift(`reviewer ${sticky}`);
+  if (tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
   if (tier !== 0 && glmInScope(paths)) {
     const g = glmVerdict(items, head, fb);
     if (g) notes.push(`GLMREV ${g}`);
@@ -669,29 +850,54 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gap) notes.push(gap);
   const refNote = referenceProblem(pr, paths);
   if (refNote) notes.push(refNote);
-  const extra = { tier, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
+  const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
+  // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
+  const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
 
   const missing = [];
-  if (assigned && !sticky) missing.push(`a valid REVIEWER (${assigned} cannot review tier ${tier})`);
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
-  if (tier === 2 && !merged(SOL_LANES)) missing.push(`VERDICT ${SOL_LANES.join(" or ")} merge`);
-  if (tier === 1 && !dataSync && !merged([...SOL_LANES, ...TERRA_LANES])) missing.push(`VERDICT ${[...TERRA_LANES, ...SOL_LANES].join(" or ")} merge`);
+  if (tier === 2 && !merged(eligible)) missing.push(`VERDICT ${eligible.join(" or ")} merge`);
+  if (tier === 1 && !dataSync && !merged(eligible)) missing.push(`VERDICT ${[...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES].join(" or ")} merge`);
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
   // D314: hosted macOS legs are post-merge only, unless the PR changes a workflow (hosted.mjs explains why).
   extra.hostedExempt = !touchesWorkflows(paths) && files.length < FILE_LIST_LIMIT;
   if (!extra.hostedExempt) notes.push("workflow change: hosted legs gate");
-  const ci = ciState(runs, statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, ...(dataSync ? { required: [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] } : {}) });
+  // D481: a PR GUI run (a desktop dispatch titled "desktop PR GUI #<n> @ <sha>") is judged by prGuiState below, never by
+  // ciState: as the newest desktop run at the head it would otherwise displace the PR's own pull_request desktop run.
+  const ci = ciState(runs.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, ...(dataSync ? { required: [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] } : {}) });
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
+  // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
+  // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
+  const declared = parseVisualChange(pr.body);
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
+  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
+  if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
+  const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
+  if (guiClasses.length) extra.guiClasses = guiClasses;
+  const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true })) : null;
+  if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
+  // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
+  // list was cut off) needs the mac-compile status at THIS head (statuses are per commit); a pending or failed one is
+  // already held back by ciState above. A data-sync PR never touches desktop/native.
+  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
+    return res(PENDING, say("waiting for mac-compile at this head"), extra);
+  // D481: after mac-compile, because the coordinator dispatches the PR GUI run only once mac-compile passed.
+  if (gui && gui.state !== SUCCESS) return res(PENDING, say(gui.why), extra);
+  // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
+  if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
 
@@ -728,12 +934,87 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
 }
 
 // The GUI leg of desktop.yml's queue run, read from its jobs (GET /actions/runs/{id}/jobs). A skipped GUI job is
-// ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision); otherwise the
-// leg must have actually run: one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all, fails closed. null jobs = not read: no check.
+// ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision), or (D488) when
+// gui-defer's "GUI covered by a later group" step succeeded AND guiCoverState verifies the covering run itself
+// (`cover`, read by evaluate.mjs; the step's claim alone never passes). Otherwise the leg must have actually run:
+// one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all,
+// fails closed. null jobs = not read: no check.
 export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
-export function guiLegState(jobs) {
+export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
+  const leg = guiPoolState(jobs);
+  if (!leg.missing) return leg;
+  if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
+    return guiCoverState(cover, { groupSha, runId, repo });
+  return { state: FAILURE, why: `${leg.why} without queue-scope saying it is not needed` };
+}
+
+// ---- Merge-queue GUI leg for the group tail only (D488, owner 2026-11-28) ----
+// The queue builds up to four groups at once and every group commit contains the groups before it, but the owner
+// has one GUI Mac. desktop.yml's gui-defer job (gui-defer.mjs) lets an entry that is not the tail of the building
+// window wait for a later group's GUI leg instead of queueing its own. It records the covering run as a notice
+// annotation titled GUI_COVER_TITLE ("run=<id> sha=<head>") and runs its "GUI covered by a later group" step.
+// The gate trusts neither: guiCoverState re-reads that run and passes only when it is a desktop.yml merge_group run of
+// this repository on a queue branch, other than this group's run, at a different commit whose history contains this
+// group commit (cover.contains: git merge-base --is-ancestor in evaluate.mjs), with gui-scope green and a GUI leg
+// that actually ran green. Anything missing or unreadable fails.
+// The marker gui-defer.mjs looks for in main's rules.mjs before it defers (merge-gates.yml runs main's evaluator, so a
+// group may only skip its GUI leg once main can verify the cover). Keep the line exactly; change the value only together
+// with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
+// green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
+// before main can verify its cover.
+export const GUI_COVER_MARKER = "D524-v1";
+// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
+// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
+export const VISUAL_DIFF_MARKER = "D489-v1";
+export const GUI_DEFER_JOB = "gui-defer";
+export const GUI_COVERED_STEP = "GUI covered by a later group";
+export const GUI_COVER_TITLE = "D488 GUI covered by";
+export const parseCoverRecord = (msg) => {
+  const m = /^run=([1-9][0-9]*) sha=([0-9a-f]{40})$/.exec(String(msg ?? ""));
+  return m ? { runId: Number(m[1]), sha: m[2] } : null;
+};
+export const queuePrOf = (branch) => {
+  const m = /^(?:refs\/heads\/)?gh-readonly-queue\/main\/pr-([1-9][0-9]*)-[0-9a-f]{40}$/.exec(String(branch ?? ""));
+  return m ? Number(m[1]) : null;
+};
+// A run that can cover another group's GUI leg, without the containment proof (callers add it).
+export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null } = {}) {
+  return !!run && Number.isInteger(run.id) && run.id !== Number(runId)
+    && String(run.path ?? "").split("@")[0] === DESKTOP_WORKFLOW && run.event === "merge_group"
+    && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
+    && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
+}
+// D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
+export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
+// The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
+export function coverGuiState(jobs) {
+  if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
+  if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
+  const leg = guiPoolState(jobs);
+  if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
+  if (leg.state !== SUCCESS) return leg;
+  const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
+  const bad = H.filter((j) => j.conclusion !== "success");
+  if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  return leg;
+}
+export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
+  const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });
+  if (!cover?.run) return no("the covering run could not be read");
+  const r = cover.run;
+  if (!coverCandidate(r, { repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group desktop run of ${repo}`);
+  if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
+  if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  const leg = coverGuiState(cover.jobs);
+  if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
+  return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
+}
+
+// The GUI leg jobs of one desktop run: one pool green (native, or native-hosted + native-owner-gui), none failed.
+export function guiPoolState(jobs) {
   // Only the actual GUI leg jobs count (names from a real merge-group run: the reusable workflow's job named after the
   // task, "<caller> (os) / <task> (os)"). Its other child jobs (probe, sequences, transport, u11-native, ...) are skipped
   // by design and ignored, and so is a whole job skipped before it expanded (its name keeps "${{ matrix.os }}").
@@ -743,26 +1024,95 @@ export function guiLegState(jobs) {
   const leg = [...A, ...H, ...O];
   if (leg.some((j) => j.conclusion !== "success")) return { state: FAILURE, why: `GUI leg ${leg.filter((j) => j.conclusion !== "success").map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
   if (A.length || (H.length && O.length)) return { state: SUCCESS, why: "GUI leg green" };
-  return { state: FAILURE, why: "GUI leg skipped or missing without queue-scope saying it is not needed" };
+  return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, repo = REPO, now = Date.now() }) {
+// ---- PR GUI leg (D481, owner 2026-11-27) ----
+// A ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needs a successful PR GUI run
+// at its exact head before this gate passes: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
+// sha=<head>, titled "desktop PR GUI #<n> @ <head>" (desktop.yml run-name; the runs API carries no inputs, so the title
+// binds the run to the head, as mac-compile.yml's title does). It runs only the mapped classes, through the pinned
+// trusted-mac.yml (`gui_classes`). PRs with no mapped class are unaffected; the merge queue still runs the whole share.
+export const DESKTOP_WORKFLOW = ".github/workflows/desktop.yml";
+export const PR_GUI_TITLE = /^desktop PR GUI #([1-9][0-9]*) @ ([0-9a-f]{40})$/;
+export const isPrGuiRun = (r) => String(r?.path ?? "").split("@")[0] === DESKTOP_WORKFLOW && r?.event === "workflow_dispatch"
+  && PR_GUI_TITLE.test(r?.display_title ?? "");
+
+// The PR GUI runs that count for this PR head: the title names this PR and head, GitHub ran it at that very commit on the
+// PR's own branch in this repository, and the trusted account dispatched it (trusted-mac.yml admits the owner's GUI Macs
+// only for that actor anyway).
+export function prGuiRunScope(pr) {
+  const repo = pr.base.repo.full_name;
+  return (r) => {
+    const m = PR_GUI_TITLE.exec(r?.display_title ?? "");
+    return isPrGuiRun(r) && !!m && Number(m[1]) === pr.number && m[2] === pr.head.sha && r.head_sha === pr.head.sha
+      && r.head_repository?.full_name === repo && r.head_branch === pr.head.ref && isTrusted(r.actor) && isTrusted(r.triggering_actor);
+  };
+}
+
+export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (maps?.length ? mappedClasses(paths, maps, { truncated }) : []);
+
+// classes: the required "<package>:<Class>" list. The newest bound run decides, whatever its state (a newer queued or
+// running one holds the PR even after an older green one; merge-gates.yml re-evaluates when it is requested). Its jobs
+// (run.jobs, read by evaluate.mjs) must show gui-scope green and a GUI leg that actually ran green: a run whose GUI jobs
+// were skipped found no class to run, which disagrees with this gate's map, and fails closed. Then the two gui-scope
+// records (run.guiRecord / run.guiAbsent, gui-map.mjs RECORD_TITLE / ABSENT_TITLE, read by evaluate.mjs):
+// - a required class the run found undeclared at the head: PENDING "merge main first" (it cannot run at this head);
+// - the record must cover every required class: a plain list must contain them; "all@<hash>" must equal setHash of
+//   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
+//   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
+// The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
+export function prGuiState(runs, pr, classes, full = classes) {
+  const names = bareNames(classes);
+  const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
+  const r = runs.filter(prGuiRunScope(pr)).sort((a, b) => b.id - a.id)[0];
+  if (!r) return { state: PENDING, why: `waiting for PR GUI run (classes: ${list})` };
+  if (r.status !== "completed") return { state: PENDING, why: `PR GUI run in progress (classes: ${list})` };
+  if (r.conclusion !== "success") return { state: FAILURE, why: `PR GUI run ${r.conclusion} (classes: ${list}); fix or re-dispatch` };
+  if (!Array.isArray(r.jobs)) return { state: PENDING, why: `PR GUI run jobs not read (classes: ${list})` };
+  if (!r.jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: FAILURE, why: "PR GUI run has no successful gui-scope job" };
+  const short = (l) => (l.length > 3 ? `${l.slice(0, 3).join(", ")} +${l.length - 3}` : l.join(", "));
+  const rec = r.guiRecord == null ? null : parseRecord(r.guiRecord);
+  const abs = r.guiAbsent == null ? null : parseAbsent(r.guiAbsent);
+  if (!rec || !abs) return { state: PENDING, why: `re-run needed: PR GUI run recorded no class set (classes: ${list})` };
+  if (abs.many) return { state: PENDING, why: `merge main first: ${abs.many} mapped classes do not exist at this head` };
+  const gone = bareNames(classes.filter((c) => abs.list.includes(c)));
+  if (gone.length) return { state: PENDING, why: `merge main first: class ${short(gone)} does not exist at this head` };
+  const leg = guiPoolState(r.jobs);
+  if (leg.state !== SUCCESS) return { state: FAILURE, why: leg.missing ? `PR GUI run ran no GUI leg, but the map needs classes: ${list}` : `PR GUI run: ${leg.why} (classes: ${list})` };
+  if (rec.list) {
+    const missing = bareNames(classes.filter((c) => !rec.list.includes(c)));
+    if (missing.length) return { state: PENDING, why: `re-run needed: PR GUI run did not cover ${short(missing)}` };
+  } else if (rec.all ? rec.all !== setHash(full) : rec.hash !== setHash(classes) || rec.count !== new Set(classes).size) {
+    return { state: PENDING, why: `re-run needed: PR GUI run's hashed class set is not the gate's (classes: ${list})` };
+  }
+  return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
+}
+
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   for (const s of steps) {
     const n = `#${s.pr}`;
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
     if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
   }
-  // D314: hosted macOS legs never gate a group, unless a member PR changes a workflow (its evaluatePr says so).
-  const hosted = steps.every((s) => s.prResult.hostedExempt === true);
+  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+  // PRs still set them aside (hosted legs never start on a pull request).
+  const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
-  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs);
+  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
     if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
   if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
+  // one of them carries a trusted VISUAL-ACCEPT at its head.
+  // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
+  // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
+  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
 

@@ -40,6 +40,8 @@ enum DockGripInk {
     @_spi(DockResourceChecks) public var zaiMarkEnabled = (Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool) ?? false
     @_spi(DockResourceChecks) public var presentedNoticesForChecks: [String: DockNotice] { failed ? [:] : notices }
     @_spi(DockResourceChecks) public var presentedReadingsForChecks: [String: DockInstrumentReading] { failed ? [:] : readings }
+    /// The rings in the order they are painted (B4: subscriptions first, plugin rings after them).
+    @_spi(DockResourceChecks) public var presentedOrderForChecks: [String] { failed ? [] : orderedIDs }
     /// Read-only capture of the currently presented synthetic test surface.
     @_spi(DockResourceChecks) public var presentedSkinForChecks: DockInstrumentSkin? { failed || community ? nil : skin }
     /// Skin-space origin of the view's local coordinates (the hover viewport when one is reserved).
@@ -64,6 +66,10 @@ enum DockGripInk {
     /// Separate empty-state action; never routed through subscription/overflow interaction.
     public var onEmptyAction: (() -> Bool)? { didSet { refreshNodes() } }
     public var permitsEmptyAction: ((DockActionSource) -> Bool)?
+    /// G3-136: true when the pointer comes onto the painted empty station, false when it leaves, so the host can show
+    /// the one-line reason card on hover (as a ring's card shows on hover).
+    public var onEmptyHover: ((Bool) -> Void)?
+    private var emptyHovered = false
     public weak var backgroundDragDelegate:(any DockBackgroundDragHandling)?
     public weak var nozzleEventDelegate:(any DockNozzleEventHandling)?
     public var keyboardNavigationEnabled=false
@@ -426,7 +432,7 @@ enum DockGripInk {
     public var onNeedsFreshPresentation:(()->Void)?
     private var windowObservers=[NSObjectProtocol]()
     private var workspaceObserver:NSObjectProtocol?
-    private var scale=1,locale="en",community=true,failed=false
+    private var scale=1,locale="en",community=true,failed=false,communityShowsPercentages=true
     public override var isFlipped:Bool{true}
     public override var acceptsFirstResponder:Bool{keyboardNavigationEnabled}
     public override func becomeFirstResponder() -> Bool {
@@ -446,20 +452,25 @@ enum DockGripInk {
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.isGeometryFlipped=true;setAccessibilityElement(false);setAccessibilityRole(.group)}
     deinit {for token in windowObservers{NotificationCenter.default.removeObserver(token)};if let workspaceObserver{NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)}}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
-    public func applyCommunity(_ rows:[DockInstrumentReading],locale:String="en") throws {
+    public func applyCommunity(_ rows:[DockInstrumentReading],locale:String="en",showsPercentages:Bool=true) throws {
         guard Set(rows.map(\.subscriptionID)).count==rows.count else{throw DockLogicError.invalidCatalogue}
-        clearFocusedHelpExplanation();resetVisuals();registerGripRects([]);restingInstrumentImage=nil;hoverViewport=nil;imageUsesHoverViewport=false;officialRenderer=nil;self.locale=locale;community=true;failed=false;skin=nil;image=nil;backgroundImage=nil;alphaData=nil;notices=[:];appearanceNotices=[:]
+        clearFocusedHelpExplanation();resetVisuals();registerGripRects([]);restingInstrumentImage=nil;hoverViewport=nil;imageUsesHoverViewport=false;officialRenderer=nil;self.locale=locale;community=true;communityShowsPercentages=showsPercentages;failed=false;skin=nil;image=nil;backgroundImage=nil;alphaData=nil;notices=[:];appearanceNotices=[:]
         orderedIDs=rows.map(\.subscriptionID);readings=Dictionary(uniqueKeysWithValues:rows.map{($0.subscriptionID,$0)})
         communityRowHeight = requestedNozzleDiameter ?? 44
         guard communityRowHeight.isFinite, (8...256).contains(communityRowHeight) else { throw DockArtworkError.invalidManifest }
         appliedGeometryScale = 1
         frame.size=CGSize(width:240 * communityRowHeight / 44,height:max(communityRowHeight,CGFloat(rows.count)*communityRowHeight));refreshNodes();needsDisplay=true
     }
-    public func applyOfficial(skin:DockInstrumentSkin,rows:[DockInstrumentReading],notices:[String:DockNotice]=[:],renderer:DockInstrumentRenderer,scale:Int,locale:String,hoverViewport:CGRect?=nil) throws {
+    #if DEBUG
+    @_spi(DockResourceChecks) public private(set) var officialPaintsForChecks = 0
+    #endif
+    /// Releases prepared geometry and its layout identifiers at the host privacy boundary.
+    @_spi(DockResourceChecks) public var discardPreparedAppearance: (() -> Void)?
+
+    public func applyOfficial(skin:DockInstrumentSkin,rows:[DockInstrumentReading],notices:[String:DockNotice]=[:],renderer:DockInstrumentRenderer,scale:Int,locale:String,hoverViewport:CGRect?=nil,reusesPreparedMaterial:Bool=false) throws {
         guard Set(rows.map(\.subscriptionID)).count==rows.count else{throw DockLogicError.invalidCatalogue}
         let renderScale = presentationBackingScale ?? window.map { Int($0.backingScaleFactor) } ?? scale
         guard (1...2).contains(scale), (1...2).contains(renderScale) else{throw DockArtworkError.invalidManifest}
-        resetVisuals()
         do {
             let factor: CGFloat
             if let target = requestedNozzleDiameter, let station = skin.stations.first {
@@ -474,10 +485,30 @@ enum DockGripInk {
                     throw DockArtworkError.invalidManifest
                 }
             }
+            let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.subscriptionID, $0) })
+            // Only the prepared supplier promises that renderer identity denotes
+            // the same immutable skin. Data withdrawal still retires all readings.
+            let matchingMaterial = reusesPreparedMaterial && officialRenderer === renderer &&
+                self.scale == renderScale && appliedGeometryScale == factor && self.hoverViewport == viewport
+            // Skip only when everything this face renders is unchanged and the view is at rest: no hover, glow,
+            // nozzle pose, notice pulse or carried (hover-viewport) image, and its resting frame. A running working
+            // effect lives in its own layers above the face (G3-91), so it neither blocks the skip nor is touched by it.
+            if matchingMaterial, !failed, let resting = restingInstrumentImage, image === resting, !imageUsesHoverViewport,
+               self.locale == locale, readings == values, self.notices == notices, orderedIDs == rows.map(\.subscriptionID),
+               readoutHolds.isEmpty, refreshSweepRing == nil, hotGlow == nil, hoveredGripIndex == nil,
+               nozzlePosesForChecks.isEmpty, noticePulseLayers.isEmpty,
+               frame.size == (viewport?.size ?? skin.bounds.size) { return }
+            let backing = matchingMaterial ? backgroundImage : nil
+            // G3-91 / D171: a repaint keeps the working rings' layers and their running spin; the effects driver
+            // decides per ring whether its effect still applies. Hiding, occlusion and retirement still reset them.
+            resetVisuals(keepingWorkingEffects: true)
             self.hoverViewport = viewport
             imageUsesHoverViewport = false
             appliedGeometryScale = factor
-            let values=Dictionary(uniqueKeysWithValues:rows.map{($0.subscriptionID,$0)}),result=try renderer.render(skin:skin,readings:values,notices:notices,scale:renderScale)
+            let result = try renderer.render(skin: skin, readings: values, notices: notices, scale: renderScale, cachedBackground: backing)
+            #if DEBUG
+            officialPaintsForChecks += 1
+            #endif
             // G3-98: a landed result releases the hold; until then the new render keeps the number hidden.
             // A hold whose member is absent from this render is kept: the engine replaces content by clearing and
             // reinstalling it in one turn, so the member can be missing from the intermediate render. The sweep loop
@@ -486,7 +517,7 @@ enum DockGripInk {
                 if let new=values[id],hold.outgoing.readout != new.readout || hold.outgoing.remainingPercent != new.remainingPercent || hold.outgoing.dataState != new.dataState {resolveRefreshReadout(id)}
             }
             var held:DockRenderResult?
-            if !readoutHolds.isEmpty || refreshSweepRing != nil {let (heldReadings,heldSkin)=heldFrame(values,skin:skin,at:now);held=try renderer.render(skin:heldSkin,readings:heldReadings,notices:notices,scale:renderScale)}
+            if !readoutHolds.isEmpty || refreshSweepRing != nil {let (heldReadings,heldSkin)=heldFrame(values,skin:skin,at:now);held=try renderer.render(skin:heldSkin,readings:heldReadings,notices:notices,scale:renderScale,cachedBackground:result.backgroundImage)}
             community=false;failed=false;self.skin=skin;self.scale=renderScale;self.locale=locale;self.notices=notices
             self.officialRenderer=renderer
             presentedTextMetricsForChecks=result.metrics;orderedIDs=rows.map(\.subscriptionID);readings=values;image=held?.image ?? result.image;restingInstrumentImage=result.image;backgroundImage=result.backgroundImage;alphaData=result.image.dataProvider?.data
@@ -506,6 +537,28 @@ enum DockGripInk {
             throw error
         }
     }
+    /// G3-161: replaces one ring's reading in place and repaints over the cached material: no skin, no CoreImage face and no
+    /// new accessibility tree. False means nothing changed and the caller must run a full pass (a held readout or a
+    /// ring-click sweep is running, the ring is not on this view, or the official material is not applied).
+    public func replaceReading(_ reading: DockInstrumentReading) throws -> Bool {
+        let id = reading.subscriptionID
+        guard !failed, readings[id] != nil, readoutHolds.isEmpty, refreshSweepRing == nil, refreshSweepOriginal == nil else { return false }
+        var next = readings; next[id] = reading
+        if community { readings = next; refreshNodes(); needsDisplay = true; return true }
+        guard let skin, let renderer = officialRenderer, let background = backgroundImage, restingInstrumentImage != nil else { return false }
+        let resting = try renderer.render(skin: skin, readings: next, notices: notices, scale: scale, cachedBackground: background)
+        var painted = resting.image, usesViewport = false
+        if !nozzlePosesForChecks.isEmpty {
+            painted = try renderer.render(skin: skin, readings: next, notices: notices, scale: scale, poses: nozzlePosesForChecks,
+                                          cachedBackground: background, viewport: hoverViewport).image
+            usesViewport = hoverViewport != nil
+        }
+        readings = next; restingInstrumentImage = resting.image; alphaData = resting.image.dataProvider?.data
+        presentedTextMetricsForChecks = resting.metrics
+        image = painted; imageUsesHoverViewport = usesViewport
+        refreshNodes(); needsDisplay = true
+        return true
+    }
     /// A failed refresh keeps only the last supplied material. Old data and all instrument actions retire.
     /// `keepingRefreshHolds`: a content replacement (clear, then reinstall with the landed value) keeps the G3-98
     /// ring-click holds, so the reinstalled render fades the new number in instead of popping it. A privacy
@@ -521,8 +574,10 @@ enum DockGripInk {
         workingLayerParents.values.forEach { $0.removeFromSuperlayer() }; workingLayerParents = [:]
         needsDisplay = true
     }
-    public func dispose(){ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onVisualReset=nil}
-    private func resetVisuals(){hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[];onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
+    public func dispose(){ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
+    private func resetVisuals(keepingWorkingEffects:Bool=false){hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
+        guard !keepingWorkingEffects else{return}
+        onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
 
     /// R64 D-2: hover magnification eases in and out over 0.12 s (ease-out) instead of snapping.
     /// The host turns this off under Reduce Motion. Prototype: design-handoffs/opus-r7/src/rocket-r1/dock.css:38
@@ -658,7 +713,7 @@ enum DockGripInk {
                 self.readoutHolds = self.readoutHolds.filter { time - $0.value.started < DockRefreshSweep.readoutEnd(resolvedAt: $0.value.resolvedAt) }
                 if let ring = self.refreshSweepRing, time - ring.started >= DockRefreshSweep.duration { self.refreshSweepRing = nil }
                 if self.readoutHolds.isEmpty && self.refreshSweepRing == nil { break }
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(for: .milliseconds(50), tolerance: .milliseconds(5))
             }
             guard let self, self.refreshSweepGeneration == token else { return }
             self.readoutHolds = [:]; self.refreshSweepRing = nil
@@ -698,14 +753,15 @@ enum DockGripInk {
     private func invalidatePresentation(){resetVisuals();onNeedsFreshPresentation?()}
     public func communityRowText(_ id:String) -> String? {
         guard community,let r=readings[id] else { return nil }
-        let heading=[r.alias ?? r.name,r.readout].joined(separator:"  ")
-        guard r.remainingPercent == nil else { return heading }
+        let heading=communityShowsPercentages ? [r.alias ?? r.name,r.readout].joined(separator:"  ") : (r.alias ?? r.name)
+        // A plugin ring has no quota percentage and is never "unavailable" (macrevb-1096-5).
+        guard r.remainingPercent == nil,r.pluginRing == nil else { return heading }
         let reason=r.unavailableReason?.trimmingCharacters(in:.whitespacesAndNewlines)
         return heading+"\n"+String((reason?.isEmpty == false ? reason! : locale.hasPrefix("zh") ? "不可用" : "Unavailable").prefix(80))
     }
     public func communityRowIsDimmed(_ id:String) -> Bool {
         guard community, let reading=readings[id] else { return false }
-        return reading.remainingPercent == nil
+        return reading.remainingPercent == nil && reading.pluginRing == nil
     }
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();invalidatePresentation()}
     public override func draw(_ dirtyRect:NSRect){
@@ -724,15 +780,60 @@ enum DockGripInk {
         if !community { NSColor.clear.setFill(); bounds.fill(using: .copy); return }
         NSColor.windowBackgroundColor.setFill();bounds.fill()
         if failed {let label=locale.hasPrefix("zh") ? "仪表暂不可用":"Instruments unavailable";(label as NSString).draw(at:CGPoint(x:12,y:12),withAttributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:NSColor.secondaryLabelColor]);return}
+        if let rect = emptyStationRect {
+            // G3-136 in the neutral edition: a plain dashed ring marks the empty station (no reserved artwork).
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: (rect.width - min(rect.width, rect.height)) / 2 + 2, dy: (rect.height - min(rect.width, rect.height)) / 2 + 2))
+            ring.lineWidth = 1; ring.setLineDash([3, 3], count: 2, phase: 0)
+            NSColor.secondaryLabelColor.setStroke(); ring.stroke()
+        }
         for (index,id) in orderedIDs.enumerated(){guard let r=readings[id] else{continue}
-            let value=communityRowText(id) ?? [r.alias ?? r.name,r.readout].joined(separator:"  ")
+            let value=communityRowText(id) ?? (communityShowsPercentages ? [r.alias ?? r.name,r.readout].joined(separator:"  ") : (r.alias ?? r.name))
             let context = NSGraphicsContext.current?.cgContext
             context?.saveGState()
             if let control = stationRect(id) { context?.clip(to: control) }
             let scale=communityRowHeight/44,paragraph=NSMutableParagraphStyle();paragraph.lineBreakMode = .byTruncatingTail
+            if let ring=r.pluginRing,let context {
+                drawCommunityPluginRow(ring,reading:r,in:CGRect(x:0,y:CGFloat(index)*communityRowHeight,width:bounds.width,height:communityRowHeight),scale:scale,context:context,paragraph:paragraph)
+                context.restoreGState();continue
+            }
             (value as NSString).draw(in:CGRect(x:12*scale,y:CGFloat(index)*communityRowHeight+8*scale,width:bounds.width-24*scale,height:communityRowHeight-12*scale),withAttributes:[.font:NSFont.monospacedSystemFont(ofSize:12*scale,weight:.regular),.foregroundColor:communityRowIsDimmed(id) ? NSColor.secondaryLabelColor : NSColor.labelColor,.paragraphStyle:paragraph])
             context?.restoreGState()
         }
+    }
+    /// macrevb-1096-5: the neutral edition draws a plugin ring with no reserved art: the two arcs in their status colours (D371)
+    /// (outer solid + faint, inner thin) beside the name and readout; the label stays neutral and only the number is toned.
+    public static func communityPluginGeometry(row:CGRect,scale:CGFloat)->(ring:CGRect,text:CGRect){
+        let side=row.height-12*scale
+        let ring=CGRect(x:row.minX+12*scale,y:row.minY+6*scale,width:side,height:side)
+        return (ring,CGRect(x:ring.maxX+8*scale,y:row.minY+8*scale,width:max(0,row.maxX-ring.maxX-20*scale),height:row.height-12*scale))
+    }
+    public static func communityNumberColor(_ tone:DockQuotaStatus)->NSColor{
+        tone == .critical ? .systemRed : tone == .warning ? .systemOrange : .labelColor
+    }
+    private func drawCommunityPluginRow(_ ring:DockPluginRing,reading r:DockInstrumentReading,in row:CGRect,scale:CGFloat,context c:CGContext,paragraph:NSParagraphStyle){
+        let g=Self.communityPluginGeometry(row:row,scale:scale)
+        // D371 B4c: each arc takes the status colour of what it measures (the faint segment follows the outer arc).
+        func tone(_ t:DockQuotaStatus)->CGColor{let c=DockPluginStatusColour.rgb(t);return CGColor(srgbRed:c.red,green:c.green,blue:c.blue,alpha:1)}
+        let outerInk=tone(ring.outerTone),innerInk=tone(ring.innerTone)
+        let centre=CGPoint(x:g.ring.midX,y:g.ring.midY),outerWidth=3*scale,innerWidth=1.5*scale
+        let outerRadius=g.ring.width/2-outerWidth/2,innerRadius=outerRadius-outerWidth-1.5*scale
+        // This view is flipped: angles run clockwise from 12 o'clock with `clockwise: false`, as in the official ring.
+        func arc(_ radius:CGFloat,_ width:CGFloat,from a:Double,to b:Double,alpha:CGFloat,ink:CGColor){
+            guard b>a,radius>0 else{return}
+            c.saveGState();c.setStrokeColor(ink.copy(alpha:alpha) ?? ink);c.setLineWidth(width);c.setLineCap(.butt)
+            c.addArc(center:centre,radius:radius,startAngle:-.pi/2+CGFloat(a)*2 * .pi,endAngle:-.pi/2+CGFloat(b)*2 * .pi,clockwise:false)
+            c.strokePath();c.restoreGState()
+        }
+        let outer=min(1,max(0,ring.outer)),faint=min(1-outer,max(0,ring.outerFaint))
+        arc(outerRadius,outerWidth,from:0,to:1,alpha:0.12,ink:outerInk)
+        arc(outerRadius,outerWidth,from:0,to:outer,alpha:1,ink:outerInk)
+        arc(outerRadius,outerWidth,from:outer,to:outer+faint,alpha:0.35,ink:outerInk)
+        if let inner=ring.inner{arc(innerRadius,innerWidth,from:0,to:1,alpha:0.12,ink:innerInk);arc(innerRadius,innerWidth,from:0,to:min(1,max(0,inner)),alpha:1,ink:innerInk)}
+        let font=NSFont.monospacedSystemFont(ofSize:12*scale,weight:.regular)
+        let parts=DockPluginRing.readoutParts(r.readout)
+        let text=NSMutableAttributedString(string:(r.alias ?? r.name)+"  "+parts.label,attributes:[.font:font,.foregroundColor:NSColor.labelColor,.paragraphStyle:paragraph])
+        if communityShowsPercentages{text.append(NSAttributedString(string:parts.number,attributes:[.font:font,.foregroundColor:Self.communityNumberColor(ring.readoutTone),.paragraphStyle:paragraph]))}
+        text.draw(in:g.text)
     }
     private func stationRect(_ id:String)->CGRect? {
         if community {
@@ -745,12 +846,29 @@ enum DockGripInk {
         return CGRect(x:s.centre.x-s.diameter/2-origin.x,y:s.centre.y-s.diameter/2-origin.y,width:s.diameter,height:s.diameter)
     }
     private var emptyStationRect: CGRect? {
-        guard !community, !failed, let skin,
+        if community {
+            // D57/D321: the neutral edition has no skin; with no rows its one empty row is the station (same hit size as a row).
+            guard !failed, orderedIDs.isEmpty else { return nil }
+            let inset = 8 * communityRowHeight / 44
+            return CGRect(x: 0, y: 0, width: bounds.width, height: communityRowHeight).insetBy(dx: inset, dy: inset)
+        }
+        guard !failed, let skin,
               let station = skin.stations.first(where: { $0.placeholderStyle != nil && $0.placeholderLabel != nil && $0.subscriptionID == nil && $0.overflowCount == nil }) else { return nil }
         return CGRect(x: station.centre.x-station.diameter/2-layoutOrigin.x,
                       y: station.centre.y-station.diameter/2-layoutOrigin.y, width: station.diameter, height: station.diameter)
     }
     @_spi(DockResourceChecks) public var emptyStationRectForChecks: CGRect? { emptyStationRect }
+    /// G3-136: where the empty station's reason card points (view-local), nil when no empty station is painted.
+    public var emptyStationAnchor: CGRect? { emptyStationRect }
+    /// G3-136: the pointer is over the painted empty station now (last mouseMoved/mouseExited).
+    public var emptyStationHovered: Bool { emptyHovered && emptyStationRect != nil }
+    private func updateEmptyHover(atLocal p: NSPoint?) {
+        let over = p.map { isPainted(atLocal: $0) && emptyStationRect?.contains($0) == true } ?? false
+        guard over != emptyHovered else { return }
+        emptyHovered = over; onEmptyHover?(over)
+    }
+    /// The same hover path mouseMoved/mouseExited take, for checks without a window event source.
+    @_spi(DockResourceChecks) public func hoverEmptyStationForChecks(atLocal p: NSPoint?) { updateEmptyHover(atLocal: p) }
     /// AppKit adds a node's parent-space frame to the parent's lower-left corner, whatever the
     /// parent's isFlipped says, so the top-down rects this view works in have to be turned over.
     private func accessibilityParentRect(_ rect:CGRect)->CGRect {
@@ -792,13 +910,17 @@ enum DockGripInk {
         }
         for id in orderedIDs {guard let reading=readings[id],let rect=stationRect(id) else{continue}
             let stale = reading.dataState == .stale ? (reading.unavailableReason ?? (locale.hasPrefix("zh") ? "部分读数已过期" : "Some readings are stale")) : nil
-            append("subscription."+id,reading.alias ?? reading.name,reading.readout,[reading.selectedWindowLabel,reading.readout,stale].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
+            // B4f: a plugin ring draws its number alone; VoiceOver still reads what it measures ("内存 77%").
+            let spoken=reading.pluginRing?.accessibilityReadout ?? reading.readout
+            // The neutral edition has no separate spoken channel: with percentages hidden no number is exposed at all.
+            let shownSpoken:String?=community && !communityShowsPercentages ? nil : spoken
+            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[reading.selectedWindowLabel,shownSpoken,stale].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
             if !community,let notice=notices[id],let station=skin?.stations.first(where:{$0.subscriptionID==id}) {
                 let origin = layoutOrigin
                 let zh=locale.hasPrefix("zh"),label:String
                 switch notice.key.kind {
                 case .forecast:label=zh ? "可能提前耗尽":"May run out before reset"
-                case .resetAnnounced:label=zh ? "已公告额外重置":"Extra reset announced"
+                case .resetAnnounced:label=notice.banked ? (zh ? "已公告额外重置":"Banked reset announced") : (zh ? "已公告额度重置":"Limit reset announced")
                 case .resetConfirmed:label=zh ? "公开重置已确认，余量以本机读数为准":"Public reset confirmed; your balance is the local reading"
                 case .cardsExpiring:label=zh ? "额外重置即将过期":"Resets expiring"
                 case .credits:label=zh ? "正在使用点数":"Using credits"
@@ -879,10 +1001,11 @@ enum DockGripInk {
         let grip = isPainted(atLocal: p) ? registeredGripRects.firstIndex { $0.contains(p) } : nil
         if hoveredGripIndex != grip { hoveredGripIndex = grip; updateGripEmphasis() }
         nozzleEventDelegate?.hoverNozzle(hoverUnitID(atLocal:p))
+        updateEmptyHover(atLocal: p)
         onHelpPointerMoved?()
     }
     public override func mouseEntered(with event:NSEvent){mouseMoved(with:event)}
-    public override func mouseExited(with event:NSEvent){hoveredGripIndex=nil;updateGripEmphasis();nozzleEventDelegate?.hoverNozzle(nil);onHelpPointerMoved?()}
+    public override func mouseExited(with event:NSEvent){hoveredGripIndex=nil;updateGripEmphasis();nozzleEventDelegate?.hoverNozzle(nil);updateEmptyHover(atLocal:nil);onHelpPointerMoved?()}
     public override func mouseDragged(with event:NSEvent){
         if ringPress != nil || nozzleEventDelegate?.hasCapture == true{
             pointerDragged(local:convert(event.locationInWindow,from:nil),global:window?.convertPoint(toScreen:event.locationInWindow));return
@@ -998,6 +1121,13 @@ enum DockGripInk {
     /// G3-120: the ring unit under a sampled pointer (view-local), so card hover is read from the
     /// same pointer sample that decides leaving (Pulse `pointerMoved`), not only from tracking events.
     public func ringUnitID(atLocal p:NSPoint)->String?{hoverUnitID(atLocal:p)}
+    /// D376: a ring's own right-click menu (a plugin ring's "Turn Off <plugin>…" plus the widget menu), asked with the
+    /// ring under the click. Nil, or no ring there, keeps the view's plain `menu`.
+    public var contextMenuForRing:((String)->NSMenu?)?
+    public override func menu(for event:NSEvent)->NSMenu?{
+        if let provider=contextMenuForRing,let id=ringUnitID(atLocal:convert(event.locationInWindow,from:nil)),let menu=provider(id){return menu}
+        return super.menu(for:event)
+    }
     private func pointerAction(atLocal p:NSPoint)->DockInstrumentAction?{
         if let skin,!community {
             let global=CGPoint(x:p.x+layoutOrigin.x,y:p.y+layoutOrigin.y)

@@ -32,12 +32,20 @@ type cxTurn struct {
 type codexParser struct {
 	cur      *cxTurn
 	cwd      string // the session's, from its session_meta
+	thread   string // its thread id, from its session_meta
 	done     []turn
 	total    *cxUsage
 	record   *cxUsage // the last usage record whose token_count notice has not been seen yet (G3-101)
 	probe    liveProbe
 	liveOnly bool
 }
+
+// autoReviewModel is Codex's background auto-review thread. It is an internal reviewer id, not a model the
+// user chose (the quota side's background() in quota/sources.go treats it the same way): it must never
+// show as a live session or a named model.
+const autoReviewModel = "codex-auto-review"
+
+func autoReview(model string) bool { return model == autoReviewModel }
 
 func newCodex() *codexParser { return &codexParser{} }
 
@@ -63,10 +71,14 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 		var c struct {
 			Payload struct {
 				Cwd string `json:"cwd"`
+				ID  string `json:"id"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(b, &c) == nil {
 			p.cwd = c.Payload.Cwd
+			if p.thread == "" && len(c.Payload.ID) <= 64 {
+				p.thread = c.Payload.ID
+			}
 		}
 	case t == nil:
 		return
@@ -90,7 +102,7 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 				e = c.Payload.Mode.Settings.Effort
 			}
 			t.cfg = config{clip(c.Payload.Model), clip(e), speedMode(clip(c.Payload.ServiceTier))}
-			t.skip = c.Payload.Model == "codex-auto-review"
+			t.skip = autoReview(c.Payload.Model)
 			if c.Payload.Cwd != "" {
 				t.cwd = c.Payload.Cwd
 			}
@@ -197,7 +209,7 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 			r.cfg = t.cfg
 			all[i] = r
 		}
-		p.done = append(p.done, turn{cfg: t.cfg, at: t.at, dur: dur, out: t.out, reqs: t.reqs, all: all, cwd: t.cwd})
+		p.done = append(p.done, turn{cfg: t.cfg, at: t.at, dur: dur, out: t.out, reqs: t.reqs, all: all, cwd: t.cwd, np: nativeProject{Thread: p.thread}})
 	case event == "turn_aborted":
 		p.cur = nil
 	}

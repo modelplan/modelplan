@@ -3,7 +3,7 @@
 :root{
 
   --time-dot-on:rgba(255,255,255,.8);--time-dot-off:rgba(255,255,255,.15);
-  --st-ok:#5ad9ba;--st-mid:#eac17b;--st-low:#ef4444;
+  --st-ok:#5ad9ba;--st-mid:#eac17b;--st-low:#ef4444;--st-crit-text:#ff5f5f;
 
   --st-low-day:color-mix(in srgb,var(--st-low) 75%,#000);
   --trial:#9fd2ff;--gold-lcd:#d4b994;--fire:#df604c;

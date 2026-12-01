@@ -39,12 +39,25 @@ public enum ReaderCauseTable {
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }
+        if isGLM(tool), let own = zcodeEntry(canonical(rawCode)) { return own }
         switch canonical(rawCode) {
         case "not_found":
             return .init(reason: .init(name.map { "Can't find the \($0) command" } ?? "Can't find the tool command",
                                        name.map { "找不到 \($0) 命令" } ?? "找不到工具命令"),
                          action: .init("Check connected tools in Settings", "在设置检查已连接工具"), target: .openSettings)
         case "runtime_missing":
+            // Kiro's reader needs the kiro-cli command itself, not Node.js (same text as its row, ReaderRowFix).
+            if (tool ?? "").lowercased() == "kiro" {
+                // The same cause covers a configured kiro-cli path that cannot start, so reinstalling is not the only fix.
+                return .init(reason: .init("kiro-cli was not found or could not start", "没有找到 Kiro 命令行工具，或它无法启动"),
+                             action: .init("Install kiro-cli, or check the kiro-cli path you configured, then refresh", "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"), target: .guidance)
+            }
+            // G3 owner report 2026-11-26: Antigravity's reader needs no Node.js. It reads the running Antigravity app's own
+            // language server (as CodexBar's AntigravityStatusProbe does), so this cause means the app is not open or its service was not found.
+            if (tool ?? "").lowercased() == "antigravity" {
+                return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
+                             action: .init("Open or restart Antigravity, then refresh", "打开或重启 Antigravity 后刷新"), target: .guidance)
+            }
             return .init(reason: .init("Node.js is required", "需要 Node.js"),
                          action: .init("Install Node.js, then refresh", "安装 Node.js 后刷新"), target: .guidance)
         case "timeout":
@@ -54,6 +67,15 @@ public enum ReaderCauseTable {
             return .init(reason: .init(name.map { "\($0)'s background service returned an error" } ?? "The tool's background service returned an error",
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
+        case "schema_changed" where (tool ?? "").lowercased() == "codex":
+            // Owner bad case 2026-11-28: Codex could not decode the usage answer, so its CLI is older than the plan.
+            return codexOutdated
+        case "http_5xx":
+            return .init(reason: .init("The provider service is unavailable; it will retry on its own", "服务商暂时不可用，稍后自动重试"),
+                         action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
+        case "http_429":
+            return .init(reason: .init("The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试"),
+                         action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
         case "closed":
             return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
@@ -61,8 +83,15 @@ public enum ReaderCauseTable {
             return .init(reason: .init("Not signed in", "未登录"),
                          action: .init(name.map { "Open \($0) and sign in" } ?? "Open the tool and sign in", name.map { "打开 \($0) 并登录" } ?? "打开工具并登录"), target: .guidance)
         case "login_expired":
+            if isGLM(tool) {
+                // D369: ZCode's QR-code sign-in has ended; ModelPlan never renews it.
+                return .init(reason: .init("The ZCode sign-in has ended", "ZCode 登录已失效"),
+                             action: .init("Sign in to ZCode again; it is read after that", "请重新登录 ZCode，之后会自动读取"), target: .guidance)
+            }
             return .init(reason: .init("The sign-in has expired", "登录已过期"),
                          action: .init(name.map { "Open \($0) and sign in again" } ?? "Open the tool and sign in again", name.map { "打开 \($0) 并重新登录" } ?? "打开工具并重新登录"), target: .guidance)
+        case "unknown_store_format":
+            return zcodeUnreadable
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
             return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
                          action: .init("Allow Keychain reading in Settings", "在设置允许读取钥匙串"), target: .openSettings)
@@ -96,12 +125,50 @@ public enum ReaderCauseTable {
                         name.map { "\($0) 不提供用量百分比，只显示余额" } ?? "不提供用量百分比，只显示余额")
             return .init(reason: reason, action: .init("No action needed", "无需操作"), target: .guidance)
         case "consent_required":
+            if isGLM(tool) {
+                // D369: ZCode's QR-code sign-in was found; its own permission is off by default.
+                return .init(reason: .init("ZCode sign-in found; reading it needs your permission", "已找到 ZCode 登录，读取需要你的授权"),
+                             action: .init("Allow reading it in Settings", "在设置中允许读取"), target: .openSettings)
+            }
             return .init(reason: .init("Reading permission needed", "需要读取授权"),
                          action: .init("Review permission in Settings", "在设置检查授权"), target: .openSettings)
+        case "consent_denied":
+            // b7-owner-11g: a refused saved-login scope is stated as refused, never left as "Reading…".
+            if isGLM(tool) {
+                return .init(reason: .init("ZCode sign-in found; reading it was not allowed", "已找到 ZCode 登录，但未允许读取"),
+                             action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
+            }
+            return .init(reason: .init("Reading was not allowed", "未允许读取"),
+                         action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
         default:
             return nil
         }
     }
+
+    /// ZCode's own causes (D380 Keychain, owner 11-22 unreadable store); nil keeps the shared entry.
+    static func zcodeEntry(_ code: String) -> ReaderCauseEntry? {
+        switch code {
+        case "keychain_unset", "keychain_unavailable", "keychain_denied":
+            // D380: ZCode 3.19+ keeps its sign-in key in the Keychain; macOS asks, and Always Allow keeps it readable.
+            return .init(reason: .init("ZCode may keep its sign-in key in the Keychain", "ZCode 的登录密钥可能保存在钥匙串中"),
+                         action: .init("Allow reading in Settings; when macOS asks, choose Always Allow", "在设置中允许读取；macOS 询问时请选择“始终允许”"), target: .openSettings)
+        case "unsupported_login", "unknown_store_format":
+            // Owner 11-22: never a bare "not supported"; the pasted-key route (D90) still reads the quota.
+            return zcodeUnreadable
+        default: return nil
+        }
+    }
+
+    /// Owner bad case 2026-11-28: the Codex CLI that ran could not decode the plan's usage, and no newer one is installed.
+    public static let codexOutdated = ReaderCauseEntry(
+        reason: .init("The Codex CLI is too old; please update it", "Codex 命令行过旧，请更新"),
+        action: .init("Update the Codex CLI", "更新 Codex 命令行"), target: .guidance)
+
+    /// Owner 11-22: ZCode's sign-in cannot be read automatically (unsupported or unknown store format).
+    public static let zcodeUnreadable = ReaderCauseEntry(
+        reason: .init("Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+                      "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"),
+        action: .init("Paste key…", "粘贴 key…"), target: .openSettings)
 
     /// "Last good reading 3h ago · cause: …" / "上次成功读取：3 小时前 · 原因：…" for a stale reading.
     public static func staleLine(entry: ReaderCauseEntry, ageSeconds: Int, language: SettingsLanguage) -> String {

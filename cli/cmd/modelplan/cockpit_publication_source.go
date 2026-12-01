@@ -25,7 +25,7 @@ func loadCockpitPublication(ctx context.Context, st *store.Store) (*digest.Diges
 	if st == nil {
 		return nil, nil
 	}
-	d, _, err := publication.Load(st)
+	d, _, err := publication.LoadShared(st) // read only (WP-17)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -62,7 +62,13 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 				return wire.CockpitPublicationModel{}, false
 			}
 		}
-		out.Efforts = append(out.Efforts, wire.CockpitPublicationEffort{Effort: e.Effort, Label: e.Label, Star: m.Recommended != "" && e.Effort == m.Recommended, Ability: e.Ability, Cost: e.Cost, Time: e.Time, Provisional: e.Provisional})
+		effort := wire.CockpitPublicationEffort{Effort: e.Effort, Label: e.Label, Star: m.Recommended != "" && e.Effort == m.Recommended, Ability: e.Ability, Cost: e.Cost, Time: e.Time, Provisional: e.Provisional}
+		// aaScore is a reference only: a bad value drops the field, never the model.
+		if e.AAScore != nil && *e.AAScore > 0 && !math.IsInf(*e.AAScore, 0) {
+			aa := *e.AAScore
+			effort.AAScore = &aa
+		}
+		out.Efforts = append(out.Efforts, effort)
 	}
 	return out, true
 }
@@ -207,9 +213,10 @@ func cockpitPlanModels(d *digest.Digest, published []wire.CockpitPublicationMode
 // kimi).
 func reportedHarnessKey(source string) string { return strings.TrimPrefix(source, "native:") }
 
-// reportedPublishedModels maps the native model ids a tool reported (Codex model/list) to published model
-// ids through the published harnessIds for that tool, keeping only published models. An id with no alias is
-// dropped, not guessed; the result is nil when nothing maps, so the client falls back to the plan list.
+// reportedPublishedModels maps the native model ids a tool reported (Codex model/list, Antigravity's picker) to
+// published model ids through the one identity layer (modelid), keeping only published models in publication
+// order. An id it cannot resolve is dropped, not guessed; the result is nil when nothing maps, so the client falls
+// back to the plan list.
 func reportedPublishedModels(d *digest.Digest, harness string, reported []string, published []wire.CockpitPublicationModel) []string {
 	if d == nil || d.Source != digest.ComponentClient {
 		return nil
@@ -218,21 +225,17 @@ func reportedPublishedModels(d *digest.Digest, harness string, reported []string
 	for _, m := range published {
 		known[m.ID] = true
 	}
-	native := map[string]bool{}
-	for _, id := range reported {
-		native[id] = true
+	index := modelIndex(d.Models)
+	resolved := map[string]bool{}
+	for _, raw := range reported {
+		if id, ok := index.Resolve(harness, raw); ok {
+			resolved[id] = true
+		}
 	}
 	var out []string
 	for i := range d.Models {
-		m := d.Models[i]
-		if !known[m.ID] || len(out) >= 256 {
-			continue
-		}
-		for _, id := range m.HarnessIDs[harness] {
-			if native[id] {
-				out = append(out, m.ID)
-				break
-			}
+		if id := d.Models[i].ID; known[id] && resolved[id] && len(out) < 256 {
+			out = append(out, id)
 		}
 	}
 	return out

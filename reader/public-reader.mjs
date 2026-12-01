@@ -221,7 +221,10 @@ var clientSpeedTierSchema = speedTierSchema.safeExtend({
       modelId: text2.nullable(),
       speed: speedTierSchema.shape.models.element.shape.speed
     }).strict()
-  ).min(1)
+  ).min(1),
+  // client-v1.6: the public API price of this tier as a multiple of Standard (fast-tier requests
+  // multiply the model's token prices by it). Absent when the vendor publishes none.
+  apiPriceMultiplier: z2.number().finite().gt(1).optional()
 });
 
 // shared/client-digest.ts
@@ -600,6 +603,34 @@ var tags = z3.array(
     "dominated"
   ])
 );
+// client-v1.6: public API list prices in USD per 1M tokens and a daily usage-rank trend.
+var isoDay = z3.string().refine((v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v);
+var tokenPrices = {
+  input: scalar.positive(),
+  output: scalar.positive(),
+  // Never null: an unpublished cache rate is absent.
+  cacheRead: scalar.nonnegative().optional(),
+  cacheWrite: scalar.nonnegative().optional()
+};
+var modelPriceSchema = z3.object({
+  ...tokenPrices,
+  source: z3.enum(["litellm", "modelsdev"]),
+  asOf: isoDay,
+  // Applies per request: a request whose input tokens exceed aboveInputTokens is priced at
+  // these rates as a whole. Readers only validate; they never choose the tier.
+  longContext: z3.object({ aboveInputTokens: z3.number().int().positive(), ...tokenPrices }).strict().optional()
+}).strict();
+var USAGE_TREND_LIMIT = 8192;
+var usageTrendSchema = z3.object({
+  source: z3.literal("openrouter-paid-daily"),
+  asOf: isoDay,
+  days: z3.number().int().min(1).max(90),
+  // zod drops an own "__proto__" key while parsing a record, so the membership check must see the raw keys.
+  ranks: z3.unknown().superRefine((raw, ctx) => {
+    if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+      ctx.addIssue({ code: "custom", message: "invalid_client_usage_trend" });
+  }).pipe(z3.record(text3, z3.array(z3.number().int().min(1).nullable())))
+}).strict();
 var harnessIdsSchema = z3.object({
   api: ids2,
   "claude-code": ids2,
@@ -641,6 +672,10 @@ var clientDigestSchema = z3.object({
   multipliers: z3.array(clientMultiplierSchema).optional(),
   // client-v1.5: AA Intelligence Index version behind every effort aaScore.
   aaIndexVersion: text3.optional(),
+  // client-v1.6: present exactly when some model carries a price.
+  priceUnit: z3.literal("usd-per-1m-tokens").optional(),
+  // client-v1.6: OpenRouter paid-usage daily rank per model (null = unranked that day), oldest first.
+  usageTrend: usageTrendSchema.optional(),
   // client-v1.2 (#347): Fast / Ultrafast and their billing multipliers per harness.
   speedTiers: z3.array(clientSpeedTierSchema).optional(),
   multiplierHorizon: z3.object({
@@ -684,8 +719,13 @@ var clientDigestSchema = z3.object({
           effort: text3,
           label: text3,
           available: z3.boolean(),
+          // client-v1.7: ability is the cross-model abilityIndex ("abilityIndex"); before, the
+          // within-model chain ("abilityWithinModel"). "capability" is the fallback in both.
           ability: nullable,
-          abilityBasis: z3.enum(["abilityWithinModel", "capability"]),
+          abilityBasis: z3.enum(["abilityWithinModel", "abilityIndex", "capability"]),
+          // client-v1.7: the within-model chain, on every effort (null where no bridge reaches it).
+          // Differences between two efforts of one model read this; ability compares models.
+          abilityWithinModel: nullable.optional(),
           cost: scalar.nonnegative().nullable(),
           costBasisId: text3.nullable(),
           time: scalar.nonnegative().nullable(),
@@ -704,7 +744,13 @@ var clientDigestSchema = z3.object({
           // Absent when unscored; never null or 0. Provisional efforts still carry it.
           aaScore: scalar.positive().optional()
         }).strict()
-      )
+      ),
+      // client-v1.6: a small (fast, cheap) model.
+      small: z3.boolean().optional(),
+      // client-v1.6: listed but not yet evaluated; no efforts, recommendation or lineup place.
+      evaluation: z3.literal("pending").optional(),
+      // client-v1.6: public API list price per 1M tokens (priceUnit).
+      price: modelPriceSchema.optional()
     }).strict()
   ),
   lineups: z3.array(
@@ -712,7 +758,8 @@ var clientDigestSchema = z3.object({
       developerId: text3,
       costBasisId: text3,
       method: z3.literal(LINEUP_METHOD),
-      tie: z3.literal(LINEUP_TIE),
+      // 1 on index display scale 0.3, 0.815 on 0.4 (same gap re-expressed); verdicts unchanged.
+      tie: z3.union([z3.literal(LINEUP_TIE), z3.literal(0.815)]),
       baseline: text3,
       frontier: ids2,
       steps: z3.array(
@@ -775,6 +822,25 @@ var clientDigestSchema = z3.object({
   const aaScored = d.models.some((m) => m.efforts.some((e) => e.aaScore !== void 0));
   if (d.aaIndexVersion !== void 0 !== aaScored || aaScored && minor < 5)
     fail("invalid_client_aa_score");
+  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
+    fail("invalid_client_v16_projection");
+  if (d.priceUnit !== void 0 !== d.models.some((m) => m.price !== void 0))
+    fail("invalid_client_price_unit");
+  const efforts = d.models.flatMap((m) => m.efforts);
+  if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
+    fail("invalid_client_v17_projection");
+  if (d.usageTrend !== void 0) {
+    const modelIds = new Set(d.models.map((m) => m.id));
+    const ranks = Object.entries(d.usageTrend.ranks);
+    if (ranks.some(([id3, days]) => !modelIds.has(id3) || days.length !== d.usageTrend.days) || new TextEncoder().encode(JSON.stringify(d.usageTrend)).length > USAGE_TREND_LIMIT)
+      fail("invalid_client_usage_trend");
+  }
+  const pending = new Set(d.models.filter((m) => m.evaluation === "pending").map((m) => m.id));
+  for (const m of d.models)
+    if (pending.has(m.id) && (m.efforts.length > 0 || m.recommended !== null || m.recommendationBasis !== null || m.defaultSelected === true))
+      fail("invalid_client_pending_model");
+  if (d.lineups.some((l) => pending.has(l.baseline) || l.frontier.some((id3) => pending.has(id3)) || l.members.some((r) => pending.has(r.id)) || l.steps.some((s) => pending.has(s.from) || pending.has(s.to))))
+    fail("invalid_client_pending_model");
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)
@@ -2199,7 +2265,9 @@ function validateComponent(kind, value, manifest) {
     throw Object.assign(new Error(`publication_invalid_data_${kind}`), {
       validationIssues: validation.error.issues.map((issue) => ({
         path: issue.path.join("."),
-        code: issue.code
+        code: issue.code,
+        // Custom issues carry the rule code (e.g. invalid_client_pending_model), never data.
+        ...issue.code === "custom" ? { message: issue.message } : {}
       }))
     });
   if (kind === "display" && !schemas.registry.safeParse(d.registry).success) throw Error("publication_invalid_display_registry");

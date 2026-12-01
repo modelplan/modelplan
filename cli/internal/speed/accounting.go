@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"os"
 	"path/filepath"
@@ -45,9 +46,16 @@ type usageRecord struct {
 	Replay      string `json:"replay,omitempty"`
 	Requestless bool   `json:"requestless,omitempty"`
 	Response    bool   `json:"response,omitempty"`
+	// Tier is the response's recorded speed tier: standard | fast | ultrafast | flex | unknown.
+	// It selects a published API price multiplier; it is not a timing sample. Records written
+	// before tiers were recorded have none, and responseTier reads that as unknown, never as
+	// standard.
+	Tier string `json:"tier,omitempty"`
 }
 type usageFile struct {
 	LiveObserved bool          `json:"liveObserved,omitempty"` // Size/Modified describe a real live scan, not an import
+	Tiered       bool          `json:"tiered,omitempty"`       // the records carry their speed tier (WP-06); older entries are rescanned
+	Pending      bool          `json:"pending,omitempty"`      // the file holds a response dated after the scan; it is read again until the clock passes it
 	Session      string        `json:"session,omitempty"`
 	Parent       string        `json:"parent,omitempty"`
 	Started      time.Time     `json:"started,omitempty"`
@@ -88,7 +96,9 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 		return l, false
 	}
 	defer f.Close()
-	z, err := gzip.NewReader(f)
+	idlework.Open()
+	idlework.Decode()
+	z, err := gzip.NewReader(idlework.Reader(f))
 	if err != nil {
 		return l, false
 	}
@@ -99,6 +109,14 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 	}
 	return l, true
 }
+
+// sameUsageFile compares entries as they are stored (parsed times carry no location).
+func sameUsageFile(a, b usageFile) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
 func saveAccounting(cache string, l accountingLedger) error {
 	raw, err := json.Marshal(l)
 	if err != nil {
@@ -140,6 +158,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 	a := consent.Capture()
 	epoch := currentEpoch(a, source)
 	if epoch == nil {
+		forgetLiveCursors(sourceTool(source))
 		return nil
 	}
 	floor := LoadCleared(cache).floor(source)
@@ -159,32 +178,73 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 		key := fileKey(path)
 		old, exists := l.Files[key]
-		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() {
+		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() {
 			continue
 		}
-		p := newAccountingParser(source, key)
-		_, err = readWhole(func() error {
+		// Only the bytes appended since the last observation are parsed (accounting_cursor.go).
+		p, err := readAccounting(func() error {
 			if !sameEpoch(epoch, currentEpoch(consent.Capture(), source)) {
 				return errGrantWithdrawn
 			}
 			return nil
-		}, path, p)
+		}, cache, source, path, epoch, now)
 		if err != nil {
 			continue
 		}
-		records := p.records[:0]
+		// A legacy (untiered) file is rescanned once to learn its speed tiers. The recording-day start is
+		// computed in today's time zone and may be later than when the file was first recorded, so an
+		// unchanged legacy file keeps every record it already has and only gains tiers by response identity.
+		legacy := exists && old.LiveObserved && !old.Tiered && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano()
+		// A response this file already recorded live, under this grant, stays eligible on every reparse (an append
+		// too, sampling 11-21 S12): the recomputed recording-day start never drops it. Only live records count: an
+		// imported copy never makes its response live, so "Remove imported history" still removes it (S11).
+		known := map[string]bool{}
+		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) {
+			for _, r := range old.Records {
+				if !r.Imported {
+					known[r.Key] = true
+				}
+			}
+		}
+		// A response dated ahead of this clock is not recorded yet; the unchanged file must be read
+		// again until it is, so it is not skipped by size and time (G3-147 review). Checked
+		// before the filter below.
+		pending := false
 		for _, r := range p.records {
-			if day(r.At) >= windowFrom(now, 35) && !r.At.Before(floor) && !r.At.Before(start) && !r.At.After(now) {
+			if r.At.After(now) {
+				pending = true
+				break
+			}
+		}
+		records := make([]usageRecord, 0, len(p.records)) // p.records stays with the live cursor
+		for _, r := range p.records {
+			if day(r.At) >= windowFrom(now, 35) && !r.At.Before(floor) && (known[r.Key] || !r.At.Before(start)) && !r.At.After(now) {
 				records = append(records, r)
 			}
+		}
+		fresh := map[string]bool{}
+		for _, r := range records {
+			fresh[r.Key] = true
 		}
 		for _, r := range old.Records {
-			if old.Source == source && sameEpoch(old.Epoch, epoch) && r.Imported && !r.At.Before(floor) && day(r.At) >= windowFrom(now, 35) {
+			keep := r.Imported
+			if legacy && !fresh[r.Key] {
+				keep = true // no longer parsed (or filtered): never delete a recorded response
+			}
+			if keep && old.Source == source && sameEpoch(old.Epoch, epoch) && !r.At.Before(floor) && day(r.At) >= windowFrom(now, 35) {
 				records = append(records, r)
 			}
 		}
-		l.Files[key] = usageFile{LiveObserved: true, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started}
-		changed = true
+		next := usageFile{LiveObserved: true, Tiered: true, Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started}
+		// Re-reading a pending file changes nothing until the clock passes its response; an
+		// identical entry is not a change, so the ledger is not rewritten meanwhile.
+		if len(records) == 0 {
+			next.Session, next.Parent, next.Started = "", "", time.Time{} // as the retention below keeps it
+		}
+		if !exists || !sameUsageFile(old, next) {
+			changed = true
+		}
+		l.Files[key] = next
 	}
 	// Retain no expired or revoked observations, even from files no longer present.
 	a = consent.Capture()
@@ -211,7 +271,17 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			changed = true
 		}
 		f.Records = records
-		if len(records) == 0 {
+		if len(records) == 0 && f.LiveObserved && day(time.Unix(0, f.Modified)) >= windowFrom(now, 35) {
+			// A live-scanned file with nothing in the window keeps only its size and time, so the
+			// next observation skips it while it is unchanged. Dropping it made every 30 s pass
+			// parse the whole file again and rewrite the ledger, which woke the change watcher
+			// into a new snapshot (G3-147). It holds no record or session reference.
+			if f.Session != "" || f.Parent != "" || !f.Started.IsZero() {
+				f.Session, f.Parent, f.Started = "", "", time.Time{}
+				changed = true
+			}
+			l.Files[key] = f
+		} else if len(records) == 0 {
 			delete(l.Files, key)
 		} else {
 			l.Files[key] = f
@@ -274,6 +344,7 @@ func (c *usageCoverage) covers(r PerfRow) bool {
 	from, ok := c.live[key]
 	return ok && r.Day >= from
 }
+
 // keeps drops a live record only where it overlaps kept timing usage: before LiveFrom, in a
 // log the timing reader counts, on a day with a live timing row. Accounting-only usage (a
 // background thread, a log the timing reader never read) always stays.
@@ -315,20 +386,34 @@ func newUsageCoverage(l accountingLedger, perf PerfLedger, clear Cleared) *usage
 // accountingRows merges copies across files. Identical Codex events within one
 // file retain an occurrence ordinal; copied files repeat the same ordinal.
 func accountingRows(cache string) ([]PerfRow, map[string]bool) {
+	rows, sources, _ := accountingRowsBySession(cache)
+	return rows, sources
+}
+
+// SessionResponse is one counted response and the model and source it ran under, kept per session log
+// (the log's file key, as PerfSession.Key) for pricing a session (D470 3).
+type SessionResponse struct {
+	Source, Model string
+	GrantEpoch    *GrantEpoch
+	Response
+}
+
+func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[string][]SessionResponse) {
 	l, ok := loadAccounting(cache)
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	return usageRows(l, LoadCleared(cache), nil)
 }
 
 // usageRows: keep (nil keeps all) drops records before deduplication, so a dropped live
 // copy never hides the imported copy of the same response.
-func usageRows(l accountingLedger, clear Cleared, keep func(string, usageFile, usageRecord) bool) ([]PerfRow, map[string]bool) {
+func usageRows(l accountingLedger, clear Cleared, keep func(string, usageFile, usageRecord) bool) ([]PerfRow, map[string]bool, map[string][]SessionResponse) {
 	type stamped struct {
 		usageRecord
 		source string
 		epoch  *GrantEpoch
+		file   string
 	}
 	seen := map[string]stamped{}
 	replayAt, sideAt, replayRequestless, sideRequestless := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
@@ -369,7 +454,7 @@ func usageRows(l accountingLedger, clear Cleared, keep func(string, usageFile, u
 			}
 			old, exists := seen[id]
 			if !exists || old.Sidechain && !r.Sidechain || old.Sidechain == r.Sidechain && (r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported) {
-				seen[id] = stamped{r, f.Source, f.Epoch}
+				seen[id] = stamped{r, f.Source, f.Epoch, key}
 			}
 			if atKey != "" {
 				replayAt[atKey] = id
@@ -385,22 +470,27 @@ func usageRows(l accountingLedger, clear Cleared, keep func(string, usageFile, u
 			}
 		}
 	}
+	bySession := map[string][]SessionResponse{}
+	for _, v := range seen {
+		bySession[v.file] = append(bySession[v.file], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
+	}
 	rows := map[string]*PerfRow{}
 	for _, v := range seen {
-		key := usageHash(v.source, day(v.At), v.Model, v.epoch, v.Imported)
+		key := usageHash(v.source, day(v.At), unreviewed(v.Model), v.epoch, v.Imported)
 		r := rows[key]
 		if r == nil {
 			parser := ParserCodex
 			if v.source == "claude-code" {
 				parser = ParserClaude
 			}
-			r = &PerfRow{GrantEpoch: v.epoch, Day: day(v.At), Source: v.source, Model: v.Model, EffortStatus: "unreported", Parser: parser, Eligibility: EligibilityV1}
+			r = &PerfRow{GrantEpoch: v.epoch, Day: day(v.At), Source: v.source, Model: unreviewed(v.Model), EffortStatus: "unreported", Parser: parser, Eligibility: EligibilityV1}
 			if v.Imported {
 				r.Origin = OriginImport
 			}
 			rows[key] = r
 		}
 		r.TokenKinds.add(usageKinds(v.usageBuckets), r.ObservedRequests == 0)
+		r.Responses = append(r.Responses, Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets})
 		r.ObservedRequests++
 		r.ObservedOutputTokens += v.Output + v.Reasoning
 	}
@@ -409,20 +499,20 @@ func usageRows(l accountingLedger, clear Cleared, keep func(string, usageFile, u
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { a, b := out[i], out[j]; return a.Day+a.Source+a.Model < b.Day+b.Source+b.Model })
-	return out, sources
+	return out, sources, bySession
 }
 func accountingOverlay(cache string, l PerfLedger) PerfLedger {
 	acct, ok := loadAccounting(cache)
 	if !ok {
-		l.UsageRows, l.accountedUsage, l.usageCover = nil, nil, nil
+		l.UsageRows, l.UsageSessions, l.accountedUsage, l.usageCover = nil, nil, nil, nil
 		return l
 	}
 	clear := LoadCleared(cache)
 	// UsageRows is the accounting-only contract (AccountingWindows): every response once.
 	// accountedUsage is what usage views add to the timing rows they keep.
-	l.UsageRows, _ = usageRows(acct, clear, nil)
+	l.UsageRows, _, l.UsageSessions = usageRows(acct, clear, nil)
 	l.usageCover = newUsageCoverage(acct, l, clear)
-	l.accountedUsage, _ = usageRows(acct, clear, l.usageCover.keeps)
+	l.accountedUsage, _, _ = usageRows(acct, clear, l.usageCover.keeps)
 	return l
 }
 
@@ -462,6 +552,7 @@ type accountingParser struct {
 	latest                       string
 	compacted, emitted           map[string]bool
 	source, file, session, model string
+	tier                         string // Codex: the latest thread_settings_applied service tier
 	previous                     map[string]int64
 	records                      []usageRecord
 	occurrences                  map[string]int
@@ -470,8 +561,11 @@ type accountingParser struct {
 func newAccountingParser(source, file string) *accountingParser {
 	return &accountingParser{source: source, file: file, model: "unknown", occurrences: map[string]int{}, pending: map[string]usageRecord{}, pendingTotals: map[string]usageBuckets{}, compacted: map[string]bool{}, emitted: map[string]bool{}}
 }
-func (p *accountingParser) finish() ([]turn, int64) { return nil, -1 }
-func (p *accountingParser) line(_, _ int64, b []byte) {
+func (p *accountingParser) finish() ([]turn, int64)       { return nil, -1 }
+func (p *accountingParser) line(off, end int64, b []byte) { p.lineDoc(off, end, b, nil) }
+
+// lineDoc is line with a Claude Code line's reduced form (claudeDoc) already made, or nil.
+func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	var e struct {
 		Type      string    `json:"type"`
 		Timestamp time.Time `json:"timestamp"`
@@ -479,6 +573,9 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 		SessionID string    `json:"sessionId"`
 		Sidechain bool      `json:"isSidechain"`
 		Payload   struct {
+			ThreadSettings *struct {
+				ServiceTier *string `json:"service_tier"`
+			} `json:"thread_settings"`
 			ForkedFrom           string           `json:"forked_from_id"`
 			Source               json.RawMessage  `json:"source"`
 			Type                 string           `json:"type"`
@@ -499,10 +596,16 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 			Usage json.RawMessage `json:"usage"`
 		} `json:"message"`
 	}
-	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) {
+	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) && !bytes.Contains(b, []byte("thread_settings_applied")) {
 		return
 	}
-	if json.Unmarshal(b, &e) != nil {
+	if p.source == "claude-code" {
+		if doc == nil {
+			doc = claudeDoc(b)
+		}
+		b = doc
+	}
+	if b == nil || json.Unmarshal(b, &e) != nil {
 		return
 	}
 	if e.Type == "compacted" {
@@ -522,6 +625,7 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 			return
 		}
 		var u struct {
+			Speed  string `json:"speed"`
 			Input  *int64 `json:"input_tokens"`
 			Read   int64  `json:"cache_read_input_tokens"`
 			Write  int64  `json:"cache_creation_input_tokens"`
@@ -554,7 +658,7 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 		if e.Message.ID != "" {
 			replay = usageHash(session, "\x00", e.Message.ID)
 		}
-		p.records = append(p.records, usageRecord{Key: key, At: e.Timestamp, Model: e.Message.Model, usageBuckets: buckets, Sidechain: e.Sidechain, Replay: replay, Requestless: e.RequestID == ""})
+		p.records = append(p.records, usageRecord{Key: key, At: e.Timestamp, Model: e.Message.Model, usageBuckets: buckets, Sidechain: e.Sidechain, Replay: replay, Requestless: e.RequestID == "", Tier: storedTier(claudeTier(u.Speed))})
 		return
 	}
 	if e.Type == "session_meta" {
@@ -575,6 +679,13 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 		}
 		if parent != "" {
 			p.parent = usageHash(parent)
+		}
+		return
+	}
+	if e.Type == "event_msg" && e.Payload.Type == "thread_settings_applied" {
+		// ccusage codex/src/parser.rs: an event without service_tier says nothing about the tier.
+		if s := e.Payload.ThreadSettings; s != nil && s.ServiceTier != nil {
+			p.tier = codexTier(*s.ServiceTier)
 		}
 		return
 	}
@@ -618,6 +729,9 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 	if e.Payload.Model != "" {
 		model = e.Payload.Model
 	}
+	if autoReview(model) {
+		model = "" // the tokens stay in the Codex total; the reviewer id is not a model
+	}
 	session := p.session
 	if session == "" {
 		session = p.file
@@ -629,7 +743,7 @@ func (p *accountingParser) line(_, _ int64, b []byte) {
 	if e.Payload.ResponseID != "" {
 		key = usageHash("response:", e.Payload.ResponseID)
 	}
-	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record"}
+	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Tier: storedTier(p.tier)}
 	if e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record" {
 		id := e.Payload.ResponseID
 		if id == "" || p.emitted[id] {
@@ -670,6 +784,7 @@ func usageNumber(u map[string]int64, keys ...string) int64 {
 
 // ForgetAccountingLocked erases only this tool's snapshots. Caller holds perf.lock.
 func ForgetAccountingLocked(cache, tool string) error {
+	forgetLiveCursors(tool)
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry cleanup")
@@ -700,6 +815,17 @@ type accountingTee struct {
 }
 
 func (p *accountingTee) line(start, end int64, b []byte) {
+	// A Claude Code line is validated and reduced once for both readers.
+	if c, ok := p.parser.(*claudeParser); ok && p.usage.source == "claude-code" {
+		c.noteTitle(b)
+		doc := claudeDoc(b)
+		if doc == nil {
+			return // not JSON: both readers skip it
+		}
+		c.lineDoc(start, end, b, doc)
+		p.usage.lineDoc(start, end, b, doc)
+		return
+	}
 	p.parser.line(start, end, b)
 	p.usage.line(start, end, b)
 }
@@ -902,6 +1028,10 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	incoming.LiveObserved = old.LiveObserved
 	if old.LiveObserved {
 		incoming.Size, incoming.Modified = old.Size, old.Modified
+		// The live records kept below are as tier-aware as the live scan that wrote them; an import
+		// must not mark an older scan's records as tiered, or the next observation skips the rescan.
+		incoming.Tiered = old.Tiered
+		incoming.Pending = old.Pending
 	}
 	for _, r := range old.Records {
 		// Pre-release caches without live-scan provenance cannot prove live ownership.
@@ -913,4 +1043,12 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 		}
 	}
 	return incoming
+}
+
+// unreviewed maps records stored before the auto-review rule to the same unnamed model.
+func unreviewed(model string) string {
+	if autoReview(model) {
+		return ""
+	}
+	return model
 }

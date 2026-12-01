@@ -12,7 +12,7 @@ A menu bar app for ModelPlan: which model and effort fit, your quota and resets,
 - **Effort**: the effort curves and ladder for the model a session uses (the Codex dashboard's open curves), with Fast and the speed you measured.
 - **Notifications**, each sent once:
   - on by default: tight or exhausted quota, switch back after a reset, a better model;
-  - off by default: unused quota before a reset; peak hours, reset cards and public resets.
+  - off by default: unused quota before a reset; peak hours, banked resets and public resets.
 
 ## Data
 
@@ -27,7 +27,7 @@ The CLI is found in this order: `MODELPLAN_CLI`, the copy bundled in the app, th
 The `desktop` workflow builds an Apple Silicon `.dmg` for each pull request and push to `main`; download it from the run's artifacts. The build is not notarized, so macOS blocks the first launch. Clear the quarantine flag once:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/ModelPlan Community.app"
+xattr -dr com.apple.quarantine "/Applications/ModelPlan.app"
 ```
 
 ## Develop

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
+	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -168,7 +170,8 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		}
 	}
 	if appserver.CockpitPeaksEnabled(ctx) {
-		result.Peaks = cockpitPeaks(published, view, now)
+		peaks := cockpitPeaks(published, view, now)
+		result.Peaks = &peaks
 	}
 	if appserver.CockpitForecastEnabled(ctx) {
 		result.Forecasts = wire.ProjectForecasts(view.Projection, func(ref string) bool { return byRef[ref] != nil }, now)
@@ -246,17 +249,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			}
 		}
 		// G3-100: a real project whose records hold no readable name is not "no project"; glm-909-1: neither is
-		// one whose name `project-labels off` withholds. The state says which, so the strip never guesses.
-		state := wire.ProjectNone
-		switch {
-		case session.ProjectRef == nil:
-		case !labels:
-			state = wire.ProjectHidden
-		case label != nil:
-			state = wire.ProjectNamed
-		default:
-			state, label = wire.ProjectUnnamed, unnamedProjectLabel(*session.ProjectRef)
-		}
+		// one whose name `project-labels off` withholds. The state says which, so the strip never guesses. D470:
+		// a bucket kind (independent chat, home, none) is "no project" whatever its reference.
+		title, kindName, _ := perf.SessionInfo(session.Ref, session.Source)
+		kind := usageKind(kindName)
+		state, label := cockpitProjectState(session.ProjectRef, label, kind, labels)
 		// The live record's account is the same evidence the working signal binds on. A reference
 		// outside this cockpit's subscriptions stays unbound; never substitute a source-wide one.
 		var subscription *string
@@ -271,10 +268,18 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		}
 		// CKP-STRIP-16 (owner D277): the strip shows how long the session has run and what it has produced.
 		started, tokens := cockpitSessionExtent(session, perf.Ledger.Sessions)
-		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, Fast: fast, StartedAt: started, ObservedTotalTokens: tokens, ModelDisplay: cockpitUnlistedModelDisplay(model, session.Model)})
+		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, Fast: fast, StartedAt: started, ObservedTotalTokens: tokens, ModelDisplay: cockpitUnlistedModelDisplay(model, session.Model), ProjectKind: kind})
+		if labels && safeCockpitTitle(title) {
+			result.Sessions[len(result.Sessions)-1].Title = &title
+		}
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
+		var pricer speed.Pricer
+		if publishesPrices(view.PublicModels) {
+			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers)
+		}
+		enrichRecentSessions(result.RecentSessions, perf, pricer)
 	}
 	inUse := map[string]bool{}
 	for _, session := range result.Sessions {
@@ -346,19 +351,35 @@ func safeCockpitLabel(s string) bool {
 	return true
 }
 
-// Only model IDs from the verified publication cross the cache boundary.
+// Only model IDs from the verified publication cross the cache boundary. Every raw id resolves through the one
+// identity layer (modelid, b8-owner-14/15/16); an id it cannot resolve is "unknown", never another model.
 func cockpitModelID(raw, source string, models []digest.Model) string {
-	for _, model := range models {
-		if raw == model.ID {
-			return model.ID
-		}
-		for _, alias := range model.HarnessIDs[source] {
-			if raw == alias {
-				return model.ID
-			}
-		}
+	if id, ok := modelIndex(models).Resolve(source, raw); ok {
+		return id
 	}
 	return "unknown"
+}
+
+// modelIndex keeps the index of the last publication model list it was asked for; the cockpit resolves many ids
+// against one list per refresh.
+var modelIndexCache struct {
+	sync.Mutex
+	first *digest.Model
+	n     int
+	index *modelid.Index
+}
+
+func modelIndex(models []digest.Model) *modelid.Index {
+	if len(models) == 0 {
+		return nil
+	}
+	c := &modelIndexCache
+	c.Lock()
+	defer c.Unlock()
+	if c.index == nil || c.first != &models[0] || c.n != len(models) {
+		c.first, c.n, c.index = &models[0], len(models), modelid.New(models)
+	}
+	return c.index
 }
 
 // unnamedProjectLabel: the label of a project that has a reference but no readable name. The page shows it

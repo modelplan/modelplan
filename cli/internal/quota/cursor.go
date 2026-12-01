@@ -222,8 +222,12 @@ func cursorJSON(ctx context.Context, c *http.Client, method, endpoint string, s 
 		return cursorResponseError{code: resp.StatusCode, retry: resp.Header.Get("Retry-After")}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, nativeMaxBody+1))
-	if err != nil || len(b) > nativeMaxBody {
-		return codeError("schema_changed", "Cursor response too large or cut off")
+	if err != nil {
+		// macrevb-1356-4: a body that ends early is a transport failure, as the Claude reader classifies it.
+		return codeError(transportErrorCode(err), "Cursor response cut off")
+	}
+	if len(b) > nativeMaxBody {
+		return codeError("schema_changed", "Cursor response too large")
 	}
 	if json.Unmarshal(b, out) != nil {
 		return codeError("parse_error", "unsupported Cursor response")

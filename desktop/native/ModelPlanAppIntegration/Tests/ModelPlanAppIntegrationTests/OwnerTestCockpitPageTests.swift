@@ -281,7 +281,7 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(window.frame.size, start.size, "the same cockpit, not a resized one")
     }
 
-    /// D66 on the real page and panel: Auto draws 85 % on an Air-width screen and 100 % when the same cockpit is placed
+    /// D500 on the real page and panel: Auto draws the room-bound 95.6 % (909 / 951) on the Air's 919 pt and 100 % when the same cockpit is placed
     /// on an external display, and back; the page zoom follows.
     @MainActor func testD66AutoSizeFollowsTheScreenTheCockpitOpensOn() async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -302,9 +302,10 @@ extension CommunityCockpitEntryTests {
         page.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
         page.open()
         let window = try XCTUnwrap(page.window), web = try XCTUnwrap(page.verificationWebView)
-        for (screen, expected) in [(air, CGFloat(0.85)), (external, 1), (air, 0.85)] {
+        for (screen, expected) in [(air, CGFloat(909) / 951), (external, 1), (air, CGFloat(909) / 951)] {
             page.verificationPlacement = (usable: screen, anchor: CGRect(x: 1100, y: screen.maxY, width: 28, height: 24))
             XCTAssertEqual(page.verificationLayout?.scale, expected, "\(Int(screen.width)) pt wide")
+            XCTAssertEqual(page.verificationLayout?.scale ?? 0, expected, accuracy: 1e-9, "\(Int(screen.width)) pt wide")
             XCTAssertEqual(window.frame.width, 636 * expected, accuracy: 1)
             XCTAssertEqual(web.pageZoom, expected, accuracy: 1e-6)
             XCTAssertEqual(page.verificationShellState?.tier, .tall)
@@ -333,9 +334,9 @@ extension CommunityCockpitEntryTests {
         let client = RouteClient(); await client.suspendCockpit()
         let composition = EngineDockMenuComposition(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:]), createsNativePanels: false, makeClient: { _, _ in client })
         let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
-        // An Air-width screen: Auto would draw 85 %, so 90 % and 100 % can only come from the setting. Tall enough
-        // for the full 939 pt canvas (905 canopy + 34) at 100 %, so only the setting, never the height fit, sets the scale.
-        let air = CGRect(x: 0, y: 0, width: 1470, height: 1026)
+        // An Air-width screen, tall enough for the 951 pt body (905 canopy + 46 bell row, D500) at 100 %, so Auto is 100 %
+        // and only the setting, never the height fit, sets the scale.
+        let air = CGRect(x: 0, y: 0, width: 1470, height: 1100)
         var page: CockpitWindowController?
         let coordinator = EngineCockpitCoordinator { context in
             let made = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
@@ -351,7 +352,7 @@ extension CommunityCockpitEntryTests {
         for _ in 0..<500 where page?.window == nil { try await Task.sleep(for: .milliseconds(10)) }
         let opened = try XCTUnwrap(page, "the coordinator opens the real page")
         let window = try XCTUnwrap(opened.window), web = try XCTUnwrap(opened.verificationWebView)
-        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 85 %")
+        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 100 %")
         XCTAssertEqual(window.frame.width, 636 * 0.9, accuracy: 1)
         XCTAssertEqual(web.pageZoom, 0.9, accuracy: 1e-6)
         // Live: a change on the open cockpit redraws it without reopening.
@@ -365,7 +366,8 @@ extension CommunityCockpitEntryTests {
         _ = try await settings.update { $0.cockpitSize = .automatic }
         await settingsApp.reload()
         surface.applySettings(try XCTUnwrap(applied.last))
-        XCTAssertEqual(opened.verificationLayout?.scale, 0.85, "back to Auto: 85 % on this screen")
+        XCTAssertEqual(opened.verificationLayout?.scale, 1, "back to Auto: 100 % on this screen (D500)")
+        XCTAssertEqual(window.frame.width, 636, accuracy: 1)
         surface.hide(); await coordinator.shutdown(); await composition.stop()
     }
 
@@ -378,7 +380,7 @@ extension CommunityCockpitEntryTests {
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
             throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
         }
-        for (name, usable, tier, closedRoot) in [("short", CGRect(x: 0, y: 0, width: 1440, height: 680), CockpitShellState.Tier.compact, CGFloat(609)),
+        for (name, usable, tier, closedRoot) in [("short", CGRect(x: 0, y: 0, width: 1440, height: 692), CockpitShellState.Tier.tall, CGFloat(691)), // D444: one layout
                                                   ("full", CGRect(x: 0, y: 0, width: 1680, height: 1026), .tall, 691)] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("g3-53-" + UUID().uuidString).resolvingSymlinksInPath()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -423,7 +425,7 @@ extension CommunityCockpitEntryTests {
                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
                 }
             }
-            for (closed, expectedRoot) in [(true, closedRoot), (false, tier == .tall ? 905 : 635)] {
+            for (closed, expectedRoot) in [(true, closedRoot), (false, 905)] {
                 try click()
                 deadline = ContinuousClock.now + .seconds(10)
                 while ContinuousClock.now < deadline, (page.verificationShellState?.profile == .closed) != closed { try await Task.sleep(for: .milliseconds(50)) }
@@ -445,9 +447,74 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+    /// CKP-MFD-55/56 (WP-11) on the real page and panel, GUI leg: a real click on the ALERT lamp opens the alert list
+    /// (title "Alerts · N" and one row per alert, or "No alerts"); a second click returns to the page it came from.
+    @MainActor func testCKP_MFD_55LampClickOpensAndClosesTheRealAlertList() async throws {
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
+              FileManager.default.isExecutableFile(atPath: path),
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
+        }
+        let usable = CGRect(x: 0, y: 0, width: 1680, height: 1026)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ckp-mfd-55-" + UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
+        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
+        let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
+        let page = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
+        defer { page.discard() }
+        page.verificationPlacement = (usable: usable, anchor: CGRect(x: usable.maxX - 340, y: usable.maxY, width: 28, height: 24))
+        NSApp.activate(ignoringOtherApps: true)
+        page.open()
+        let window = try XCTUnwrap(page.window), web = try XCTUnwrap(page.verificationWebView)
+        window.makeKeyAndOrderFront(nil)
+        func pageValue(_ script: String) async -> [String: Any]? { (try? await web.evaluateJavaScript(script)) as? [String: Any] }
+        let probe = "(()=>{const l=document.querySelector('[data-caution]');if(!l||!document.documentElement.dataset.profile)return null;const r=l.getBoundingClientRect(),h=document.querySelector('.pg-alerts .al-head');return {x:r.x+r.width/2,y:r.y+r.height/2,active:document.getElementById('cockpit').dataset.active,open:!!h,head:h?h.textContent:'',rows:document.querySelectorAll('.pg-alerts .mfd-alerts.all > li:not(.al-none)').length,none:document.querySelectorAll('.pg-alerts .al-none').length}})()"
+        var state: [String: Any]?
+        var deadline = ContinuousClock.now + .seconds(30)
+        while ContinuousClock.now < deadline {
+            state = await pageValue(probe)
+            if state?["active"] as? String == "true" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let before = try XCTUnwrap(state, "the page must be painted")
+        guard NSApp.isActive, window.isKeyWindow else {
+            throw XCTSkip("CKP-MFD-55 needs an active app and key cockpit window (GUI Mac); this runner has app active \(NSApp.isActive), key \(window.isKeyWindow)")
+        }
+        XCTAssertEqual(before["open"] as? Bool, false, "the list starts closed")
+        let scale = page.verificationLayout?.scale ?? 1
+        func click() throws {
+            let content = try XCTUnwrap(window.contentView), h = web.frame.maxY
+            let p = content.convert(CGPoint(x: (before["x"] as! Double) * scale, y: h - (before["y"] as! Double) * scale), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+            }
+        }
+        for open in [true, false] {
+            try click()
+            deadline = ContinuousClock.now + .seconds(10)
+            var drawn: [String: Any]?
+            while ContinuousClock.now < deadline {
+                drawn = await pageValue(probe)
+                if drawn?["open"] as? Bool == open { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(drawn?["open"] as? Bool, open, "a lamp click \(open ? "opens" : "closes") the alert list")
+            if open {
+                let head = drawn?["head"] as? String ?? "", rows = drawn?["rows"] as? Int ?? -1, none = drawn?["none"] as? Int ?? -1
+                XCTAssertEqual(head, "Alerts · \(rows)", "the title counts the rows")
+                XCTAssertEqual(none, rows == 0 ? 1 : 0, "an empty list says so")
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     /// CKP-SHELL-07 / owner D51, C-02, C-03 on the real page and panel: an Air shows the full cockpit with its flame
     /// reserve, scaled as one page (WebKit page zoom, not a bitmap), with the strip and shutter still hit where drawn.
-    /// Covers 1470x956 with the Dock at the bottom, the lowest full scale (75 %) and a live switch to 80 %.
+    /// Covers 1470x956 with the Dock at the bottom, the lowest full scale (about 70 % with the whole flame, D454) and a live switch to 80 %.
     @MainActor func testD51ScaledFullCockpitKeepsCrispTextAndHitTargets() async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
@@ -456,8 +523,9 @@ extension CommunityCockpitEntryTests {
             throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
         }
         let cases: [(String, CGRect, CockpitSize?, CGFloat)] = [
-            ("1470x956, Dock at the bottom (default 85 %)", CGRect(x: 0, y: 70, width: 1470, height: 849), nil, 0.85),
-            ("lowest full scale", CGRect(x: 0, y: 0, width: 1440, height: 711), nil, (711 - CockpitShellLayout.menuBarGap) / 939),
+            // D500: the body (951 pt) is what the room holds, so the Air with the Dock draws at 839 / 951 (88.2 %); the flame hangs below.
+            ("1470x956, Dock at the bottom (Auto, capped by the room)", CGRect(x: 0, y: 70, width: 1470, height: 849), nil, 839 / 951),
+            ("lowest full scale", CGRect(x: 0, y: 0, width: 1440, height: 720), nil, (720 - CockpitShellLayout.menuBarGap) / 951),
             ("80 % chosen live", CGRect(x: 0, y: 0, width: 1680, height: 1026), .percent80, 0.8),
         ]
         for (name, usable, live, expected) in cases {
@@ -470,6 +538,9 @@ extension CommunityCockpitEntryTests {
             let page = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
             defer { page.discard() }
             page.verificationPlacement = (usable: usable, anchor: CGRect(x: usable.maxX - 340, y: usable.maxY, width: 28, height: 24))
+            // The fixture's display can extend beyond the hosted Mac's actual screen.
+            // Keep the synthetic page visible so the AppKit hit-test measures geometry.
+            page.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: false)
             page.open()
             let window = try XCTUnwrap(page.window), region = try XCTUnwrap(page.verificationDragRegion), web = try XCTUnwrap(page.verificationWebView)
             if let live { page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, size: live)) }
@@ -477,7 +548,7 @@ extension CommunityCockpitEntryTests {
             let deadline = ContinuousClock.now + .seconds(30)
             while box == nil, ContinuousClock.now < deadline {
                 let script = "(()=>{const b=document.querySelector('.ck-head .ck-brand'),s=document.querySelector('[data-shutter]'),c=document.querySelector('.ck');if(!b||!s||!c||!document.documentElement.dataset.profile)return null;const r=b.getBoundingClientRect(),t=s.getBoundingClientRect();return {brandX:r.x+r.width/2,brandY:r.y+r.height/2,shutterX:t.x+t.width/2,shutterY:t.y+t.height/2,width:innerWidth,height:innerHeight,root:c.getBoundingClientRect().height,rootBottom:c.getBoundingClientRect().bottom}})()"
-                box = (try? await web.evaluateJavaScript(script)) as? [String: Double]
+                if !web.isHidden { box = (try? await web.evaluateJavaScript(script)) as? [String: Double] }
                 if box == nil { try await Task.sleep(for: .milliseconds(50)) }
             }
             let painted = try XCTUnwrap(box, "\(name): the page must be painted")
@@ -487,18 +558,19 @@ extension CommunityCockpitEntryTests {
             XCTAssertEqual(painted["root"]!, 905, accuracy: 0.5, "\(name): the full root")
             // The whole canvas, root plus the flame reserve, is laid out at 636 CSS px and fits the window.
             XCTAssertEqual(painted["width"]!, 636, accuracy: 1, name)
-            XCTAssertEqual(painted["height"]!, 939, accuracy: 1, name)
+            XCTAssertEqual(painted["height"]!, 1017, accuracy: 1, name)
             // Whole-point window frames (fit rounds up) leave under 1 pt of transparent slack below the page: up to 1/scale CSS px.
             let reserve = painted["height"]! - painted["rootBottom"]!
-            XCTAssertGreaterThanOrEqual(reserve, 33, "\(name): the flame reserve is inside the window")
-            XCTAssertLessThanOrEqual(reserve, 34 + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
+            XCTAssertGreaterThanOrEqual(reserve, 111, "\(name): the whole flame reserve is inside the window")
+            XCTAssertLessThanOrEqual(reserve, 112 + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
             // The window server places borderless panels on whole points.
             XCTAssertEqual(window.frame.width, 636 * scale, accuracy: 1, name)
-            XCTAssertEqual(window.frame.height, 939 * scale, accuracy: 1, name)
+            XCTAssertEqual(window.frame.height, 1017 * scale, accuracy: 1, name)
             // Placement on the requested screen (the hosted runner's real display is smaller, so the window
             // server may move the panel; its size is what the test can hold it to).
             XCTAssertEqual(layout.frame.maxY, usable.maxY - CockpitShellLayout.menuBarGap, accuracy: 1e-6, name)
-            XCTAssertGreaterThanOrEqual(layout.frame.minY, usable.minY - 1e-6, name)
+            // D500: the body's bottom is inside the room; only the flame-only part of the window hangs below it.
+            XCTAssertGreaterThanOrEqual(layout.frame.minY + layout.canvasHeight - CockpitShellLayout.fitBody * scale, usable.minY - 1e-6, name)
             // Crisp: WebKit draws the page at the final size; no view scales a bitmap of it.
             XCTAssertEqual(web.pageZoom, scale, accuracy: 1e-6, name)
             let content = try XCTUnwrap(window.contentView)

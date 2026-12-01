@@ -83,8 +83,12 @@ func miniMaxJSON(ctx context.Context, c *http.Client, endpoint, key string) ([]b
 		return nil, resp.StatusCode, codeError(httpErrorCode(resp.StatusCode), "MiniMax HTTP "+strconv.Itoa(resp.StatusCode)+"; verify the selected region and plan key")
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, nativeMaxBody+1))
-	if err != nil || len(b) > nativeMaxBody {
-		return nil, 200, codeError("schema_changed", "MiniMax response too large or cut off")
+	if err != nil {
+		// macrevb-1356-4: a body that ends early is a transport failure, not a changed format.
+		return nil, 200, codeError(transportErrorCode(err), "MiniMax response cut off")
+	}
+	if len(b) > nativeMaxBody {
+		return nil, 200, codeError("schema_changed", "MiniMax response too large")
 	}
 	return b, 200, nil
 }
@@ -241,10 +245,11 @@ func minimaxCacheMatches(cache string, x Selection, e codexbarEntry) bool {
 	if e.Region != x.Region || e.KeyEnv != x.KeyEnv {
 		return false
 	}
-	if e.Status != "ok" {
+	if e.Status != "ok" && len(e.Windows) == 0 {
 		return true
 	}
-	// Without a binding, cached old-key quota cannot safely be reused.
+	// Without a binding, cached old-key quota cannot safely be reused; a reading kept after a failed
+	// read is checked the same way (macrevb-1356-1).
 	if IdentityOff() {
 		return false
 	}

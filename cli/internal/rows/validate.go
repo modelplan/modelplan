@@ -180,6 +180,9 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
 	}
+	if own, ok := toolStepText(tool, reason.Code); ok {
+		text = own
+	}
 	if step.Text != text {
 		return fmt.Errorf("invalid rows field: action message table")
 	}
@@ -315,9 +318,16 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		_, expectedLabel := role(string(w.Role))
-		if w.LimitKey == "other" {
-			expectedLabel = Text{EN: "Other limit", ZH: "其他限额"}
+		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope, "")
+		if expectedLabel != w.Label && w.ModelScope != nil {
+			// A named unknown scope: the label must be the safe form of a name some input window carried.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
+					}
+				}
+			}
 		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:

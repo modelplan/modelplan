@@ -1099,7 +1099,7 @@
     {
       "id": "cockpit-widget-visible",
       "title": "Widget stays with the cockpit open",
-      "expected": "With the cockpit open the widget is still there; the cockpit may cover it (D49, G3-41).",
+      "expected": "With the cockpit open the widget is still there; it is drawn above the cockpit and the cockpit never covers it (D49, G3-41).",
       "requires": [
         "cockpit-open"
       ],
@@ -1122,6 +1122,9 @@
       ],
       "actions": [
         {
+          "op": "brightDesktop"
+        },
+        {
           "op": "closeShutter"
         },
         {
@@ -1143,6 +1146,9 @@
       "checks": [
         {
           "on": "label:Porthole shutter"
+        },
+        {
+          "noGaps": "window"
         }
       ]
     },
@@ -1216,7 +1222,7 @@
     {
       "id": "porthole-enlarged",
       "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged launch field in its own panel, rendering the 3D scene.",
+      "expected": "A click on the porthole opens the enlarged launch field (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
       "requires": [
         "porthole-open"
@@ -1248,18 +1254,14 @@
     {
       "id": "porthole-enlarged-closed",
       "title": "Enlarged view closed",
-      "expected": "A second click on the porthole closes the enlarged panel.",
+      "expected": "Esc on the idle field (the launch-field component's Esc ladder, onClose esc) closes the enlarged panel and its dim; the cockpit stays open. The whole field rectangle counts as inside (D298), so a press on the porthole under it no longer closes it.",
       "requires": [
         "porthole-enlarged"
       ],
       "actions": [
         {
-          "op": "clickIn",
-          "target": "label:Open the 3D launch field · Or click anywhere on the field",
-          "at": [
-            0.8,
-            0.3
-          ]
+          "op": "key",
+          "name": "escape"
         },
         {
           "op": "wait",
@@ -1413,8 +1415,8 @@
     },
     {
       "id": "j-page-subscription",
-      "title": "MFD page Subscription",
-      "expected": "The Subscription page key lights and the page shows its own content.",
+      "title": "MFD page Plans",
+      "expected": "The Plans page key lights (the key reads Plans, not Subscription: V1-FINAL 14) and the page shows its own content.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1425,7 +1427,7 @@
         },
         {
           "op": "click",
-          "target": "label:Subscription"
+          "target": "label:Plans"
         },
         {
           "op": "wait",
@@ -1444,7 +1446,7 @@
       },
       "checks": [
         {
-          "on": "label:Subscription"
+          "on": "label:Plans"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1528,7 +1530,7 @@
     {
       "id": "j-opt-grid",
       "title": "Overview option key Bars | Grid",
-      "expected": "Back on Overview, the Bars | Grid key switches the chart to the heatmap.",
+      "expected": "Back on Overview, pressing the Bars | Grid key lights Grid and swaps the bars for the day-by-hour heatmap, or its no-hourly-record line when none exists; its hint now names the heatmap (CKP-MFD-62, D390).",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1544,6 +1546,20 @@
         {
           "op": "wait",
           "seconds": 1
+        },
+        {
+          "op": "when",
+          "absent": "label^:Bars | Grid",
+          "then": [
+            {
+              "op": "click",
+              "target": "label:Overview"
+            },
+            {
+              "op": "wait",
+              "seconds": 1.5
+            }
+          ]
         },
         {
           "op": "click",
@@ -1574,7 +1590,7 @@
     {
       "id": "j-press-strip",
       "title": "Press a fader name strip",
-      "expected": "Pressing a fader name strip opens that model's comparison on the MFD (Compare · model, Current, Try, Rec).",
+      "expected": "Pressing a fader name strip opens that model's effort page on the MFD (Effort · model: ability, cost and time per effort, with the Fast key). The ‹ back key is gone (D405, D387); the way back is covered by j-compare-back and j-esc-compare.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1593,12 +1609,12 @@
         },
         {
           "op": "awaitStable",
-          "target": "label~:Press to compare on the Main screen",
+          "target": "label~:Click to open the effort page",
           "quiet": 3
         },
         {
           "op": "click",
-          "target": "label~:Press to compare on the Main screen"
+          "target": "label~:Click to open the effort page"
         },
         {
           "op": "wait",
@@ -1620,7 +1636,7 @@
           "exists": "label:ModelPlan Cockpit"
         },
         {
-          "exists": "label~:Back to"
+          "exists": "label~:ability, cost and time for the published efforts"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1628,7 +1644,7 @@
     {
       "id": "j-compare-back",
       "title": "Return from the comparison",
-      "expected": "The back key (or Back to Overview) ends the comparison and Overview lights again.",
+      "expected": "Pressing the same strip again ends the effort page (D405: the ‹ back key is gone; a page key, Esc, the same card or empty fader space returns) and Overview lights again.",
       "prototype": "feature journey (D75)",
       "requires": [
         "j-press-strip"
@@ -1640,6 +1656,7 @@
         {
           "op": "clickFirst",
           "targets": [
+            "label~:Click to open the effort page",
             "label~:Back to Overview",
             "label^:‹",
             "label^:Back"
@@ -1727,7 +1744,7 @@
         },
         {
           "op": "click",
-          "target": "label~:Press to compare on the Main screen"
+          "target": "label~:Click to open the effort page"
         },
         {
           "op": "wait",

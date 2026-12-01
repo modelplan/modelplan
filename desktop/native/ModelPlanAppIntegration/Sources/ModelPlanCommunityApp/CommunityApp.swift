@@ -143,13 +143,18 @@ import ModelPlanWire
     @MainActor private static func runEngineRows() {
         do {
             let profile = ProfileRoot.current
-            let preferences = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile.applicationSupport)
+            let preferences = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile.applicationSupport,
+                                                                 defaultOpenAtLogin: profile.firstRunOpenAtLogin)
             let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
                 applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
                 allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
-                minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences)
+                minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
+                // D324: the installed app is the one that samples this Mac (resource plugin, default on).
+                installsResourcePlugin: true)
             NSApplication.shared.delegate = app
+            // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
+            Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
             withExtendedLifetime(app) { NSApplication.shared.run() }
         } catch { fputs("ModelPlan preferences could not load. Existing data was preserved.\n", stderr) }
     }

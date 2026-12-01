@@ -28,7 +28,7 @@ func loadReaderAttempt(cache, provider string) (time.Time, error) {
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return time.Time{}, errors.New("reader budget unavailable")
 	}
-	return s.NextAttemptAt, nil
+	return antigravityClamp(cache, provider, s.NextAttemptAt), nil
 }
 
 func readerAttemptDue(cache, provider string, now time.Time) bool {
@@ -46,6 +46,13 @@ func reserveReaderAttempt(cache, provider string, next time.Time) error {
 	if previous.After(next) {
 		next = previous
 	}
+	return setReaderAttempt(cache, provider, next)
+}
+
+// setReaderAttempt writes the reservation as given, even earlier than the present one. Only a
+// read the user asked for uses it directly, after it has read (Codex manual refresh): its own
+// result, not an older failure's back-off, decides the next automatic read. Caller holds the lock.
+func setReaderAttempt(cache, provider string, next time.Time) error {
 	path := readerAttemptPath(cache, provider)
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return errors.New("reader budget unavailable")
@@ -67,6 +74,11 @@ func legacyNativeDue(cache, provider string, e codexbarEntry, now time.Time) boo
 }
 
 func legacyNativeNext(cache, provider string, e codexbarEntry) (time.Time, error) {
+	next, err := legacyNativeNextRaw(cache, provider, e)
+	return antigravityClamp(cache, provider, next), err
+}
+
+func legacyNativeNextRaw(cache, provider string, e codexbarEntry) (time.Time, error) {
 	next, err := loadReaderAttempt(cache, provider)
 	if err != nil || !next.IsZero() {
 		return next, err

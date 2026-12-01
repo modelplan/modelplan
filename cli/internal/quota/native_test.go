@@ -315,3 +315,24 @@ func TestNativeOpenCodeGoRefresh(t *testing.T) {
 	}
 	t.Fatalf("report = %+v", r)
 }
+
+// b8-owner-26: OpenCode Go found only in OpenCode's own key store has no OPENCODE_API_KEY, so it is never
+// read. Its status must carry the no_key code (not a bare "missing"), or the row says "Reading…" forever.
+func TestNativeOpenCodeGoWithoutKeySettlesAsNoKey(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	p := nativePaths(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	r := Read(p, time.Now())
+	for _, s := range r.Sources {
+		if s.Source == "native:opencodego" {
+			if s.ErrorCode != "no_key" {
+				t.Fatalf("status = %+v", s)
+			}
+			return
+		}
+	}
+	t.Fatalf("no opencodego status: %+v", r.Sources)
+}
