@@ -153,7 +153,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.json, "json", false, "machine-readable output")
 	fs.BoolVar(&c.offline, "offline", false, "never touch the network")
 	fs.BoolVar(&c.noColor, "no-color", false, "disable ANSI colour")
-	fs.StringVar(&c.lang, "lang", env("MODELPLAN_LANG", "zh"), "zh or en")
+	fs.StringVar(&c.lang, "lang", defaultLang(), "zh or en")
 	fs.StringVar(&c.base, "base", env("MODELPLAN_BASE", publication.DefaultBase), "publication base URL")
 	return fs
 }
