@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -48,9 +49,9 @@ func openCodeGoDataDir() string {
 // openCodeGoStoredKey returns the active opencode-go key from OpenCode's store (the database when it has
 // a credential table, as OpenCode V2 uses it; otherwise the legacy auth.json), or "" when there is none
 // or it is not a plain key.
-// Read-only: the database is opened through detect.OpenCodeDBReadURI (mode=ro, query_only, immutable when
-// OpenCode has it closed; no sidecar is ever created), the file is only read. Callers hold the value in
-// memory for one request.
+// Read-only: the database is read from a private temporary copy (detect.WithOpenCodeDBCopy, removed afterwards),
+// opened mode=ro and query_only; nothing in OpenCode's directory is created or changed. Callers hold the value
+// in memory for one request.
 func openCodeGoStoredKey() string {
 	dir := openCodeGoDataDir()
 	if dir == "" {
@@ -79,38 +80,39 @@ func openCodeGoDBKey(path string) (key string, modern bool) {
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
-	uri, ok := detect.OpenCodeDBReadURI(path) // never creates or changes a sidecar (macrevb-1388-1)
-	if !ok {
-		return "", true // a half-present WAL pair: unreadable, never the older file
-	}
-	db, err := sql.Open("sqlite", uri)
-	if err != nil {
-		return "", true
-	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
-	var tables int
-	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'credential'`).Scan(&tables); err != nil {
-		// Unreadable (busy, locked, damaged): never fall back to an older file that may be stale.
+	// A private copy, removed afterwards: nothing in OpenCode's directory is created or changed (macrevb-1388-1).
+	// The credential value leaves the copy only as this function's return value, held in memory by the caller.
+	tables := 0
+	var values []string
+	ok, err := detect.WithOpenCodeDBCopy(path, func(db *sql.DB) error {
+		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'credential'`).Scan(&tables); err != nil || tables == 0 {
+			return err
+		}
+		rows, err := db.Query(`SELECT value FROM credential WHERE active = 1 AND integration_id = 'opencode-go' LIMIT 2`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v sql.NullString
+			if err := rows.Scan(&v); err != nil {
+				return err
+			}
+			if !v.Valid {
+				return errors.New("null credential")
+			}
+			values = append(values, v.String)
+		}
+		return rows.Err()
+	})
+	if !ok || err != nil {
+		// Uncopyable or unreadable (busy, damaged): never fall back to an older file that may be stale.
 		return "", true
 	}
 	if tables == 0 {
 		return "", false
 	}
-	rows, err := db.Query(`SELECT value FROM credential WHERE active = 1 AND integration_id = 'opencode-go' LIMIT 2`)
-	if err != nil {
-		return "", true
-	}
-	defer rows.Close()
-	var values []string
-	for rows.Next() {
-		var v sql.NullString
-		if rows.Scan(&v) != nil || !v.Valid {
-			return "", true
-		}
-		values = append(values, v.String)
-	}
-	if rows.Err() != nil || len(values) != 1 {
+	if len(values) != 1 {
 		return "", true // none, or two active rows: ambiguous, never an arbitrary account
 	}
 	var entry struct{ Type, Key string }

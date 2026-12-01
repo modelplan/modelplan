@@ -3,6 +3,7 @@ package detect
 
 import (
 	"database/sql"
+	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -80,59 +81,86 @@ func (e Env) OpenCodeGoStorePresent() bool {
 	return authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go")
 }
 
-// OpenCodeDBReadURI is the only way ModelPlan opens OpenCode's database: read-only and query-only, and it never
-// creates or changes a file next to it (macrevb-1388-1). OpenCode runs in WAL mode. Opening a WAL database
-// read-only from a writable directory makes SQLite create -wal and -shm sidecars when they are absent, so:
-//   - no sidecars (OpenCode closed it; every committed row is in the main file): immutable=1, which opens no
-//     sidecar and takes no lock;
-//   - both sidecars (OpenCode has it open; committed rows may still be only in the WAL): plain read-only, which
-//     uses the existing sidecars (nothing is created; a read-only connection never checkpoints or truncates);
-//   - only one of them, or a sidecar that cannot be checked: ok is false and the database is not opened.
-//
-// Cursor's reader (quota/cursor.go) opens its store the same way.
-func OpenCodeDBReadURI(path string) (uri string, ok bool) {
-	wal, shm := false, false
-	for i, suffix := range []string{"-wal", "-shm"} {
-		fi, err := os.Lstat(path + suffix)
-		if err != nil && !os.IsNotExist(err) || err == nil && !fi.Mode().IsRegular() {
-			return "", false
-		}
-		if i == 0 {
-			wal = err == nil
-		} else {
-			shm = err == nil
-		}
-	}
-	if wal != shm {
-		return "", false
-	}
-	query := "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"
-	if !wal {
-		query += "&immutable=1"
-	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
-	return u.String(), true
-}
+// OpenCodeDBCopyHook, when set (tests only), runs after the database file is copied and before its sidecars are.
+var OpenCodeDBCopyHook func()
 
-// openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists. The database is
-// opened through OpenCodeDBReadURI (no sidecar is created; a committed row still in a running OpenCode's
-// WAL is seen). No checkpoint is run and no row of the source is changed.
-func openCodeDBHasGoEntry(path string) bool {
+// WithOpenCodeDBCopy is the only way ModelPlan opens OpenCode's database (macrevb-1388-1, coordinator ruling on
+// #1388): the database and its -wal are copied into a new private temporary directory (0700), the copy is opened
+// read-only and query-only, read is called, and the directory is removed afterwards, also on error. Nothing is ever
+// opened for writing, created or changed in OpenCode's own directory, whatever OpenCode does with its sidecars
+// meanwhile: a sidecar that appears or disappears during the copy is copied as it is found or skipped.
+// OpenCode's -shm is not copied: it is only an index of the WAL, which SQLite rebuilds from the copied -wal, and an
+// index taken at a different moment than the WAL could hide committed frames. ok is false when the copy could not
+// be made or opened.
+func WithOpenCodeDBCopy(path string, read func(*sql.DB) error) (ok bool, err error) {
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-		return false
+		return false, nil
 	}
-	uri, ok := OpenCodeDBReadURI(path)
-	if !ok {
-		return false
-	}
-	db, err := sql.Open("sqlite", uri)
+	dir, err := os.MkdirTemp("", "modelplan-opencode-")
 	if err != nil {
-		return false
+		return false, nil
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return false, nil
+	}
+	copyPath := filepath.Join(dir, "opencode.db")
+	if copied, err := copyRegular(path, copyPath); err != nil || !copied {
+		return false, nil
+	}
+	if OpenCodeDBCopyHook != nil {
+		OpenCodeDBCopyHook()
+	}
+	if _, err := copyRegular(path+"-wal", copyPath+"-wal"); err != nil {
+		return false, nil
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(copyPath), RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return false, nil
 	}
 	defer db.Close()
-	var exists int
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential WHERE active = 1 AND integration_id = 'opencode-go')`).Scan(&exists)
-	return err == nil && exists == 1
+	db.SetMaxOpenConns(1)
+	return true, read(db)
+}
+
+// copyRegular copies src (opened read-only, a regular file only) to a new 0600 dst. A missing src is not copied
+// and not an error.
+func copyRegular(src, dst string) (bool, error) {
+	fi, err := os.Lstat(src)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return false, errors.New("not a regular file")
+	}
+	in, err := os.Open(src)
+	if os.IsNotExist(err) {
+		return false, nil // removed between the check and the open
+	}
+	if err != nil {
+		return false, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false, err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return false, err
+	}
+	return true, out.Close()
+}
+
+// openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists, on a private copy
+// (WithOpenCodeDBCopy): nothing in OpenCode's directory is opened for writing, created or changed.
+func openCodeDBHasGoEntry(path string) bool {
+	exists := 0
+	ok, err := WithOpenCodeDBCopy(path, func(db *sql.DB) error {
+		return db.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential WHERE active = 1 AND integration_id = 'opencode-go')`).Scan(&exists)
+	})
+	return ok && err == nil && exists == 1
 }
 
 // authFileHasKey reads at most 64 KiB, reports whether the top-level object has the key, and zeroes

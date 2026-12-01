@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
@@ -268,13 +269,25 @@ func keysOf(m map[string]string) []string {
 	return out
 }
 
-// macrevb-1388-1: reading OpenCode's WAL-mode database never creates a -wal or -shm file and never changes the WAL.
-// Idle (OpenCode closed it, no sidecars): nothing is created. Live (OpenCode has it open, the credential row
-// committed but still only in the WAL): the row is seen, and the WAL and the directory are unchanged.
+// macrevb-1388-1 (coordinator ruling): OpenCode's database is read from a private copy, so OpenCode's directory stays
+// byte-for-byte unchanged with no new file: idle (OpenCode closed it, no sidecars), live (the credential row committed
+// but still only in the WAL, which must still be seen), and when sidecars appear or disappear between the inspection
+// and the read. The private copy is removed afterwards.
 func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	isolateHome(t)
 	store := d529StoreDir(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	path := filepath.Join(store, "opencode.db")
+	unchanged := func(stage string, want map[string]string) {
+		t.Helper()
+		if after := d529StoreFiles(t, store); !reflect.DeepEqual(want, after) {
+			t.Fatalf("%s: OpenCode's directory changed: %v -> %v", stage, keysOf(want), keysOf(after))
+		}
+		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+			t.Fatalf("%s: the private copy was left behind (%d entries)", stage, len(entries))
+		}
+	}
 	writer, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -300,9 +313,7 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	if !openCodeGoStorePresent() {
 		t.Fatal("idle store: detection found no entry")
 	}
-	if after := d529StoreFiles(t, store); !reflect.DeepEqual(idle, after) {
-		t.Fatalf("reading the idle store changed it: %v", keysOf(after))
-	}
+	unchanged("idle", idle)
 
 	// Live: a running OpenCode holds the database open and its newest row is only in the WAL.
 	live, err := sql.Open("sqlite", path)
@@ -327,27 +338,41 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	if !openCodeGoStorePresent() {
 		t.Fatal("live store: detection found no entry")
 	}
-	after := d529StoreFiles(t, store)
-	if !reflect.DeepEqual(keysOf(before), keysOf(after)) || before["opencode.db"] != after["opencode.db"] || before["opencode.db-wal"] != after["opencode.db-wal"] {
-		t.Fatalf("reading the live store changed it: %v -> %v", keysOf(before), keysOf(after))
-	}
-	if before["opencode.db-shm"] != after["opencode.db-shm"] {
-		t.Log("the -shm wal-index changed (read marks); it is SQLite's shared-memory file, not store data")
-	}
-
-	// Half a WAL pair is not opened at all (and nothing is created next to it).
+	unchanged("live (including -shm)", before)
 	if err := live.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path+"-wal", nil, 0o600); err != nil {
-		t.Fatal(err)
+
+	// Sidecars that disappear, or appear, between the inspection and the read: whatever the directory holds after
+	// the change is left exactly as it is, and the read fails closed or succeeds, never writing there.
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"sidecars disappear", func() { os.Remove(path + "-wal"); os.Remove(path + "-shm") }},
+		{"sidecars appear", func() {
+			os.WriteFile(path+"-wal", nil, 0o600)
+			os.WriteFile(path+"-shm", make([]byte, 32768), 0o600)
+		}},
+		{"only a -wal appears", func() { os.Remove(path + "-shm"); os.WriteFile(path+"-wal", nil, 0o600) }},
+	} {
+		var want map[string]string
+		detect.OpenCodeDBCopyHook = func() { c.change(); want = d529StoreFiles(t, store) }
+		_ = openCodeGoStoredKey()
+		if want == nil {
+			t.Fatalf("%s: the hook did not run", c.name)
+		}
+		unchanged(c.name+" (reader)", want)
+		want = nil
+		_ = openCodeGoStorePresent()
+		if want == nil {
+			t.Fatalf("%s: the detection hook did not run", c.name)
+		}
+		unchanged(c.name+" (detection)", want)
 	}
-	half := d529StoreFiles(t, store)
-	if got := openCodeGoStoredKey(); got != "" {
-		t.Fatalf("half a WAL pair was read: %q", got)
-	}
-	if after := d529StoreFiles(t, store); !reflect.DeepEqual(half, after) {
-		t.Fatalf("reading a half WAL pair changed the store: %v", keysOf(after))
+	detect.OpenCodeDBCopyHook = nil
+	if got := openCodeGoStoredKey(); got != "live-go" {
+		t.Fatalf("after the sidecar churn: key = %q", got)
 	}
 }
 
