@@ -1912,22 +1912,49 @@ struct StatusNoticePresentation {
         if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
     }
     /// D534: the browser opens a new public issue with the Copy diagnostics fields filled in; the app sends nothing.
+    /// Option A: nothing leaves the Mac until the person clicks Open Form; the link carries no diagnostics.
+    public var confirmFeedback: @MainActor (SettingsLanguage) -> Bool = { language in
+        NSApplication.shared.activate()
+        let alert = NSAlert()
+        alert.messageText = SettingsFeedbackIssue.confirmQuestion.value(language)
+        alert.informativeText = SettingsFeedbackIssue.confirmDetail.value(language)
+        alert.addButton(withTitle: SettingsFeedbackIssue.openForm.value(language))
+        alert.addButton(withTitle: SettingsFeedbackIssue.cancel.value(language))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    public var copyToClipboard: (String) -> Void = { text in
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+    }
+    public var showFeedbackNote: @MainActor (String) -> Void = { text in
+        let alert = NSAlert(); alert.messageText = text; alert.addButton(withTitle: "好 / OK"); alert.runModal()
+    }
     func openFeedback(afterUnexpectedQuit: Bool = false) {
         let language = settings.editor.snapshot?.preferences.language ?? .english
-        openPublicURL(SettingsFeedbackIssue.url(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit))
+        guard confirmFeedback(language) else { return }
+        copyToClipboard(SettingsFeedbackIssue.clipboardText(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit))
+        openPublicURL(SettingsFeedbackIssue.url(language: language, afterUnexpectedQuit: afterUnexpectedQuit))
+        showFeedbackNote(SettingsFeedbackIssue.copiedNote.chinese + " / " + SettingsFeedbackIssue.copiedNote.english)
     }
     /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
+    public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
     private func startCrashFeedbackCheck() {
         guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return }
         let marker = UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport)
         uncleanQuitMarker = marker
-        guard marker.beginRun() else { return }
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: UncleanQuitMarker.systemBootTime(), delay: .seconds(8)) }
+    }
+    /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
+    func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
+        guard marker.beginRun(bootTime: bootTime) else { return }
         DiagnosticsLog.shared.notice("lifecycle", "previous run ended unexpectedly")
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            guard let self, !self.terminating else { return }
-            let language = self.settings.editor.snapshot?.preferences.language ?? .english
-            if FeedbackCopy.presentCrashPrompt(language: language) { self.openFeedback(afterUnexpectedQuit: true) }
+        try? await Task.sleep(for: delay)
+        guard !terminating else { return }
+        let language = settings.editor.snapshot?.preferences.language ?? .english
+        switch crashPrompt(language) {
+        case .send: openFeedback(afterUnexpectedQuit: true)
+        case .exportDiagnostics:
+            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about) }
+        case .dismiss: break
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }

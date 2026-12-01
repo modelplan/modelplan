@@ -36,22 +36,30 @@ public struct UncleanQuitMarker {
     public func endRun() { try? FileManager.default.removeItem(at: url) }
 }
 
+public enum CrashPromptChoice: Equatable { case send, exportDiagnostics, dismiss }
+
 public enum FeedbackCopy {
     public static let menuItem = SettingsText("Send Feedback…", "发送反馈…")
     public static let crashQuestion = SettingsText("ModelPlan quit unexpectedly last time. Send feedback?", "上次意外退出，要发送反馈吗？")
-    public static let crashDetail = SettingsText("This opens a new issue in your browser with versions and reader states filled in. You review it before anything is submitted; nothing is sent by the app.",
-                                                 "这会在浏览器里打开一个新的问题，已填好版本和读取状态。提交前由你检查；应用本身不会发送任何内容。")
+    public static let crashDetail = SettingsText("Send Feedback opens an empty issue form in your browser after you confirm. Export Diagnostics only saves a file on this Mac. Nothing is sent by the app.",
+                                                 "“发送反馈”会在你确认后，在浏览器里打开一个空白问题表单；“导出诊断信息”只在本机保存文件。应用本身不会发送任何内容。")
     public static let send = SettingsText("Send Feedback", "发送反馈")
+    public static let export = SettingsText("Export Diagnostics…", "导出诊断信息…")
     public static let dismiss = SettingsText("Not Now", "不用了")
 
-    /// The one-time prompt after an unexpected quit. True when the person chose to send feedback.
-    @MainActor public static func presentCrashPrompt(language: SettingsLanguage) -> Bool {
+    /// The one-time prompt after an unexpected quit.
+    @MainActor public static func presentCrashPrompt(language: SettingsLanguage) -> CrashPromptChoice {
         NSApplication.shared.activate()
         let alert = NSAlert()
         alert.messageText = crashQuestion.value(language)
         alert.informativeText = crashDetail.value(language)
         alert.addButton(withTitle: send.value(language))
+        alert.addButton(withTitle: export.value(language))
         alert.addButton(withTitle: dismiss.value(language))
-        return alert.runModal() == .alertFirstButtonReturn
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .send
+        case .alertSecondButtonReturn: return .exportDiagnostics
+        default: return .dismiss
+        }
     }
 }

@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
-/// D534: "Send feedback" opens a new public GitHub issue in the browser, prefilled from the same allowlisted fields
-/// as Copy diagnostics (versions, macOS, readers, error codes). The app sends nothing: the person reads the text in
-/// the browser and decides whether to submit. No paths, account ids, e-mail addresses or free text ever enter it.
+/// D534 option A: "Send feedback" opens an empty public GitHub issue form after the person confirms. The link holds only
+/// the template and a title; the redacted Copy diagnostics fields go to the clipboard, never into the URL. The app sends
+/// nothing. No paths, account ids, e-mail addresses or free text ever enter the clipboard text.
 public enum SettingsFeedbackIssue {
     public static let newIssueURL = "https://github.com/modelplan/modelplan/issues/new"
     public static let template = "beta-feedback.yml"
-    /// GitHub accepts far longer links, but proxies and browsers do not all; the builder drops fields to stay under this.
-    public static let maxURLBytes = 6000
     static let maxValueBytes = 400
 
     public static let attachHint = SettingsText(
-        "Optional: in Settings > Diagnostics choose Export diagnostics, save the zip and drag it into this issue. Review it first; nothing is attached for you.",
-        "可选：在“设置 > 诊断”里选择“导出诊断包”，保存后把 zip 拖进这个问题。请先自己检查，应用不会替你附上任何文件。")
+        "Optional: in Settings > Diagnostics choose Export diagnostics, save the file and drag it into this issue. Review it first; nothing is attached for you.",
+        "可选：在“设置 > 诊断”里选择“导出诊断包”，保存后把文件拖进这个问题。请先自己检查，应用不会替你附上任何文件。")
+    public static let copiedNote = SettingsText("Diagnostics copied - paste them into the issue if you want", "诊断信息已复制，可粘贴到问题里")
+    public static let confirmQuestion = SettingsText("Open the feedback form?", "打开反馈表单？")
+    public static let confirmDetail = SettingsText(
+        "Your browser opens an empty GitHub issue form; the link carries no diagnostics. Redacted diagnostics are copied to your clipboard so you can paste them. Publishing the issue is a separate step you choose.",
+        "浏览器会打开一个空白的公开问题表单，链接里不含任何诊断信息。已脱敏的诊断信息会复制到剪贴板，由你决定是否粘贴。发布问题是单独的一步，由你自己决定。")
+    public static let openForm = SettingsText("Open Form", "打开表单")
+    public static let cancel = SettingsText("Cancel", "取消")
     public static let quitNote = SettingsText("ModelPlan quit unexpectedly last time.", "上次 ModelPlan 意外退出。")
-    public static let feedbackTitle = SettingsText("[Beta] Feedback", "[Beta] 反馈")
-    public static let quitTitle = SettingsText("[Beta] Unexpected quit", "[Beta] 意外退出")
+    public static let feedbackTitle = SettingsText("Feedback", "反馈")
+    public static let quitTitle = SettingsText("Unexpected quit", "意外退出")
 
     /// Keeps only characters a version, a reader id or an error code can contain. A value that looks like a path or an
     /// address is replaced whole, and the result is capped.
@@ -42,22 +47,17 @@ public enum SettingsFeedbackIssue {
         text.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? ""
     }
 
-    public static func url(about: SettingsAbout, language: SettingsLanguage, afterUnexpectedQuit: Bool = false, maxBytes: Int = maxURLBytes) -> URL {
-        let pairs = fields(about.diagnosticText)
-        func value(_ key: String) -> String { pairs.first { $0.key == key }?.value ?? "" }
-        let report = pairs.map { $0.key + "=" + $0.value }.joined(separator: "\n")
-        let note = (afterUnexpectedQuit ? quitNote.value(language) + "\n\n" : "") + attachHint.value(language)
+    /// The redacted diagnostics as text for the clipboard (never the link), led by the attachment hint and, after an
+    /// unexpected quit, a one-line note.
+    public static func clipboardText(about: SettingsAbout, language: SettingsLanguage, afterUnexpectedQuit: Bool = false) -> String {
+        let report = fields(about.diagnosticText).map { $0.key + "=" + $0.value }.joined(separator: "\n")
+        let head = (afterUnexpectedQuit ? quitNote.value(language) + "\n" : "") + attachHint.value(language)
+        return head + "\n\n" + report
+    }
+
+    /// The issue form link carries only the template and a fixed title: no versions, reader ids or error codes.
+    public static func url(language: SettingsLanguage, afterUnexpectedQuit: Bool = false) -> URL {
         let title = (afterUnexpectedQuit ? quitTitle : feedbackTitle).value(language)
-        // Most important first; each pass drops the last optional field until the link fits.
-        var items: [(String, String)] = [("template", template), ("title", title), ("app", value("app")), ("cli", value("cli")),
-                                         ("macos", value("macOS")), ("readers", value("readers")),
-                                         ("what-happened", note), ("diagnostics", report)]
-        func build() -> String { newIssueURL + "?" + items.filter { !$0.1.isEmpty }.map { $0.0 + "=" + encode($0.1) }.joined(separator: "&") }
-        var link = build()
-        while link.utf8.count > maxBytes, items.count > 4 {
-            items.removeLast(); link = build()
-        }
-        if link.utf8.count > maxBytes { link = newIssueURL + "?template=" + template }
-        return URL(string: link) ?? URL(string: newIssueURL)!
+        return URL(string: newIssueURL + "?template=" + template + "&title=" + encode(title)) ?? URL(string: newIssueURL)!
     }
 }

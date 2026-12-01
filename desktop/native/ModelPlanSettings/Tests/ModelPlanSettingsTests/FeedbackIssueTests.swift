@@ -16,20 +16,32 @@ final class FeedbackIssueTests: XCTestCase {
         for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { out[item.name] = item.value ?? "" }
         return out
     }
-    func testURLTargetsTheBetaFormWithTheDiagnosticFields() {
-        let url = SettingsFeedbackIssue.url(about: about(), language: .english)
-        XCTAssertTrue(url.absoluteString.hasPrefix("https://github.com/modelplan/modelplan/issues/new?"))
-        let q = query(url)
-        XCTAssertEqual(q["template"], "beta-feedback.yml")
-        XCTAssertEqual(q["app"], "1.2.3"); XCTAssertEqual(q["cli"], "0.5.61"); XCTAssertEqual(q["macos"], "15.1")
-        XCTAssertTrue(q["diagnostics"]?.contains("app=1.2.3") == true)
-        XCTAssertTrue(q["what-happened"]?.contains("Export diagnostics") == true, "the zip hint is shown, nothing is attached")
-        XCTAssertEqual(q["title"], "[Beta] Feedback")
+    func testURLCarriesOnlyTheTemplateAndATitle() {
+        let url = SettingsFeedbackIssue.url(language: .english)
+        XCTAssertTrue(url.absoluteString.hasPrefix("https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml"))
+        XCTAssertEqual(Set(query(url).keys), ["template", "title"])
+        for secret in ["1.2.3", "0.5.61", "15.1", "codex", "errors", "readers"] {
+            XCTAssertFalse(url.absoluteString.contains(secret), "\(secret) must not be in the link")
+        }
+        XCTAssertEqual(query(SettingsFeedbackIssue.url(language: .chinese, afterUnexpectedQuit: true))["title"], "意外退出")
     }
-    func testChineseAndUnexpectedQuitWording() {
-        let q = query(SettingsFeedbackIssue.url(about: about(), language: .chinese, afterUnexpectedQuit: true))
-        XCTAssertEqual(q["title"], "[Beta] 意外退出")
-        XCTAssertTrue(q["what-happened"]?.hasPrefix("上次 ModelPlan 意外退出。") == true)
+    func testClipboardTextHoldsTheRedactedDiagnostics() {
+        let text = SettingsFeedbackIssue.clipboardText(about: about(), language: .english, afterUnexpectedQuit: true)
+        XCTAssertTrue(text.contains("app=1.2.3")); XCTAssertTrue(text.contains("cli=0.5.61")); XCTAssertTrue(text.contains("macOS=15.1"))
+        XCTAssertTrue(text.contains("Export diagnostics")); XCTAssertTrue(text.hasPrefix("ModelPlan quit unexpectedly last time."))
+        XCTAssertTrue(SettingsFeedbackIssue.clipboardText(about: about(), language: .chinese).hasPrefix("可选："))
+    }
+    func testChineseCopyHasNoEnglishWords() {
+        let zh: [String] = [SettingsFeedbackIssue.attachHint, .copiedNote, .confirmQuestion, .confirmDetail, .openForm, .cancel,
+                            .quitNote, .feedbackTitle, .quitTitle].map { $0.chinese }
+        for text in zh {
+            let stripped = text.replacingOccurrences(of: "ModelPlan", with: "")
+            XCTAssertNil(stripped.range(of: "[A-Za-z]{2,}", options: .regularExpression), text)
+        }
+    }
+    func testAboutOffersExportNextToFeedback() {
+        let keys = SettingsStructure.task65.panes.first { $0.id == "about" }?.groups.flatMap(\.keys) ?? []
+        XCTAssertTrue(keys.contains(.feedback) && keys.contains(.exportDiagnosticsAbout))
     }
     func testPathsAddressesAndFreeTextAreRedacted() {
         XCTAssertEqual(SettingsFeedbackIssue.safe("/Users/someone/project"), "[redacted]")
@@ -39,13 +51,6 @@ final class FeedbackIssueTests: XCTestCase {
         let fields = SettingsFeedbackIssue.fields("app=1.2.3\nsecret=/Users/x\nreaders=/Users/x/.codex\nerrors=")
         XCTAssertEqual(fields.map(\.key), ["app", "readers", "errors"])
         XCTAssertEqual(fields.first { $0.key == "readers" }?.value, "[redacted]")
-    }
-    func testLinkNeverExceedsTheCapAndKeepsTheFormTemplate() {
-        let tiny = SettingsFeedbackIssue.url(about: about(), language: .english, maxBytes: 200)
-        XCTAssertLessThanOrEqual(tiny.absoluteString.utf8.count, 200)
-        XCTAssertEqual(query(tiny)["template"], "beta-feedback.yml")
-        let normal = SettingsFeedbackIssue.url(about: about(), language: .english)
-        XCTAssertLessThanOrEqual(normal.absoluteString.utf8.count, SettingsFeedbackIssue.maxURLBytes)
     }
     func testFeedbackRowIsSendFeedback() throws {
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: SettingsPageContext())
