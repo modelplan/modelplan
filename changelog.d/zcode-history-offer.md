@@ -1,0 +1,1 @@
+ZCode in Settings: its local-history path is now titled "ZCode / GLM", and a ZCode row that reads through its key but never decided its local history offers "Also read its local history", which is what fills the ZCode tab and the 7/30-day views (b8-owner-30).
