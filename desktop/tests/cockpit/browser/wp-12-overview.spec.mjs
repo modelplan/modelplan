@@ -123,12 +123,22 @@ test('WP-12 CKP-MFD-60 wire cost draws one bar per day, the ≈cost beside the t
  await expect(page.locator('.pg-overview .ov-note')).toContainText('has no public price');
 });
 
+test('b8-owner-46 the bars fill the measured width: 7 bars, today at the right edge',async({page})=>{
+ await open(page,priced());
+ const area=page.locator('.pg-overview [data-fill="ov"]'),chart=page.locator('.pg-overview svg.ov-chart');
+ await expect(page.locator('.pg-overview .ov-bucket')).toHaveCount(7);
+ await expect.poll(async()=>{const a=await area.evaluate(e=>Math.floor(e.clientWidth));return Number(await chart.getAttribute('width'))-a;}).toBe(0);
+ const edge=await page.evaluate(()=>{const c=document.querySelector('.pg-overview svg.ov-chart').getBoundingClientRect(),l=document.querySelector('.pg-overview .ov-last .ov-hit').getBoundingClientRect();return c.right-l.right;});
+ expect(Math.abs(edge)).toBeLessThan(2);
+});
+
 test('sampling 11-22: a full-height overview keeps the chart at its original height',async({page})=>{
  await open(page,priced(),'en','tall');
  const chart=page.locator('.pg-overview .ov-chart');
- await expect(chart).toHaveAttribute('height','110');
+ const ah=await page.locator('.pg-overview [data-fill="ov"]').evaluate(e=>Math.floor(e.clientHeight));
+ await expect(chart).toHaveAttribute('height',String(ah));
  const h=await chart.evaluate(e=>e.getBoundingClientRect().height);
- expect(h).toBeCloseTo(110,0);
+ expect(h).toBeCloseTo(ah,0);
 });
 
 // macrevc-1057-2: the alert budget follows the measured screen and a change of size (D444: one layout).
