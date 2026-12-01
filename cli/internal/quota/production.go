@@ -284,6 +284,9 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 // support folder.
 var zcodeRoots = []string{".zcode", ".local/share/zcode-community", ".local/share/zcode-cli", "Library/Application Support/ZCode"}
 
+// ZCodePresent: one of ZCode's own data folders exists (zcodePresent). Presence metadata only.
+func ZCodePresent(home string) bool { return zcodePresent(home) }
+
 // zcodePresent: one of ZCode's own data folders exists. Presence metadata only.
 func zcodePresent(home string) bool {
 	for _, rel := range zcodeRoots {
