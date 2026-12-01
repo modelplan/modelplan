@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // D230 (owner 2026-11-13): OpenCode installed is not an OpenCode Go subscription. The subscription is
@@ -130,11 +132,16 @@ func TestD230OpenCodeGoSubscriptionIsFoundByEntryExistenceOnly(t *testing.T) {
 	}
 }
 
-// OpenCode keeps its database in WAL mode while it runs: a credential committed by the open writer and
-// not yet checkpointed must still count (an immutable open would miss it).
-func TestD230OpenCodeGoEntryInLiveWALIsFound(t *testing.T) {
+// OpenCode keeps its database in WAL mode while it runs. Existence detection runs before any saved-key scope is
+// granted, so it opens OpenCode's file in place with immutable=1 and never copies it (macrevb-1388-9): a credential
+// committed by the open writer and not yet checkpointed is found once OpenCode checkpoints it (at the latest when it
+// closes the database). OpenCode's directory is never changed, and no file is created in the temporary directory.
+func TestD230OpenCodeGoEntryInLiveWALIsFoundOnceCheckpointed(t *testing.T) {
 	home := d230Home(t)
-	path := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	store := filepath.Join(home, ".local", "share", "opencode")
+	path := filepath.Join(store, "opencode.db")
 	w, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
 	if err != nil {
 		t.Fatal(err)
@@ -153,13 +160,74 @@ func TestD230OpenCodeGoEntryInLiveWALIsFound(t *testing.T) {
 	if fi, err := os.Stat(path + "-wal"); err != nil || fi.Size() == 0 {
 		t.Fatalf("precondition: the committed row must still be in the WAL (%v)", err)
 	}
-	tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"})
-	if tool.Subscription != SubscriptionFound {
-		t.Fatalf("subscription %q with the credential in the live WAL", tool.Subscription)
+	files := func() map[string]string {
+		out := map[string]string{}
+		entries, _ := os.ReadDir(store)
+		for _, e := range entries {
+			b, _ := os.ReadFile(filepath.Join(store, e.Name()))
+			out[e.Name()] = string(b)
+		}
+		return out
+	}
+	OpenCodeDBCopyHook = func() { t.Fatal("existence detection copied OpenCode's database") }
+	defer func() { OpenCodeDBCopyHook = nil }()
+	before := files()
+	if tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"}); tool.Subscription != SubscriptionNotFound {
+		t.Fatalf("subscription %q from a row only in the live WAL (immutable probe reads the database file only)", tool.Subscription)
+	}
+	if after := files(); !reflect.DeepEqual(before, after) {
+		t.Fatal("existence detection changed OpenCode's directory")
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Fatalf("existence detection created %d temporary entries", len(entries))
+	}
+	if _, err := w.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		t.Fatal(err)
+	}
+	if tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"}); tool.Subscription != SubscriptionFound {
+		t.Fatalf("subscription %q once OpenCode checkpointed the row", tool.Subscription)
 	}
 	var n int
 	if err := w.QueryRow(`SELECT count(*) FROM credential`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("source database changed: %d %v", n, err)
+	}
+}
+
+// Startup removes private copies a process left behind when it exited before its cleanup (macrevb-1388-9): only
+// ModelPlan's own prefix, only directories (never a symbolic link), only once they are older than a live read.
+func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	now := time.Now()
+	mk := func(name string, age time.Duration) string {
+		p := filepath.Join(tmp, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "opencode.db"), []byte(d230Secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := mk(openCodeDBCopyPrefix+"111", time.Hour)
+	fresh := mk(openCodeDBCopyPrefix+"222", time.Second)
+	other := mk("someone-else-333", time.Hour)
+	target := mk("target", time.Hour)
+	link := filepath.Join(tmp, openCodeDBCopyPrefix+"link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	RemoveStaleOpenCodeDBCopies(now)
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatal("a leftover copy was kept")
+	}
+	for _, p := range []string{fresh, other, link, filepath.Join(target, "opencode.db")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s was removed: %v", p, err)
+		}
 	}
 }
 

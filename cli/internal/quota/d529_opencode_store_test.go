@@ -363,11 +363,11 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 			t.Fatalf("%s: the hook did not run", c.name)
 		}
 		unchanged(c.name+" (reader)", want)
-		want = nil
+		// Existence detection never copies (macrevb-1388-9): the hook must not run, and nothing changes.
+		detect.OpenCodeDBCopyHook = func() { t.Fatalf("%s: existence detection copied the database", c.name) }
+		c.change()
+		want = d529StoreFiles(t, store)
 		_ = openCodeGoStorePresent()
-		if want == nil {
-			t.Fatalf("%s: the detection hook did not run", c.name)
-		}
 		unchanged(c.name+" (detection)", want)
 	}
 	detect.OpenCodeDBCopyHook = nil
@@ -553,5 +553,126 @@ func TestD529ForgetErasesStoreReadings(t *testing.T) {
 	}
 	if len(after.Providers) != 1 || after.Providers[0].Provider != "minimax" {
 		t.Fatalf("after Forget: %+v, want only the unrelated reading", after.Providers)
+	}
+}
+
+// macrevb-1388-9: existence detection runs while the saved-key scope is unset or denied, so it must not put any
+// credential byte of OpenCode's database on disk: no private copy is made (the copy hook never runs, the temporary
+// directory stays empty), OpenCode's directory is unchanged, and the entry is still found.
+func TestReview1388DetectionDoesNotCopyCredentialPayload(t *testing.T) {
+	isolateHome(t)
+	store := d529StoreDir(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	path := filepath.Join(store, "opencode.db")
+	w, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetMaxOpenConns(1)
+	for _, q := range []string{`PRAGMA journal_mode=WAL`,
+		`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"go-PAYLOAD-secret"}', 1)`,
+		`INSERT INTO credential VALUES ('anthropic', '{"type":"key","key":"other-PAYLOAD-secret"}', 1)`} {
+		if _, err := w.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	copied := false
+	detect.OpenCodeDBCopyHook = func() { copied = true }
+	defer func() { detect.OpenCodeDBCopyHook = nil }()
+	for _, state := range []string{"unset", "denied"} {
+		if state == "denied" {
+			d529Grant(t, false)
+		}
+		if s, mode := consent.Current(); s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+			t.Fatalf("%s: precondition: the saved-key scope is allowed", state)
+		}
+		before := d529StoreFiles(t, store)
+		home, _ := os.UserHomeDir()
+		r := detect.Run(detect.Fallback(), detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), Path: t.TempDir(), OS: "darwin"}, "1.0.0", "built-in")
+		if b, _ := json.Marshal(r); strings.Contains(string(b), "PAYLOAD") {
+			t.Fatalf("%s: a credential value reached the detection report", state)
+		}
+		if !openCodeGoStorePresent() {
+			t.Fatalf("%s: the active opencode-go entry was not found", state)
+		}
+		if copied {
+			t.Fatalf("%s: detection copied OpenCode's database (credential bytes on disk) without the saved-key grant", state)
+		}
+		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+			t.Fatalf("%s: detection created %d temporary entries", state, len(entries))
+		}
+		if after := d529StoreFiles(t, store); !reflect.DeepEqual(before, after) {
+			t.Fatalf("%s: OpenCode's directory changed: %v -> %v", state, keysOf(before), keysOf(after))
+		}
+	}
+}
+
+// macrevb-1388-10: OpenCode commits a credential rotation in its WAL before the read begins, then closes its last
+// connection after the database file was copied and before the WAL is: SQLite checkpoints the new key into the
+// database and removes the WAL. The copy notices the change (stat before and after) and takes a fresh copy, so the
+// reader returns the current key, never the superseded one; when OpenCode keeps changing the files on every
+// attempt, after three attempts no key is returned at all (fail closed).
+func TestReview1388WriterCloseCannotReturnSupersededCredential(t *testing.T) {
+	isolateHome(t)
+	store := d529StoreDir(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	path := filepath.Join(store, "opencode.db")
+	w, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetMaxOpenConns(1)
+	for _, q := range []string{`PRAGMA journal_mode=WAL`, `PRAGMA wal_autocheckpoint=0`,
+		`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"old-go"}', 1)`,
+		`PRAGMA wal_checkpoint(TRUNCATE)`,
+		`UPDATE credential SET active = 0`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"new-go"}', 1)`} {
+		if _, err := w.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fi, err := os.Stat(path + "-wal"); err != nil || fi.Size() == 0 {
+		t.Fatalf("precondition: the rotation must still be only in the WAL (%v)", err)
+	}
+	calls := 0
+	detect.OpenCodeDBCopyHook = func() {
+		calls++
+		if calls == 1 {
+			if err := w.Close(); err != nil { // checkpoint into the database and remove the WAL
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path + "-wal"); !os.IsNotExist(err) {
+				t.Fatalf("precondition: closing the writer must remove the WAL (%v)", err)
+			}
+		}
+	}
+	defer func() { detect.OpenCodeDBCopyHook = nil }()
+	if got := openCodeGoStoredKey(); got != "new-go" {
+		t.Fatalf("snapshot returned %q after WAL checkpoint and close, want the current key new-go", got)
+	}
+	if calls != 2 {
+		t.Fatalf("copies taken = %d, want 2 (one discarded as inconsistent, one consistent)", calls)
+	}
+
+	// OpenCode keeps changing the database on every attempt: no consistent copy, no key (never a stale one).
+	calls = 0
+	detect.OpenCodeDBCopyHook = func() {
+		calls++
+		later := time.Now().Add(time.Duration(calls) * time.Second)
+		if err := os.Chtimes(path, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := openCodeGoStoredKey(); got != "" {
+		t.Fatalf("a copy taken while the store kept changing returned %q", got)
+	}
+	if calls != 3 {
+		t.Fatalf("copies taken = %d, want 3", calls)
 	}
 }

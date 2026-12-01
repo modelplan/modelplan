@@ -46,7 +46,7 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   OpenCode app (`opencode`, `.config/opencode`); that says nothing about an
   OpenCode Go subscription (G3-105). The subscription is found only by the existence
   of an `opencode-go` entry in OpenCode's own key store (an active `opencode-go` row
-  in `opencode.db`'s `credential` table, read from a private 0700 temporary copy of the database and its `-wal` (opened read-only, removed afterwards; OpenCode's directory is never written, and committed WAL state counts) with a query
+  in `opencode.db`'s `credential` table, probed in place with `mode=ro&immutable=1`, which copies nothing, takes no lock and opens no `-wal` or `-shm`, so no credential byte reaches disk before the saved-key scope is granted and OpenCode's directory is never written; a row still only in OpenCode's live WAL counts once OpenCode checkpoints it) with a query
   that selects no value column, or an `opencode-go` top-level key in `auth.json`,
   scanned for key names only with the buffer zeroed afterwards) or a set
   `OPENCODE_API_KEY`. The key value is never read into a variable, stored, logged

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite" // pure Go; read-only, query-only open
 )
@@ -84,36 +85,83 @@ func (e Env) OpenCodeGoStorePresent() bool {
 // OpenCodeDBCopyHook, when set (tests only), runs after the database file is copied and before its sidecars are.
 var OpenCodeDBCopyHook func()
 
-// WithOpenCodeDBCopy is the only way ModelPlan opens OpenCode's database (macrevb-1388-1, coordinator ruling on
-// #1388): the database and its -wal are copied into a new private temporary directory (0700), the copy is opened
-// read-only and query-only, read is called, and the directory is removed afterwards, also on error. Nothing is ever
-// opened for writing, created or changed in OpenCode's own directory, whatever OpenCode does with its sidecars
-// meanwhile: a sidecar that appears or disappears during the copy is copied as it is found or skipped.
+// openCodeDBCopyPrefix names ModelPlan's private copies of OpenCode's database in the temporary directory.
+const openCodeDBCopyPrefix = "modelplan-opencode-"
+
+// openCodeDBCopyAttempts bounds the copies tried while OpenCode keeps changing its files (macrevb-1388-10).
+const openCodeDBCopyAttempts = 3
+
+// openCodeDBCopyStaleAge: a copy older than this is a leftover of a process that exited before its cleanup ran.
+// A live read holds its copy for well under a second.
+const openCodeDBCopyStaleAge = 10 * time.Minute
+
+// WithOpenCodeDBCopy opens OpenCode's database to read the credential value, and is used only after the saved-key
+// scope is granted (D529; existence detection uses the no-copy probe openCodeDBHasGoEntry instead, macrevb-1388-9).
+// The database and its -wal are copied into a new private temporary directory (0700), the copy is opened read-only
+// and query-only, read is called, and the directory is removed afterwards, also on error. Nothing is ever opened for
+// writing, created or changed in OpenCode's own directory (macrevb-1388-1).
+//
+// The copy is consistent (macrevb-1388-10): the database and the -wal are stat'ed (existence, size, mtime, inode)
+// before and after copying; if anything changed (for example OpenCode closed its last connection between the two
+// copies, checkpointed a newer credential into the database and removed the WAL), the copy is discarded and taken
+// again, up to three times; after that ok is false and no credential is read (fail closed).
 // OpenCode's -shm is not copied: it is only an index of the WAL, which SQLite rebuilds from the copied -wal, and an
-// index taken at a different moment than the WAL could hide committed frames. ok is false when the copy could not
-// be made or opened.
+// index taken at a different moment than the WAL could hide committed frames. ok is false when no consistent copy
+// could be made or opened.
 func WithOpenCodeDBCopy(path string, read func(*sql.DB) error) (ok bool, err error) {
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
 		return false, nil
 	}
-	dir, err := os.MkdirTemp("", "modelplan-opencode-")
-	if err != nil {
-		return false, nil
+	for attempt := 0; attempt < openCodeDBCopyAttempts; attempt++ {
+		dir, consistent := copyOpenCodeDB(path)
+		if dir == "" {
+			return false, nil
+		}
+		if !consistent {
+			os.RemoveAll(dir)
+			continue
+		}
+		ok, err := readOpenCodeDBCopy(filepath.Join(dir, "opencode.db"), read)
+		os.RemoveAll(dir)
+		return ok, err
 	}
-	defer os.RemoveAll(dir)
+	return false, nil
+}
+
+// copyOpenCodeDB copies path and its -wal into a new private directory. dir is "" when nothing could be copied
+// (the directory is already removed); consistent is false when either file changed while it was copied.
+func copyOpenCodeDB(path string) (dir string, consistent bool) {
+	dbBefore, walBefore := statOpenCodeFile(path), statOpenCodeFile(path+"-wal")
+	if !dbBefore.exists || dbBefore.err || walBefore.err {
+		return "", false
+	}
+	dir, err := os.MkdirTemp("", openCodeDBCopyPrefix)
+	if err != nil {
+		return "", false
+	}
+	fail := func() (string, bool) { os.RemoveAll(dir); return "", false }
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return false, nil
+		return fail()
 	}
 	copyPath := filepath.Join(dir, "opencode.db")
-	if copied, err := copyRegular(path, copyPath); err != nil || !copied {
-		return false, nil
+	copied, err := copyRegular(path, copyPath)
+	if err != nil {
+		return fail()
 	}
 	if OpenCodeDBCopyHook != nil {
 		OpenCodeDBCopyHook()
 	}
-	if _, err := copyRegular(path+"-wal", copyPath+"-wal"); err != nil {
-		return false, nil
+	if !copied {
+		return dir, false // removed while copying: changed, try again
 	}
+	if _, err := copyRegular(path+"-wal", copyPath+"-wal"); err != nil {
+		return dir, false
+	}
+	same := dbBefore.same(statOpenCodeFile(path)) && walBefore.same(statOpenCodeFile(path+"-wal"))
+	return dir, same
+}
+
+func readOpenCodeDBCopy(copyPath string, read func(*sql.DB) error) (bool, error) {
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(copyPath), RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -122,6 +170,48 @@ func WithOpenCodeDBCopy(path string, read func(*sql.DB) error) (ok bool, err err
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	return true, read(db)
+}
+
+// openCodeFileStat is what the copy compares before and after: existence, size, modification time and identity.
+type openCodeFileStat struct {
+	exists, err bool
+	fi          os.FileInfo
+}
+
+func statOpenCodeFile(path string) openCodeFileStat {
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return openCodeFileStat{}
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return openCodeFileStat{err: true}
+	}
+	return openCodeFileStat{exists: true, fi: fi}
+}
+
+func (a openCodeFileStat) same(b openCodeFileStat) bool {
+	if a.err || b.err || a.exists != b.exists {
+		return false
+	}
+	if !a.exists {
+		return true
+	}
+	return a.fi.Size() == b.fi.Size() && a.fi.ModTime().Equal(b.fi.ModTime()) && os.SameFile(a.fi, b.fi)
+}
+
+// RemoveStaleOpenCodeDBCopies removes private copies of OpenCode's database that a ModelPlan process left behind
+// when it exited before its cleanup ran (macrevb-1388-9). It runs at startup. Only directories with ModelPlan's
+// prefix, not symbolic links, older than openCodeDBCopyStaleAge are removed, so a copy another running ModelPlan
+// process is reading is left alone.
+func RemoveStaleOpenCodeDBCopies(now time.Time) {
+	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), openCodeDBCopyPrefix+"*"))
+	for _, m := range matches {
+		fi, err := os.Lstat(m)
+		if err != nil || !fi.IsDir() || now.Sub(fi.ModTime()) < openCodeDBCopyStaleAge {
+			continue
+		}
+		os.RemoveAll(m)
+	}
 }
 
 // copyRegular copies src (opened read-only, a regular file only) to a new 0600 dst. A missing src is not copied
@@ -153,14 +243,26 @@ func copyRegular(src, dst string) (bool, error) {
 	return true, out.Close()
 }
 
-// openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists, on a private copy
-// (WithOpenCodeDBCopy): nothing in OpenCode's directory is opened for writing, created or changed.
+// openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists (D230 existence detection),
+// before any saved-key scope is granted, so it never copies the database (macrevb-1388-9): OpenCode's file is
+// opened in place with immutable=1 and mode=ro, which takes no lock and opens no -wal or -shm, so nothing in
+// OpenCode's directory is created or changed, and the query selects no value column. A row committed only in
+// OpenCode's live WAL is seen once OpenCode checkpoints it (at the latest when it closes the database); a torn
+// read while OpenCode writes fails closed (not found until the next detection).
 func openCodeDBHasGoEntry(path string) bool {
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
 	exists := 0
-	ok, err := WithOpenCodeDBCopy(path, func(db *sql.DB) error {
-		return db.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential WHERE active = 1 AND integration_id = 'opencode-go')`).Scan(&exists)
-	})
-	return ok && err == nil && exists == 1
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential WHERE active = 1 AND integration_id = 'opencode-go')`).Scan(&exists)
+	return err == nil && exists == 1
 }
 
 // authFileHasKey reads at most 64 KiB, reports whether the top-level object has the key, and zeroes
