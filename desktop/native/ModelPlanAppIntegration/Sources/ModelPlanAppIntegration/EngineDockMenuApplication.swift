@@ -1937,7 +1937,7 @@ struct StatusNoticePresentation {
         return EngineDockMenuApplication.CrashCheckLaunch(marker: UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport),
                                 bootTime: UncleanQuitMarker.systemBootTime(), delay: .seconds(8))
     }
-    private func startCrashFeedbackCheck() {
+    func startCrashFeedbackCheck() {
         guard let launch = crashCheckLaunch() else { return }
         let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
         uncleanQuitMarker = marker

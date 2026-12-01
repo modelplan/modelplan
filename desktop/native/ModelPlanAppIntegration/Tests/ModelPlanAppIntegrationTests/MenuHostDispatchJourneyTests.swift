@@ -79,36 +79,32 @@ import ModelPlanWire
         }
     }
 
-    /// macrevb-1392-4: the shipped launch hook runs the restart check. Each launch is a fresh app on the same synthetic
+    /// macrevb-1392-4: the launch hook's restart check (startCrashFeedbackCheck, the call applicationDidFinishLaunching makes) runs headless; the AppKit launch journey is CrashLaunchHookJourneyTests on the GUI lane. Each launch is a fresh app on the same synthetic
     /// marker; the prompt and the browser are observed only.
-    func testLaunchHookAsksOnceAfterAnUnexpectedQuitOnly() async throws {
-        let application = NSApplication.shared
-        let previousMenu = application.mainMenu, previousPolicy = application.activationPolicy()
-        defer { application.mainMenu = previousMenu; application.setActivationPolicy(previousPolicy) }
+    func testLaunchCrashCheckAsksOnceAfterAnUnexpectedQuitOnly() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("crash-launch-" + UUID().uuidString, isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let marker = UncleanQuitMarker(directory: dir)
         let boot = Date(timeIntervalSince1970: 1_800_000_000)
         var prompts = 0, opened: [URL] = []
-        /// Launches through applicationDidFinishLaunching, lets the check run, then quits cleanly or not.
+        /// Starts the launch check through the injected launch seam, lets the check run, then quits cleanly or not.
         func run(boot: Date, cleanQuit: Bool, expectPrompt: Bool = false) async throws {
-            let app = try makeApp()
+            let app = try makeApp(); defer { app.composition.dock.close() }
             app.openPublicURL = { opened.append($0) }
             app.confirmFeedback = { _ in true }
             app.crashPrompt = { _ in prompts += 1; return .dismiss }
             app.crashCheckLaunch = { EngineDockMenuApplication.CrashCheckLaunch(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
             app.setActivityPaused(true)
-            app.applicationDidFinishLaunching(.init(name: NSApplication.didFinishLaunchingNotification, object: application))
+            app.startCrashFeedbackCheck()
             let before = prompts
             let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
             while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
-            app.removeStatusItem()
-            if cleanQuit { app.applicationWillTerminate(.init(name: NSApplication.willTerminateNotification, object: application)) }
+            if cleanQuit { app.uncleanQuitMarker?.endRun() }
         }
         try await run(boot: boot, cleanQuit: false)
         XCTAssertEqual(prompts, 0, "first launch, no prompt")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.url.path), "the launch hook wrote the marker")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.url.path), "the launch check wrote the marker")
         try await run(boot: boot, cleanQuit: true, expectPrompt: true)
         XCTAssertEqual(prompts, 1, "same-boot restart after an unexpected quit asks once")
         XCTAssertTrue(opened.isEmpty, "dismiss opens no browser")

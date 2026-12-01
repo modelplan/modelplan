@@ -179,6 +179,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
@@ -241,6 +242,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
           "D377StatusAutoDisplayTests",
