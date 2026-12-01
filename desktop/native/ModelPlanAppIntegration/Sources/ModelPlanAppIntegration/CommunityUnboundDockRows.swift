@@ -104,18 +104,20 @@ public struct DockContentRow: Sendable {
         return ceil(seconds / 60)
     }
     /// Master spec S4 / decision 1 (D474): a quota row's line 2, for a current reading only. Used up: "已用完". An estimate
-    /// before the reset: "预估 40m 用完" (the projection colours it amber, or red at the red line). Otherwise, with a reset
-    /// ahead: "够用到重置" in ink-3. A kept or failing reading says nothing here.
+    /// before the reset: "预计 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
+    /// ahead, or a window that lasts to its reset: nothing (D522: silence means fine). A kept or failing reading says nothing here.
     public func cardRowSecondLines(at now: Date, language: SettingsLanguage) -> [String: DockCardSecondLine] {
         guard cardReadingState == .ok else { return [:] }
         return input.windows.reduce(into: [:]) { result, window in
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return }
+            let resetDate = resetTimes[window.id] ?? window.resetsAt
+            let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
             if remaining <= 0 {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
+            } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {
+                result[window.id] = .init(kind: .plenty, text: WidgetCardText.plentyHint.value(language))
             } else if let runOut = runOutTimes[window.id], let m = Self.minutes(until: runOut, now: now) {
                 result[window.id] = .init(kind: .estimate, text: WidgetCardText.estimateOut(DockWidgetFigures.duration(minutes: m)).value(language))
-            } else if let reset = resetTimes[window.id] ?? window.resetsAt, Self.minutes(until: reset, now: now) != nil {
-                result[window.id] = .init(kind: .lasts, text: WidgetCardText.lastsToReset.value(language))
             }
         }
     }
@@ -132,7 +134,8 @@ public struct DockContentRow: Sendable {
             case .day, .other: break
             }
         }
-        for (_, runOut) in runOutTimes where runOut > now { facts.append(DockNextFact(kind: .runOut, at: runOut)) }
+        // D519: the card says the run-out once, in its quota row's second line; 接下来 does not repeat it (the cockpit
+        // calendar and its Next list keep the clock form).
         return DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: hasPeakRules, now: now, english: english, inAlert: inAlert, calendar: calendar)
     }
     /// The reserve brightens under an alert only when a reset is there to use (V1-FINAL §2 item 5).

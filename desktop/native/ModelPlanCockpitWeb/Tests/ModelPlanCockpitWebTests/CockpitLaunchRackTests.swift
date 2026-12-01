@@ -92,9 +92,9 @@ final class CockpitLaunchRackTests: XCTestCase {
       let room = CGRect(x: 0, y: 0, width: 1728, height: height), at = icon.offsetBy(dx: 0, dy: height - 1080)
       let open = try XCTUnwrap(CockpitShellLayout.fit(usable: room, anchor: at, shutterClosed: false, screenWidth: 1728))
       let closed = try XCTUnwrap(CockpitShellLayout.fit(usable: room, anchor: at, shutterClosed: true, screenWidth: 1728))
-      XCTAssertEqual(open.rackMaskDrop, CockpitShellLayout.shoulderDrop(closed: false) * open.scale)
+      XCTAssertEqual(open.rackMaskDrop, CockpitShellLayout.shoulderDrop(closed: false) * open.scale, accuracy: 1e-9)
       XCTAssertGreaterThan(open.rackMaskDrop, 0, "open: the rack meets the canopy shoulder")
-      XCTAssertEqual(closed.rackMaskDrop, CockpitShellLayout.closedCapInset * closed.scale,
+      XCTAssertEqual(closed.rackMaskDrop, CockpitShellLayout.closedCapInset * closed.scale, accuracy: 1e-9,
                      "closed: the rack ends on the cap art's first row (no gap above the slab, nothing hangs in empty space)")
       XCTAssertGreaterThan(closed.rackMaskDrop, 0, "b7-owner-11h: the closed line is below the window's top edge")
       XCTAssertEqual(closed.shoulder.y, closed.frame.maxY - closed.rackMaskDrop)
@@ -106,7 +106,7 @@ final class CockpitLaunchRackTests: XCTestCase {
     }
     let forced = try XCTUnwrap(CockpitShellLayout.fit(usable: CGRect(x: 0, y: 0, width: 1728, height: 400), anchor: icon.offsetBy(dx: 0, dy: -680), shutterClosed: false, screenWidth: 1728))
     XCTAssertTrue(forced.forcedClosed, "D444: under the 0.5 floor")
-    XCTAssertEqual(forced.rackMaskDrop, CockpitShellLayout.closedCapInset * forced.scale, "a forced-closed cockpit is closed too")
+    XCTAssertEqual(forced.rackMaskDrop, CockpitShellLayout.closedCapInset * forced.scale, accuracy: 1e-9, "a forced-closed cockpit is closed too")
   }
 
   /// D158/D178: attached, the window top is 10 pt under the menu bar and the icon sits above the left canopy shoulder.

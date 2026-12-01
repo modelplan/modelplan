@@ -132,7 +132,7 @@ public struct SettingsPageContext: Sendable {
     /// SET-9-26: the service state, not the toggle, decides when a v1 fallback row appears.
     public var systemSettingsFallbacks: Set<SettingsSystemPane> {
         var panes: Set<SettingsSystemPane> = []
-        if loginServiceObserved, [.requiresApproval, .unavailable].contains(capabilities.login) { panes.insert(.loginItems) }
+        if loginServiceObserved, [.requiresApproval, .unavailable].contains(capabilities.login) || capabilities.loginFailureReason != nil { panes.insert(.loginItems) }
         if notificationServiceObserved, [.denied, .unavailable].contains(notificationAuthorization) { panes.insert(.notifications) }
         return panes
     }
@@ -194,6 +194,9 @@ public struct SettingsPageContext: Sendable {
     /// G3-22: the menu-bar icon is covered (full menu bar); Settings shows how to bring it back.
     public var statusItemNotice: SettingsText?
     public var displays: [SettingsDisplayChoice] = []
+    /// b8-owner-13 / D500: the percent the cockpit is really drawn at on this screen for an option's raw value ("automatic",
+    /// "100", ...), read when Settings draws; nil where the host does not know. Settings shows it beside a choice that does not fit.
+    public var cockpitActualPercent: (@MainActor @Sendable (String) -> Int?)?
     public var subscriptions: [SettingsSubscription] = []
     public var readerDiagnostics: [SettingsReaderDiagnostic] = []
     /// Nil until the engine provides its admitted bounded history.
@@ -269,7 +272,7 @@ public enum SettingsCatalogue {
         .init(.dockShortcut,"Find Quota Widget shortcut","找到额度挂件快捷键","Shows where the Quota Widget is. Text editing and composition do not trigger shortcuts.","显示额度挂件的位置；文本编辑与输入法组合期间不触发。"),
         .init(.language,"Language","语言","Follow the system language, or choose Chinese or English.","跟随系统语言，或选择中文或英文。"),
         .init(.opening,"Cockpit opening","打开驾驶舱方式","Open quickly when ignition is unavailable.","点火不可用时使用快速打开。"),
-        .init(.cockpitSize,"Cockpit size","驾驶舱大小","Auto uses 85 % on laptop screens and 100 % on larger displays. On a screen too short for the size, the whole cockpit is drawn smaller to fit.","自动：笔记本屏幕用 85%，更大的显示器用 100%。屏幕放不下时，整个驾驶舱会再缩小以适配。"),
+        .init(.cockpitSize,"Cockpit size","驾驶舱大小","Auto draws the cockpit as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole cockpit is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在屏幕放不下时，整个驾驶舱会再缩小以适配。"),
         .init(.countdown,"Countdown beat","倒数节奏","Three beats follow the 200 ms hold boundary.","按住200毫秒后开始三拍倒数。"),
         .init(.resetHints,"Show hints again","重新显示提示","Reset the first-use hints and the cockpit and Quota Widget open budgets.","重置首次提示及打开驾驶舱、额度挂件展开的提示预算。"),
         .init(.notificationConsent,"Enable notifications","开启通知","Ask for permission only after explicit opt-in.","仅在主动开启后请求通知权限。"),

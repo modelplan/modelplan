@@ -88,11 +88,12 @@ test('G3-110 a subscription scope keeps only that subscription\'s faders; All ke
  const more=[model('grok-b',40,'xai'),model('glm-y',30,'zhipuai')];
  const {faders}=publicationFaders(publication,live,more,subs,{now,ownPlansOnly:true});
  const all=faders.map(f=>f.id);
- assert.deepEqual(scopedFaders(faders,null,true).map(f=>f.id),all);
- assert.deepEqual(scopedFaders(faders,'grok',true).map(f=>f.id),['grok-a','grok-b','glm-y']);
- assert.deepEqual(scopedFaders(faders,'codex',true).map(f=>f.id),['gpt-x','gpt-z']);
- // A subscription whose developer is unknown cannot be matched: the D123 set stays.
- assert.deepEqual(scopedFaders(faders,'other',false).map(f=>f.id),all);
+ assert.deepEqual(scopedFaders(faders,null).map(f=>f.id),all);
+ assert.deepEqual(scopedFaders(faders,'grok').map(f=>f.id),['grok-a','grok-b','glm-y']);
+ assert.deepEqual(scopedFaders(faders,'codex').map(f=>f.id),['gpt-x','gpt-z']);
+ // b8-owner-15 (supersedes "an unknown developer keeps the D123 set"): a subscription that names neither a roster nor a
+ // developer keeps only its own sessions' models, never every fader.
+ assert.deepEqual(scopedFaders(faders,'other').map(f=>f.id),[]);
 });
 
 // Sampling #930 (1): the 7-day "in use" set also counts the recorded sessions (details.recentSessions), not only the

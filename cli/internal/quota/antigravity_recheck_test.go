@@ -282,7 +282,8 @@ func TestAntigravityHubPrefersQuotaSummary(t *testing.T) {
 	for _, w := range e.Windows {
 		got = append(got, fmt.Sprintf("%s %s %.0f", w.Limit, w.Kind, *w.UsedPercent))
 	}
-	want := "Gemini five_hour 9,Gemini weekly 18,Claude/GPT five_hour 27,Claude/GPT weekly 36"
+	// b8-owner-1: the Gemini group is the primary pool (no limit name); the other groups keep theirs.
+	want := " five_hour 9, weekly 18,Claude/GPT five_hour 27,Claude/GPT weekly 36"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("%v", got)
 	}
@@ -430,5 +431,21 @@ func TestAntigravityLegacyNotRunningDeadlineIsClamped(t *testing.T) {
 	}
 	if NativeDue(p, now.Add(10*time.Second)) {
 		t.Fatal("inside 45 s nothing is due")
+	}
+}
+
+// b8-owner-1: the owner's summary had weekly buckets only (Gemini and Claude/GPT). The Gemini group is the
+// primary pool (no limit name, so the ring and the general weekly row show it); Claude/GPT keeps its name.
+func TestB8AntigravityWeeklyOnlySummaryKeepsThePrimaryPool(t *testing.T) {
+	body := `{"response":{"groups":[
+{"displayName":"Claude and GPT models","buckets":[{"bucketId":"3p-weekly","displayName":"Weekly Limit","remaining":{"remainingFraction":1}}]},
+{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-weekly","displayName":"Weekly Limit","remainingFraction":0.992}]}]}}`
+	e := parseAntigravitySummary([]byte(body), now)
+	var got []string
+	for _, w := range e.Windows {
+		got = append(got, fmt.Sprintf("%q %s %d %.1f", w.Limit, w.Kind, w.WindowMinutes, *w.UsedPercent))
+	}
+	if e.Status != "ok" || strings.Join(got, ",") != `"" weekly 10080 0.8,"Claude/GPT" weekly 10080 0.0` {
+		t.Fatalf("%s %v", e.Status, got)
 	}
 }

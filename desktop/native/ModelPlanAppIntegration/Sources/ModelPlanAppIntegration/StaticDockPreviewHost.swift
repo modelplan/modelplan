@@ -1115,9 +1115,27 @@ struct DockHelpInteraction: Equatable {
         // macrevb-1096-6: a plugin card's header shows the plugin's line mark, the one its ring shows.
         if isPluginCard(id) { return Self.pluginCardMark }
         let view = interactionView
-        guard let key = view.presentedReadingsForChecks[id]?.vendorResourceKey,
-              let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key] else { return nil }
-        return Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled)
+        guard let reading = view.presentedReadingsForChecks[id] else { return nil }
+        // macrev2-1348-2 (b8-owner-11): the card shows what the ring shows: the vendor's white mark, else the same white
+        // monogram (DockVendorFallback) in the standard mark box, never an empty slot.
+        if let key = reading.vendorResourceKey,
+           let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key],
+           let mark = Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled) { return mark }
+        return Self.cardMonogram(reading.name)
+    }
+    /// The ring's fallback monogram (DockVendorFallback.mark) drawn white in the card's square mark box.
+    static func cardMonogram(_ name: String) -> NSImage {
+        let side = cardMarkSize, text = DockVendorFallback.mark(name) as NSString
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            var size = side
+            func attributes() -> [NSAttributedString.Key: Any] { [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: NSColor.white] }
+            var bounds = text.size(withAttributes: attributes())
+            while (bounds.width > rect.width || bounds.height > rect.height) && size > 4 { size -= 0.5; bounds = text.size(withAttributes: attributes()) }
+            text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2), withAttributes: attributes())
+            return true
+        }
+        image.accessibilityDescription = text as String
+        return image
     }
     /// The resource plugin's line mark (DockPluginIcon, the ring's centre) for the card header, in the label ink.
     static let pluginCardMark: NSImage = {
@@ -1137,7 +1155,8 @@ struct DockHelpInteraction: Equatable {
     static func cardMark(_ resource: String, zaiMarkEnabled: Bool) -> NSImage? {
         let side = cardMarkSize
         guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
-              let glyph = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let fitted = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let glyph = DockWhiteMark.whitened(fitted), // b8-owner-10: the card shows the ring's white mark
               glyph.width > 0, glyph.height > 0 else { return nil }
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
@@ -2501,7 +2520,8 @@ struct DockHelpInteraction: Equatable {
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
         guard let pressIgnition else { openConsole(); return }
-        closeHeldCardEverywhere(); pressIgnition(NSEvent.mouseLocation)
+        // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
+        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }
@@ -2580,13 +2600,8 @@ struct DockHelpInteraction: Equatable {
         if !loading, !unreadable, !kept {
             additional.append(contentsOf: row.cardNextRows(at: now, english: english, inAlert: footerAlert != nil))
         }
-        // Master spec C2 (D474; DOCK-3.8-52, DOCK-3.3-13, ALR-50): amber, red and used-up states end with the LONG alert
-        // sentence; the normal state has no footer. A used-up footer says what the D65 line said, so that line goes.
-        if let alert = footerAlert {
-            if alert.usedUp { additional.removeAll { $0.id == "usedUp:" + alert.windowID } }
-            additional.append(.init(id: "alert", kind: .alert, label: "", value: Self.cardAlertSentence(alert, name: projected.name, now: now, language: language),
-                                    tone: alert.severity == .critical ? .critical : .warning))
-        }
+        // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
+        // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
         let readAgain = WidgetCardText.readAgain.value(language)
         var action = row.actionLabel
@@ -2613,18 +2628,6 @@ struct DockHelpInteraction: Equatable {
                                sourceAndAge: content.sourceAndAge, stateLabel: content.stateLabel, rows: placeholders, links: content.links,
                                enterLabel: content.enterLabel, dismissLabel: content.dismissLabel, actionLabel: content.actionLabel,
                                cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
-    }
-    /// DOCK-3.8-52: the footer is the shared alert sentence (ALR-50, WP-11 `AlertSentence`, long form), the same words as
-    /// the lamp tooltip and the alert list: "Claude 5h 9% · est. out in 40m · resets in 2h00".
-    static func cardAlertSentence(_ alert: DockCardAlert, name: String, now: Date, language: SettingsLanguage) -> String {
-        func minutes(_ date: Date?) -> Double? {
-            guard let date else { return nil }
-            let seconds = date.timeIntervalSince(now)
-            return seconds.isFinite && seconds > 0 ? ceil(seconds / 60) : nil
-        }
-        return AlertSentence.quota(subscription: SettingsText(name, name), window: SettingsText(alert.label, alert.label),
-                                   remaining: alert.remaining, runOutMinutes: minutes(alert.runOutAt),
-                                   resetMinutes: minutes(alert.resetsAt)).text.value(language)
     }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.

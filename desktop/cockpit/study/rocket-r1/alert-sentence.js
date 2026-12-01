@@ -2,8 +2,8 @@
 // ALR-50 (WP-11, V1-FINAL §0, §8.1, §11): the one sentence an alert has. The ALERT tooltip, the column wash, the
 // overview line, the alert list, the menu line and the widget-card footer all show this sentence and no other wording:
 // D474 §3.2, three forms, each keeping the reset time when it is known:
-//   long (`text`)  "Codex 每周 53% · 预估 2d16h 用完 · 4d14h 后重置"  alert-list line 1, widget card footer, lamp tooltip
-//   short          "Codex 每周 53% · 预估2d16h · 4d14h后重置"          总览 alert block, menu line (single line, 85 % zoom)
+//   long (`text`)  "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h 后重置"  alert-list line 1, lamp tooltip (D514: words in run-out-words.js)
+//   short          "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h后重置"      总览 alert block, menu line (single line, 85 % zoom)
 //   usedUp         "Codex 5小时 已用完 · 3h18 后重置"                   every surface (DOCK-3.3-13); text and short agree
 // If a form does not fit, the subscription name fades first (CSS); the time is never cut.
 // The words are in strings/common.js (alert.*). The native table (ModelPlanSettings AlertSentence.swift) builds the same

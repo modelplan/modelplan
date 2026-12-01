@@ -42,11 +42,19 @@ class FakeGitHub:
             return copy.deepcopy(self.artifacts)
         raise AssertionError('unexpected or unpinned API request')
 
-    def download(self, route, path):
-        if route != 'repos/modelplan/modelplan/actions/artifacts/77/zip':
+    def download(self, route, path, accept=None):
+        if route not in ('repos/modelplan/modelplan/actions/artifacts/77/zip', self.release_route):
             raise AssertionError('wrong run-bound artifact')
         self.downloads.append(route)
         path.write_bytes(self.archive)
+
+    release = None
+
+    def release_asset(self, tag, name):
+        self.calls.append('release:' + tag + '/' + name)
+        return self.release
+
+    release_route = 'repos/modelplan/modelplan/releases/assets/88'
 
 
 class CredentialArtifactTests(unittest.TestCase):
@@ -129,8 +137,42 @@ class CredentialArtifactTests(unittest.TestCase):
                 self.acquire(github, 'bad-run-' + str(index))
             self.assertEqual(github.downloads, [])
 
-    def test_missing_ambiguous_expired_and_wrong_run_artifacts_fail(self):
-        for index, mutation in enumerate(['missing', 'duplicate', 'expired', 'other-run']):
+    def test_zero_matches_or_expired_report_missing_or_expired_without_release(self):
+        for mutation in ('missing', 'expired'):
+            github = FakeGitHub(self.archive())
+            if mutation == 'missing': github.artifacts['artifacts'] = []
+            else: github.artifacts['artifacts'][0]['expired'] = True
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(fetch.FetchFailure, '^approved-artifact-missing-or-expired$'):
+                self.acquire(github, 'gone-' + mutation)
+            self.assertEqual(github.downloads, [])
+            self.assertIn('release:credential-helper-' + self.sha[:8] + '/u7-credential-helper-' + self.sha[:8] + '.zip', github.calls)
+
+    def test_duplicate_artifacts_stay_not_unique(self):
+        github = FakeGitHub(self.archive())
+        github.artifacts['artifacts'] *= 2
+        with self.assertRaisesRegex(fetch.FetchFailure, '^approved-artifact-not-unique$'):
+            self.acquire(github, 'dup')
+        self.assertEqual(github.downloads, [])
+
+    def test_expired_artifact_falls_back_to_pinned_release_asset(self):
+        github = FakeGitHub(self.archive())
+        github.artifacts['artifacts'] = []
+        github.release = {'id': 88, 'name': 'u7-credential-helper-' + self.sha[:8] + '.zip', 'size': len(github.archive)}
+        result = self.acquire(github, 'release')
+        self.assertEqual(github.downloads, [FakeGitHub.release_route])
+        self.assertEqual(result['approval']['artifactSource'], 'release-asset')
+        binary = Path(result['environment']['MODELPLAN_CREDENTIAL_AGENT_ARTIFACT']) / 'modelplan-credential-agent'
+        self.assertEqual(binary.read_bytes(), self.binary)
+
+    def test_release_asset_still_must_match_the_pinned_digest(self):
+        github = FakeGitHub(self.archive(binary=b'other bytes', descriptor={'sha256': hashlib.sha256(b'other bytes').hexdigest(), 'bytes': 11}))
+        github.artifacts['artifacts'] = []
+        github.release = {'id': 88, 'size': len(github.archive)}
+        with self.assertRaisesRegex(fetch.FetchFailure, 'independent-helper-pin-mismatch'):
+            self.acquire(github, 'release-bad')
+
+    def test_ambiguous_and_wrong_run_artifacts_fail(self):
+        for index, mutation in enumerate(['other-run']):
             github = FakeGitHub(self.archive())
             if mutation == 'missing': github.artifacts['artifacts'] = []
             if mutation == 'duplicate': github.artifacts['artifacts'] *= 2

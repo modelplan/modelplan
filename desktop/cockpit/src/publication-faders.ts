@@ -19,8 +19,15 @@ const level=(value:unknown):string|null=>{
  * models, in use first; `more` adds the other published models the cockpit may show. This is only a safety bound at the
  * deck's own 100-fader read limit; the D123 cap of 12 is `FADER_SET_LIMIT`, which "show all models" lifts. */
 export const FADER_LIMIT=100;
-/** A subscription a fader can name: its member key, the developer whose models it runs and its identity colour. */
-export type FaderSubscription={readonly key:string;readonly developer:string|null;readonly colour:string};
+/** A subscription a fader can name: its member key, the developer whose models it runs, its identity colour and its
+ * roster (b8-owner-15: the models the tool reports for the account, else its published plan list; plan-models.ts
+ * memberModelList). null or absent: no roster is known, and only the developer match decides. */
+export type FaderSubscription={readonly key:string;readonly developer:string|null;readonly colour:string;readonly models?:ReadonlySet<string>|null};
+type Carrier={readonly developer:string|null;readonly models?:ReadonlySet<string>|null};
+/** b8-owner-15: whether a subscription carries a published model. A roster decides alone (an Antigravity, Copilot or
+ * Cursor plan runs several developers' models, and a Codex plan not every OpenAI model); without one, the developer
+ * match does (the same rule as the HUD, hud-fleet.ts). A subscription with neither carries nothing. */
+export const carries=(s:Carrier,id:string,developer:string|null):boolean=>s.models?s.models.has(id):developer!==null&&s.developer===developer;
 type Account={id:string;colour:string};
 /** `subscriptions` gives each fader its vendor strip (CKP-FAD-03): one segment per subscription that runs the model's
  * developer. Sessions keep the subscription they were bound to; `live` should already carry that binding. */
@@ -51,29 +58,28 @@ export function historyUsage(history:{readonly models?:{readonly recent7d?:{read
  return out;
 }
 /** D391 (owner 11-22): the history ranking carries no tool attribution (`WireCockpitRankedEntity` is name and tokens),
- * so a ranked model contributes only when a ticked subscription runs its developer — its recorded use cannot be the
- * user's own plans'. With no ticked subscription at all, no ranked model can be the user's own use, so every id is
- * filtered (the empty set). An unknown developer cannot establish ownership of an unattributed history row. */
-const historyDevelopers=(subscriptions:readonly {readonly developer:string|null}[]):ReadonlySet<string>=>
- new Set(subscriptions.flatMap(s=>s.developer===null?[]:[s.developer]));
+ * so a ranked model contributes only when a ticked subscription carries it — its recorded use cannot be the user's own
+ * plans'. With no ticked subscription at all, no ranked model can be the user's own use, so every id is filtered. An
+ * unknown developer cannot establish ownership of an unattributed history row. */
+const carriedBy=(subscriptions:readonly Carrier[],id:string,developer:string|null):boolean=>subscriptions.some(s=>carries(s,id,developer));
 /** Beyond the engine's three: published models in use (live or recorded), then those of a developer one of the user's
  * subscriptions runs, in publication order. Every subscription counts, whatever the state of its reading: a stale or
  * loading reading is still the user's plan (sampling #930). `publicationFaders` applies the 7-day and own-plan rules.
  * D391: sessions arrive already admitted, and history-ranked models pass the developer rule above. */
-export function moreFaderModels<T extends {readonly id:string;readonly developerId:string}>(published:readonly T[],live:readonly {readonly model:string}[],recorded:readonly {readonly model:string}[],subscriptions:readonly {readonly developer:string|null}[],historyModels:ReadonlySet<string>=new Set()):T[]{
- const ranked=historyDevelopers(subscriptions),history=[...historyModels].filter(id=>published.some(m=>m.id===id&&ranked.has(m.developerId)));
- const used=new Set([...live,...recorded].map(s=>s.model).concat(history)),vendors=new Set(subscriptions.map(s=>s.developer));
- return [...published.filter(m=>used.has(m.id)),...published.filter(m=>!used.has(m.id)&&vendors.has(m.developerId))];
+export function moreFaderModels<T extends {readonly id:string;readonly developerId:string}>(published:readonly T[],live:readonly {readonly model:string}[],recorded:readonly {readonly model:string}[],subscriptions:readonly Carrier[],historyModels:ReadonlySet<string>=new Set()):T[]{
+ const history=[...historyModels].filter(id=>published.some(m=>m.id===id&&carriedBy(subscriptions,m.id,m.developerId)));
+ const used=new Set([...live,...recorded].map(s=>s.model).concat(history));
+ return [...published.filter(m=>used.has(m.id)),...published.filter(m=>!used.has(m.id)&&carriedBy(subscriptions,m.id,m.developerId))];
 }
 export function publicationFaders(publication:unknown,live:unknown=null,more:readonly unknown[]=[],subscriptions:readonly FaderSubscription[]=[],options:FaderSetOptions={}):{accounts:Account[];faders:Fader[]} {
  const accounts:Account[]=subscriptions.slice(0,100).map(s=>({id:s.key,colour:s.colour}));
  const root=object(publication);
  if(!root||root.contractVersion!==1||!Array.isArray(root.models))return {accounts:[],faders:[]};
  const faders:Fader[]=[],taken=new Set<string>(),lastUsed=new Map<string,number>(),tierOf=new Map<string,number>();
- const planDevelopers=new Set(subscriptions.map(s=>s.developer)),filterPlans=options.ownPlansOnly===true&&subscriptions.length>0;
+ const filterPlans=options.ownPlansOnly===true&&subscriptions.length>0;
  // D391: ranked history has no tool attribution, so usage exempts a model from the plan filter only when a ticked
- // subscription runs its developer; an unknown developer does not grant unrelated history.
- const ranked=historyDevelopers(subscriptions),historyExempt=(id:string,developer:string|null)=>options.usage?.has(id)===true&&developer!==null&&ranked.has(developer);
+ // subscription carries it; an unknown developer does not grant unrelated history.
+ const historyExempt=(id:string,developer:string|null)=>options.usage?.has(id)===true&&carriedBy(subscriptions,id,developer);
  const recent=[...(Array.isArray(live)?live:[]),...(options.recorded??[])].flatMap(value=>{
   const s=object(value),model=text(s?.model),at=typeof s?.lastObservedAt==='string'?Date.parse(s.lastObservedAt):NaN;
   if(!model||!text(s?.sessionRef))return [];
@@ -94,7 +100,7 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   if(faders.length>=FADER_LIMIT)break;
   const model=object(value),id=text(model?.id),name=text(model?.name),recommended=level(model?.recommended),developer=text(model?.developerId);
   if(!model||!id||!name||!recommended||!Array.isArray(model.efforts)||taken.has(id))continue;
-  if(filterPlans&&!lastUsed.has(id)&&!historyExempt(id,developer)&&!(developer&&planDevelopers.has(developer)))continue;
+  if(filterPlans&&!lastUsed.has(id)&&!historyExempt(id,developer)&&!carriedBy(subscriptions,id,developer))continue;
   const rows:Fader['e']=[],seen=new Set<string>();let recommendedStarred=false;
   for(const value of model.efforts.slice(0,32)){
    const effort=object(value),label=level(effort?.effort),ability=number(effort?.ability),cost=number(effort?.cost),aa=number(effort?.aaScore);
@@ -105,7 +111,7 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   if(!recommendedStarred)continue;
   const sessions=(Array.isArray(live)?live:[]).flatMap(value=>{const session=object(value),ref=text(session?.sessionRef);return ref&&session?.model===id?[{ref,sub:text(session.subscriptionRef)}]:[];});
   taken.add(id);tierOf.set(id,rank);const tier=speedTierFor(root.speedTiers,id);
-  faders.push({id,name,short:name,rec:recommended,e:rows,accounts:developer?subscriptions.filter(s=>s.developer===developer).map(s=>s.key):[],sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
+  faders.push({id,name,short:name,rec:recommended,e:rows,accounts:subscriptions.filter(s=>carries(s,id,developer)).map(s=>s.key),sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
  }
  // C8 (owner 11-29): one order for the lever cards, the Models page and the HUD list: 7-day tokens (history ranking) descending,
  // ties by ability at the recommended effort (study/rocket-r1/model-order.js). A session no longer lifts a model to the front.
@@ -131,9 +137,10 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
 
 /** CKP-FAD-32 proposed (G3-110): a subscription scope shows only the faders of that subscription, as the opus-r7 study's faders()
  * does (models of the scoped subscription's pool; core.js scopePools). A fader belongs to the scope when the subscription
- * runs its developer (`accounts`) or when one of its sessions was bound to that subscription. `account` null is the All
- * scope (the D123 set, unchanged). A subscription whose developer is unknown cannot be matched, so nothing is filtered. */
-export function scopedFaders<T extends {readonly accounts:readonly string[];readonly sessions:readonly {readonly sub:string|null}[]}>(faders:readonly T[],account:string|null,developerKnown:boolean):T[]{
- if(account===null||!developerKnown)return [...faders];
+ * carries it (`accounts`: its roster, else its developer) or when one of its sessions was bound to that subscription.
+ * `account` null is the All scope (the D123 set, unchanged). b8-owner-15: a subscription that names neither a roster nor
+ * a developer keeps only its own sessions' models; it never falls back to every fader. */
+export function scopedFaders<T extends {readonly accounts:readonly string[];readonly sessions:readonly {readonly sub:string|null}[]}>(faders:readonly T[],account:string|null):T[]{
+ if(account===null)return [...faders];
  return faders.filter(f=>f.accounts.includes(account)||f.sessions.some(s=>s.sub===account));
 }

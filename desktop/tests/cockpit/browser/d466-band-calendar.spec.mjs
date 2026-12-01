@@ -223,9 +223,9 @@ test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with 
  await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');
  await expect(cal).toHaveAttribute('data-view','today');
- await expect(cal.locator('.cal-ag .ag-lane')).toHaveCount(2);
- await expect(cal.locator('.ag-w').first()).toContainText('现在 09:40');
- await expect(cal.locator('.ag-words')).toContainText('22:00–02:00');await expect(cal.locator('.ag-words')).toContainText('回到闲时');
+ await expect(cal.locator('.cal-ag .ag-lane')).toHaveCount(1);// D499: one day column, not one lane per subscription
+ await expect(cal.locator('.ag-now-pill')).toContainText('现在 09:40');
+ await expect(cal.locator('.ag-words')).toContainText('22:00–02:00');
  await expect(cal.locator('.cal-later')).toContainText('每周额度重置');
  expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
  await expect(cal).toHaveAttribute('data-view','7d');
@@ -235,10 +235,12 @@ test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with 
  const chip=await cal.locator('.w7-chip.reserve').boundingBox(),day=await cal.locator('.w7-dh').nth(2).boundingBox();
  expect(chip.width).toBeLessThanOrEqual(day.width+.5);expect(chip.x).toBeGreaterThanOrEqual(day.x-1);
  await expect(cal.locator('.wk-adr.bar')).toHaveCount(0);
- // The picked day as words, all-day items first; picking another day moves the list.
- await expect(cal.locator('.w7-lh')).toContainText('今天');
+ // D499: a click on a day opens that day's list as a popover, all-day items first; another day moves it; Esc closes it.
  await cal.locator('.w7-dh').nth(2).click();
- await expect(cal.locator('.w7-li').first()).toContainText('储备到期');
+ await expect(cal.locator('.cal-pop.day .cp-h')).toContainText('周日');
+ await expect(cal.locator('.cal-pop.day .cp-r').first()).toContainText('储备到期');
+ await page.keyboard.press('Escape');
+ await expect(cal.locator('.cal-pop')).toHaveCount(0);
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  await expect(cal).toHaveAttribute('data-view','30d');
  await expect(cal.locator('.cal-mo .mo-day[data-day]')).toHaveCount(30);await expect(cal.locator('.cal-30')).toHaveCount(0);// D466 grid, see d466-calendar-grid-ranges.spec.mjs
@@ -302,7 +304,7 @@ async function toWeek(page,{send,receive,locale}={}){
 
 // macrev2-1291-7: no 16-subscription transport cap on the fixed page: the last bank's last column has its strip, its own filtered
 // calendar, and its lane in Today.
-test('macrev2-1291-7 with 17 subscriptions the last column still has its strip, opens its own filtered calendar, and Today has 17 lanes',async({page})=>{
+test('macrev2-1291-7 with 17 subscriptions the last column still has its strip, opens its own filtered calendar, and Today lists all 17',async({page})=>{
  const {send,receive}=await open(page,{data:many(17)});
  for(let i=0;i<2;i++)await page.locator('[data-bpage="1"]').click();
  await expect(page.locator('.eng-pgn')).toHaveText('3/3');
@@ -314,7 +316,10 @@ test('macrev2-1291-7 with 17 subscriptions the last column still has its strip, 
  await expect(page.locator('.pg-calendar .cal-chip')).toHaveText('只看 订阅17✕');
  await page.locator('.pg-calendar .cal-chip').click();
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
- await expect(page.locator('.pg-calendar .cal-ag .ag-lane')).toHaveCount(17);
+ // D499: Today is one day column (no lane per subscription); every one of the 17 is still read: 17 reset chips and 17 list rows.
+ await expect(page.locator('.pg-calendar .cal-ag .ag-lane')).toHaveCount(1);
+ await expect(page.locator('.pg-calendar .cal-ag .ag-rc')).toHaveCount(17);
+ await expect(page.locator('.pg-calendar .cal-ag .ag-w')).toHaveCount(17);
 });
 
 // macrev2-1291-4: a published peak is plan-wide for its row: every subscription on it has the peak in its strip and agenda.
@@ -348,10 +353,10 @@ test('macrev2-1291-5 a multi-day official window sits on its start day with its 
  data.details.resetEvents=[event({id:'official-span',kind:'direct_reset',schedule:{from:iso(local(28,10)),through:iso(local(30,10)),precision:'window'}})];
  const ctx=await open(page,{data});await toWeek(page,ctx);
  await page.locator('.pg-calendar .w7-dh').nth(1).click();// the start day (28th)
- const li=page.locator('.pg-calendar .w7-li',{hasText:'官方额度重置'});
+ const li=page.locator('.pg-calendar .cal-pop.day .cp-r',{hasText:'官方额度重置'});
  await expect(li).toHaveCount(1);await expect(li).toContainText('官方额度重置');await expect(li).toContainText('至 11/30');await expect(li.locator('b')).toHaveText('10:00');
  await page.locator('.pg-calendar .w7-dh').nth(2).click();// the midpoint day (29th) has nothing
- await expect(page.locator('.pg-calendar .w7-li',{hasText:'官方额度重置'})).toHaveCount(0);
+ await expect(page.locator('.pg-calendar .cal-pop.day .cp-r',{hasText:'官方额度重置'})).toHaveCount(0);
 });
 test('macrev2-1291-5 every known reserve expiry is its own chip in the week; a partial inventory invents no later date',async({page})=>{
  const data=band();
@@ -365,17 +370,15 @@ test('macrev2-1291-5 every known reserve expiry is its own chip in the week; a p
 });
 
 // macrev2-1291-6: a dense all-day day keeps the grid and the picked day's list usable and every item reachable.
-test('macrev2-1291-6 seven all-day items on one day: two chip lines at most, a +N chip, and the day list keeps its height with every item',async({page})=>{
+test('macrev2-1291-6 seven all-day items on one day: two chip lines at most, a +N chip, and the day popover lists every item',async({page})=>{
  const data=band();
  data.details.resetEvents=Array.from({length:7},(_,i)=>event({id:`dense-${i}`,kind:'direct_reset',schedule:{from:iso(local(27,0)),through:iso(local(27,0)),precision:'date'}}));
  const ctx=await open(page,{data});await toWeek(page,ctx);
  const ad=page.locator('.pg-calendar .w7-ad');
  expect((await ad.boundingBox()).height).toBeLessThanOrEqual(32);
  await expect(page.locator('.pg-calendar .w7-more')).toHaveText('+6');
- const list=page.locator('.pg-calendar .w7-list');
- expect((await list.boundingBox()).height).toBeGreaterThanOrEqual(40);
- await expect(list.locator('.w7-li',{hasText:'官方额度重置'})).toHaveCount(7);
  const grid=await page.locator('.pg-calendar .w7-body').boundingBox();expect(grid.height).toBeGreaterThan(60);
  await page.locator('.pg-calendar .w7-more').click();
  await expect(page.locator('.pg-calendar .w7-dh.sel')).toHaveAttribute('data-day','0');
+ await expect(page.locator('.pg-calendar .cal-pop.day .cp-r',{hasText:'官方额度重置'})).toHaveCount(7);
 });

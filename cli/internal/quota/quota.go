@@ -57,6 +57,9 @@ type Window struct {
 	Origin string `json:"-"`
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
+	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
+	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
+	ScopeName string `json:"scopeName,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
 	ScopeKnown    bool       `json:"scopeKnown,omitempty"`
 	Kind          string     `json:"kind"` // five_hour | weekly | monthly | spend | unknown

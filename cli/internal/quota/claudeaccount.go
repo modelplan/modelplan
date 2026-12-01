@@ -15,13 +15,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 var claudeAccountReader = &nativeReader{
@@ -363,6 +366,51 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	return "", retry, ""
 }
 
+// claudeScopeName makes a provider-supplied scope name safe to show: short, printable, no markup.
+func claudeScopeName(raw string) string {
+	var out []rune
+	for _, r := range strings.TrimSpace(raw) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" .+-", r) {
+			out = append(out, r)
+		}
+		if len(out) >= 24 {
+			break
+		}
+	}
+	name := strings.Join(strings.Fields(string(out)), " ")
+	if name == "" {
+		return "Scoped"
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// claudeSlug lowercases and joins alphanumeric runs with single dashes (CodexBar's slug).
+func claudeSlug(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// claudeAllModels is true for the all-models scope by name or by id ("claude/all_models").
+func claudeAllModels(slug string) bool {
+	return slug == "all-models" || strings.HasSuffix(slug, "-all-models")
+}
+
+// claudeScopeModels maps a scope name to the reviewed model scope, or the unknown marker. A scoped
+// window is never plan-wide.
+func claudeScopeModels(name string) []string {
+	return rows.SanitizeModelIDs([]string{strings.ToLower(name)})
+}
+
 func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, bool) {
 	if raw == nil {
 		return nil, false
@@ -375,9 +423,33 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		{"five_hour", "five_hour", "", nil, 300}, {"seven_day", "weekly", "", nil, 10080},
 		{"seven_day_opus", "weekly", "Opus", []string{"opus"}, 10080}, {"seven_day_sonnet", "weekly", "Sonnet", []string{"sonnet"}, 10080},
 		{"seven_day_oauth_apps", "weekly", "OAuth apps", nil, 10080}, {"seven_day_cowork", "weekly", "Cowork", nil, 10080},
+		// The credits-backed Fable model's own weekly bucket (Token Monitor windows.js:56).
+		{"seven_day_overage_included", "weekly", "Fable", []string{"fable"}, 10080},
 	}
 	ws := []Window{}
 	known := false
+	// A future flat seven_day_<name> bucket surfaces under its own name instead of vanishing.
+	seen := map[string]bool{"seven_day": true}
+	for _, spec := range types {
+		seen[spec.key] = true
+	}
+	flatNames := map[string]string{}
+	flat := make([]string, 0, len(raw))
+	for key := range raw {
+		if strings.HasPrefix(key, "seven_day_") && !seen[key] {
+			flat = append(flat, key)
+		}
+	}
+	sort.Strings(flat)
+	for _, key := range flat {
+		name := claudeScopeName(strings.ReplaceAll(strings.TrimPrefix(key, "seven_day_"), "_", " "))
+		types = append(types, struct {
+			key, kind, label string
+			models           []string
+			minutes          int
+		}{key, "weekly", name, claudeScopeModels(name), 10080})
+		flatNames[key] = name
+	}
 	for _, spec := range types {
 		b, present := raw[spec.key]
 		if !present {
@@ -410,7 +482,65 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		if reset != nil && !reset.After(now) {
 			continue
 		}
-		ws = append(ws, Window{Kind: spec.kind, Limit: spec.label, ModelIDs: spec.models, WindowMinutes: spec.minutes, UsedPercent: v.Utilization, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		ws = append(ws, Window{Kind: spec.kind, Limit: spec.label, ScopeName: flatNames[spec.key], ModelIDs: spec.models, WindowMinutes: spec.minutes, UsedPercent: v.Utilization, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+	}
+	// Newer shape: a flat "limits" list whose scoped weekly entries name their model
+	// (CodexBar a26ca57b5 ClaudeOAuthUsageFetcher.swift:295-297, ClaudeScopedWeeklyLimitMapper.swift).
+	if b, present := raw["limits"]; present && string(b) != "null" {
+		var entries []json.RawMessage
+		if json.Unmarshal(b, &entries) != nil {
+			return nil, false
+		}
+		known = true
+		have := map[string]bool{}
+		for _, w := range ws {
+			have[strings.ToLower(w.Limit)] = true
+		}
+		for _, e := range entries {
+			var v struct {
+				Kind     string   `json:"kind"`
+				Group    string   `json:"group"`
+				Percent  *float64 `json:"percent"`
+				ResetsAt string   `json:"resets_at"`
+				Scope    struct {
+					Model struct {
+						ID          string `json:"id"`
+						DisplayName string `json:"display_name"`
+					} `json:"model"`
+				} `json:"scope"`
+			}
+			// One malformed entry reads as absent; it never discards its siblings.
+			if json.Unmarshal(e, &v) != nil || v.Percent == nil || math.IsNaN(*v.Percent) || math.IsInf(*v.Percent, 0) || *v.Percent < 0 {
+				continue
+			}
+			// Only the scoped weekly entries, as CodexBar's mapper does: any other kind is a pool the
+			// reader already shows (or does not know).
+			if v.Group != "weekly" || v.Kind != "weekly_scoped" {
+				continue
+			}
+			label := strings.TrimSpace(v.Scope.Model.DisplayName)
+			if label == "" {
+				label = strings.TrimSpace(v.Scope.Model.ID)
+			}
+			name := claudeScopeName(label)
+			idSlug := claudeSlug(v.Scope.Model.ID)
+			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
+				continue
+			}
+			reset := stamp(v.ResetsAt)
+			if v.ResetsAt != "" && reset == nil {
+				continue
+			}
+			if reset != nil && !reset.After(now) {
+				continue
+			}
+			have[strings.ToLower(name)] = true
+			if idSlug != "" {
+				have["id:"+idSlug] = true
+			}
+			pct := *v.Percent
+			ws = append(ws, Window{Kind: "weekly", Limit: name, ScopeName: name, ModelIDs: claudeScopeModels(name), WindowMinutes: 10080, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		}
 	}
 	if b, present := raw["extra_usage"]; present && string(b) != "null" {
 		known = true

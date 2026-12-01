@@ -8,7 +8,7 @@ import {chartPalette} from '../chart-colours.js';
 import {esc, tok, unit, md, mon, tip, fill} from './fmt.js';
 import {accountsIn, rangeKey} from './scope.js';
 import {statusItems,statusRow} from './public-helpers.js';
-import {bullet} from './alerts.js';
+import {bullet, sentenceHtml} from './alerts.js';
 
 // The same local wall time `back` calendar days earlier: a day across a DST change is 23 or 25 hours, so fixed 24-hour
 // steps would date a bucket a day off (audit F 6). The series are indexed by local calendar day (prototype-history.ts).
@@ -30,7 +30,7 @@ export function alertList(d, {max = 3} = {}) {
   if (grey.length >= 3) a = [...a.filter(x => !grey.includes(x)), {level: 'grey', kind: 'unreadable', settings: true, text: t('mfd.ovUnreadN', {n: grey.length}), tip: t('mfd.ovUnreadTip', {names: grey.map(x => x.name).filter(Boolean).join(' · ')})}];
   if (!a.length) return '';
   const shown = a.length > max ? a.slice(0, max - 1) : a;
-  const row = x => `<li class="al-${x.level}${x.settings ? ' al-go' : ''}"${x.news ? ` data-news="${esc(x.news)}"` : ''}${x.settings ? ' data-settings=""' : ''} data-tip="${esc(x.tip || x.text)}">${bullet(x)}<span>${esc(x.text)}</span></li>`;
+  const row = x => `<li class="al-${x.level}${x.settings ? ' al-go' : ''}"${x.news ? ` data-news="${esc(x.news)}"` : ''}${x.settings ? ' data-settings=""' : ''} data-tip="${esc(x.tip || x.text)}">${bullet(x)}<span>${sentenceHtml(x.text)}</span></li>`;
   return `<ul class="mfd-alerts">${shown.map(x => statusRow(x) || row(x)).join('')}${
     a.length > shown.length ? `<li class="al-more"><button data-mfd="alerts">${t('mfd.moreAlerts', {n: a.length - shown.length})}</button></li>` : ''}</ul>`;
 }

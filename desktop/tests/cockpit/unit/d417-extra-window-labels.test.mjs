@@ -33,6 +33,14 @@ for(const lang of ['zh-CN','en'])test(`D417 mixed extra windows keep their own n
  for(const name of ['MCP','Opus','Fable'])assert.ok(attrs.some(a=>a.includes(name)),'the narrow text variants keep '+name);
 });
 
+for(const lang of ['zh-CN','en'])test(`b8-owner-1 Antigravity's Claude/GPT group names itself (${lang})`,()=>{
+ setLanguage(lang);
+ const html=render(lang,[account('a','Antigravity',[extra('week','C/GPT')])]);
+ assert.deepEqual(headings(html),['C/GPT']);
+ assert.match(cellTags(html)[0],/^C\/GPT/);
+ assert.doesNotMatch(html,/>其他<|>Other</);
+});
+
 test('D417 a truly unknown window still reads Other',()=>{
  setLanguage('en');
  const html=render('en',[account('g','Grok',[extra('other','')])]);

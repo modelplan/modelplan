@@ -134,7 +134,9 @@ type CreditsInput struct {
 type WindowInput struct {
 	Source WindowSource
 	// ModelIDs is explicit provider scope; nil means plan-wide.
-	ModelIDs         []string
+	ModelIDs []string
+	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
+	ScopeName        string
 	Kind             string
 	DurationSeconds  *int64
 	Limit            string

@@ -1,0 +1,1 @@
+The CLI now keeps an approximate reset announcement that states a single time (an approximate schedule whose start and end are the same instant) instead of dropping it, so clients show it. It expires 24 hours after that time, like other timed announcements.

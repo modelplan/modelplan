@@ -39,6 +39,10 @@ type ReaderDiagnostic struct {
 	CodexCLI string `json:"codexCli,omitempty"`
 }
 
+// readingLostState: the reader read this subscription under the current consent, but the report
+// found no reading to join for the current route or generation (D506 backstop).
+const readingLostState = "unavailable:reading_lost"
+
 // DiagnosticFailure is one entry of the Codex failure ring.
 type DiagnosticFailure struct {
 	Code          string `json:"code"`
@@ -50,6 +54,9 @@ type DiagnosticFailure struct {
 func diagnosticCause(state string) string {
 	if state == "unavailable:"+toolcli.RuntimeMissing {
 		return "runtime_missing"
+	}
+	if state == readingLostState {
+		return "reading_lost"
 	}
 	if code, ok := strings.CutPrefix(state, "unavailable:reader_error:"); ok {
 		return ReaderErrorCode(code)
@@ -390,6 +397,22 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 	}
 	rows = append(rows, row)
+	// D506 backstop: a subscription read under the same consent that the report no longer joins is a
+	// diagnostic event, not "not read yet".
+	// Cache-only (macrevb-1356-2): the same join the report applies, on the cached aggregate entries;
+	// no report is built, so no tool-owned history is opened.
+	if selectionErr == nil {
+		for i := range rows {
+			x, chosen := selected[rows[i].Provider]
+			e, cached := old[rows[i].Provider]
+			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
+				continue
+			}
+			if _, joined := nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
+				rows[i].State = readingLostState
+			}
+		}
+	}
 	for i := range rows {
 		rows[i].Cause = diagnosticCause(rows[i].State)
 	}

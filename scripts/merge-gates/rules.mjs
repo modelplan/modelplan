@@ -36,6 +36,14 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
+  // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
+  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
+  ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
+  ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",
+  ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+  ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
+  ".github/workflows/verification-pointer-helper.yml",
 ]);
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -224,12 +232,22 @@ export function parseGlmTiers(value) {
 // ---- Review routing (owner D395/D396/D404, 2026-11-24; narrowed by D482, 2026-11-28) ----
 // Most PRs are reviewed by the GitHub GLM reviewer and its exact-head (ghglm) verdict counts. D482: only an IMPORTANT PR needs
 // a Sol-tier GPT lane verdict: (a) privacy, consent, credentials, tokens, security; (b) merge gates, CI workflows, release,
-// signing (the areas of review-routing.json); (c) an owner-reported fix PR (ledgerPr, R13). A review:codex or review:gpt label,
+// signing (the areas of review-routing.json); (c) an owner-reported fix PR (ledgerPr, R13), except (D520, 2026-11-30) one that
+// touches only UI/layout/copy paths (ledgerUiOnly, minus ledgerHard readers/adapters/placement): that one is NORMAL, GLM counts. A review:codex or review:gpt label,
 // a trusted "REVIEW-TIER: 2" comment, a file list of maxFiles or more (it may be cut), none at all, or a rename (fail closed)
 // make a PR important too. Path tier 2, spanning native Swift and cockpit web, and design-touching no longer do by themselves.
 // The coordinator classifies with the same file from main (decide.py review_class) and tests the same "examples", so the two
 // gates agree.
 export const REVIEW_ROUTING = reviewRouting;
+// macrevb-1367-2: the exception needs BOTH patterns as non-empty strings; a table missing either keeps every ledger PR IMPORTANT
+// (an empty JS regex would match every path).
+export function ledgerUiOnlyWith(table, paths) {
+  const ok = (s) => typeof s === "string" && s.length > 0;
+  if (!ok(table?.ledgerUiOnly) || !ok(table?.ledgerHard)) return false;
+  const ui = new RegExp(table.ledgerUiOnly, "i"), hard = new RegExp(table.ledgerHard, "i");
+  return paths.filter((x) => !TEST_RE.test(x)).every((p) => ui.test(p) && !hard.test(p));
+}
+const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
@@ -242,12 +260,13 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
   const names = (labels ?? []).map((l) => (typeof l === "string" ? l : l?.name));
   const lab = reviewRouting.labels.find((l) => names.includes(l));
   if (lab) return { cls: IMPORTANT, why: `label ${lab}` };
-  if (ledger) return { cls: IMPORTANT, why: "ledger PR (R13)" };
   if (override !== null && override !== undefined && Number(override) === reviewRouting.overrideTier) return { cls: IMPORTANT, why: `REVIEW-TIER: ${reviewRouting.overrideTier}` };
   if (!paths.length) return { cls: IMPORTANT, why: "no file list" };
   if (renamed) return { cls: IMPORTANT, why: "renamed file" };
   if (fileCount >= reviewRouting.maxFiles || paths.length >= reviewRouting.maxFiles) return { cls: IMPORTANT, why: `${reviewRouting.maxFiles}+ files` };
   for (const p of paths.filter((x) => !TEST_RE.test(x))) for (const a of ROUTING_AREAS) if (a.re.test(p)) return { cls: IMPORTANT, why: `${a.area}: ${p}` };
+  // D520: an owner-reported PR is IMPORTANT (R13) unless every non-test path is UI/layout/copy and none is a reader, adapter or placement path.
+  if (ledger) return ledgerUiOnly(paths) ? { cls: NORMAL, why: "ledger UI only (D520)" } : { cls: IMPORTANT, why: "ledger PR (R13)" };
   return { cls: NORMAL, why: "no important path" };
 }
 // D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
@@ -942,8 +961,10 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // that actually ran green. Anything missing or unreadable fails.
 // The marker gui-defer.mjs looks for in main's rules.mjs before it defers (merge-gates.yml runs main's evaluator, so a
 // group may only skip its GUI leg once main can verify the cover). Keep the line exactly; change the value only together
-// with gui-defer.mjs COVER_MARKER.
-export const GUI_COVER_MARKER = "D488-v1";
+// with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
+// green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
+// before main can verify its cover.
+export const GUI_COVER_MARKER = "D524-v1";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -965,12 +986,20 @@ export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null
     && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
     && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
 }
+// D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
+export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
 // The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   const leg = guiPoolState(jobs);
-  return leg.missing ? { state: PENDING, why: "covering run's GUI leg has not run" } : leg;
+  if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
+  if (leg.state !== SUCCESS) return leg;
+  const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
+  const bad = H.filter((j) => j.conclusion !== "success");
+  if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  return leg;
 }
 export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
   const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });
@@ -1067,8 +1096,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
     if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
   }
-  // D314: hosted macOS legs never gate a group, unless a member PR changes a workflow (its evaluatePr says so).
-  const hosted = steps.every((s) => s.prResult.hostedExempt === true);
+  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+  // PRs still set them aside (hosted legs never start on a pull request).
+  const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });

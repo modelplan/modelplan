@@ -76,6 +76,31 @@ the `System` launchd domain with no window-server session.
 
 ### Lending gui-2 to non-GUI jobs (D94)
 
+## Per-job routing (D512, 2026-11-30)
+
+Jobs proven reliable on GitHub-hosted macOS run there (free, parallel); jobs that need a real window server, or are
+known to fail or time out on hosted, stay on the owner Macs. The caller picks the route through the `os` input of the
+pinned `trusted-mac.yml`: only `os: macos-latest` reaches the owner Macs (for the tasks and owner gate above), every
+other value (`macos-15`, `macos-14`, `ubuntu-latest`) is hosted, so routing needs no edit to the pinned file and no
+runner-group change. Callers never name a self-hosted label. `scripts/mac-ci-routing.json` is the machine-readable form of
+this table; `scripts/tests/mac-ci-routing.test.mjs` fails if a self-hosted-only job is routed to hosted (or the reverse)
+or if a row is missing here. Evidence window 2026-11-16 to 2026-11-30: `transport` queued up to 82 min on the owner Mac
+(21 min median run, 60 max) against 3 to 5 min hosted; `sequences` queued up to 281 min against 1 to 2 min hosted.
+`U6StatusItemFrameTests.testHostedStatusItemTitleChangePublishesLastSettledTopFrame` fails on hosted (environment), and
+the full GUI leg hit its limit on hosted after large merges, so the GUI classes stay on the owner Macs.
+
+| Workflow | Job | Runner | Reason |
+| --- | --- | --- | --- |
+| `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
+| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
+| `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
+| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
+| `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
+| `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
+| `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min |
+
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
 with one exception: the runner named exactly `modelplan-mac-gui-2` is accepted while the repository variable
@@ -184,7 +209,10 @@ and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merg
 of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
 pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
-group, and `native-headless` hosted like every other event (D198; D246 reverted). The full GUI leg runs in the
+group, and `native-headless` hosted like every other event (D198; D246 reverted). D524 (2026-11-30): in the queue
+`native-headless` runs once per group window, on the head, like the GUI leg: `needs: gui-defer`, and a non-head entry
+that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
+(`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have their own `queue-scope` job and no Mac job.
 

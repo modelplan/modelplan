@@ -1,5 +1,6 @@
 // Main screen (MFD) strings (P4 owns this file). [class, zh-CN, en]
 import {register} from '../i18n.js';
+import {RUN_OUT} from './run-out-words.js';
 
 register('mfd', {
   // page keys (top bezel) and the return line (spec 6, 2.5)
@@ -79,7 +80,7 @@ register('mfd', {
   ageNow: ['lcd', '刚刚', 'just now'],
   ageMin: ['lcd', '{m} 分钟前', '{m} min ago'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
-  runOut: ['lcd', '预估 {t} 用完', 'est. out in {t}'], // D474 §3.2 (CKP-ENG-26): 预估 for our forecast
+  runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // D514: the one run-out wording
   cards: ["silk", "重置次数", "Resets"],
   cardsN: ["lcd", "可用 {n} 次", "{n} ready"],
   cardExp: ["line", "{d}到期", "Expires {d}"],
@@ -192,6 +193,18 @@ register('mfd', {
   oChart: ['silk', '图', 'Chart'],
   oSessions: ['silk', '会话', 'Sessions'],
   mdRowAria: ['aria', '选中 {m}', 'Select {m}'],
+  mdHModel: ['lcd', '模型', 'Model'],
+  mdHEffort: ['lcd', '档位', '★Eff'],
+  mdHCost: ['lcd', '成本/任务', '$/task'],
+  mdHUse: ['lcd', '用量', 'Use'],
+  mdTitleUsed: ['line', '{r} · 用了 {n} 个', {one: '{r} · {n} in use', other: '{r} · {n} in use'}],
+  mdTodayNone: ['line', '今天 · 暂无按模型的用量', 'Today · no per-model use yet'],
+  mdTipNow: ['aria', '现在 {e}', 'now {e}'],
+  mdTipAbility: ['aria', '能力 {a}', 'ability {a}'],
+  mdTipCost: ['aria', '{c}/任务', '{c}/task'],
+  mdTipUse: ['aria', '{r} {n} token', '{r} {n} tokens'],
+  mdTipLog: ['aria', '成本条为对数刻度', 'cost bar is log scale'],
+  mdLive: ['aria', '会话进行中', 'Session running'],
   mdUnused: ['lcd', '未使用', 'Unused'],
   whProjTitle: ['line', '{r} · 项目 {n} 个', {one: '{r} · {n} project', other: '{r} · {n} projects'}],
   whSessTitle: ['line', '{r} · 会话 {n} 个', {one: '{r} · {n} session', other: '{r} · {n} sessions'}],

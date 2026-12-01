@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -17,14 +18,15 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
+	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
-func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (wire.CockpitDetails, error) {
-	result := wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
+func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (result wire.CockpitDetails, readErr error) {
+	result = wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
 	current := consent.Capture()
 	f := current.Fence()
 	if f.StoreEpoch != admission.Stamp.Epoch || f.Generation != admission.Stamp.Generation {
@@ -187,10 +189,8 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if len(result.Alerts) > 128 {
 		result.Alerts = result.Alerts[:128]
 	}
-	if s.cache == "" || speed.Off() {
-		if speed.Off() {
-			result.SessionCoverage = "recording-off"
-		}
+	if speed.Off() {
+		result.SessionCoverage = "recording-off"
 		return result, ctx.Err()
 	}
 	allowed := map[string]bool{}
@@ -203,6 +203,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		any = any || allowed[scope]
 	}
 	if !any {
+		return result, ctx.Err()
+	}
+	defer func() {
+		if readErr == nil {
+			applyCockpitActivity(&result, view, allowed, sourceScope, now)
+		}
+	}()
+	if s.cache == "" {
 		return result, ctx.Err()
 	}
 	ledger, ok := speed.LoadPerf(s.cache)
@@ -349,19 +357,35 @@ func safeCockpitLabel(s string) bool {
 	return true
 }
 
-// Only model IDs from the verified publication cross the cache boundary.
+// Only model IDs from the verified publication cross the cache boundary. Every raw id resolves through the one
+// identity layer (modelid, b8-owner-14/15/16); an id it cannot resolve is "unknown", never another model.
 func cockpitModelID(raw, source string, models []digest.Model) string {
-	for _, model := range models {
-		if raw == model.ID {
-			return model.ID
-		}
-		for _, alias := range model.HarnessIDs[source] {
-			if raw == alias {
-				return model.ID
-			}
-		}
+	if id, ok := modelIndex(models).Resolve(source, raw); ok {
+		return id
 	}
 	return "unknown"
+}
+
+// modelIndex keeps the index of the last publication model list it was asked for; the cockpit resolves many ids
+// against one list per refresh.
+var modelIndexCache struct {
+	sync.Mutex
+	first *digest.Model
+	n     int
+	index *modelid.Index
+}
+
+func modelIndex(models []digest.Model) *modelid.Index {
+	if len(models) == 0 {
+		return nil
+	}
+	c := &modelIndexCache
+	c.Lock()
+	defer c.Unlock()
+	if c.index == nil || c.first != &models[0] || c.n != len(models) {
+		c.first, c.n, c.index = &models[0], len(models), modelid.New(models)
+	}
+	return c.index
 }
 
 // unnamedProjectLabel: the label of a project that has a reference but no readable name. The page shows it

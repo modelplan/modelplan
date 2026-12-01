@@ -69,7 +69,7 @@ test('CKP-MFD-55 the Chinese list uses the same words as the shared table',async
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .al-head')).toHaveText('提醒 · 3');
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Claude Code 5小时 10% · 1h00 后重置');
- await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5小时 60% · 预估 40m 用完 · 5h00 后重置');
+ await expect(rows(page).nth(2).locator('.al-l1')).toHaveText('Gemini CLI 5小时 60% · 预计 40m 后用完 · 5h00 后重置');
  await expect(rows(page).nth(4).locator('.al-l1')).toHaveText('Cursor 读不到 · 未登录');
  await expect(rows(page).nth(4).locator('.al-l2')).toHaveText('去设置 ›');
 });

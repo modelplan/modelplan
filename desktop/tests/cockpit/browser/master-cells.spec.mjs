@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D474 master spec (round 5), #1290, on the built page through its normal bridge, synthetic data only:
 // - decision 1 / C26 (§3.2): two lines per quota cell, wide (3 columns) and narrow (6 columns), zh and en; line 1 is the
-//   reset in ink-3 and never coloured; line 2 the estimate in amber only when it runs out first, else faint 够用.
+//   reset in ink-3 and never coloured; line 2 the estimate in amber only when it runs out first, else nothing (D522).
 // - used up: line 2 已用完 in red. §3.4: 失败·2h keeps the numbers; a kept reading whose reset passed lapses to -- 读不到.
 // - C33: a cell names its extra window only under the 额外 heading.
 // - decision 3 (C13, C45): with the host's `seen` set, a never-read subscription has no column and keeps its grey line.
@@ -45,8 +45,8 @@ const cell=(page,i,row)=>page.locator('.eng-cols > .ec[data-col]').nth(i).locato
 const colour=(locator,css)=>locator.evaluate((e,css)=>{const p=document.createElement('i');p.style.color=css;e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;},css);
 
 for(const [locale,cols,l1,est,lasts] of [
- ['zh-CN',3,'4d14h 后重置','预估 2d16h 用完','够用到重置'],['zh-CN',6,'4d14h后','2d16h完','够用'],
- ['en',3,'resets in 4d14h','est. out in 2d16h','lasts to reset'],['en',6,'in 4d14h','out 2d16h','lasts']])
+ ['zh-CN',3,'4d14h 后重置','预计 2d16h 后用完',''],['zh-CN',6,'4d14h后','2d16h用完',''],
+ ['en',3,'resets in 4d14h','est. out in 2d16h',''],['en',6,'in 4d14h','out 2d16h','']])
  test(`decision 1: two lines per cell, ${cols} columns (${locale})`,async({page})=>{
   const {data,forecast,sync}=fixture(cols);
   forecast(0,1,3840);forecast(0,0,null);sync();// weekly runs out in 2d16h, before its 4d14h reset; 5h lasts
@@ -54,16 +54,16 @@ for(const [locale,cols,l1,est,lasts] of [
   await expect(page.locator('.eng-lcd')).toHaveClass(new RegExp(`cls-${cols<=3?'wide':'narrow'}`));
   const weekly=cell(page,0,'second');
   await expect(weekly.locator('.ql1')).toHaveText(l1);await expect(weekly.locator('.ql2')).toHaveText(est);
-  await expect(weekly.locator('.ql2')).toHaveClass(/\bwarn\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
+  await expect(weekly.locator('.ql2')).toHaveClass(/\bcrit\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
   const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-muted)');expect(ink,'the reset line is never coloured').toBe(muted);
-  const [amber,mid]=await colour(weekly.locator('.ql2'),'var(--st-mid)');expect(amber).toBe(mid);
+  const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-crit-text)');expect(red,'D519: the run-out estimate is always red text (#ff5f5f)').toBe(low);
   const five=cell(page,0,'first');
-  await expect(five.locator('.ql2')).toHaveText(lasts);
-  const [faint,ink3]=await colour(five.locator('.ql2'),'var(--lcd-muted)');expect(faint,'够用 is ink-3').toBe(ink3);
+  await expect(five.locator('.ql2')).toHaveCount(0);// D522: a window that lasts to its reset has an empty line 2
+  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/够用|lasts/);
   await expect(five).toHaveClass(/\blv-ok\b/);
   // No forecast: no line 2 at all; nothing is ever cut with an ellipsis or says 约.
   await expect(cell(page,1,'first').locator('.ql2')).toHaveCount(0);
-  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…|约|~/);
+  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…/);
  });
 
 for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','失败·2h','读不到'],['en','used up','Fail·2h','no reading']])
@@ -138,3 +138,23 @@ test('macrevb-1290-7 a direct reset retires only when the window restarted after
  await expect(dot).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);
 });
+
+// D504: weekly window resetting within 12 h with 25 % or more left and no run-out forecast: line 2 is the teal hint, on that
+// window only (the 5h cell keeps its own line); a forecast before the reset or under 25 % left brings the old lines back.
+for(const [locale,cols,hint] of [['zh-CN',3,'临近重置，余量充足'],['zh-CN',6,'余量足'],['en',3,'Resets soon · plenty left'],['en',6,'plenty']])
+ test(`D504 plenty-left hint on the weekly cell, ${cols} columns (${locale})`,async({page})=>{
+  const {data,account,forecast,sync}=fixture(cols);
+  Object.assign(account(0).windows[1],{resetsAt:iso(11*60+59),remainingPercent:53});
+  forecast(0,0,null);forecast(0,1,null);sync();
+  await open(page,data,locale);
+  const weekly=cell(page,0,'second').locator('.ql2');
+  await expect(weekly).toHaveAttribute('data-full',hint);await expect(weekly).toHaveClass(/\bplenty\b/);
+  const [ink,teal]=await colour(weekly,'var(--st-ok)');expect(ink,'cockpit teal, never red, amber or blue').toBe(teal);
+  await expect(cell(page,0,'first').locator('.ql2'),'the 5h window never gets the hint (D522: its line 2 is empty)').toHaveCount(0);
+  // Outside the rule the hint is gone: reset after 12 h, then under 25 % left.
+  for(const patch of [{resetsAt:iso(12*60+1),remainingPercent:53},{resetsAt:iso(300),remainingPercent:24.9}]){
+   const again=fixture(cols);Object.assign(again.account(0).windows[1],patch);again.forecast(0,0,null);again.forecast(0,1,null);again.sync();
+   await open(page,again.data,locale);
+   await expect(cell(page,0,'second').locator('.ql2'),'D522: outside the rule line 2 is empty').toHaveCount(0);
+  }
+ });

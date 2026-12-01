@@ -290,7 +290,7 @@ function staticExpressionLabels(value) {
   if (!m) return null;
   const literals = [];
   const skeleton = m[1].replace(/'((?:[^']|'')*)'/g, (_, lit) => { literals.push(lit.replace(/''/g, "'")); return "L"; });
-  if (!/^(?:\s|L|!|&&|\|\||\(|\)|,|fromJSON|contains|github\.event_name)*$/.test(skeleton)) return null;
+  if (!/^(?:\s|L|!=|==|!|&&|\|\||\(|\)|,|fromJSON|contains|github\.event_name)*$/.test(skeleton)) return null;
   const out = [];
   for (const lit of literals) {
     try {

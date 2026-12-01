@@ -124,7 +124,9 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        --preview renders a sample without recording it)
   modelplan sync [--force]             refresh the local cache from the verified publication
   modelplan doctor                     show base URL, cache and publication state
+  modelplan doctor shapes [--tool T] [--out DIR] [--yes]  debug: structure-only samples of reader inputs, folder + zip
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
+  modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
   modelplan update                     explicitly update a standalone/Skill copy from the verified publication pin
@@ -262,6 +264,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	withHistory := fs.Bool("history", false, "desktop: include the 7/30-day performance history and rankings in the snapshot")
 	refreshReaders := fs.Bool("refresh", false, "doctor readers: explicitly refresh admitted readers within request budgets")
 	share := fs.Bool("share", false, "doctor: print a sanitised share report")
+	shapeTool := fs.String("tool", "", "doctor shapes: tool to sample (codex, claude, gemini, grok, antigravity, kiro, opencode, zcode, or all)")
+	shapeYes := fs.Bool("yes", false, "doctor shapes: answer yes to every per-file prompt (scripted runs)")
+	shapeOut := fs.String("out", "", "doctor shapes: empty output directory (default: a new folder on the Desktop)")
 	if err := fs.Parse(reorder(rest)); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, "invalid command flags")
@@ -286,12 +291,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		c.offline = true
 	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "shapes" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor shapes [--tool NAME|all] [--out DIR] [--yes]")
+			return exitUsage
+		}
+		return doctorShapes(stdin, stdout, stderr, *shapeTool, *shapeOut, *shapeYes)
+	}
 	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "readers" {
 		if fs.NArg() != 1 || *share || (c.offline && *refreshReaders) {
 			fmt.Fprintln(stderr, "usage: modelplan doctor readers [--json] [--refresh] [--lang en|zh]; --refresh cannot be offline")
 			return exitUsage
 		}
 		return doctorReaders(stdout, stderr, c, *refreshReaders)
+	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "models" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor models [--json] [--lang en|zh]")
+			return exitUsage
+		}
+		return doctorModels(stdout, stderr, c)
 	}
 	if *refreshReaders {
 		fmt.Fprintln(stderr, "--refresh requires doctor readers")
@@ -1526,7 +1545,7 @@ func reorder(args []string) []string {
 	return append(fl, pos...)
 }
 
-var takesValue = map[string]bool{"provider": true, "plan": true, "profile": true, "privacy": true, "effort-suggestion": true, "days": true, "export": true, "backend": true, "region": true, "key-env": true, "lang": true, "base": true, "dev": true, "harness": true, "model": true, "effort": true, "source": true, "hook": true, "add-system": true, "add-context": true}
+var takesValue = map[string]bool{"provider": true, "plan": true, "profile": true, "privacy": true, "effort-suggestion": true, "days": true, "export": true, "backend": true, "region": true, "key-env": true, "lang": true, "base": true, "dev": true, "harness": true, "model": true, "effort": true, "source": true, "hook": true, "add-system": true, "add-context": true, "tool": true, "out": true}
 
 func printJSON(w io.Writer, v any) int {
 	e := json.NewEncoder(w)

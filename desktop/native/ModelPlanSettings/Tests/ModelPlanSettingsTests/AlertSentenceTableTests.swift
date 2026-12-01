@@ -53,7 +53,11 @@ final class AlertSentenceTableTests: XCTestCase {
             let t = AlertSentence.duration(minutes: m)
             XCTAssertTrue(c.zh.short.contains(t) && c.en.short.contains(t) && c.zh.text.contains(t), c.name)
         }
-        XCTAssertFalse(try fixture().cases.contains { $0.zh.text.contains("约") }, "预估, never 约, for a forecast")
+        // D514: the run-out is the relative "预计 … 后用完" form; the older word is gone.
+        let runOuts = try fixture().cases.filter { $0.input.kind == "quota" && $0.input.runOutMinutes != nil && ($0.input.remaining ?? 0) > 0 }
+        XCTAssertFalse(runOuts.isEmpty)
+        XCTAssertTrue(runOuts.allSatisfy { $0.zh.text.contains("预计 ") && $0.zh.text.contains(" 后用完") }, "预计 … 后用完")
+        XCTAssertFalse(try fixture().cases.contains { $0.zh.text.contains("预" + "估") || $0.zh.short.contains("预" + "估") })
     }
 
     func testALR_50CausePhrasesMatchTheSharedTable() throws {

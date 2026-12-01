@@ -9,7 +9,7 @@
     {
       "area": "dock-ring-presentation",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockWhiteMark,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling}.swift",
         "desktop/native/ModelPlanDock/Logic/DockInstrumentModel.swift"
       ],
       "classes": {
@@ -17,6 +17,7 @@
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
+          "D504PlentyHintTests",
           "D65ZeroQuotaTests",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
@@ -38,6 +39,7 @@
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
           "ResourceDockBridgeTests",
+          "SubscriptionMarksAreWhiteTests",
           "V13MarkProvenanceTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -72,6 +74,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
+          "D504PlentyHintTests",
           "D65ZeroQuotaTests",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
@@ -342,6 +345,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "StatusItemLaunchTests",
+          "SubscriptionMarksAreWhiteTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -403,6 +407,7 @@
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "SubscriptionMarksAreWhiteTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

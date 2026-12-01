@@ -255,6 +255,12 @@ import AppKit
                         ?? SettingsWords.text("Disconnected display", "已断开的显示器", language)
                 }
             }
+            if key == .cockpitSize, let actual = context.cockpitActualPercent {
+                for item in popup.itemArray {
+                    guard let raw = item.representedObject as? String else { continue }
+                    item.title = SettingsCockpitSizeText.title(raw: raw, actual: actual(raw), language: language)
+                }
+            }
             let unstableReason = context.subscriptions.first { $0.id == id }?.persistenceDisabledReason?.value(language)
             popup.isEnabled = enabled && !saving && unstableReason == nil
             if key == .countdown { popup.isEnabled = popup.isEnabled && holdAvailable && p.opening == .hold }
@@ -295,8 +301,10 @@ import AppKit
         let status: String
         switch key {
         case .login:
-            let notInApps = context.capabilities.login == .unavailable && context.capabilities.loginNotInApplications
-            status = Self.loginStatus(context.capabilities.login, notInApplications: notInApps, language: language)
+            let translocated = context.capabilities.login == .unavailable && context.capabilities.loginTranslocated
+            let notInApps = context.capabilities.login == .unavailable && context.capabilities.loginNotInApplications || translocated
+            status = Self.loginStatus(context.capabilities.login, notInApplications: notInApps, translocated: translocated,
+                                      failureReason: context.capabilities.loginFailureReason, language: language)
             loginHowButton.isHidden = !notInApps
             loginHowButton.title = SettingsWords.text("Show how", "显示操作步骤", language)
             loginHowLabel.stringValue = Self.loginHowTo(language: language)
@@ -423,7 +431,15 @@ import AppKit
         SettingsWords.text("Drag ModelPlan into the Applications folder, then reopen it from there.",
                            "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。", language)
     }
-    static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, language: SettingsLanguage) -> String {
+    static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, failureReason: String? = nil, language: SettingsLanguage) -> String {
+        if let failureReason, state != .enabled {
+            return SettingsWords.text("Couldn't turn on Open at login: \(failureReason) Use Open Login Items below.",
+                                      "无法开启登录时自动打开：\(failureReason)请点下方“打开登录项设置”。", language)
+        }
+        if state == .unavailable && translocated {
+            return SettingsWords.text("macOS is running ModelPlan from a temporary copy, so it can't be a login item. Move it to Applications and reopen it from there.",
+                                      "macOS 正从临时副本运行 ModelPlan，所以不能设为登录项。请把它移到“应用程序”文件夹，再从那里重新打开。", language)
+        }
         if state == .unavailable && notInApplications {
             return SettingsWords.text("ModelPlan isn't in the Applications folder (for example opened from Downloads), so it can't be a login item.",
                                       "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。", language)

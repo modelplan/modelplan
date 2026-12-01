@@ -30,10 +30,16 @@ function fixture(t) {
   }
   return { dir, directory, path, manifest, policy, save, replacePng };
 }
-test('checks all 980 stills, both scales, runtime layers and default still through the official root checker', () => {
-  assert.equal(verifyPortholePack(root).pngCount, 980);
-  assert.equal(verifyPortholePack(root).pngBytes, 3818256);
-  assert.equal(verifyVisualPack(root).pngCount, 1014);
+test('checks every still, both scales, runtime layers and default still through the official root checker', () => {
+  // D508: counts and bytes are derived from the generated manifests at test time, never typed in, so a regenerated pack
+  // changes its manifest and nothing here.
+  const manifest = JSON.parse(readFileSync(join(root, pack, 'manifest.json'), 'utf8'));
+  const result = verifyPortholePack(root);
+  assert.ok(manifest.files.length > 0);
+  assert.equal(result.pngCount, manifest.files.length);
+  assert.equal(result.pngBytes, manifest.files.reduce((n, f) => n + f.bytes, 0));
+  const visual = JSON.parse(readFileSync(join(root, 'desktop/official-visuals/runtime/manifest.json'), 'utf8'));
+  assert.equal(verifyVisualPack(root).pngCount, visual.files.filter(e => e.size !== null && e.file.endsWith('.png')).length);
 });
 test('rejects drifted PNG bytes and mismatched dimensions', t => {
   const f = fixture(t), entry = f.manifest.files[0], path = join(f.directory, entry.file), original = readFileSync(path);

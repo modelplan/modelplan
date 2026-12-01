@@ -197,7 +197,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	if _, err := os.Lstat(ZCodeProviderConfig(home)); keyAllowed && !os.IsNotExist(err) {
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
-			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(ZCodeProviderConfig(home)) {
+			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) {
 				return
 			}
 			staleProviderFile = true
@@ -429,6 +429,12 @@ func publishReaderCache(publish func(func() error) error, save func() bool) bool
 func forgetProductionReaderState(cache, tool, scope string) error {
 	if tool == "claude" {
 		return localusage.ForgetProductionHistoryLocked(cache, tool)
+	}
+	if tool == "zai" {
+		// b8-owner-6: the kept "provider file selects no key" verdict goes with the GLM readings.
+		if err := os.Remove(zcodeKeylessPath(cache)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	names := map[string]string{"copilot": "copilot-v1.json", "antigravity": "antigravity-v1.json", "zai": "zai-config-v1.json", "amp": "amp-v1.json"}
 	name := names[tool]

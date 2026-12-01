@@ -256,7 +256,7 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			conn.Close()
 			return nil, err
 		}
-		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwned(dialCtx, s, la.Port)) {
+		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwner(dialCtx, s, la.Port)) {
 			conn.Close() // send no bytes, hence no token, to a socket the pid does not own
 			return nil, errors.New("Antigravity socket owner unverified")
 		}
@@ -265,8 +265,15 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 	client.Transport = local
 	defer local.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	sink, _ := ctx.Value(antigravityRawKey{}).(antigravityRawSink)
+	allowed, _ := ctx.Value(antigravityRawMethodsKey{}).(map[string]bool)
 	rpc := func(method, body string) ([]byte, *codexbarEntry) {
 		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+		if sink != nil && !allowed[method] {
+			// a shape capture requests only the responses its user approved
+			fail.ErrorCode = "not_requested"
+			return nil, &fail
+		}
 		rctx, cancel := context.WithTimeout(ctx, nativeTimeout)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(rctx, http.MethodPost, base+method, strings.NewReader(body))
@@ -294,14 +301,21 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		if err != nil || len(b) > nativeMaxBody {
 			fail.Error = antigravityNext("upstream_changed")
 			fail.ErrorCode = "schema_changed"
+			if err != nil {
+				fail.ErrorCode = transportErrorCode(err) // macrevb-1356-4: a reply cut off is a transport failure
+			}
 			return nil, &fail
+		}
+		if sink != nil {
+			sink(method, b)
 		}
 		return b, nil
 	}
 	if s.Hub {
 		// Token Monitor@417f84d2 probe.js:783-797: RetrieveUserQuotaSummary first, GetUserStatus as the fallback.
 		if b, fail := rpc("RetrieveUserQuotaSummary", `{"forceRefresh":true}`); fail == nil {
-			if got := parseAntigravitySummary(b, now); got.Status == "ok" {
+			// A shape capture asks for both responses, so it goes on to GetUserStatus.
+			if got := parseAntigravitySummary(b, now); got.Status == "ok" && sink == nil {
 				return got
 			}
 		} else if fail.ErrorCode == "unauthorized" || fail.Error == antigravityNext("expired_login") {
@@ -313,6 +327,56 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		return *fail
 	}
 	return parseAntigravity(b, now)
+}
+
+type antigravityRawKey struct{}
+type antigravityRawMethodsKey struct{}
+
+// antigravityRawSink receives a response body in memory (doctor shapes only).
+type antigravityRawSink func(method string, body []byte)
+
+// AntigravityRawResponses runs the Antigravity reader once through its own discovery, process and
+// listener verification and loopback RPCs, and returns each RPC's response body in memory for
+// modelplan doctor shapes, which keeps only their structure. It runs only when the reader is
+// admitted (the same grant a refresh needs); otherwise it returns nil and the fixed code
+// "not_admitted". Nothing is cached, published, logged or written here.
+func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time, methods []string) (map[string][]byte, string) {
+	if p.ReaderAccess == nil {
+		return nil, "not_admitted"
+	}
+	g, ok := p.ReaderAccess.Grants["antigravity"]
+	if !ok || (g.StillValid != nil && !g.StillValid()) {
+		return nil, "not_admitted"
+	}
+	return antigravityRaw(ctx, now, methods)
+}
+
+// antigravityRaw: the admitted part of AntigravityRawResponses. Only the named RPC methods are
+// ever requested (RetrieveUserQuotaSummary, GetUserStatus); none named, nothing runs.
+func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[string][]byte, string) {
+	allowed := map[string]bool{}
+	for _, m := range methods {
+		if m == "RetrieveUserQuotaSummary" || m == "GetUserStatus" {
+			allowed[m] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, "not_requested"
+	}
+	out := map[string][]byte{}
+	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
+	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
+		out[method] = append([]byte(nil), body...)
+	}))
+	e := fetchAntigravity(ctx, nil, "", "", now)
+	if len(out) == 0 {
+		code := e.ErrorCode
+		if code == "" {
+			code = "no_response"
+		}
+		return nil, code
+	}
+	return out, ""
 }
 
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.
@@ -399,7 +463,14 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				continue
 			}
 			used := 100 * (1 - *fr)
-			w := Window{Kind: kind, Limit: name, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			// b8-owner-1: the Gemini group is the account's primary pool, as CodexBar's summary reading takes it
+			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
+			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
+			limit := name
+			if name == "Gemini" {
+				limit = ""
+			}
+			w := Window{Kind: kind, Limit: limit, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
 			if kind == "five_hour" {
 				w.WindowMinutes = 300
 				session = append(session, w)
@@ -454,6 +525,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		UserStatus *struct {
 			Config *struct {
 				Models []struct {
+					Label string `json:"label"`
 					Model struct {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
@@ -476,6 +548,12 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 	var reported []string
 	for _, m := range raw.UserStatus.Config.Models {
 		reported = append(reported, m.Model.Model)
+		if slug := antigravityLabelSlug(m.Label); slug != "" {
+			reported = append(reported, slug)
+		}
+		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
+			reported = append(reported, slug)
+		}
 	}
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
@@ -504,6 +582,9 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 	// Models are Antigravity pools; no Claude Code/Codex plan or account binding.
 	return e
 }
+
+// antigravitySocketOwner checks a hub connection's socket owner (a variable for tests only).
+var antigravitySocketOwner = antigravitySocketOwned
 
 // A supplied descriptor is not authority by itself. Re-read the current process
 // nonce/port and the OS listener owner; never send the nonce to an unrelated PID.
@@ -561,4 +642,40 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 		return errors.New("Antigravity loopback listener unavailable")
 	}
 	return nil
+}
+
+// antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
+// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
+// name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
+func antigravityLabelSlug(label string) string {
+	base := strings.ToLower(strings.TrimSpace(label))
+	if i := strings.Index(base, "("); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	slug := strings.Join(strings.Fields(base), "-")
+	if !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") && !strings.HasPrefix(slug, "gpt-") {
+		return ""
+	}
+	if !reportedSlug.MatchString(slug) {
+		return ""
+	}
+	return slug
+}
+
+// antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
+// ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
+// table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
+// opaque and adds nothing.
+var antigravityEnumSlugs = map[string]string{
+	"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
+	"model_placeholder_m298": "gemini-3.7-flash-high", "model_placeholder_m299": "gemini-3.7-flash-medium", "model_placeholder_m300": "gemini-3.7-flash-low",
+	"model_placeholder_m71": "gemini-3.6-flash-high", "model_placeholder_m72": "gemini-3.6-flash-medium", "model_placeholder_m73": "gemini-3.6-flash-low",
+	"model_placeholder_m417": "gemini-4-argon", "model_placeholder_m418": "gemini-4-argon", "model_placeholder_m419": "gemini-4-argon",
+	"model_placeholder_m402": "claude-opus-5-5", "model_placeholder_m50": "gemini-3.1-flash-lite",
+	"model_placeholder_m26": "claude-opus-4-6", "model_placeholder_m35": "claude-sonnet-4-6",
+	"model_placeholder_m36": "gemini-3.1-pro", "model_placeholder_m37": "gemini-3.1-pro", "model_placeholder_m16": "gemini-3.1-pro",
+	"model_placeholder_m18": "gemini-3-flash-preview", "model_placeholder_m84": "gemini-3-flash-preview", "model_placeholder_m47": "gemini-3-flash-preview",
+	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
+	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
+	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
 }

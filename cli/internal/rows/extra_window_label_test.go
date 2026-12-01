@@ -16,8 +16,11 @@ func TestExtraWindowLabelsNameTheWindow(t *testing.T) {
 		{"zcode mcp", "MCP", nil, "mcp", "MCP"},
 		{"claude opus weekly", "Opus", []string{"opus"}, "other", "Opus"},
 		{"claude sonnet weekly", "Sonnet", []string{"sonnet"}, "other", "Sonnet"},
-		{"fable has no reviewed scope id yet", "Fable", []string{"fable"}, "other", "Other limit"},
+		{"fable weekly names the model", "Fable", []string{"fable"}, "other", "Fable"},
 		{"gemini flash", "x", []string{"gemini-2.5-flash"}, "other", "Flash"},
+		{"antigravity claude/gpt group (b8-owner-1)", "Claude/GPT", nil, "claude_gpt", "C/GPT"},
+		{"antigravity argon group (b8-owner-1)", "Gemini 4 Argon", nil, "gemini_argon", "Argon"},
+		{"antigravity other models stay generic", "Other models", nil, "other", "Other limit"},
 		{"unknown stays generic", "Cowork", nil, "other", "Other limit"},
 		{"unknown scope stays generic", "x", []string{"unknown"}, "other", "Other limit"},
 	}
