@@ -93,6 +93,7 @@
 :root[data-theme="day"] .ck-eng .ek .bl,
 :root[data-theme="day"] .dk-fad .st-vend b,
 :root[data-theme="day"] .chip,
+.sp-h .mg{filter:var(--pop-logo-filter)}
 :root[data-theme="day"] .mg:not(.orig){background:color-mix(in srgb,var(--v) 40%,#000)}
 /* Cursor's near-white (#eef2f6) would only reach 3.25:1; on day its mark starts from the grey alt #6f7782 so the 3.4:1 floor holds. */
 :root[data-theme="day"] .ck-eng .ek .bl[style*="#eef2f6" i],

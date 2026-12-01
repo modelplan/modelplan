@@ -19,8 +19,13 @@ const lvOf = (r, ui) => r === 0 ? 'low' : level(r, ui.redAt); // used up is red;
 const qbar = (r, lv, colour) => { const f = fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
 
 // Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
-export const glyph = a => (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(a.logo)) ? `<img class="mg orig" src="assets/brands/${esc(a.logo)}" alt="">`
-  : `<i class="mg" style="--v:${a.colour};-webkit-mask-image:url('assets/brands/${esc(a.logo)}');mask-image:url('assets/brands/${esc(a.logo)}')"></i>`;
+export function glyph(a) {
+  const logo = a.logo || (a.vendor === 'opencode' ? 'opencode.svg' : '');
+  if (!logo) return '';
+  return (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(logo))
+    ? `<img class="mg orig" src="assets/brands/${esc(logo)}" alt="">`
+    : `<i class="mg" style="--v:${a.colour};-webkit-mask-image:url('assets/brands/${esc(logo)}');mask-image:url('assets/brands/${esc(logo)}')"></i>`;
+}
 
 function header(a, ui) {
   const age = a.ageMin == null ? t('mfd.ageNow') : a.ageMin >= 60 ? t('age.hours', {h: Math.round(a.ageMin / 60)}) : t('mfd.ageMin', {m: a.ageMin});
