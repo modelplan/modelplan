@@ -31,7 +31,20 @@ func localDayOf(t time.Time, name func(l time.Time) string) *localDay {
 	l := t.In(loc)
 	y, m, d := l.Date()
 	// Zone offsets are whole seconds, so a day's bounds are too and Unix() compares exactly.
-	return &localDay{loc: loc, lo: time.Date(y, m, d, 0, 0, 0, 0, loc).Unix(), hi: time.Date(y, m, d+1, 0, 0, 0, 0, loc).Unix(), name: name(l)}
+	lo := time.Date(y, m, d, 0, 0, 0, 0, loc).Unix()
+	hi := time.Date(y, m, d+1, 0, 0, 0, 0, loc).Unix()
+	// time.Date does not promise which instant it picks for a midnight that a zone skips or
+	// repeats, so the bounds are checked against the zone itself: both ends must be inside this
+	// date and the instants just outside it must not be. Otherwise the day is not memoised (an
+	// empty interval never matches) and every call computes plainly.
+	same := func(u int64) bool {
+		ly, lm, ld := time.Unix(u, 0).In(loc).Date()
+		return ly == y && lm == m && ld == d
+	}
+	if lo >= hi || !same(lo) || !same(hi-1) || same(lo-1) || same(hi) {
+		lo, hi = 0, 0
+	}
+	return &localDay{loc: loc, lo: lo, hi: hi, name: name(l)}
 }
 
 var lastDay atomic.Pointer[localDay]

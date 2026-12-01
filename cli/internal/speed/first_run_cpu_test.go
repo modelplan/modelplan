@@ -191,12 +191,58 @@ func saveAccountingRaw(cache string, raw []byte) error {
 	return write(accountingPath(cache), b.Bytes())
 }
 
+// Midnight jumps: Santiago skips 2026-09-06 00:00 (forward), Sao Paulo repeats 2018-02-17 23:00
+// (backward at midnight). Walking minute by minute through the days around them, in both
+// directions, the memo must read as the plain computation (macrevb-1389-1).
+func TestDayMemoAcrossMidnightDSTJumps(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+	cases := []struct {
+		zone string
+		from time.Time
+	}{
+		{"America/Santiago", time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)},
+		{"America/Sao_Paulo", time.Date(2018, 2, 15, 12, 0, 0, 0, time.UTC)},
+		{"Asia/Beirut", time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)},
+	}
+	for _, c := range cases {
+		z, err := time.LoadLocation(c.zone)
+		if err != nil {
+			t.Skipf("no tzdata for %s", c.zone)
+		}
+		time.Local = z
+		plainDay := func(t time.Time) string { return t.In(z).Format("2006-01-02") }
+		plainWindow := func(now time.Time, n int) string {
+			l := now.In(z)
+			return time.Date(l.Year(), l.Month(), l.Day()-(n-1), 12, 0, 0, 0, z).Format("2006-01-02")
+		}
+		const steps = 6 * 24 * 60
+		for _, backwards := range []bool{false, true} {
+			for i := 0; i < steps; i++ {
+				k := i
+				if backwards {
+					k = steps - 1 - i
+				}
+				x := c.from.Add(time.Duration(k) * time.Minute)
+				if got, want := day(x), plainDay(x); got != want {
+					t.Fatalf("%s: day(%v) = %s, want %s", c.zone, x, got, want)
+				}
+				for _, n := range []int{1, 7} {
+					if got, want := windowFrom(x, n), plainWindow(x, n); got != want {
+						t.Fatalf("%s: windowFrom(%v, %d) = %s, want %s", c.zone, x, n, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 // day and windowFrom keep their plain results across zones, day ends and daylight saving.
 func TestDayMemoMatchesThePlainComputation(t *testing.T) {
 	old := time.Local
 	defer func() { time.Local = old }()
 	zones := []*time.Location{time.UTC, time.FixedZone("UTC-9:30", -(9*3600 + 1800))}
-	for _, name := range []string{"America/Los_Angeles", "Australia/Lord_Howe", "America/Santiago", "Asia/Shanghai"} {
+	for _, name := range []string{"America/Los_Angeles", "Australia/Lord_Howe", "America/Santiago", "Asia/Shanghai", "America/Sao_Paulo", "Asia/Beirut"} {
 		if z, err := time.LoadLocation(name); err == nil {
 			zones = append(zones, z)
 		}
