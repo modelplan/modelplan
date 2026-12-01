@@ -90,6 +90,22 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertFalse(p.showAllModels); XCTAssertEqual(p.cockpitSize, .automatic)
     }
 
+    /// b8-owner-25: "Show all models" is a cockpit model filter only. On then off leaves the subscriptions (order, hidden set,
+    /// per-subscription settings) exactly as they were; nothing writes an enabled flag for a detected tool.
+    func testShowAllModelsRoundTripLeavesSubscriptionsUnchanged() throws {
+        var p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
+        p.subscriptions = .init(order: ["a", "b"], hiddenIDs: ["b"])
+        p.subscriptionSettings["a"] = .init()
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let before = try encoder.encode(p)
+        try SettingsB20Edit.showAllModels(true).apply(to: &p)
+        XCTAssertTrue(p.showAllModels)
+        XCTAssertEqual(p.subscriptions.order, ["a", "b"]); XCTAssertEqual(p.subscriptions.hiddenIDs, ["b"])
+        XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
+        try SettingsB20Edit.showAllModels(false).apply(to: &p)
+        XCTAssertEqual(try encoder.encode(p), before, "the whole document is unchanged after on then off")
+    }
+
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
         let facts = ["claude": ToolRowFacts(consent: .allowed, state: .needsKeychain, code: "ok")]
         let model = build([sub("claude", vendor: "claude", source: .unavailable)], order: ["claude"], tools: [], facts: facts)
@@ -166,6 +182,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertEqual(model.detected.map(\.id), ["cursor", "grok"], "a tool already added or already read is not offered again")
         XCTAssertEqual(model.added.map(\.id), ["claude", "codex"], "a tool that reads by default but has no row yet is listed as added")
         XCTAssertEqual(model.added[1].status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertFalse(model.added[1].visible, "b8-owner-25: a reading tool with no subscription yet is never auto-ticked")
         XCTAssertTrue(model.added[1].isPending); XCTAssertFalse(model.added[1].canMoveUp); XCTAssertFalse(model.added[1].canMoveDown)
         XCTAssertEqual(model.detected.map(\.canAdd), [true, false], "a signed-out tool cannot be added yet")
         XCTAssertEqual(model.detected[1].fix?.target, .openTool)

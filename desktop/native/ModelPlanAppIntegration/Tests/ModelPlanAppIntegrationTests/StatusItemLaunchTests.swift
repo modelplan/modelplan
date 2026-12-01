@@ -32,6 +32,7 @@ import XCTest
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) { entries.append(fromStatusItem); isShowing = true }
     func setDetached(_ value: Bool) { isDetached = value; onShowingChanged?() }
+    func setAttached(_ attached: Bool) { setDetached(!attached) }
     func pageClosed() { isShowing = false; onShowingChanged?() }
     func render() {}
     func hide() { isShowing = false }
@@ -236,6 +237,32 @@ import XCTest
         XCTAssertTrue(button.isHighlighted, "a menu refresh keeps it")
         console.pageClosed()
         XCTAssertFalse(button.isHighlighted, "closed by the page: not pressed")
+    }
+
+    /// b8-owner-27: the menu bar menu's "Attach to Menu Bar" is checked while attached, switches the cockpit like the
+    /// strip's key, follows a detach made elsewhere, and is absent while the cockpit is closed.
+    func testAttachToMenuBarItemSyncsBothWays() async throws {
+        let console = AttachableStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == "Attach to Menu Bar" } }
+        XCTAssertNil(item(), "closed: no attach item")
+        app.showConsole(); app.renderMenu() // the normal entry installs the console and its change callback
+        XCTAssertEqual(try XCTUnwrap(item()).state, .on, "attached cockpit: checked")
+        let entry = try XCTUnwrap(item())
+        _ = (entry.target as? NSObject)?.perform(try XCTUnwrap(entry.action), with: entry)
+        XCTAssertTrue(console.isDetached, "choosing it detaches, like the detach key")
+        XCTAssertEqual(try XCTUnwrap(item()).state, .off, "the menu follows the change")
+        let again = try XCTUnwrap(item())
+        _ = (again.target as? NSObject)?.perform(try XCTUnwrap(again.action), with: again)
+        XCTAssertFalse(console.isDetached, "choosing it again attaches")
+        console.setDetached(true)
+        XCTAssertEqual(try XCTUnwrap(item()).state, .off, "a detach made on the cockpit unchecks the item")
+        console.setDetached(false)
+        XCTAssertEqual(try XCTUnwrap(item()).state, .on, "a put back checks it")
+        console.pageClosed()
+        XCTAssertNil(item())
     }
 
     private func application(cockpitEntryEnabled: Bool? = nil,
