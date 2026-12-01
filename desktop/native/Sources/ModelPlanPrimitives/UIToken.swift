@@ -25,6 +25,16 @@ enum UIToken {
     static let lineDim: NSColor = dynamic(dark: (0.345098, 0.403922, 0.45098), day: (0.788235, 0.807843, 0.831373)) // line.dim #586773 / #c9ced4
     static let hudInk: NSColor = dynamic(dark: (0.666667, 0.713725, 0.74902), day: (0.666667, 0.713725, 0.74902)) // hud.ink #aab6bf / #aab6bf
     static let markNow: NSColor = dynamic(dark: (0.498039, 0.941176, 0.839216), day: (0.058824, 0.611765, 0.501961)) // mark.now #7ff0d6 / #0f9c80
+    /// Hint level normal: value ink.
+    static var hintNormal: NSColor { ink2 }
+    /// Hint level normal: label ink.
+    static var hintNormalLabel: NSColor { ink3 }
+    /// Hint level notice.
+    static var hintNotice: NSColor { info }
+    /// Hint level alert: text.
+    static var hintAlert: NSColor { critText }
+    /// Hint level alert: mark.
+    static var hintAlertMark: NSColor { crit }
     /// Chart series: maker accents and neutral hues, never status hues (STANDARD 3, rule 2).
     static let chartSeries: [NSColor] = [NSColor(srgbRed: 0.415686, green: 0.658824, blue: 1.0, alpha: 1), NSColor(srgbRed: 0.752941, green: 0.54902, blue: 1.0, alpha: 1), NSColor(srgbRed: 0.521569, green: 0.580392, blue: 0.643137, alpha: 1), NSColor(srgbRed: 0.65098, green: 0.862745, blue: 1.0, alpha: 1), NSColor(srgbRed: 0.854902, green: 0.4, blue: 0.760784, alpha: 1), NSColor(srgbRed: 0.709804, green: 0.839216, blue: 0.352941, alpha: 1)]
 }

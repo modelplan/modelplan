@@ -91,3 +91,17 @@ test('every native module that uses UIToken carries the generated file; pure RGB
  for(const [k,v] of have)assert.equal(v,want[k],'DockPluginStatusColour '+k);
  assert.ok(have.length>=2);
 });
+
+test('D516 hint tokens: Settings reader states and overview alerts use hint levels, the Dock has no colour literals',()=>{
+ const settings=read('native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift');
+ assert.doesNotMatch(settings,/UIToken\.warn/,'reader-state phrases are normal ink or notice, never the gauge amber');
+ assert.match(settings,/UIToken\.hintNormal/);assert.match(settings,/UIToken\.hintNotice/);
+ const overview=read('native/ModelPlanInstruments/Sources/ModelPlanInstruments/NeutralOverviewRecipe.swift');
+ assert.doesNotMatch(overview,/UIToken\.warn/);assert.match(overview,/UIToken\.hintAlert/);assert.match(overview,/UIToken\.hintNotice/);
+ const dock=read('native/ModelPlanDock/Native/DockSliverView.swift');
+ assert.doesNotMatch(dock,/\d+\.0\/255/,'DockSliverView takes blue/amber/green from UIToken');
+ assert.match(dock,/UIToken\.warn/);assert.match(dock,/UIToken\.info/);assert.match(dock,/UIToken\.ok/);
+ for(const f of ['native/Sources/ModelPlanPrimitives/UIToken.swift','native/ModelPlanDock/Native/UIToken.swift']){
+  const t=read(f);for(const n of ['hintNormal','hintNormalLabel','hintNotice','hintAlert','hintAlertMark'])assert.match(t,new RegExp('static var '+n+':'),f+' '+n);
+ }
+});

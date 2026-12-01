@@ -32,6 +32,14 @@ export function css(){
  --hint-normal:var(--ink-2);--hint-normal-label:var(--lcd-muted);--hint-notice:var(--trial);--hint-alert:var(--st-crit-text);--hint-alert-mark:var(--st-low)}
 `;
 }
+// D516 hint levels: one token per level, resolved from the table's `hints` section (normal / notice / alert).
+const swiftOf=name=>{const t=TOKENS.colours[name];if(!t)throw new Error('unknown hint token '+name);return t.swift;};
+function hintLines(){const h=TOKENS.hints;return [
+ `    /// Hint level normal: value ink.\n    static var hintNormal: NSColor { ${swiftOf(h.normal.value)} }`,
+ `    /// Hint level normal: label ink.\n    static var hintNormalLabel: NSColor { ${swiftOf(h.normal.label)} }`,
+ `    /// Hint level notice.\n    static var hintNotice: NSColor { ${swiftOf(h.notice.value)} }`,
+ `    /// Hint level alert: text.\n    static var hintAlert: NSColor { ${swiftOf(h.alert.text)} }`,
+ `    /// Hint level alert: mark.\n    static var hintAlertMark: NSColor { ${swiftOf(h.alert.mark)} }`].join('\n');}
 export function swift(){
  const lines=entries.map(([name,t])=>{const [dr,dg,db]=rgb(t.dark),[yr,yg,yb]=rgb(t.day);
   return `    static let ${t.swift}: NSColor = dynamic(dark: (${f(dr)}, ${f(dg)}, ${f(db)}), day: (${f(yr)}, ${f(yg)}, ${f(yb)})) // ${name} ${t.dark} / ${t.day}`;}).join('\n');
@@ -51,6 +59,7 @@ enum UIToken {
         }
     }
 ${lines}
+${hintLines()}
     /// Chart series: maker accents and neutral hues, never status hues (STANDARD 3, rule 2).
     static let chartSeries: [NSColor] = [${series}]
 }

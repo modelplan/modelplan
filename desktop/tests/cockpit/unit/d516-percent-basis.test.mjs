@@ -3,6 +3,7 @@
 // inside a screen. Quota % is remaining by default; resource % is used and its title says so. Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {plans} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
@@ -37,13 +38,18 @@ test('subscription page: every window follows the one basis, colour stays keyed 
  assert.match(used,/lv-low">90%/,'10% left is red in used mode too');
 });
 
-test('engine table: values follow pctMode and the header names the basis (zh and en)',()=>{
- for(const [mode,head] of [['left','head'],['used','headUsed']]){
-  const m=engineModel({accounts:data.accounts,alerts:[],now:NOW},{few:'c3',page:0,scope:null,tint:true,pctMode:mode,redAt:25,ack:null,lang:'en',now:NOW});
-  const values=m.cols.flatMap(c=>c.cells??[]).map(c=>c.value).filter(v=>v!=null);
-  const left=data.accounts.flatMap(a=>a.windows.map(w=>w.remaining));
+test('engine table: values follow pctMode and the header shows the basis (zh and en)',()=>{
+ const left=data.accounts.flatMap(a=>a.windows.map(w=>w.remaining));
+ for(const lang of ['en','zh-CN'])for(const [mode,head] of [['left','head'],['used','headUsed']]){
+  setLanguage(lang);
+  const m=engineModel({accounts:data.accounts,alerts:[],now:NOW},{few:'c3',page:0,scope:null,tint:true,pctMode:mode,redAt:25,ack:null,lang,now:NOW});
+  // the renderer emits cells as a positional object {first, second, other}, not an array
+  const values=m.cols.flatMap(c=>Object.values(c.cells??{})).filter(Boolean).map(c=>c.value).filter(v=>v!=null);
+  assert.ok(values.length>=6,'cells read by position');
   for(const v of values)assert.ok(mode==='left'?left.includes(v):left.includes(100-v),mode+' '+v);
-  assert.ok(tables.en['eng.'+head]&&tables['zh-CN']['eng.'+head]);
+  const html=engineView(m,{changed:new Set(),lang,now:NOW});
+  assert.match(html,new RegExp('data-basis="'+mode+'">'+tables[lang]['eng.'+head].replace('%','%')+'<'),lang+' '+mode);
+  assert.equal((html.match(/lb-basis/g)||[]).length,1);
  }
  assert.equal(tables['zh-CN']['eng.head'],'剩余%');assert.equal(tables['zh-CN']['eng.headUsed'],'已用%');
 });

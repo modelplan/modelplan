@@ -32,7 +32,7 @@ import CoreText
         let notices=display.visibleNotices(limit:3)
         for (i,notice) in notices.notices.enumerated() {
             let rect=CGRect(x:area.minX,y:area.minY+Double(i)*20,width:area.width,height:18)
-            let color=EngineInk(notice.severity == .critical ? UIToken.critText:notice.severity == .amber ? UIToken.warn:UIToken.info)
+            let color=EngineInk(notice.severity == .information ? UIToken.hintNotice:UIToken.hintAlert)
             commands.append(.ellipse(rect:CGRect(x:rect.minX,y:rect.midY-3,width:6,height:6),ink:color))
             text("overview.notice.\(notice.id)",notice.text,rect.insetBy(dx:12,dy:0),color)
             regions.append(.init(id:"overview.notice.\(notice.id)",rect:rect,label:notice.text,
