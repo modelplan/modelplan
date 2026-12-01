@@ -480,7 +480,7 @@ func (l *Ledger) prune(now time.Time) {
 	}
 }
 
-func day(t time.Time) string { return t.Local().Format("2006-01-02") }
+func day(t time.Time) string { return localDayName(t) }
 
 // fileKey: the cursor's key, so the ledger holds no paths.
 func fileKey(p string) string {
@@ -562,9 +562,17 @@ func LockLedgersForCleanup(cache string) (func(), bool) {
 }
 
 func write(p string, b []byte) error {
+	_, err := writeInfo(p, b)
+	return err
+}
+
+// writeInfo is write that also returns the written file's metadata, taken from the temporary
+// file before the rename (the rename keeps its inode, size and time), so it describes this
+// content even if another process replaces the file right after.
+func writeInfo(p string, b []byte) (os.FileInfo, error) {
 	f, err := os.CreateTemp(filepath.Dir(p), ".speed-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
@@ -573,11 +581,16 @@ func write(p string, b []byte) error {
 	if err == nil {
 		err = os.Chmod(f.Name(), 0o600)
 	}
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Stat(f.Name())
+	}
 	if err == nil {
 		err = os.Rename(f.Name(), p)
 	}
 	if err != nil {
 		os.Remove(f.Name())
+		return nil, err
 	}
-	return err
+	return info, nil
 }
