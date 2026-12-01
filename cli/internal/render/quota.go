@@ -139,7 +139,7 @@ var quotaZH = quotaText{
 	Kinds:             map[string]string{"five_hour": "5小时", "weekly": "每周", "monthly": "每月", "spend": "限额", "full": "完整", "unknown": "窗口"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "手填"},
 	Headroom:          map[string]string{"spend": "额度富余：重置前用不完，可以升档", "normal": "额度正常：按 ★ 推荐档用", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知"},
-	Pace:              map[string]string{"surplus": "富余", "on_track": "正常", "tight": "偏紧", "exhausted": "用完", "full": "已满", "reset_passed": "已过重置，等待读数", "unknown": "—"},
+	Pace:              map[string]string{"surplus": "富余", "on_track": "正常", "tight": "偏紧", "exhausted": "用完", "full": "已满 · 可超额", "reset_passed": "已过重置，等待读数", "unknown": "—"},
 	Day:               "天", Hour: "时", Min: "分",
 	RunsOut: "按最近的用量约 %s后用完", RunsOutShort: "≈%s用完",
 	Left: "剩%s", WeekNarrow: "周", RunsOutNarrow: "≈%s",
@@ -160,7 +160,7 @@ var quotaEN = quotaText{
 	Kinds:             map[string]string{"five_hour": "5h", "weekly": "week", "monthly": "month", "spend": "spend", "full": "full", "unknown": "window"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "manual"},
 	Headroom:          map[string]string{"spend": "Surplus: it resets unused, worth stepping up", "normal": "On track: use the ★ effort", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown"},
-	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "tight": "tight", "exhausted": "exhausted", "full": "full", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
+	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "tight": "tight", "exhausted": "exhausted", "full": "full · overage allowed", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
 	Day:               "d", Hour: "h", Min: "m",
 	RunsOut: "at the recent rate, used up in %s", RunsOutShort: "out ~%s",
 	Left: "%s left", WeekNarrow: "wk", RunsOutNarrow: "~%s",
@@ -440,6 +440,8 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 // says tight while plenty is left.
 func leftColour(left float64, pace string) string {
 	switch {
+	case pace == "full": // D507: may run over, so 0% left is not an alarm
+		return okc
 	case left < 10 || pace == "exhausted":
 		return warn
 	case left < 30 || pace == "tight":

@@ -720,6 +720,11 @@ do {
         try expect(DockCardAlertRule.alert(input:input,redBelow:25,now:now)==nil,"a healthy card has no footer")
         input.dataState = .stale
         try expect(DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(2400)],redBelow:25,now:now)==nil,"stale never alerts")
+        // D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, never an alert; the same window without the flag is used up.
+        five.remainingPercent=0;input.windows=[five];input.dataState = .fresh
+        let spent=DockCardAlertRule.alert(input:input,redBelow:25,now:now)
+        try expect(spent?.usedUp == true && spent?.severity == .critical,"a spent window is a used-up red alert")
+        try expect(DockCardAlertRule.alert(input:input,fullWindowIDs:["five"],redBelow:25,now:now)==nil,"a full window (may run over) raises no used-up alert")
     }
     try test("P04 cyclic interpolation keeps exact poses and bounded adjacent weights"){
         for index in 0..<9 {
