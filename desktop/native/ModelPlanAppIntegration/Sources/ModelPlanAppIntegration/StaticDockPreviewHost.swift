@@ -1115,9 +1115,27 @@ struct DockHelpInteraction: Equatable {
         // macrevb-1096-6: a plugin card's header shows the plugin's line mark, the one its ring shows.
         if isPluginCard(id) { return Self.pluginCardMark }
         let view = interactionView
-        guard let key = view.presentedReadingsForChecks[id]?.vendorResourceKey,
-              let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key] else { return nil }
-        return Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled)
+        guard let reading = view.presentedReadingsForChecks[id] else { return nil }
+        // macrev2-1348-2 (b8-owner-11): the card shows what the ring shows: the vendor's white mark, else the same white
+        // monogram (DockVendorFallback) in the standard mark box, never an empty slot.
+        if let key = reading.vendorResourceKey,
+           let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key],
+           let mark = Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled) { return mark }
+        return Self.cardMonogram(reading.name)
+    }
+    /// The ring's fallback monogram (DockVendorFallback.mark) drawn white in the card's square mark box.
+    static func cardMonogram(_ name: String) -> NSImage {
+        let side = cardMarkSize, text = DockVendorFallback.mark(name) as NSString
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            var size = side
+            func attributes() -> [NSAttributedString.Key: Any] { [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: NSColor.white] }
+            var bounds = text.size(withAttributes: attributes())
+            while (bounds.width > rect.width || bounds.height > rect.height) && size > 4 { size -= 0.5; bounds = text.size(withAttributes: attributes()) }
+            text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2), withAttributes: attributes())
+            return true
+        }
+        image.accessibilityDescription = text as String
+        return image
     }
     /// The resource plugin's line mark (DockPluginIcon, the ring's centre) for the card header, in the label ink.
     static let pluginCardMark: NSImage = {
@@ -1137,7 +1155,8 @@ struct DockHelpInteraction: Equatable {
     static func cardMark(_ resource: String, zaiMarkEnabled: Bool) -> NSImage? {
         let side = cardMarkSize
         guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
-              let glyph = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let fitted = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let glyph = DockWhiteMark.whitened(fitted), // b8-owner-10: the card shows the ring's white mark
               glyph.width > 0, glyph.height > 0 else { return nil }
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))

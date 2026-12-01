@@ -699,10 +699,11 @@ public enum EngineDeadlineFacts {
     private func quotaLabel(_ window:RowsWindow) -> String {
         Self.rowLabel(role: window.role, limitKey: window.limitKey, scoped: window.modelScope != nil, name: text(window.label), english: english)
     }
+    /// Limit keys the engine names by what they are: ZCode's MCP allowance, Antigravity's Claude/GPT and Argon groups (b8-owner-1),
+    /// Kiro's two monthly pools, Credit and Agent (D507).
+    static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
-        // D507: Kiro's two monthly pools (Credit, Agent) name themselves too, within the same 6-character budget.
-        let named = scoped || ["mcp", "kiro_credits", "kiro_agentic_requests"].contains(limitKey)
-        if named && name.count <= 6 { return name }
+        if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
