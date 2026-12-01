@@ -19,15 +19,20 @@ for(const zoom of [.85,.96,1])for(const attached of [true,false]){
   expect(await receive(send('shell',{...shell,profile:'closed',attached}))).toBe(true);
   await expect(page.locator('#cockpit')).toHaveAttribute('data-shell','closed');
   await page.evaluate(()=>document.fonts.ready);
-  const [cap,wall]=await page.evaluate(()=>{
-   const rect=selector=>{
-    const r=document.querySelector(selector).getBoundingClientRect();
-    return {x:r.x,top:r.top,right:r.right,bottom:r.bottom};
+  const {cap,wall,backing}=await page.evaluate(()=>{
+   const crown=document.querySelector('.hull-crown'),upper=document.querySelector('.hull-upper');
+   const rect=element=>{
+    const r=element.getBoundingClientRect();
+    return {x:r.x,top:r.top,right:r.right,bottom:r.bottom,height:r.height};
    };
-   return [rect('.hull-crown'),rect('.hull-upper')];
+   const paint=getComputedStyle(crown,'::before');
+   return {cap:rect(crown),wall:rect(upper),backing:{content:paint.content,top:parseFloat(paint.top),bottom:parseFloat(paint.bottom)}};
   });
   const pixel=zoom*2;
-  expect((cap.bottom-wall.top)*pixel,'opaque backing extends at least three device pixels under the joint').toBeGreaterThanOrEqual(3);
+  expect(cap.height).toBeCloseTo(17,0);
+  expect(backing.content).toBe('""');
+  expect((cap.top+backing.top-wall.top)*pixel,'opaque backing begins inside the cap').toBeLessThanOrEqual(-3);
+  expect((cap.bottom-backing.bottom-wall.top)*pixel,'opaque backing extends under the wall').toBeGreaterThanOrEqual(3);
   const pixels=decodeRgba(await page.screenshot({omitBackground:true}));
   const seam=Math.round(wall.top*pixel);
   const from=Math.ceil((cap.x+1)*pixel),through=Math.floor((cap.right-1)*pixel);

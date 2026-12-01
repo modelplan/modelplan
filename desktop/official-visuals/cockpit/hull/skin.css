@@ -11,14 +11,17 @@
 
 :root[data-theme="night"] #cockpit[data-shell="closed"] .mp-title-edge { display: none; }
 
-/* Bridge the fractional-zoom joint with an opaque backing behind the cap and upper walls.
-   The cap art stays at its rack-aligned inset. The backing covers its last two rows and
-   extends three CSS pixels beneath the walls, where the walls paint over it. */
+/* Keep the slab's measured box and rack inset. */
 :root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown {
-  height: 19px;
-  background-image: var(--hull-cap), linear-gradient(#1b1b1a,#1b1b1a);
-  background-size: 620px 17px, 620px 5px;
-  background-position: center -1px, center bottom;
-  background-repeat: no-repeat;
+  background-position: center -1px;
   filter: none;
+}
+
+/* Fill the joint behind the last two rows of cap art and the first three rows of wall. */
+:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 -2px;
+  z-index: -1;
+  background: #1b1b1a;
 }
