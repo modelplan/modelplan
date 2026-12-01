@@ -399,7 +399,7 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .sp-h .website-link{font:10px/15px var(--f-lcd);color:var(--lcd-muted);margin-left:0}.sp-h .website-link:hover{color:var(--lcd-ink)}
 .sp-sub{grid-column:3/-1;grid-row:2;display:flex;gap:0;font:10px/12px var(--f-lcd);color:var(--lcd-muted);min-width:0;overflow:hidden}
 .sp-sub em{color:var(--lcd-muted);overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
-.sp-sub .pl::after{content:' · ';white-space:pre}.sp-sub .src.stale{color:var(--lcd-muted)}
+.sp-sub .pl::after{content:' · ';white-space:pre}.sp-sub .src.stale{color:var(--lcd-muted)}.sp-sub .sp-set{all:unset;cursor:pointer;margin-left:6px;color:var(--lcd-ink);white-space:nowrap}.sp-sub .sp-set:hover{text-decoration:underline}
 .sp-ws{display:grid;row-gap:2px}
 .sp-w{display:grid;grid-template-columns:var(--sp-lbl) minmax(0,1fr) var(--sp-pct,32px) var(--sp-rst);align-items:center;column-gap:6px;height:16px;font:11px/16px var(--f-lcd);white-space:nowrap;cursor:default}
 .sp-w .lbl{font-size:10px;line-height:14px;color:var(--lcd-muted);overflow:hidden;text-overflow:ellipsis}

@@ -26,9 +26,11 @@ export const glyph = (a, white = false) => (a.colourLogo || ['nozzle-p1/zai-whit
 function header(a, ui) {
   // D535 / b8-owner-45: line 1 = mark, name, plan link; line 2 = "{plan} · {n} 分钟前更新" (the plan is dropped when the name already says it).
   const ok = a.state === 'ok', age = a.ageMin;
-  const upd = !ok ? t('mfd.subStale', {t: dhm(age ?? 0)}) : age == null || age < 1 ? t('mfd.subUpdatedNow') : age >= 60 ? t('mfd.subUpdatedH', {h: Math.round(age / 60)}) : t('mfd.subUpdatedM', {m: Math.floor(age)});
+  // D516 empty state: a subscription with no current or retained reading says so and offers Settings; it is not stale and not loading.
+  const none = a.state === 'none';
+  const upd = none ? t('mfd.subNoData') : !ok ? t('mfd.subStale', {t: dhm(age ?? 0)}) : age == null || age < 1 ? t('mfd.subUpdatedNow') : age >= 60 ? t('mfd.subUpdatedH', {h: Math.round(age / 60)}) : t('mfd.subUpdatedM', {m: Math.floor(age)});
   const plan = a.plan && !String(a.name).toLowerCase().includes(String(a.plan).toLowerCase()) ? a.plan : '';
-  return `<div class="sp-h" style="--acc:${a.colour}"><i class="acc" aria-hidden="true"></i>${glyph(a, true)}<b>${esc(a.name)}</b>${a.vendor === 'unknown' ? '' : secondaryLink(planUrl(a.vendor),websiteWords(ui.lang).plans)}<div class="sp-sub">${plan ? `<em class="pl">${esc(plan)}</em>` : ''}<em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${ok ? '' : 'stale'}">${esc(upd)}</em></div></div>`;
+  return `<div class="sp-h" style="--acc:${a.colour}"><i class="acc" aria-hidden="true"></i>${glyph(a, true)}<b>${esc(a.name)}</b>${a.vendor === 'unknown' ? '' : secondaryLink(planUrl(a.vendor),websiteWords(ui.lang).plans)}<div class="sp-sub">${plan ? `<em class="pl">${esc(plan)}</em>` : ''}<em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${ok ? '' : 'stale'}">${esc(upd)}</em>${none ? `<button type="button" class="sp-set" data-settings>${esc(t('openSettings'))}</button>` : ''}</div></div>`;
 }
 
 /* ---------- 概况 ---------- */

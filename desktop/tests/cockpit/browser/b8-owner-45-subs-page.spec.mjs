@@ -114,3 +114,36 @@ for(const locale of ['en','zh-CN'])for(const [name,{range,...f}] of STATES)
   const fit=await page.locator('.sp-now').evaluate(e=>{e.style.setProperty('flex','none','important');e.style.setProperty('height','185px','important');e.style.setProperty('width','320px','important');return [e.scrollHeight,e.clientHeight];});
   expect(fit[0],name+' scrollHeight '+fit[0]+' / clientHeight '+fit[1]).toBeLessThanOrEqual(fit[1]+1);
  });
+
+test('b8-owner-45 macrevc-1403-1: a scoped weekly window and a 31-day monthly window take their dots from the wire duration',async({page})=>{
+ const data=fixture({week:80,five:60,fiveIn:150,weekIn:5000});const a=data.projection.rows[0].accounts[0];
+ const [w0,w1]=a.windows;
+ Object.assign(w1,{id:'weekly:604800:main:main:1',role:'weekly',durationSeconds:604800,limitKey:'main',poolKey:'main',modelScope:{models:['opus']},label:{en:'Opus weekly',zh:'Opus 每周'},remainingPercent:50,resetsAt:iso(3000)});
+ Object.assign(w0,{id:'monthly:2678400:main:main',role:'monthly',durationSeconds:31*86400,limitKey:'main',poolKey:'main',label:{en:'Monthly',zh:'每月'},remainingPercent:70,resetsAt:iso(30*1440)});
+ await open(page,data);
+ const fracs=await page.locator('.sp-w .td').evaluateAll(els=>els.map(e=>Number(e.dataset.frac)));
+ expect(fracs.length,'both windows carry dots').toBe(2);
+ expect(fracs.some(f=>Math.abs(f-3000/10080)<0.001),'scoped weekly uses 7 days').toBe(true);
+ expect(fracs.some(f=>Math.abs(f-30/31)<0.001),'31-day month uses the wire duration, not 30 days').toBe(true);
+});
+test('b8-owner-45 macrevc-1403-2: a subscription with no reading says no data yet and opens Settings',async({page})=>{
+ const data=fixture();const a=data.projection.rows[0].accounts[0];Object.assign(a,{valueState:'none',windows:[],observedAt:null});
+ await open(page,data);
+ await expect(page.locator('.sp-sub .src')).toHaveText('No data yet');await expect(page.locator('.sp-sub .src.stale')).toHaveCount(1);
+ await page.locator('.sp-sub [data-settings]').click();
+ expect(await page.evaluate(()=>window.posted.some(m=>JSON.stringify(m).includes('openSettings')))).toBe(true);
+});
+
+test('b8-owner-45 macrevc-1403-4: the auto-expanded single subscription shows one credits chip',async({page})=>{
+ const data=fixture({week:50,credits:993});
+ await page.addInitScript(()=>{window.posted=[];window.webkit={messageHandlers:{cockpit:{postMessage(m){window.posted.push(m);}}}};});
+ await page.clock.setFixedTime(new Date(NOW));
+ await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
+ expect(await receive(send('load',{appearance:{...appearance,locale:'en'},shell:{...shell,range:'7d'},redBelow:25}))).toBe(true);
+ expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);
+ await page.getByRole('button',{name:'Plans',exact:true}).click();
+ await expect(page.locator('.sp-now')).toBeVisible();
+ await expect(page.locator('.sp-rs .pill.cr')).toHaveCount(1);
+});
