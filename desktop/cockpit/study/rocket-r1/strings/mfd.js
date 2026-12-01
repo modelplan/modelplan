@@ -61,7 +61,7 @@ register('mfd', {
   since: ['line', '从 {d} 开始记录', 'Recorded since {d}'],
   noRecord: ['lcd', '无记录', 'No record'],
   importedDay: ['lcd', '已导入', 'Imported'],
-  importedPart: ['lcd', '含已导入 {v}', 'incl. imported {v}'],
+  importedPart: ['line', '含已导入 {v}', 'incl. imported {v}'],
   moreAlerts: ['lcd', '+{n} ▸', '+{n} ▸'],
   alResetAnn: ['alert', '{s} 官方额度重置 · 预计 {at}', '{s} official limit reset · expected {at}'], // D474 §3.2: 预计 = an official time (约 only for ≈$)
   alResetSoon: ['alert', '{s} 官方额度重置 · 待定', '{s} official limit reset · time TBA'],
@@ -155,8 +155,8 @@ register('mfd', {
   cmpTitle: ['line', '档位 · {m}', 'Effort · {m}'],
   // WP-05 (V1-FINAL §8.5): the model's 7-day use right of the title (≈$ only when an estimated cost exists), the idle hint,
   // the single-effort line and the AA reference (D292: a reference beside our ability score, never the share itself)
-  cmpUse: ['lcd', '7天 {t} · 占 {p}%', '7d {t} · {p}%'],
-  cmpUseCost: ['lcd', '7天 {t} · {c} · 占 {p}%', '7d {t} · {c} · {p}%'],
+  cmpUse: ['line', '7天 {t} · 占 {p}%', '7d {t} · {p}%'],
+  cmpUseCost: ['line', '7天 {t} · {c} · 占 {p}%', '7d {t} · {c} · {p}%'],
   cmpHintIdle: ['text', '点一个档位或拖推杆来试', 'Click an effort or drag the fader to try it'],
   cmpHintIdleShort: ['text', '点档位或拖推杆来试', 'Click or drag to try'],
   cmpTrialNoteShort: ['text', '只是试算', 'Trial only'],

@@ -108,7 +108,7 @@ register('eng', {
   cards: ['lcd', '↺{n}', '↺{n}'],
   credits: ['lcd', '{n}点', '{n} cr'],
   // D474 §3.1 (CKP-ENG-52, C24, C43): the reserve's amber clause says how many expire and when, within 48 h only.
-  expires: ['lcd', '{n} 次 {t} 后到期', {"one": "{n} expires in {t}", "other": "{n} expire in {t}"}],
+  expires: ['line', '{n} 次 {t} 后到期', {"one": "{n} expires in {t}", "other": "{n} expire in {t}"}],
   expiresShort: ['lcd', '{t}到期', '{n} exp. {t}'],
   expiresNarrowest: ['lcd', '{t}到期', 'reset exp. {t}'],
   // D466: the reserve's blue "+1" (a banked reset confirmed during its news clock) and the key's one blue news dot.
