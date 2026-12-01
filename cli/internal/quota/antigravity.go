@@ -301,6 +301,9 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		if err != nil || len(b) > nativeMaxBody {
 			fail.Error = antigravityNext("upstream_changed")
 			fail.ErrorCode = "schema_changed"
+			if err != nil {
+				fail.ErrorCode = transportErrorCode(err) // macrevb-1356-4: a reply cut off is a transport failure
+			}
 			return nil, &fail
 		}
 		if sink != nil {
