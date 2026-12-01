@@ -129,7 +129,16 @@ test('b8-owner-45 macrevc-1403-1: a scoped weekly window and a 31-day monthly wi
 test('b8-owner-45 macrevc-1403-2: a subscription with no reading says no data yet and opens Settings',async({page})=>{
  const data=fixture();const a=data.projection.rows[0].accounts[0];Object.assign(a,{valueState:'none',windows:[],observedAt:null});
  await open(page,data);
- await expect(page.locator('.sp-sub .src')).toHaveText('No data yet');await expect(page.locator('.sp-sub .src.stale')).toHaveCount(1);
+ await expect(page.locator('.sp-sub .src')).toHaveText('No data yet');
+ });
+test('b8-owner-45 macrevc-1403-2 zh: the empty header says 还没有读数, never 暂无',async({page})=>{
+ const data=fixture();Object.assign(data.projection.rows[0].accounts[0],{valueState:'none',windows:[],observedAt:null});
+ await open(page,data,{locale:'zh-CN'});
+ await expect(page.locator('.sp-sub .src')).toHaveText('还没有读数');
+});
+test('b8-owner-45 macrevc-1403-2 settings: the no-data header opens Settings',async({page})=>{
+ const data=fixture();Object.assign(data.projection.rows[0].accounts[0],{valueState:'none',windows:[],observedAt:null});
+ await open(page,data);await expect(page.locator('.sp-sub .src.stale')).toHaveCount(1);
  await page.locator('.sp-sub [data-settings]').click();
  expect(await page.evaluate(()=>window.posted.some(m=>JSON.stringify(m).includes('openSettings')))).toBe(true);
 });

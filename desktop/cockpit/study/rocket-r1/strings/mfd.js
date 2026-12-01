@@ -98,7 +98,7 @@ register('mfd', {
   subUpdatedM: ['line', '{m} 分钟前更新', 'Updated {m} min ago'],
   subUpdatedH: ['line', '{h} 小时前更新', 'Updated {h} h ago'],
   subStale: ['line', '读数过期 · {t} 前', 'Stale · {t} ago'],
-  subNoData: ['line', '暂无读数', 'No data yet'],
+  subNoData: ['line', '还没有读数', 'No data yet'],
   subResetIn: ['line', '{t} 后重置', 'resets in {t}'],
   subResetAt: ['line', '{at} 重置', 'resets {at}'],
   subLeft: ['line', '剩 {r}%', '{r}% left'],
