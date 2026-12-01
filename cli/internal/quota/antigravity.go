@@ -176,8 +176,10 @@ func antigravityCSRF(s string) bool {
 }
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer)
-	if !ok {
+	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
+		return fetchAntigravityServer(ctx, c, s, now)
+	}
+	{
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
 		if err != nil {
 			e.Error = antigravityNext("not_detected")
@@ -190,13 +192,25 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		if len(servers) != 1 {
-			e.Error = antigravityNext("not_supported_yet")
-			e.ErrorCode = "unsupported_login"
-			return e
+		// Antigravity.app, the IDE and Gemini.app's background agent can run together and only one
+		// answers (Token Monitor probe.js tries every process; Pulse 5fccaa8): try each, first reading wins.
+		// When none answers, the most specific failure is kept over a plain unsupported_login.
+		var best codexbarEntry
+		for i, s := range servers {
+			got := fetchAntigravityServer(ctx, c, s, now)
+			if got.Status == "ok" {
+				return got
+			}
+			if i == 0 || (best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login") {
+				best = got
+			}
 		}
-		s = servers[0]
+		return best
 	}
+}
+
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)

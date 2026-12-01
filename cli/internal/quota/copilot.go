@@ -249,6 +249,9 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			Remaining *float64 `json:"remainingPercentage"`
 			Reset     string   `json:"resetDate"`
 			Unlimited bool     `json:"isUnlimitedEntitlement"`
+			// SDK AccountQuotaSnapshot: overage counts requests beyond the entitlement; the bool says whether use may continue.
+			Overage        *int64 `json:"overage"`
+			OverageAllowed *bool  `json:"overageAllowedWithExhaustedQuota"`
 		} `json:"quotaSnapshots"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
@@ -278,6 +281,22 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 				used := float64(*q.Used) / float64(*q.Limit) * 100
 				w.UsedPercent = &used
 			}
+			// A seat above its allowance (350/300) is 100% plus an honest overrun, never 117%.
+			if w.UsedPercent != nil && *w.UsedPercent > 100 {
+				hundred := 100.0
+				w.UsedPercent = &hundred
+			}
+			var over int64
+			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
+				over = *w.Requests.Used - *q.Limit
+			}
+			if q.Overage != nil && *q.Overage > over {
+				over = *q.Overage
+			}
+			if over > 0 {
+				w.Requests.Over = &over
+			}
+			w.OverageAllowed = q.OverageAllowed
 		} else if q.Unlimited || (q.Limit != nil && *q.Limit == -1) {
 			if w.Requests == nil {
 				w.Requests = &RequestUsage{}

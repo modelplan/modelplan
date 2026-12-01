@@ -262,3 +262,31 @@ func TestAntigravityVerifiedLoopbackBypassesSuppliedProxy(t *testing.T) {
 		t.Fatal("caller transport was mutated")
 	}
 }
+
+// Several language_server processes (Antigravity.app plus Gemini.app's agent) used to read "not supported":
+// every matching server is tried and the first that answers wins (Token Monitor probe.js).
+func TestAntigravityTriesEveryServer(t *testing.T) {
+	isolateHome(t)
+	dead, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "nope", 500) })
+	live, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(antigravityFixture)) })
+	ps := func(first, second AntigravityServer) []byte {
+		return []byte(fmt.Sprintf("%d %d language_server language_server --app_data_dir antigravity --csrf_token tok-a --extension_server_port %d\n%d %d language_server language_server --app_data_dir antigravity-ide --csrf_token tok-b --extension_server_port %d\n",
+			first.PID, os.Getuid(), first.Port, second.PID+1, os.Getuid(), second.Port))
+	}
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	for _, order := range [][2]AntigravityServer{{dead, live}, {live, dead}} {
+		raw := ps(order[0], order[1])
+		antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return raw, nil }
+		e := fetchAntigravity(context.Background(), nil, "", "", now)
+		if e.Status != "ok" || len(e.Windows) != 2 {
+			t.Fatalf("order %v: %+v", order, e)
+		}
+	}
+	// Nobody answers: the failure is reported, not "not supported yet".
+	raw := ps(dead, dead)
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return raw, nil }
+	if e := fetchAntigravity(context.Background(), nil, "", "", now); e.Status != "error" || e.ErrorCode == "" {
+		t.Fatalf("%+v", e)
+	}
+}
