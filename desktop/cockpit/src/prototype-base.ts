@@ -94,7 +94,7 @@ export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|nul
     ['--fd',(.19+(j*37%5)*.017).toFixed(3)+'s'],
     ...flameDynamics(j)] as const)b.style.setProperty(k,v);
    const glow=document.createElement('i');glow.className='bz-glow';const line=document.createElement('i');line.className='bz-line';b.append(glow,line);
-   // D85: a working bell shows the study's in-mouth glow only; no flame or plume.
+   // D294: a working bell shows the subscription-colour wash and faint cone independently of thrust.
    if(z.state==='work'){const sheet=document.createElement('i');sheet.className='bz-sheet';b.append(sheet);}
    // D454/D459: every nozzle hangs the owner's blue flame (official edition; the community edition hides it). Its kind is
    // the cockpit's thrust (#cockpit[data-thrust], view.ts), never the subscription's output, which is the sheet's glow.

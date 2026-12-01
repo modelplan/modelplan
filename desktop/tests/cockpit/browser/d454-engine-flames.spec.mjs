@@ -6,8 +6,7 @@ import {visualFixture} from '../visual-fixture.mjs';
 // D454 (owner 2026-11-26): the official bells hang the owner's blue flame set. D459 (owner 2026-11-26, amended): two
 // layers per bell. The flame is the cockpit's own thrust, the same on every nozzle: docked = ember, the host igniting
 // (launch burn after a detach, put-back flight, catch-zone approach) = full thrust, detached and parked = out (D468 replaces D459's short flame: a ~0.4 s fade, then nothing, no ember). The
-// subscription's output is a soft glow in its own colour at the mouth, only while the cockpit is docked at rest (ember)
-// and that subscription works; under a full flame or when out it is hidden. D450: nothing moves unless the page is active,
+// subscription's output has its own working light at rest, attached or detached, and yields during full thrust (D294). D450: nothing moves unless the page is active,
 // open and not reduced.
 test.use({deviceScaleFactor:2});
 function data(){
@@ -62,7 +61,7 @@ test('D459 docked: ember on every nozzle, the working subscriptions glow in thei
 
 const gone=page=>page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].every(f=>{const s=getComputedStyle(f);return s.visibility==='hidden'&&s.opacity==='0'&&f.getAnimations({subtree:true}).length===0;}));
 
-test('D459 launch, parked, landing: full while the host ignites, out when parked (D468), ember once docked; the glow only docked',async({page})=>{
+test('D459 launch, parked, landing: full while the host ignites, out when parked (D468), ember once docked; the working light at rest',async({page})=>{
  const host=await open(page);
  const state=async()=>{const v=await read(page);return {thrust:v.thrust,flames:[...new Set(v.nozzles.map(n=>kind(n.flame.image)))],glow:v.nozzles.filter(n=>n.glow?.shown).length};};
  // Launch: the host detaches and ignites the launch burn.
@@ -79,11 +78,11 @@ test('D459 launch, parked, landing: full while the host ignites, out when parked
   const r={names:f.map(n=>getComputedStyle(n).animationName),a:at(100),b:at(300)};f.forEach(n=>n.getAnimations().forEach(a=>a.finish()));return r;});
  expect(fade.names.every(n=>n==='cockpit-flame-out')).toBe(true);
  fade.a.forEach((v,i)=>{expect(v).toBeGreaterThan(0.1);expect(v).toBeLessThan(1);expect(fade.b[i]).toBeGreaterThan(0);expect(fade.b[i]).toBeLessThan(v);});
- // D468: the flame fades (0.4 s) and stays out: hidden, no ember, no glow, nothing animating, however long it stays parked.
+ // D468: the flame fades (0.4 s) and stays out. Activities keep their separate working light when parked.
  await expect.poll(()=>gone(page),{timeout:5000}).toBe(true);
  await page.waitForTimeout(2000);
  expect(await gone(page)).toBe(true);
- expect((await state()).glow).toBe(0);
+ expect((await state()).glow).toBe(2);
  // Put back: the flight home burns full thrust, then the latch docks it.
  await host.ignite(true);
  expect(await state()).toEqual({thrust:'full',flames:['full'],glow:0});
@@ -202,11 +201,12 @@ test('D468 under Reduce Motion the flame is out at once after the burn: no fade,
  expect(await gone(page)).toBe(true);
 });
 
-test('D468 a page opened detached has its flame out: no short flame, no ember, no glow',async({page})=>{
+test('D468 a page opened detached shows working light with the flame out',async({page})=>{
  await open(page,{attached:false});
  const v=await read(page);
  expect(v.thrust).toBe('out');
- expect(v.nozzles.every(n=>!n.glow?.shown&&n.flame.anim==='none')).toBe(true);
+ expect(v.nozzles.filter(n=>n.glow?.shown).length).toBe(2);
+ expect(v.nozzles.every(n=>n.flame.anim==='none')).toBe(true);
  expect(await gone(page)).toBe(true);
 });
 
