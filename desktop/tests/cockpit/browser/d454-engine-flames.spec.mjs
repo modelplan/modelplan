@@ -143,6 +143,21 @@ test('b7-owner-11i full thrust shows one jet per nozzle: the strip is a translat
  expect(seen.size).toBeGreaterThan(1);
 });
 
+// b8-owner-42 (owner, build 8): "three static images" during attach and detach. The transition runs with the cockpit visible but usually not the key window
+// (a menu-bar click or shortcut), so the burn must run its animations there, and the frame sequence must not be a short fixed loop.
+test('b8-owner-42 during attach/detach (visible, not key) every flame runs its flipbook, breath and flicker, and the flipbook is uneven',async({page})=>{
+ const host=await open(page);
+ await host.shell({attached:false});await host.ignite(true);
+ await host.window({visible:true,occluded:false,key:false});
+ const r=await page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].map(f=>{
+  const as=f.getAnimations({subtree:true}),flip=as.find(a=>a.animationName==='cockpit-flame-flip'),ks=flip?flip.effect.getKeyframes():[];
+  const offs=ks.map(k=>k.computedOffset),gaps=offs.slice(1).map((o,i)=>+(o-offs[i]).toFixed(3));
+  return {playing:as.length>=3&&as.every(a=>a.playState==='running'),names:as.map(a=>a.animationName).sort(),holds:ks.length,distinctGaps:new Set(gaps).size,frames:new Set(ks.map(k=>k.translate)).size};}));
+ expect(r.length).toBeGreaterThanOrEqual(4);
+ for(const n of r){expect(n.playing).toBe(true);expect(n.names).toEqual(['cockpit-flame-breathe','cockpit-flame-flicker','cockpit-flame-flip']);
+  expect(n.holds).toBeGreaterThanOrEqual(12);expect(n.distinctGaps).toBeGreaterThanOrEqual(5);expect(n.frames).toBe(3);}
+});
+
 // macrev2-1292-3: the fade runs once per full->out transition. After it has finished, nothing may bring the flame back.
 async function parkedAfterFade(page){
  const host=await open(page);
@@ -224,11 +239,11 @@ test('D454 per-nozzle dynamics: full thrust gives each nozzle its own subtle tim
  for(const x of t){expect(x.names).toBe('cockpit-flame-breathe, cockpit-flame-flicker');expect(x.flip).toBe('cockpit-flame-flip');}
  for(const k of ['dur','delay','fp','fb','fl'])expect(new Set(t.map(x=>x[k])).size,k).toBeGreaterThan(Math.min(t.length,4)-1);
  for(const x of t){
-  const fps=4/parseFloat(x.fp);expect(fps).toBeGreaterThan(8.9);expect(fps).toBeLessThan(11.1);
+  const fps=12/parseFloat(x.fp);expect(fps).toBeGreaterThan(8.9);expect(fps).toBeLessThan(11.1);
   expect(parseFloat(x.fb)).toBeGreaterThanOrEqual(1.1);expect(parseFloat(x.fb)).toBeLessThanOrEqual(1.9);
   expect(x.props.filter(p=>!['translate','scale','opacity'].includes(p))).toEqual([]);
   // Amplitude from the keyframe definitions (not live values, which depend on the animation phase).
-  expect(x.ks.flat()).toEqual(expect.arrayContaining(['1 0.965','1 1.035','1']));
+  expect(x.ks.flat()).toEqual(expect.arrayContaining(['1 0.9','1.02 1.1','1']));
  }
  if(process.env.FLAME_FRAMES){const r=await page.evaluate(()=>{const b=document.querySelector('.ck-base').getBoundingClientRect();return {y:b.top};});
   for(let i=0;i<30;i++){await page.evaluate(t=>document.getAnimations().forEach(a=>{a.pause();a.currentTime=t;}),i*100);

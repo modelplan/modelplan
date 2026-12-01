@@ -56,9 +56,12 @@
 @media (prefers-reduced-motion:no-preference){
 html:not([data-reduce-motion="true"]) #cockpit[data-thrust="out"][data-fade="true"] .ck-base .bz-flame{animation:cockpit-flame-out .4s linear}
 }
-/* Flipbook: frames 1-2-3-2 at 9 fps (a ping-pong, so no jump from the last frame to the first), a negative per-bell delay so
+/* Flipbook: 12 uneven holds of the three frames, 9-11 holds a second on average (see the keyframes), a negative per-bell delay so
    the nozzles never flip together. Only on an active, open page without Reduce Motion (D450); everything else holds the still. */
-@keyframes cockpit-flame-flip{0%{translate:0 0}25%{translate:-33.3333% 0}50%{translate:-66.6667% 0}75%{translate:-33.3333% 0}}
+/* b8-owner-42 (owner, build 8): "three static images". A fixed 1-2-3-2 loop at 9 fps repeats every 0.44 s, and a burn is only 0.6-1.2 s, so it read as three
+   pictures swapping. The sequence is now 12 uneven holds (6-12 % of the loop each) in a non-repeating-looking order (frames 0, 1 and 2 of the strip,
+   jumps allowed: the art is turbulence, not a path), so the eye finds no beat. --fp is the whole 12-hold loop (12 / fps). Holds stay exact frame offsets. */
+@keyframes cockpit-flame-flip{0%{translate:-33.3333% 0}6%{translate:0 0}15%{translate:-33.3333% 0}21%{translate:-66.6667% 0}33%{translate:0 0}40%{translate:-66.6667% 0}52%{translate:-33.3333% 0}58%{translate:0 0}69%{translate:-66.6667% 0}77%{translate:-33.3333% 0}88%{translate:-66.6667% 0}94%{translate:0 0}}
 /* Per-nozzle dynamics (owner: subtle, never very different), full thrust only: same frame order everywhere; b7-owner-11i (owner 11-29): the burn runs while the page is VISIBLE, not only while it is the key
    window of the active app: cockpit.css switches every animation off while data-active is not true, so this one rule is !important and
    more specific than that switch (the launch burn is host-timed and short, and a launch from the shortcut or while another app has focus left the
@@ -66,8 +69,10 @@ html:not([data-reduce-motion="true"]) #cockpit[data-thrust="out"][data-fade="tru
    flip period (8.4-9.6 fps), a phase offset, a length breath (scaleY about the root, 1.2-1.8 s) and a brightness flicker
    (opacity 0.95-1), set deterministically per bell index by prototype-base.ts. Transform (scale) and opacity only. */
 #cockpit[data-thrust="full"] .ck-base .bz-flame{transform-origin:50% 0}
-@keyframes cockpit-flame-breathe{0%{scale:1 .965}100%{scale:1 1.035}}
-@keyframes cockpit-flame-flicker{0%{opacity:var(--fmin,.88)}100%{opacity:1}}
+/* b8-owner-42: the length gutters and the jet narrows and swells unevenly (uneven stops, length +-10 %, width +-3 %, root stays on the mouth); the brightness
+   gutters through several dips per cycle instead of one slow ease between two levels. Scale and opacity only, still full thrust only. */
+@keyframes cockpit-flame-breathe{0%{scale:1 .9}18%{scale:1.03 1.06}37%{scale:.97 .95}58%{scale:1.02 1.1}79%{scale:.98 .98}100%{scale:1 .92}}
+@keyframes cockpit-flame-flicker{0%{opacity:var(--fmin,.8)}13%{opacity:1}29%{opacity:.9}44%{opacity:var(--fmin,.8)}61%{opacity:1}77%{opacity:.88}100%{opacity:var(--fmin,.8)}}
 @media (prefers-reduced-motion:no-preference){
 html:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame{animation:cockpit-flame-breathe calc(var(--fb,1.5s) / 2) ease-in-out var(--fbo,0s) infinite alternate,cockpit-flame-flicker calc(var(--fl,1s) / 2) ease-in-out var(--flo,0s) infinite alternate!important}
 html:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame::before{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite!important}
