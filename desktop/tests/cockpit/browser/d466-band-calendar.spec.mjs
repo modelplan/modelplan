@@ -175,7 +175,8 @@ test('D466 keyboard: Tab walks the band column by column and ends each column on
  for(let i=0;i<14;i++){
   stops.push(await page.evaluate(()=>{const e=document.activeElement,c=e.closest('.ec[data-col]');if(!c)return null;
    return {col:[...document.querySelectorAll('.eng-cols > .ec[data-col]')].indexOf(c),kind:e.classList.contains('ec-strip')?'strip':e.classList.contains('qcell')?'cell':e.classList.contains('qrow-t')?'range':e.classList.contains('qrow-r')?'reserve':'other'};}));
-  await page.keyboard.press('Tab');
+  // macOS WebKit's default Tab skips buttons. Option-Tab walks the full focus order.
+  await page.keyboard.press(process.platform==='darwin'?'Alt+Tab':'Tab');
  }
  const seq=stops.filter(Boolean);
  const firstStrip=seq.findIndex(x=>x.kind==='strip');

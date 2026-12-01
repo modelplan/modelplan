@@ -111,8 +111,14 @@ func attachCalendar(s *store.Store, m manifest, d *digest.Digest) {
 	if err != nil {
 		return
 	}
-	r, _ := supplement(m, "rules", rules)
-	c, _ := supplement(m, "calendar", calendar)
+	r, err := supplement(m, "rules", rules)
+	if err != nil {
+		return
+	}
+	c, err := supplement(m, "calendar", calendar)
+	if err != nil {
+		return
+	}
 	intervals, from, to, err := digest.CalendarIntervals(r, c)
 	if err != nil {
 		return
@@ -146,15 +152,19 @@ func attachCalendar(s *store.Store, m manifest, d *digest.Digest) {
 // Backfill an older cache on an explicit/interval sync even if the pointer did
 // not change. Cache-only Load never fetches or writes a missing supplement.
 func (c *Client) syncCachedCalendar(ctx context.Context, st store.State) {
-	mb, err := os.ReadFile(c.Store.ManifestPath(st.PublicationID))
-	if err != nil || sum(mb) != st.ManifestHash {
-		return
+	if m, ok := calendarManifest(c.Store, st); ok {
+		c.syncCalendar(ctx, m, map[string]bool{})
 	}
+}
+
+func calendarManifest(s *store.Store, st store.State) (manifest, bool) {
 	var m manifest
-	if json.Unmarshal(mb, &m) != nil || m.PublicationID != st.PublicationID {
-		return
+	mb, err := os.ReadFile(s.ManifestPath(st.PublicationID))
+	if err != nil || sum(mb) != st.ManifestHash {
+		return m, false
 	}
-	c.syncCalendar(ctx, m, map[string]bool{})
+	ok := json.Unmarshal(mb, &m) == nil && m.PublicationID == st.PublicationID
+	return m, ok
 }
 
 // LoadWindows is the cache-only public calendar view. Ordinary publication,
@@ -164,12 +174,7 @@ func LoadWindows(s *store.Store) (*digest.Digest, store.State, error) {
 	if err != nil {
 		return d, st, err
 	}
-	mb, err := os.ReadFile(s.ManifestPath(st.PublicationID))
-	if err != nil || sum(mb) != st.ManifestHash {
-		return d, st, nil
-	}
-	var m manifest
-	if json.Unmarshal(mb, &m) == nil && m.PublicationID == d.PublicationID {
+	if m, ok := calendarManifest(s, st); ok {
 		attachCalendar(s, m, d)
 	}
 	return d, st, nil

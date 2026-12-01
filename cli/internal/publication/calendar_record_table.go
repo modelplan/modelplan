@@ -8,7 +8,7 @@ import (
 
 var errCalendarTable = errors.New("calendar: invalid record table")
 
-// Expand only the signed publication's record-table-v1 representation. The
+// Expand only the verified publication's record-table-v1 representation. The
 // expanded output is bounded separately from the downloaded envelope because
 // one table entry can be referenced repeatedly.
 func expandCalendarTable(raw json.RawMessage) (json.RawMessage, error) {

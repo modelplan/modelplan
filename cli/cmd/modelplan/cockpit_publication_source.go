@@ -28,7 +28,7 @@ func loadCockpitPublication(ctx context.Context, st *store.Store) (*digest.Diges
 	}
 	load := publication.LoadShared // read only (WP-17)
 	if appserver.CockpitPeakCalendarEnabled(ctx) {
-		load = publication.LoadWindows
+		load = publication.LoadSharedWindows
 	}
 	d, _, err := load(st)
 	if err := ctx.Err(); err != nil {

@@ -191,7 +191,7 @@ func calendarPeaks(d *digest.Digest, plan string, matches, tentative func(*diges
 	from, until := now.Add(-24*time.Hour), now.Add(horizon)
 	type interval struct{ start, end time.Time }
 	byTime := map[interval]Peak{}
-	add := func(w *digest.MultiplierWindow, supplement bool) {
+	add := func(w *digest.MultiplierWindow) {
 		if w.Kind != "peak" || w.Multiplier == nil || !matches(w) {
 			return
 		}
@@ -205,19 +205,19 @@ func calendarPeaks(d *digest.Digest, plan string, matches, tentative func(*diges
 		if w.Status != "CONFIRMED" || tentative(w) || len(w.Conditions) > 0 || len(w.MinClientVersions) > 0 || w.RequiresQuotaAvailable {
 			status = "TENTATIVE"
 		}
-		if prior, ok := byTime[key]; ok && (!supplement || prior.Status == "TENTATIVE") {
+		if prior, ok := byTime[key]; ok && prior.Status == "CONFIRMED" {
 			return
 		}
 		byTime[key] = Peak{Plan: plan, StartsAt: key.start, EndsAt: &key.end, Status: status}
 	}
 	for i := range d.CalendarIntervals {
-		add(&d.CalendarIntervals[i], true)
+		add(&d.CalendarIntervals[i])
 	}
 	// The expanded feed is authoritative when it covers this scope. A short
 	// multiplier interval can be split across the publication's date boundary.
 	if len(byTime) == 0 {
 		for i := range d.Multipliers {
-			add(&d.Multipliers[i], false)
+			add(&d.Multipliers[i])
 		}
 	}
 	out := make([]Peak, 0, len(byTime))

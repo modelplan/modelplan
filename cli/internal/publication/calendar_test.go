@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -204,5 +206,71 @@ func TestCalendarSupplementFailureKeepsVerifiedClient(t *testing.T) {
 				t.Fatal("current verified rate lost or future invented", groups)
 			}
 		})
+	}
+}
+
+func TestLoadSharedWindowsReusesTheVerifiedSupplementAndFollowsReplacement(t *testing.T) {
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, now, calendarHash, hits := calendarServer(t, "compact")
+	client, err := publication.New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Now = func() time.Time { return now }
+	ctx := context.Background()
+	if _, err := client.Sync(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	// The checksum memo deliberately rechecks files with recent timestamps.
+	past := time.Now().Add(-time.Hour)
+	if err := filepath.WalkDir(st.Dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		return os.Chtimes(path, past, past)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := hits.Load()
+	base, _, err := publication.LoadShared(st)
+	if err != nil || len(base.CalendarIntervals) != 0 {
+		t.Fatal("read client digest", err)
+	}
+	first, _, err := publication.LoadSharedWindows(st)
+	if err != nil || len(first.CalendarIntervals) != 1 {
+		t.Fatal("read verified supplement", err)
+	}
+	again, _, err := publication.LoadSharedWindows(st)
+	if err != nil || first != again || len(base.CalendarIntervals) != 0 {
+		t.Fatal("verified supplement should be reused separately from client digest", err)
+	}
+	if hits.Load() != before {
+		t.Fatal("cockpit cache read used the network")
+	}
+	path := st.ObjectPath(calendarHash)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	missing, _, err := publication.LoadSharedWindows(st)
+	if err != nil || len(missing.CalendarIntervals) != 0 {
+		t.Fatal("removed supplement survived cache invalidation", err)
+	}
+	if _, err := client.Sync(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	restored, _, err := publication.LoadSharedWindows(st)
+	if err != nil || len(restored.CalendarIntervals) != 1 {
+		t.Fatal("304 did not restore the supplement", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"altered":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	damaged, _, err := publication.LoadSharedWindows(st)
+	if err != nil || len(damaged.CalendarIntervals) != 0 {
+		t.Fatal("altered supplement survived cache invalidation", err)
 	}
 }
