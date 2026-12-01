@@ -300,7 +300,7 @@ public enum SettingsCatalogue {
         .init(.readerDetails,"Reader status","读取状态","Source and reading times for admitted readers.","已授权读取器的来源与读取时间。"),
         .init(.refreshHistory,"Recent refreshes","最近刷新","Recent admitted refresh outcomes.","最近的已授权刷新结果。"),
         .init(.exportDiagnosticsAbout,"Export diagnostics…","导出诊断包…","Saves the local diagnostics file on this Mac. Nothing is uploaded or attached to feedback for you.","在本机保存诊断包；不会上传，也不会替你附到反馈里。"),
-        .init(.feedback,"Send feedback","发送反馈","Opens an empty public issue form in your browser after you confirm, and copies redacted diagnostics for you to paste. Nothing is sent by the app.","确认后在浏览器里打开空白的公开问题表单，并复制已脱敏的诊断信息供你粘贴；应用本身不会发送任何内容。"),
+        .init(.feedback,"Send feedback","发送反馈","Shows the exact versions, reader ids and error codes first; after you confirm, your browser opens a public issue form with them filled in. GitHub receives them when the page opens; publishing is up to you.","先列出版本、读取器标识和错误代码，原样展示；你确认后，浏览器才会打开已填好这些内容的公开问题表单。页面打开时网站就会收到这些内容，是否发布由你决定。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),

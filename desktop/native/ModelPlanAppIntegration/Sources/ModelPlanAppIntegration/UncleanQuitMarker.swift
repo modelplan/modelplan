@@ -41,8 +41,8 @@ public enum CrashPromptChoice: Equatable { case send, exportDiagnostics, dismiss
 public enum FeedbackCopy {
     public static let menuItem = SettingsText("Send Feedback…", "发送反馈…")
     public static let crashQuestion = SettingsText("ModelPlan quit unexpectedly last time. Send feedback?", "上次意外退出，要发送反馈吗？")
-    public static let crashDetail = SettingsText("Send Feedback opens an empty issue form in your browser after you confirm. Export Diagnostics only saves a file on this Mac. Nothing is sent by the app.",
-                                                 "“发送反馈”会在你确认后，在浏览器里打开一个空白问题表单；“导出诊断信息”只在本机保存文件。应用本身不会发送任何内容。")
+    public static let crashDetail = SettingsText("Send Feedback first shows the exact versions, reader ids and error codes it would fill into a public issue form, and opens your browser only if you confirm. Export Diagnostics only saves a file on this Mac.",
+                                                 "“发送反馈”会先列出要填进公开问题表单的版本、读取器标识和错误代码，原样展示；你确认后才会打开浏览器。“导出诊断信息”只在本机保存文件。")
     public static let send = SettingsText("Send Feedback", "发送反馈")
     public static let export = SettingsText("Export Diagnostics…", "导出诊断信息…")
     public static let dismiss = SettingsText("Not Now", "不用了")

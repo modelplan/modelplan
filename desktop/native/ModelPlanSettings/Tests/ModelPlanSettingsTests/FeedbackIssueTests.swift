@@ -16,23 +16,36 @@ final class FeedbackIssueTests: XCTestCase {
         for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { out[item.name] = item.value ?? "" }
         return out
     }
-    func testURLCarriesOnlyTheTemplateAndATitle() {
-        let url = SettingsFeedbackIssue.url(language: .english)
-        XCTAssertTrue(url.absoluteString.hasPrefix("https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml"))
-        XCTAssertEqual(Set(query(url).keys), ["template", "title"])
-        for secret in ["1.2.3", "0.5.61", "15.1", "codex", "errors", "readers"] {
-            XCTAssertFalse(url.absoluteString.contains(secret), "\(secret) must not be in the link")
-        }
-        XCTAssertEqual(query(SettingsFeedbackIssue.url(language: .chinese, afterUnexpectedQuit: true))["title"], "意外退出")
+    func testLinkCarriesExactlyTheShownFields() {
+        let draft = SettingsFeedbackIssue.draft(about: about(), language: .english)
+        XCTAssertTrue(draft.url.absoluteString.hasPrefix("https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml&"))
+        let items = URLComponents(url: draft.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first?.name, "template")
+        XCTAssertEqual(items.dropFirst().map { SettingsFeedbackIssue.Field(name: $0.name, value: $0.value ?? "") }, draft.fields,
+                       "the link holds the shown fields and nothing else")
+        XCTAssertEqual(query(draft.url)["app"], "1.2.3"); XCTAssertEqual(query(draft.url)["cli"], "0.5.61"); XCTAssertEqual(query(draft.url)["macos"], "15.1")
+        XCTAssertTrue(draft.shownText.contains("app: 1.2.3")); XCTAssertTrue(draft.shownText.contains("diagnostics: app=1.2.3"))
+        let quit = SettingsFeedbackIssue.draft(about: about(), language: .chinese, afterUnexpectedQuit: true)
+        XCTAssertEqual(query(quit.url)["title"], "意外退出")
+        XCTAssertTrue(query(quit.url)["what-happened"]?.hasPrefix("上次 ModelPlan 意外退出。") == true)
     }
-    func testClipboardTextHoldsTheRedactedDiagnostics() {
-        let text = SettingsFeedbackIssue.clipboardText(about: about(), language: .english, afterUnexpectedQuit: true)
-        XCTAssertTrue(text.contains("app=1.2.3")); XCTAssertTrue(text.contains("cli=0.5.61")); XCTAssertTrue(text.contains("macOS=15.1"))
-        XCTAssertTrue(text.contains("Export diagnostics")); XCTAssertTrue(text.hasPrefix("ModelPlan quit unexpectedly last time."))
-        XCTAssertTrue(SettingsFeedbackIssue.clipboardText(about: about(), language: .chinese).hasPrefix("可选："))
+    func testOversizedLinkDropsFieldsFromBothTheLinkAndTheShownText() {
+        let draft = SettingsFeedbackIssue.draft(about: about(), language: .english, maxBytes: 200)
+        XCTAssertLessThanOrEqual(draft.url.absoluteString.utf8.count, 200)
+        let names = (URLComponents(url: draft.url, resolvingAgainstBaseURL: false)?.queryItems ?? []).dropFirst().map(\.name)
+        XCTAssertEqual(names, draft.fields.map(\.name)); XCTAssertFalse(names.contains("diagnostics"))
+    }
+    func testConfirmationUsesOneLanguage() {
+        let draft = SettingsFeedbackIssue.draft(about: about(), language: .english)
+        let en = SettingsFeedbackIssue.confirmation(draft, language: .english)
+        XCTAssertEqual(en.buttons, ["Open Form", "Cancel"]); XCTAssertEqual(en.shownText, draft.shownText)
+        XCTAssertNil((en.message + en.detail).range(of: "[一-鿿]", options: .regularExpression))
+        let zh = SettingsFeedbackIssue.confirmation(draft, language: .chinese)
+        XCTAssertEqual(zh.buttons, ["打开表单", "取消"])
+        XCTAssertNil((zh.message + zh.detail + zh.buttons.joined()).range(of: "[A-Za-z]{2,}", options: .regularExpression))
     }
     func testChineseCopyHasNoEnglishWords() {
-        let zh: [String] = [SettingsFeedbackIssue.attachHint, SettingsFeedbackIssue.copiedNote, SettingsFeedbackIssue.confirmQuestion,
+        let zh: [String] = [SettingsFeedbackIssue.attachHint, SettingsFeedbackIssue.confirmQuestion,
                             SettingsFeedbackIssue.confirmDetail, SettingsFeedbackIssue.openForm, SettingsFeedbackIssue.cancel,
                             SettingsFeedbackIssue.quitNote, SettingsFeedbackIssue.feedbackTitle, SettingsFeedbackIssue.quitTitle].map { $0.chinese }
         for text in zh {

@@ -1911,37 +1911,37 @@ struct StatusNoticePresentation {
         guard !terminating,let raw=sender.representedObject as? String,let link=SettingsPublicLink(rawValue:raw) else { return }
         if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
     }
-    /// D534: the browser opens a new public issue with the Copy diagnostics fields filled in; the app sends nothing.
-    /// Option A: nothing leaves the Mac until the person clicks Open Form; the link carries no diagnostics.
-    public var confirmFeedback: @MainActor (SettingsLanguage) -> Bool = { language in
+    /// D534 option A: the browser opens a new public issue with the Copy diagnostics fields filled in. The confirm dialog
+    /// shows the exact text the link carries, in the app language; nothing reaches GitHub before Open Form.
+    public var confirmFeedback: @MainActor (SettingsFeedbackIssue.Confirmation) -> Bool = { confirmation in
         NSApplication.shared.activate()
         let alert = NSAlert()
-        alert.messageText = SettingsFeedbackIssue.confirmQuestion.value(language)
-        alert.informativeText = SettingsFeedbackIssue.confirmDetail.value(language)
-        alert.addButton(withTitle: SettingsFeedbackIssue.openForm.value(language))
-        alert.addButton(withTitle: SettingsFeedbackIssue.cancel.value(language))
+        alert.messageText = confirmation.message
+        alert.informativeText = confirmation.detail + "\n\n" + confirmation.shownText
+        for title in confirmation.buttons { alert.addButton(withTitle: title) }
         return alert.runModal() == .alertFirstButtonReturn
-    }
-    public var copyToClipboard: (String) -> Void = { text in
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-    }
-    public var showFeedbackNote: @MainActor (String) -> Void = { text in
-        let alert = NSAlert(); alert.messageText = text; alert.addButton(withTitle: "好 / OK"); alert.runModal()
     }
     func openFeedback(afterUnexpectedQuit: Bool = false) {
         let language = settings.editor.snapshot?.preferences.language ?? .english
-        guard confirmFeedback(language) else { return }
-        copyToClipboard(SettingsFeedbackIssue.clipboardText(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit))
-        openPublicURL(SettingsFeedbackIssue.url(language: language, afterUnexpectedQuit: afterUnexpectedQuit))
-        showFeedbackNote(SettingsFeedbackIssue.copiedNote.chinese + " / " + SettingsFeedbackIssue.copiedNote.english)
+        let draft = SettingsFeedbackIssue.draft(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit)
+        guard confirmFeedback(SettingsFeedbackIssue.confirmation(draft, language: language)) else { return }
+        openPublicURL(draft.url)
     }
     /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
     public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
+    /// What one launch's restart check reads. The shipped value needs a packaged app outside XCTest; startup tests
+    /// supply a synthetic marker, boot time and delay and still go through applicationDidFinishLaunching.
+    struct CrashCheckLaunch { var marker: UncleanQuitMarker; var bootTime: Date?; var delay: Duration }
+    var crashCheckLaunch: @MainActor () -> CrashCheckLaunch? = {
+        guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return nil }
+        return EngineDockMenuApplication.CrashCheckLaunch(marker: UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport),
+                                bootTime: UncleanQuitMarker.systemBootTime(), delay: .seconds(8))
+    }
     private func startCrashFeedbackCheck() {
-        guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return }
-        let marker = UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport)
+        guard let launch = crashCheckLaunch() else { return }
+        let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
         uncleanQuitMarker = marker
-        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: UncleanQuitMarker.systemBootTime(), delay: .seconds(8)) }
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: bootTime, delay: delay) }
     }
     /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
     func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
