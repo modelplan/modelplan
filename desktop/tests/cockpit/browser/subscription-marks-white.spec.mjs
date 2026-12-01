@@ -17,16 +17,16 @@ function data(){
  const c=d.projection.rows.find(r=>r.id==='claude');if(c){c.id='droid';c.name={en:'Droid',zh:'Droid'};}
  return d;
 }
-async function open(page,{community}){
+async function open(page,{community,theme=appearance.theme,payload=data()}){
  const failed=[];
  if(community)await page.route('**/assets/brands/**',route=>route.fulfill({status:404,body:''}));
  page.on('response',r=>{if(r.status()>=400&&!community)failed.push(new URL(r.url()).pathname);});
  await page.setViewportSize({width:636,height:951});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,reduceMotion:true},shell}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,theme,reduceMotion:true},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
- expect(await receive(send('display',{data:data()}))).toBe(true);
+ expect(await receive(send('display',{data:payload}))).toBe(true);
  await page.waitForFunction(()=>document.querySelectorAll('.eng-keys .ek[data-sub]').length>=4);
  return failed;
 }
@@ -74,4 +74,16 @@ test('D525 the OpenCode key shows a white square outline with a transparent cent
  await expect(cardMark).toBeVisible();
  expect(await cardMark.evaluate(el=>getComputedStyle(el).maskImage)).toContain('opencode.svg');
  await expect(cardMark).toHaveCSS('filter','brightness(0) invert(1)');
+});
+
+for(const [vendor,name] of [['opencode','OpenCode Go'],['cursor','Cursor'],['copilot','Copilot']])test(`D525 ${name} card mark stays white on the day LCD`,async({page})=>{
+ const payload=data(),row=payload.projection.rows.find(r=>r.id==='opencodego');
+ row.id=vendor==='opencode'?'opencodego':vendor;row.vendorKey=vendor;row.name={en:name,zh:name};
+ await open(page,{community:false,theme:'day',payload});
+ await page.locator('.eng-keys .ek[data-sub]').filter({hasText:name}).click();
+ await page.getByRole('button',{name:'Plans',exact:true}).click();
+ const mark=page.locator('.sp-h .mg');
+ await expect(mark).toBeVisible();
+ expect(await mark.evaluate(el=>getComputedStyle(el).maskImage)).toContain(`${vendor}.svg`);
+ await expect(mark).toHaveCSS('filter','brightness(0) invert(1)',{timeout:1000});
 });

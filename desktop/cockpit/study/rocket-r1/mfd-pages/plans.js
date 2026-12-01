@@ -18,9 +18,9 @@ const lvOf = (r, ui) => r === 0 ? 'low' : level(r, ui.redAt); // used up is red;
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
 const qbar = (r, lv, colour) => { const f = fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
 
-// Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
+const subscriptionMarks = {cursor: 'cursor.svg', copilot: 'copilot.svg', opencode: 'opencode.svg'};
 export function glyph(a) {
-  const logo = a.logo || (a.vendor === 'opencode' ? 'opencode.svg' : '');
+  const logo = a.logo || (Object.hasOwn(subscriptionMarks, a.vendor) ? subscriptionMarks[a.vendor] : '');
   if (!logo) return '';
   return (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(logo))
     ? `<img class="mg orig" src="assets/brands/${esc(logo)}" alt="">`
