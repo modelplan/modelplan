@@ -213,9 +213,10 @@ func cockpitPlanModels(d *digest.Digest, published []wire.CockpitPublicationMode
 // kimi).
 func reportedHarnessKey(source string) string { return strings.TrimPrefix(source, "native:") }
 
-// reportedPublishedModels maps the native model ids a tool reported (Codex model/list) to published model
-// ids through the published harnessIds for that tool, keeping only published models. An id with no alias is
-// dropped, not guessed; the result is nil when nothing maps, so the client falls back to the plan list.
+// reportedPublishedModels maps the native model ids a tool reported (Codex model/list, Antigravity's picker) to
+// published model ids through the one identity layer (modelid), keeping only published models in publication
+// order. An id it cannot resolve is dropped, not guessed; the result is nil when nothing maps, so the client falls
+// back to the plan list.
 func reportedPublishedModels(d *digest.Digest, harness string, reported []string, published []wire.CockpitPublicationModel) []string {
 	if d == nil || d.Source != digest.ComponentClient {
 		return nil
@@ -224,21 +225,17 @@ func reportedPublishedModels(d *digest.Digest, harness string, reported []string
 	for _, m := range published {
 		known[m.ID] = true
 	}
-	native := map[string]bool{}
-	for _, id := range reported {
-		native[id] = true
+	index := modelIndex(d.Models)
+	resolved := map[string]bool{}
+	for _, raw := range reported {
+		if id, ok := index.Resolve(harness, raw); ok {
+			resolved[id] = true
+		}
 	}
 	var out []string
 	for i := range d.Models {
-		m := d.Models[i]
-		if !known[m.ID] || len(out) >= 256 {
-			continue
-		}
-		for _, id := range m.HarnessIDs[harness] {
-			if native[id] {
-				out = append(out, m.ID)
-				break
-			}
+		if id := d.Models[i].ID; known[id] && resolved[id] && len(out) < 256 {
+			out = append(out, id)
 		}
 	}
 	return out

@@ -127,14 +127,18 @@ public struct DockNozzlePose: Equatable, Sendable {
         c.translateBy(x: -canvas.minX, y: -canvas.minY)
         c.setAllowsAntialiasing(true);c.setShouldAntialias(true);c.interpolationQuality = .high
         func ink(_ name:String) throws -> CGColor {guard let v=skin.palette[name],v.valid else{throw DockArtworkError.invalidManifest};return v.cg}
-        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false) throws {
+        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false,whiteMark:Bool = false) throws {
             guard rect.minX.isFinite,rect.minY.isFinite,rect.width>0,rect.height>0,rect.width<=4096,rect.height<=4096 else{throw DockArtworkError.invalidManifest}
             let size=Int(ceil(max(rect.width,rect.height)*CGFloat(scale)))
-            let image: CGImage
+            var image: CGImage
             do { image = try fitVisibleGlyph ? resources.fittedGlyph(resource,targetPixelSize:max(1,size)) : resources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels) }
             catch DockArtworkError.missingResource {
                 guard let supplementalResources else { throw DockArtworkError.missingResource(resource) }
                 image = try fitVisibleGlyph ? supplementalResources.fittedGlyph(resource,targetPixelSize:max(1,size)) : supplementalResources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels)
+            }
+            if whiteMark {
+                guard let white = DockWhiteMark.whitened(image) else { throw DockArtworkError.corruptResource(resource) }
+                image = white
             }
             // Static SVG marks retain their intrinsic aspect ratio in the square
             // placement box, matching SVG's default xMidYMid meet behavior.
@@ -420,9 +424,10 @@ public struct DockNozzlePose: Equatable, Sendable {
                 } else if let key=reading.vendorResourceKey,let resource=station.glyphs[key] {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
-                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true)
-                } else if station.fallbackVendorName == true {
-                    try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, try ink("text"), fit: true)
+                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true,whiteMark:true)
+                } else if station.fallbackVendorName != false {
+                    // b8-owner-11: no checked mark is a white monogram, never a blank (a skin may still opt out explicitly).
+                    try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, DockWhiteMark.ink, fit: true)
                 }
                 // D65 option B (the prototype's used-up nozzle): a window at 0 % tints the face light red and dims
                 // the vendor mark. Skins without these inks (community) draw nothing extra.

@@ -239,7 +239,7 @@ actor WP15Engine: EngineClient {
             let expected = AlertSentence.quota(subscription: .init("Tight", "Tight"), window: language == .english ? .init("5h", "5h") : .init("5小时", "5小时"),
                                                remaining: 9, runOutMinutes: 40, resetMinutes: 120).short.value(language)
             XCTAssertEqual(line, expected)
-            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. 40m · resets 2h00" : "Tight 5小时 9% · 预估40m · 2h00后重置")
+            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. out in 40m · resets 2h00" : "Tight 5小时 9% · 预计 40m 后用完 · 2h00后重置")
             let (calm, _) = try await launch([.keptRecent], language: language)
             XCTAssertNil(MenuAlertLine.text(calm.composition.presentedContent, redBelow: 25, now: base, language: language), "a kept reading never alerts")
         }
@@ -257,11 +257,12 @@ actor WP15Engine: EngineClient {
             let five = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
             // Master spec decision 1 (D474): line 1 the real reset, line 2 the estimate (red at the red line).
             XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "resets in 2h00" : "2h00 后重置")
-            XCTAssertEqual(five.secondLine, en ? "est. out in 40m" : "预估 40m 用完"); XCTAssertEqual(five.secondLineTone, .critical)
+            XCTAssertEqual(five.secondLine, en ? "est. out in 40m" : "预计 40m 后用完"); XCTAssertEqual(five.secondLineTone, RunOutWording.tone, "D514: the one run-out red")
             XCTAssertTrue(five.emphasised, "the tightest row is lit"); XCTAssertEqual(five.tone, .critical)
             let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
             XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "resets in 2d10h" : "2d10h 后重置"); XCTAssertFalse(week.emphasised)
-            XCTAssertEqual(week.secondLine, en ? "lasts to reset" : "够用到重置"); XCTAssertEqual(week.secondLineTone, .unknown, "ink-3, never coloured")
+            XCTAssertEqual(week.secondLine, "", "D522: a window that lasts to its reset says nothing on line 2"); XCTAssertEqual(week.secondLineTone, .unknown)
+            XCTAssertFalse(content.rows.contains { [$0.value, $0.detail, $0.secondLine].contains { $0.contains("够用到重置") || $0.contains("lasts to reset") } }, "D522 guard: the card never says it lasts")
             let today = try XCTUnwrap(content.rows.first { $0.id == "today" })
             XCTAssertEqual(today.label, en ? "Today" : "今天", "C23: 今天 everywhere")
             XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个在跑")
@@ -269,15 +270,13 @@ actor WP15Engine: EngineClient {
             XCTAssertTrue(reserve.emphasised, "a usable reset brightens the reserve line under an alert")
             let order = content.rows.map(\.id)
             XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "today")), try XCTUnwrap(order.firstIndex(of: "reserve")), "quota, today, reserve")
-            // Master spec C2 (D474): the footer sentence is back in amber, red and used-up states; the 接下来 block sits above it.
-            XCTAssertEqual(try XCTUnwrap(content.rows.first { $0.id == "next.0" }).value, en ? "Next" : "接下来")
-            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "next.0")), order.count - 1, "接下来 above the footer")
-            let footer = try XCTUnwrap(content.rows.last, "the alert sentence closes the card")
-            XCTAssertEqual(footer.kind, .alert); XCTAssertEqual(footer.tone, .critical)
-            let expected = AlertSentence.quota(subscription: .init("Tight", "Tight"), window: en ? .init("5h", "5h") : .init("5小时", "5小时"),
-                                               remaining: 9, runOutMinutes: 40, resetMinutes: 120).text.value(language)
-            XCTAssertEqual(footer.value, expected, "the footer is WP-11's one sentence")
-            XCTAssertEqual(footer.value, en ? "Tight 5h 9% · est. out in 40m · resets in 2h00" : "Tight 5小时 9% · 预估 40m 用完 · 2h00 后重置")
+            // D514: the card has no bottom alert sentence; the run-out is said once (line 2 of the quota row, red) and the
+            // clock-time form under 接下来 is the calendar's, never a second relative sentence.
+            XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the card's bottom alert line is removed")
+            XCTAssertFalse(content.rows.filter { $0.id.hasPrefix("next.") }.contains { $0.tone == RunOutWording.tone || $0.value.contains("用完") || $0.value.contains("run-out") }, "D519: 接下来 does not repeat the run-out")
+            let estimateWords = content.rows.filter { $0.secondLine == five.secondLine || $0.value == five.secondLine || $0.detail == five.secondLine }
+            XCTAssertEqual(estimateWords.count, 1, "the relative run-out estimate appears exactly once on the card")
+            XCTAssertFalse(content.rows.contains { $0.value.contains("预" + "估") || $0.value.contains("est. out " + "in") || $0.secondLine.contains("预" + "估") })
             XCTAssertEqual(content.actionLabel, "")
             XCTAssertNoThrow(try content.validate())
         }
@@ -356,7 +355,7 @@ actor WP15Engine: EngineClient {
         let (app, _) = try await launch([.tight, .tightExpiredReserve])
         XCTAssertEqual(try card(app, .tight).rows.first { $0.id == "reserve" }?.emphasised, true, "a usable reset is lit")
         let content = try card(app, .tightExpiredReserve)
-        XCTAssertTrue(content.rows.contains { $0.kind == .alert }, "master spec C2: the alert still shows")
+        XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the bottom alert line is gone")
         let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
         XCTAssertTrue(reserve.detail.contains("expired"), reserve.detail)
         XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")

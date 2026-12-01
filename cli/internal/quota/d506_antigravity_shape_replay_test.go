@@ -49,7 +49,8 @@ func TestAntigravitySummaryShapeReplays(t *testing.T) {
 	for _, w := range e.Windows {
 		got[w.Limit+"/"+w.Kind]++
 	}
-	for _, want := range []string{"Claude/GPT/weekly", "Gemini 4 Argon/weekly", "Gemini/five_hour", "Gemini/weekly"} {
+	// b8-owner-1 (#1348): the Gemini group is the account's primary pool, so its windows carry no limit name.
+	for _, want := range []string{"Claude/GPT/weekly", "Gemini 4 Argon/weekly", "/five_hour", "/weekly"} {
 		if got[want] != 1 {
 			t.Errorf("replay lost %s: %v", want, got)
 		}

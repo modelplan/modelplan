@@ -132,8 +132,13 @@ func TestPublicationPricerUsesOnlyPublishedFastMultipliers(t *testing.T) {
 	if !ok || fast != std*6 {
 		t.Fatalf("fast = %v %v", fast, ok)
 	}
-	if _, ok := p.Request("codex", "claude-sonnet-x", "", b); ok {
-		t.Fatal("an alias of another harness was priced")
+	// b8-owner-14: a model's identity does not depend on the harness that ran it; an id no published model claims
+	// stays unpriced.
+	if other, ok := p.Request("codex", "claude-sonnet-x", "", b); !ok || other != std {
+		t.Fatalf("the same model under another harness = %v %v", other, ok)
+	}
+	if _, ok := p.Request("codex", "claude-sonnet-y", "", b); ok {
+		t.Fatal("an unknown id was priced")
 	}
 	if _, ok := p.Request("claude-code", "claude-sonnet-x", "ultrafast", b); ok {
 		t.Fatal("a tier without a published multiplier was priced")

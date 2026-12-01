@@ -232,7 +232,6 @@
           "current"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "the keyless verdict is keyed to the file revision in process memory, so the rewrite sends discovery back to the key route, whose generation has no reading"
     },
     {
@@ -244,7 +243,6 @@
           "current"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "the verdict lived only in process memory (zcodeKeylessMemo)"
     },
     {
@@ -265,7 +263,6 @@
           "current"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "after the route flip the failed read has no last good reading to keep"
     },
     {
@@ -277,7 +274,6 @@
           "current"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1348",
       "why": "the refresh runs under the sign-in scope while discovery picked the key route"
     }
   ]

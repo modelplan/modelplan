@@ -756,8 +756,13 @@ test("merge-group evaluation: the group's own CI replaces any stale-base rule", 
   const step = (o = {}) => ({ pr: 7, prResult: ok, mergeProof: { ok: true }, ...o });
   const qci = greenQueue;
   assert.ok(R.QUEUE_WORKFLOWS.includes(".github/workflows/desktop.yml"), "the queue must test the Mac build class");
-  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/official-visuals.yml",
-    ".github/workflows/transport-fuzz.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-harness.yml"], "queue membership is pinned");
+  // D508: every workflow that runs on a push to main is in the queue (scripts/tests/queue-parity.test.mjs enforces the parity).
+  assert.deepEqual([...R.QUEUE_WORKFLOWS].sort(), [".github/workflows/ci.yml", ".github/workflows/desktop.yml", ".github/workflows/dock-host-port.yml",
+    ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml", ".github/workflows/official-visuals.yml", ".github/workflows/repo-checks.yml",
+    ".github/workflows/transport-fuzz.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-cockpit.yml", ".github/workflows/u11-native.yml",
+    ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-harness.yml", ".github/workflows/u14-macos.yml",
+    ".github/workflows/u4-swift-wire.yml", ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+    ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml", ".github/workflows/verification-pointer-helper.yml"], "queue membership is pinned");
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: qci }).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [], queueRuns: qci }).state, R.FAILURE);
   assert.equal(R.evaluateGroup({ steps: [step()], queueRuns: [] }).state, R.PENDING, "queue CI not started yet");
@@ -914,7 +919,8 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   // desktop/ prefix from the anchored match and let a group skip its Mac checks. Runs the shipped command.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
-  const command = /^\s+elif (git diff .+); then$/m.exec(desktop)[1];
+  // The shipped comparison function (D508: fail closed), then a call to it.
+  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -926,7 +932,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -955,14 +961,19 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope\])/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer)?\])/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
-  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop)\.yml$/.test(p))) {
+  // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
+  // repo-checks has no path filter at all (it runs in full on every push, so in every group).
+  const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
+  for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
-    assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
-    const block = /^  pull_request:\n    paths:\n((?:      - .*\n)+)/m.exec(text);
+    if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
+    // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
+    const section = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
+    const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
-    const list = block[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
+    const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
     const re = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]);
     for (const p of list) assert.match(p.replace(/\*\*$/, "x"), re, `${path}: queue-scope misses ${p}`);
     assert.doesNotMatch("docs/unrelated.md", re, `${path}: queue-scope is too wide`);
@@ -971,7 +982,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     assert.ok(names.includes("queue-scope") && names.length >= 2, `${path}: queue-scope plus the checked job(s)`);
     for (const job of names.filter((n) => n !== "queue-scope")) {
       const body = new RegExp(`^  ${job}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)[1];
-      assert.match(body, /needs: queue-scope/, `${path}: ${job} must wait for queue-scope`);
+      assert.match(body, /needs: (queue-scope|\[queue-scope, [\w-]+\])/, `${path}: ${job} must wait for queue-scope`);
       // D489 (macrevb-1320-3): U11's visual job follows queue-scope's own `visual` output, which never reuses the PR head's run.
       const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'/;
       assert.match(body, gate, `${path}: ${job} must follow queue-scope`);
@@ -1935,9 +1946,28 @@ const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
 const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
 const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
   head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
-const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success")];
+const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
+const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
   djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
+
+test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
+  const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
+  // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
+  const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;
+  assert.match(cond, clause);
+  const runs = (result, own) => result !== "success" || own !== "false";
+  assert.equal(runs("success", "false"), false, "covered: defers");
+  assert.equal(runs("failure", "false"), true, "own=false written but the job failed: runs");
+  assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
+  assert.equal(runs("success", "true"), true);
+  // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
+  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
+  assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
+});
 
 test("D488 gate: a deferred GUI leg passes only with a verified covering run", () => {
   const cover = { record: { runId: 902, sha: SHA3 }, run: coverRun(), jobs: coverJobs, contains: true };
@@ -1962,6 +1992,11 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
   assert.equal(leg(deferred, { ...cover, jobs: [djob("queue-scope", "success", [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }]), djob(GUI_JOB, "skipped")] }).state, R.FAILURE, "'not needed' never covers");
   assert.equal(leg(deferred, { ...cover, jobs: [djob(GUI_JOB, "success")] }).state, R.FAILURE, "covering run without gui-scope");
   assert.equal(leg(deferred, { ...cover, jobs: null }).state, R.FAILURE, "covering jobs not read");
+  // D524: the deferred group skipped native-headless; the head's must be green too.
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], cover).state, R.SUCCESS, "non-head headless skipped, head's succeeded");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "failure") : j) }).state, R.FAILURE, "head's headless failed");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.map((j) => j.name === HL_JOB ? djob(HL_JOB, "skipped") : j) }).state, R.FAILURE, "head's headless skipped");
+  assert.equal(leg([...deferred, djob(HL_JOB, "skipped")], { ...cover, jobs: coverJobs.filter((j) => j.name !== HL_JOB) }).state, R.FAILURE, "head's headless missing");
   // The claim is the step, not the job: a green gui-defer without the covered step (own=true) needs its own GUI leg.
   const noStep = deferred.map((j) => j.name === "gui-defer" ? djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "skipped" }]) : j);
   assert.equal(leg(noStep, cover).state, R.FAILURE, "own=true but no GUI leg ran");
@@ -2049,7 +2084,7 @@ test("D488 defer: a non-tail entry is covered only by a later group containing i
   const queue = [[entry(1302, 1), entry(1306, 2)]];
   // Covered at the third poll: the later group's GUI leg finishes then.
   const gh = stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } },
-    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null)] } });
+    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null)] } });
   const covered = await runDefer(gh);
   assert.equal(covered.own, false, covered.why);
   assert.equal(covered.cover.id, 902);
@@ -2111,6 +2146,9 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
   assert.equal(old.polls, 0);
   // The old evaluator really would fail a deferred group: the reason this guard exists (the skip reads as missing).
   assert.equal(R.guiLegState(deferred, { cover: null }).state, R.FAILURE);
+  // D524 mixed-revision replay: a main that only advertises D488-v1 cannot verify the head's native-headless, so no group defers.
+  const d488 = await runDefer(covered(NEW_RULES.replace(D.COVER_MARKER, 'export const GUI_COVER_MARKER = "D488-v1";')));
+  assert.equal(d488.own, true, d488.why);
   // Unreadable main rules: own GUI leg.
   assert.equal((await runDefer(covered(null))).own, true);
   // Both components active: the same group is covered, and the gate passes it only with the authenticated run.

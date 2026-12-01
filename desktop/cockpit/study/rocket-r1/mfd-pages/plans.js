@@ -9,6 +9,7 @@ import {t,formatCredits} from '../i18n.js';
 import {esc, tok, dhm, hm, when, stamp, until, md, bar10, level, chip, clockIcon, tip, fill, relativeMoment, resetMoment} from './fmt.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
 import {fillColour} from '../colour-mode.js';
+import {RUN_OUT_TONE} from '../strings/run-out-words.js';
 
 const VIA = {native: 'mfd.viaNative', codexbar: 'mfd.viaCodexbar', manual: 'mfd.viaManual'};
 const tightest = a => [...a.windows].filter(w => w.remaining != null).sort((x, y) => x.remaining - y.remaining)[0] || a.windows[0];
@@ -30,14 +31,14 @@ function header(a, ui) {
 // 专项: one line per extra quota under the subscription's windows (name with period, bar, %, reset, countdown or run-out).
 function extraLine(w, ui, stale, colour) {
   const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
-  const cd = w.trend != null && w.trend < 0 && w.runOutMin != null ? `<em class="amber">${t('mfd.runOut', {t: dhm(w.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
+  const cd = w.trend != null && w.trend < 0 && w.runOutMin != null ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(w.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
   return `<div class="sp-w x ${stale ? 'stale' : ''}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
 }
 function windows(a, ui) {
   const runOutW = a.forecast ? a.windows.find(w => w.trend != null && w.trend < 0) : null;
   return a.windows.map(w => {
     const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
-    const cd = w === runOutW ? `<em class="amber">${t('mfd.runOut', {t: dhm(a.forecast.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
+    const cd = w === runOutW ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(a.forecast.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
     return `<div class="sp-w ${a.state === 'ok' ? '' : 'stale'}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, a.colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
   }).join('') + a.extras.map(w => extraLine(w, ui, a.state !== 'ok', a.colour)).join('');
 }

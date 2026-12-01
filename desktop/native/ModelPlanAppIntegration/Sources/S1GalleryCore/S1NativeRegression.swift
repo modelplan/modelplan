@@ -102,7 +102,18 @@ import ModelPlanOfficialDock
         _ = NSApplication.shared
         let root = URL(fileURLWithPath: baselinePath, isDirectory: true)
         let fixtureBytes = try Data(contentsOf: root.appendingPathComponent("fixtures.json"))
-        guard hash(fixtureBytes) == "61ee03b3c19ae8ffbce429e762c4a4c4be7cd903f508e3ce73a147751f09b156" else { throw Failure.fixture("manifest hash") }
+        // D508: the manifest hash is read from source-policy.json (reservedVisuals.binaries), the one registry that
+        // scripts/check-source-policy.mjs verifies, instead of a second copy typed here. The baselines directory sits four
+        // levels below the repository root, so the registry key is the fixtures path relative to that root.
+        let repoRoot = root.appendingPathComponent("../../../..").standardizedFileURL
+        let fixturesPath = root.appendingPathComponent("fixtures.json").standardizedFileURL.path
+        guard fixturesPath.hasPrefix(repoRoot.path + "/"),
+              let policyData = try? Data(contentsOf: repoRoot.appendingPathComponent("source-policy.json")),
+              let policy = try JSONSerialization.jsonObject(with: policyData) as? [String: Any],
+              let reserved = policy["reservedVisuals"] as? [String: Any],
+              let binaries = reserved["binaries"] as? [String: String],
+              let expectedManifestHash = binaries[String(fixturesPath.dropFirst(repoRoot.path.count + 1))] else { throw Failure.fixture("source-policy registry") }
+        guard hash(fixtureBytes) == expectedManifestHash else { throw Failure.fixture("manifest hash") }
         let fixture = try JSONDecoder().decode(Fixture.self, from: fixtureBytes)
         guard fixture.schemaVersion == 1, fixture.sourceCommit == "fc87088f2c3e67d9ab0aefc2f9f90d6c315b6657",
               fixture.prototypeSourceCommit == "69f1b639201f0b9cedd1ad9f109d26423e67e75f",

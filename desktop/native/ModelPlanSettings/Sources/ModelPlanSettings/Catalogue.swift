@@ -132,7 +132,7 @@ public struct SettingsPageContext: Sendable {
     /// SET-9-26: the service state, not the toggle, decides when a v1 fallback row appears.
     public var systemSettingsFallbacks: Set<SettingsSystemPane> {
         var panes: Set<SettingsSystemPane> = []
-        if loginServiceObserved, [.requiresApproval, .unavailable].contains(capabilities.login) { panes.insert(.loginItems) }
+        if loginServiceObserved, [.requiresApproval, .unavailable].contains(capabilities.login) || capabilities.loginFailureReason != nil { panes.insert(.loginItems) }
         if notificationServiceObserved, [.denied, .unavailable].contains(notificationAuthorization) { panes.insert(.notifications) }
         return panes
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// WP-15 (V1-FINAL §0, §2; board-3): the Quota Widget card's words, English and Chinese side by side.
 /// The alert footer's sentence is not here: it is `AlertSentence` (ALR-50, WP-11), shared with the cockpit and the menu.
@@ -37,12 +38,12 @@ public enum WidgetCardText {
     public static let reading = SettingsText("Reading…", "正在读取…")
     /// DOCK-3.8-53: the unreadable card's one button.
     public static let readAgain = SettingsText("Read again", "重新读取")
-    /// V1-FINAL §0: a quota row's right side, "resets in 5d18h" / "5d18h 后重置", or "out ~40m" / "约40m用完".
+    /// V1-FINAL §0: a quota row's right side, "resets in 5d18h" / "5d18h 后重置".
     public static func resetsIn(_ duration: String) -> SettingsText { SettingsText("resets in " + duration, duration + " 后重置") }
-    public static func runsOutIn(_ duration: String) -> SettingsText { SettingsText("out ~" + duration, "约" + duration + "用完") }
-    /// Master spec §3.2 / decision 1 (D474): a quota row's second line. 预估 is our own estimate (约 only for ≈$).
-    public static func estimateOut(_ duration: String) -> SettingsText { SettingsText("est. out in " + duration, "预估 " + duration + " 用完") }
-    public static let lastsToReset = SettingsText("lasts to reset", "够用到重置")
+    /// D514: a quota row's second line, "预计 20h35 后用完" / "est. out in 20h35" (the one wording, `RunOutWording.relative`).
+    public static func estimateOut(_ duration: String) -> SettingsText {
+        SettingsText(RunOutWording.relative(duration, english: true), RunOutWording.relative(duration, english: false))
+    }
     /// D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast. Line 2, cockpit teal.
     public static let plentyHint = SettingsText("Resets soon · plenty left", "临近重置，余量充足")
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
