@@ -344,8 +344,8 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .ck-eng .ec[data-state="error"] .qnum{color:var(--lcd-muted);opacity:.7}
 .ck-eng .qq{font:400 10px/1 var(--f-lcd);color:var(--lcd-muted)}
 /* E1: the quota-only cell gives its reason on a second line and one action at the right (a click opens 订阅). */
-.ck-eng .qrow-t:has(.qq-why){flex-wrap:wrap;align-content:center;row-gap:3px}
-.ck-eng .qq-why{order:3;flex:1 0 100%;font:400 10px/1 var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ck-eng .qrow-t:has(.qq-why){flex-wrap:wrap;align-content:center;row-gap:1px}
+.ck-eng .qq-why{order:3;flex:1 0 100%;font:400 10px/12px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ck-eng .qq-go{margin-left:auto;font:500 10px/1 var(--f-lcd);color:var(--lcd-ink-2);white-space:nowrap}
 .ck-eng .qrow-t:has(.qq-why):hover .qq-go{color:var(--lcd-ink)}
 /* CKP-ENG-53: ≈cost leads and is the brightest; tokens and speed step back beside it, and drop (speed first) when narrow. */
@@ -642,15 +642,15 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .mfd-page.pg-calendar{display:flex;flex-direction:column;min-height:0}
 /* D499 / D501: the 日历 page is the Apple day, week and month view filling the screen (mocks 2026-11-30, option A). */
 .cal-page{position:relative;display:flex;flex-direction:column;gap:3px;height:100%;min-height:0;font:10px/1.3 var(--f-lcd);color:var(--lcd-ink)}
-.cal-page .cal-head{display:flex;align-items:center;gap:7px;flex:none;height:17px;min-width:0}
-.cal-page .cal-chip{display:inline-flex;align-items:center;gap:4px;flex:none;height:15px;padding:0 7px;border-radius:8px;border:1px solid var(--lcd-rule);font:10px/1 var(--f-lcd);color:var(--lcd-muted);background:none;white-space:nowrap}
+.cal-page .cal-head{display:flex;align-items:center;gap:4px;flex:none;height:17px;min-width:0}
+.cal-page .cal-chip{display:inline-flex;align-items:center;gap:4px;flex:none;height:15px;padding:0 4px;border-radius:8px;border:1px solid var(--lcd-rule);font:10px/1 var(--f-lcd);color:var(--lcd-muted);background:none;white-space:nowrap}
 .cal-page button.cal-chip{cursor:pointer;color:var(--lcd-ink);border-color:var(--c,var(--lcd-muted));background:color-mix(in srgb,var(--c,var(--lcd-muted)) 16%,transparent)}
 .cal-page .cal-chip b{font-weight:400}
 .cal-page .cal-range{flex:none;font:700 10.5px/15px var(--f-lcd);color:var(--lcd-ink);white-space:nowrap}
 .cal-page .cal-news{display:flex;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-page .cal-news .al-dot{position:relative;display:inline-block;width:10px;height:10px}
-.cal-page .cal-legend{display:flex;flex-wrap:nowrap;gap:4px;flex:0 1 auto;min-width:0;margin:0 0 0 auto;overflow:hidden;white-space:nowrap;color:var(--lcd-muted);font:10px/12px var(--f-lcd);letter-spacing:-.02em}
-.cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:2px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
+.cal-page .cal-legend{display:flex;flex-wrap:nowrap;gap:3px;flex:0 1 auto;min-width:0;margin:0 0 0 auto;overflow:hidden;white-space:nowrap;color:var(--lcd-muted);font:10px/12px var(--f-lcd);letter-spacing:-.05em}
+.cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:1px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
 .cal-page .lg-pk{width:8px;height:8px;box-sizing:border-box;border-left:2px solid #8f7cf0;border-radius:2px;background:#8f7cf038}
 .cal-page .lg-rc{width:12px;height:7px;border-radius:4px;background:#aeb6c0}
 .cal-page .lg-dot{width:6px;height:6px;border-radius:50%;background:#aeb6c0}
