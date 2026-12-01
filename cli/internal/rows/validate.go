@@ -405,6 +405,14 @@ func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
 	}
 	return until.Equal(at.Add(grace))
 }
+
+// WorkingAt uses the Dock's two-second hold across adjacent turns. The
+// timestamp still describes the original log record and is never extended.
+func (a AccountActivity) WorkingAt(now time.Time) bool {
+	return validActivityWindow(a.Phase, a.RecordAt, a.ExpiresAt, now) &&
+		(a.Phase != ActivityPhaseFinished || now.Before(a.RecordAt.Add(2*time.Second)))
+}
+
 func validTime(value *time.Time) bool {
 	return value != nil && !value.IsZero() && value.Year() > 1 && value.Year() <= 9999
 }
