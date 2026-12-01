@@ -299,7 +299,7 @@ public enum SettingsCatalogue {
         .init(.exportDiagnostics,"Export diagnostics…","导出诊断包…","App and engine logs, crash reports and reader status in one file you save yourself. Nothing is uploaded.","把应用与引擎日志、崩溃报告和读取状态存成一个文件，由你自己保存，不会上传。"),
         .init(.readerDetails,"Reader status","读取状态","Source and reading times for admitted readers.","已授权读取器的来源与读取时间。"),
         .init(.refreshHistory,"Recent refreshes","最近刷新","Recent admitted refresh outcomes.","最近的已授权刷新结果。"),
-        .init(.feedback,"Feedback","反馈","Open the public issue template; nothing is submitted automatically.","打开公开问题模板，不自动提交内容。"),
+        .init(.feedback,"Send feedback","发送反馈","Opens a new public issue in your browser with versions and reader states filled in. Nothing is sent until you submit it.","在浏览器里打开新的公开问题，已填好版本和读取状态；你提交前不会发送任何内容。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),

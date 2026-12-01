@@ -1,0 +1,1 @@
+Add "Send Feedback…" to the menu bar menu and Settings > About: it opens a prefilled public GitHub issue (versions, macOS, readers and error codes only, redacted and size-capped) and sends nothing itself; after an unexpected quit the app asks once whether to send feedback.

@@ -67,6 +67,8 @@ struct StatusNoticePresentation {
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
     public let cockpitEntryEnabled: Bool
     private var terminating = false
+    /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
+    private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleController: EngineLifecycleController?
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool { lifecycleController?.engineStopped ?? false }
@@ -975,7 +977,7 @@ struct StatusNoticePresentation {
                     self.settings.update(context: context)
                 }
             }
-        case .openPublicLink(let link): openPublicURL(link.url)
+        case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache): clearAppCache()
         case .exportDiagnostics:
@@ -1123,6 +1125,7 @@ struct StatusNoticePresentation {
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = applicationMenu
+        startCrashFeedbackCheck()
         if accessibilityObserver == nil {
             accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -1584,6 +1587,8 @@ struct StatusNoticePresentation {
             .init(title: settingsTitle, keyEquivalent: settingsAvailable ? "," : "", action: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil),
             .init(title: label("Help…", "说明…"), accessibilityID: "status.help",
                   action: available ? { [weak self] in self?.showHelp(fromStatusMenu: true) } : nil),
+            .init(title: FeedbackCopy.menuItem.value(language), accessibilityID: "status.sendFeedback",
+                  action: { [weak self] in self?.openFeedback() }),
             .init(title: nil),
             .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
         ]
@@ -1904,7 +1909,26 @@ struct StatusNoticePresentation {
     @objc private func showConsoleMenu() { showConsole() }
     @objc private func openPublicLink(_ sender:NSMenuItem) {
         guard !terminating,let raw=sender.representedObject as? String,let link=SettingsPublicLink(rawValue:raw) else { return }
-        openPublicURL(link.url)
+        if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
+    }
+    /// D534: the browser opens a new public issue with the Copy diagnostics fields filled in; the app sends nothing.
+    func openFeedback(afterUnexpectedQuit: Bool = false) {
+        let language = settings.editor.snapshot?.preferences.language ?? .english
+        openPublicURL(SettingsFeedbackIssue.url(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit))
+    }
+    /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
+    private func startCrashFeedbackCheck() {
+        guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return }
+        let marker = UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport)
+        uncleanQuitMarker = marker
+        guard marker.beginRun() else { return }
+        DiagnosticsLog.shared.notice("lifecycle", "previous run ended unexpectedly")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, !self.terminating else { return }
+            let language = self.settings.editor.snapshot?.preferences.language ?? .english
+            if FeedbackCopy.presentCrashPrompt(language: language) { self.openFeedback(afterUnexpectedQuit: true) }
+        }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     @objc private func refreshRows() {
@@ -1984,6 +2008,7 @@ struct StatusNoticePresentation {
     #endif
 
     public func applicationWillTerminate(_ notification: Notification) {
+        uncleanQuitMarker?.endRun()
         #if MODELPLAN_U6_DRIVE
         driveGuard?.recordTerminateCompleted()
         #endif
