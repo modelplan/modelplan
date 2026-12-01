@@ -41,7 +41,7 @@ register('cal', {
   legend: ['aria', '色块 = 高峰 · 灰 = 重置 · 红虚线 = 预计用完 · 蓝框 = 公告', 'Block = peak · grey = reset · red dash = est. run-out · blue outline = news'],
   legPeak: ['lcd', '高峰', 'Peak'],
   legReset: ['lcd', '重置', 'Reset'],
-  legRun: ['lcd', '预计用完', 'Est. out'],
+  legRun: ['lcd', '预计用完', 'Run out'],
   legOfficial: ['lcd', '公告', 'News'],
   until: ['line', '至 {d}', 'until {d}'],
   in: ['lcd', '{t} 后', 'in {t}'],
@@ -56,7 +56,7 @@ register('cal', {
   reset5hS: ['lcd', '5小时重置', '5h reset'],
   resetWeekS: ['lcd', '每周重置', 'Weekly reset'],
   resetMonthS: ['lcd', '{w}重置', '{w} reset'],
-  runChip: ['lcd', '预计用完', 'Est. out'],
+  runChip: ['lcd', '预计用完', 'Run out'],
   runChipM: ['lcd', '用完', 'Out'],
   open7s: ['lcd', '7天 ›', '7d ›'],
 });
