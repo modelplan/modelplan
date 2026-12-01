@@ -22,6 +22,16 @@ updates and sidechain copies. An occurrence ordinal preserves distinct identical
 Codex records in one file. Live snapshots replace a changed file's prior live contribution. Imports replace
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
+Accounting replaces the timing ledger's usage only inside proven coverage: live
+usage from the first local day on which no older timing row of that source and
+consent epoch existed when accounting began (`liveFrom`), imported usage on the
+days an accounting import recorded. Earlier days keep their timing usage, so an
+upgrade never erases sessions that were not re-read. Imports account Codex
+background threads as the live observer does; their turns stay out of timing.
+Fork prefixes are matched on ordinary usage only: compaction responses neither
+consume nor end the prefix and are deduplicated by response identity (ccusage
+`CodexReplayFilter`). Session totals subtract Codex cache writes from inclusive
+input, bounded by the uncached input (ccusage `normalize_codex_raw_usage`).
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
@@ -81,3 +91,5 @@ For Claude set root to `$HOME/.claude/projects` and source to
 Pricing is not added by this token-count change; no D127 cost-parity claim is made.
 Other tool families and the GLM account 30-day view follow the coordinator's
 separate family plan; quota/reset readers are unchanged.
+
+Codex history import reads `.jsonl` and `.jsonl.zst` rollouts under `sessions` and `archived_sessions` (ccusage `rust/adapters/codex/src/reader.rs`). While both a rollout and its `.zst` twin exist the plain file is read; a rollout compressed or restored between listing and reading is reopened in its other encoding. Copies and forks count each response once through the session id and response keys above.
