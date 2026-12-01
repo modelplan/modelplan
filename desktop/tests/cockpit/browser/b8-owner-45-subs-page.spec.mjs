@@ -42,7 +42,7 @@ test('b8-owner-45 the owner case (weekly used up, credits): hero says used up on
  await expect(hero.locator('.sg i')).toHaveCount(20);await expect(hero.locator('.td i')).toHaveCount(20);
  const row=page.locator('.sp-w:not(.hero)').first();await expect(row.locator('.sg i')).toHaveCount(10);await expect(row.locator('.td i')).toHaveCount(10);
  for(const el of await page.locator('.sp-w .rst').all())expect((await el.textContent()).match(/resets in/g)?.length).toBe(1);
- await expect(page.locator('.sp-rs .pill.rc')).toContainText('1 banked reset');await expect(page.locator('.sp-rs .pill.cr')).toContainText('Credits');
+ await expect(page.locator('.sp-rs .pill.rc')).toContainText('1 banked');await expect(page.locator('.sp-rs .pill.cr')).toContainText('Credits');
 });
 test('b8-owner-45 one grid: bars start on one x, resets and % end on one x, the usage block sits at the bottom, nothing is clipped',async({page})=>{
  await open(page,fixture({week:0,credits:993,cards:[24*1440]}));
@@ -96,3 +96,21 @@ test('b8-owner-45 Chinese: labels and one reset phrase; the white mark; accent s
  await expect(page.locator('.sp-rs .lbl')).toHaveText('储备');await expect(page.locator('.sp-rs .pill.rc')).toContainText('额外重置');
  expect(await page.locator('.sp-h .acc').evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 });
+
+// Coordinator (#1403): the approved design is a single screen, so no state may scroll vertically.
+const STATES=[
+ ['s1 used up + reserve',{week:0,credits:993,cards:[24*1440]}],
+ ['s2 ok',{week:50,five:90}],
+ ['s3 run-out',{week:38,five:71,weekIn:3*1440,fiveIn:108,forecast:{window:1,in:20*60+35}}],
+ ['s4 plenty',{week:96,five:99,weekIn:270,fiveIn:100}],
+ ['s5 expiry within 48 h',{week:60,five:55,cards:[30*60],credits:993}],
+ ['s6 5h used up + credits',{week:60,five:0,fiveIn:190,weekIn:5000,cards:[24*1440],credits:993}],
+ ['s7 today',{week:0,credits:993,cards:[24*1440],range:'today'}],
+];
+for(const locale of ['en','zh-CN'])for(const [name,{range,...f}] of STATES)
+ test('b8-owner-45 all 7 states: '+name+' does not scroll vertically ('+locale+')',async({page})=>{
+  await open(page,fixture(f),{locale,range:range||'7d'});
+  // the owner's screen body is about 320x185 CSS px (DESIGN.md): measure the page at that height, not at the roomier test shell
+  const fit=await page.locator('.sp-now').evaluate(e=>{e.style.setProperty('flex','none','important');e.style.setProperty('height','185px','important');e.style.setProperty('width','320px','important');return [e.scrollHeight,e.clientHeight];});
+  expect(fit[0],name+' scrollHeight '+fit[0]+' / clientHeight '+fit[1]).toBeLessThanOrEqual(fit[1]+1);
+ });

@@ -115,7 +115,7 @@ test('English: labels, one reset phrase, widths token', () => {
   assert.match(h, /resets in 7h20/);
   assert.match(h, /Updated 4 min ago/);
   assert.match(h, /Reserve/);
-  assert.match(h, /↺ 1 banked reset · <em>expires in 24d<\/em>/);
+  assert.match(h, /↺ 1 banked · <em>expires 24d<\/em>/);
   assert.match(h, /7d usage · Linked tools/);
   setLanguage('zh-CN');
 });
