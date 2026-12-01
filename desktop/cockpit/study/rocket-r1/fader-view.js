@@ -236,7 +236,10 @@ export function lcdView(c) {
 }
 
 export function stripAria(c) {
-  if (c.unlisted) return `${[c.name, t('fad.cardUnlisted'), c.cur].filter(Boolean).join(' · ')}`;
+  if (c.unlisted) {
+    const label = `${c.name}: ${t('fad.cardUnlisted')}`;
+    return c.cur ? `${label} · ${c.cur}` : label;
+  }
   const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
     more: c.others.length ? t('fad.stripAriaMore', {more: c.others.map(([e, n]) => `${e}×${n}`).join(' ')}) : '',
     use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.useFull[0] !== c.card.bigFull ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});

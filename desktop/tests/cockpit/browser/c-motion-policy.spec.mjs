@@ -219,7 +219,14 @@ test('system Reduce Motion clears the display pulse before motion resumes',async
  expect(await receive(send('display',{data:fx.data}))).toBe(true);
  const lamp=page.locator('.activity');await expect(lamp).toHaveClass(/state-pulse/);
  await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>window.__motionQueries.forEach(q=>{Object.defineProperty(q,'matches',{configurable:true,value:true});q.dispatchEvent(new Event('change'));}));await expect(lamp).not.toHaveClass(/state-pulse/);
- await page.emulateMedia({reducedMotion:'no-preference'});await expect(lamp).not.toHaveClass(/state-pulse/);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
+ // Release the forced match used to deliver the reduced-motion transition above.
+ await page.evaluate(()=>window.__motionQueries.forEach(q=>{
+  Reflect.deleteProperty(q,'matches');
+  q.dispatchEvent(new Event('change'));
+ }));
+ await expect(lamp).not.toHaveClass(/state-pulse/);
  fx.data.projection.rows[0].accounts[0].windows[0].remainingPercent=18;
  expect(await receive(send('display',{data:fx.data}))).toBe(true);await expect(lamp).toHaveClass(/state-pulse/);
 });
