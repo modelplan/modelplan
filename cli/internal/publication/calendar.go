@@ -17,7 +17,7 @@ const calendarBudget = 8 << 20
 
 func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 	ref := m.Components[name]
-	if ref.SchemaVersion != 1 || len(b) > calendarBudget || int64(len(b)) != ref.Bytes || sum(b) != ref.Hash {
+	if (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) || len(b) > calendarBudget || int64(len(b)) != ref.Bytes || sum(b) != ref.Hash {
 		return nil, errors.New("calendar: hash or size mismatch")
 	}
 	var envelope struct {
@@ -26,7 +26,7 @@ func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 		Dependencies  map[string]string `json:"dependencies"`
 		Data          json.RawMessage   `json:"data"`
 	}
-	if json.Unmarshal(b, &envelope) != nil || envelope.SchemaVersion != 1 || envelope.Kind != name || len(envelope.Data) == 0 {
+	if json.Unmarshal(b, &envelope) != nil || envelope.SchemaVersion != ref.SchemaVersion || envelope.Kind != name || len(envelope.Data) == 0 {
 		return nil, errors.New("calendar: invalid envelope")
 	}
 	expected := []string{"plans"}
@@ -41,12 +41,15 @@ func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 			return nil, errors.New("calendar: dependency mismatch")
 		}
 	}
+	if envelope.SchemaVersion == 2 {
+		return expandCalendarTable(envelope.Data)
+	}
 	return envelope.Data, nil
 }
 
 func readSupplement(s *store.Store, m manifest, name string) ([]byte, error) {
 	ref := m.Components[name]
-	if ref.Bytes <= 2 || ref.Bytes > calendarBudget || ref.SchemaVersion != 1 {
+	if ref.Bytes <= 2 || ref.Bytes > calendarBudget || (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) {
 		return nil, errors.New("calendar: unavailable")
 	}
 	f, err := os.Open(s.ObjectPath(ref.Hash))
@@ -58,8 +61,7 @@ func readSupplement(s *store.Store, m manifest, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = supplement(m, name, b)
-	return b, err
+	return b, nil
 }
 
 // syncCalendar is best effort. An unavailable optional calendar never discards
@@ -69,19 +71,23 @@ func (c *Client) syncCalendar(ctx context.Context, m manifest, keep map[string]b
 	objects := map[string][]byte{}
 	for _, name := range []string{"rules", "calendar"} {
 		ref := m.Components[name]
-		if ref.Bytes <= 2 || ref.Bytes > calendarBudget || ref.SchemaVersion != 1 {
+		if ref.Bytes <= 2 || ref.Bytes > calendarBudget || (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) {
 			return
 		}
 		b, err := readSupplement(c.Store, m, name)
+		var payload json.RawMessage
+		if err == nil {
+			payload, err = supplement(m, name, b)
+		}
 		if err != nil {
 			b, _, _, err = c.getLimit(ctx, "/publications/objects/"+ref.Hash+".json", "", calendarBudget)
 			if err != nil {
 				return
 			}
-		}
-		payload, err := supplement(m, name, b)
-		if err != nil {
-			return
+			payload, err = supplement(m, name, b)
+			if err != nil {
+				return
+			}
 		}
 		data[name], objects[name] = payload, b
 	}

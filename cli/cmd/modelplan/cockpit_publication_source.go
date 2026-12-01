@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/publication"
@@ -25,7 +26,11 @@ func loadCockpitPublication(ctx context.Context, st *store.Store) (*digest.Diges
 	if st == nil {
 		return nil, nil
 	}
-	d, _, err := publication.LoadShared(st) // read only (WP-17)
+	load := publication.LoadShared // read only (WP-17)
+	if appserver.CockpitPeakCalendarEnabled(ctx) {
+		load = publication.LoadWindows
+	}
+	d, _, err := load(st)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

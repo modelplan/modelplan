@@ -378,7 +378,7 @@ test('D466 the strip hover card: the next 24 h, else "nothing" and the next two 
  const {data}=display(),m=calendarModel(data,NOW);
  const glm=nextLines(m,2,'zh-CN');
  assert.equal(glm.title,'GLM Coding · 接下来 24 小时');assert.equal(glm.now,'闲时');assert.equal(glm.empty,false);
- assert.ok(glm.lines.some(l=>l.time==='22:00–02:00'&&l.text==='高峰'));
+ assert.ok(glm.lines.some(l=>l.time==='22:00'&&l.text==='进入高峰 · 持续 4h'));
  // Codex has no rules and (here) nothing in 24 h beyond its 5 h reset; drop that to see the "later" form.
  const quiet={...m,items:m.items.filter(x=>!(x.sub===1&&x.at<NOW+24*HOUR))};
  const codex=nextLines(quiet,1,'zh-CN');

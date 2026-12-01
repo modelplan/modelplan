@@ -43,13 +43,20 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 		d.Multipliers[0].Generations = []string{"legacy-v2"}
 		d.PlanMetering = &digest.PlanMetering{Revision: "synthetic", Plans: []digest.MeteredPlan{{PlanID: "synthetic-pro", Generation: "legacy-v2", Basis: digest.BasisRequest, TimeRules: []string{"base", "weekday-peak"}}}}
 	}
-	rules := calJSON(t, map[string]any{"schemaVersion": 1, "kind": "rules", "dependencies": map[string]string{"plans": placeholder}, "data": json.RawMessage(ruleData)})
+	version := 1
+	calendarData := contracttest.WeekdayIntervals
+	if mode == "compact" {
+		version = 2
+		ruleData = `{"format":"record-table-v1","shapes":[["rules"],["id","provider","kind","models","clients","generations","planIds","region","timezone","priority"]],"texts":["weekday-peak","zai","Asia/Shanghai"],"records":[{"o":[1,{"s":0},{"s":1},"peak",["GLM-5.3"],[],[],["synthetic-pro"],"global",{"s":2},10]}],"data":{"o":[0,[{"r":0}]]}}`
+		calendarData = `{"format":"record-table-v1","shapes":[["from","to","providers"],["zai"],["en"],["provider","timezone","from","to","events"],["start","end","kind","multiplier","status","eligibility","ruleIds"]],"texts":["2026-10-31","2026-11-04","zai","UTC","weekday-peak"],"records":[{"o":[4,"2026-11-02T06:00:00Z","2026-11-02T10:00:00Z","peak",3,"CONFIRMED","eligible",[{"s":4}]]}],"data":{"o":[0,"2026-10-31T00:00:00Z","2026-11-04T00:00:00Z",{"o":[1,{"o":[2,{"o":[3,{"s":2},{"s":3},{"s":0},{"s":1},[{"r":0}]]}]}]}]}}`
+	}
+	rules := calJSON(t, map[string]any{"schemaVersion": version, "kind": "rules", "dependencies": map[string]string{"plans": placeholder}, "data": json.RawMessage(ruleData)})
 	ruleHash := calHash(rules)
 	dependency := ruleHash
 	if mode == "dependency" {
 		dependency = placeholder
 	}
-	calendar := calJSON(t, map[string]any{"schemaVersion": 1, "kind": "calendar", "dependencies": map[string]string{"plans": placeholder, "rules": dependency}, "data": json.RawMessage(contracttest.WeekdayIntervals)})
+	calendar := calJSON(t, map[string]any{"schemaVersion": version, "kind": "calendar", "dependencies": map[string]string{"plans": placeholder, "rules": dependency}, "data": json.RawMessage(calendarData)})
 	calendarHash := calHash(calendar)
 	client := calJSON(t, map[string]any{"schemaVersion": 1, "kind": "client", "dependencies": map[string]string{"models": placeholder, "registry": placeholder, "rules": ruleHash, "calendar": calendarHash}, "data": d})
 	clientHash := calHash(client)
@@ -62,7 +69,7 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar", "client"} {
 		refs[name] = reference{1, placeholder, 2}
 	}
-	refs["client"], refs["rules"], refs["calendar"] = reference{1, clientHash, len(client)}, reference{1, ruleHash, len(rules)}, reference{1, calendarHash, len(calendar)}
+	refs["client"], refs["rules"], refs["calendar"] = reference{1, clientHash, len(client)}, reference{version, ruleHash, len(rules)}, reference{version, calendarHash, len(calendar)}
 	if mode == "budget" {
 		refs["calendar"] = reference{1, calendarHash, (8 << 20) + 1}
 	}
@@ -110,7 +117,7 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 }
 
 func TestVerifiedCalendarSyncAndCacheOnlySaturday(t *testing.T) {
-	for _, mode := range []string{"direct", "aliases"} {
+	for _, mode := range []string{"direct", "aliases", "compact"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("MODELPLAN_CACHE", t.TempDir())
 			st, err := store.Open()
