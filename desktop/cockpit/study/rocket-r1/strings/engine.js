@@ -69,6 +69,10 @@ register('eng', {
   // the text under (or beside) each quota bar
   resetIn: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
+  // D535: the dots' hover line: time elapsed, quota used, and what the current pace means.
+  hcPace: ['lcd', '时间已过 {e}% · 已用 {u}% · 按这个速度{p}', 'Time elapsed {e}% · used {u}% · at this pace {p}'],
+  paceRunOut: ['lcd', '约 {t} 后用完', 'runs out in {t}'],
+  paceLasts: ['lcd', '不会用完', 'stays within quota'],
   // D514: one run-out wording (run-out-words.js), the relative form "预计 20h35 后用完".
   runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // the hover and the timeline: the window runs out before it resets
   runOutC: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
