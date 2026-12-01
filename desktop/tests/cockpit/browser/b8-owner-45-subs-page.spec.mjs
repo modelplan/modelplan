@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+// b8-owner-45 (D535, D516/D519): the 订阅 detail page on the Fable base, on the built page through its normal bridge, synthetic data only.
+// Geometry, not pixels (D489): one grid, nothing clipped, dots under every segment, one reset phrase, the usage block at the bottom.
+// MODELPLAN_SUBS_SHOTS=<dir> also writes a screenshot of each state for review (never committed).
+import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {visualFixture} from '../visual-fixture.mjs';
+
+test.beforeEach(async({page})=>excludePortholeFlicker(page));
+const NOW=Date.parse('2026-11-04T12:00:00Z'),iso=m=>new Date(NOW+m*60000).toISOString();
+async function open(page,data,{locale='en',range='7d',viewport}={}) {
+ await page.addInitScript(()=>{window.posted=[];window.webkit={messageHandlers:{cockpit:{postMessage(m){window.posted.push(m);}}}};});
+ await page.clock.setFixedTime(new Date(NOW));
+ await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
+ expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range},redBelow:25}))).toBe(true);
+ expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);
+ await page.getByRole('button',{name:locale==='en'?'Plans':'订阅',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();
+ await expect(page.locator('.sp-now')).toBeVisible();
+}
+// One subscription; its first window is the weekly one set by the caller, the second the 5h window.
+function fixture({week=0,five=92,weekIn=440,fiveIn=189,forecast=null,cards=null,credits=null}={}) {
+ const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.details.subscriptions=data.details.subscriptions.slice(0,1);
+ const ref=data.projection.rows[0].accounts[0].subscriptionRef,sums=(out,input,cr,cw,tps)=>({inputTokens:input,outputTokens:out,cacheReadTokens:cr,cacheWriteTokens:cw,cacheHitRatio:null,generationTps:tps,observedRequests:3,eligibleRequests:3}),ranking={measure:'observed-output-tokens',attribution:'unattributed',recent7d:{entities:0,totalObservedOutputTokens:0,top:[]},recent30d:{entities:0,totalObservedOutputTokens:0,top:[]}};
+ data.history={version:1,sources:['local-history'],coverage:'local-history',recordingSince:null,dailyFrom:null,subscriptions:[{subscriptionRef:ref,sources:[{source:'codex',bindingBasis:'source-wide-current-binding',recent7d:sums(328000,1900000,172e6,0,45),recent30d:sums(1e6,5e6,600e6,0,40)}]}],models:ranking,tools:ranking,daily:[],hourly:[],projects:{recent7d:[],recent30d:[]},cycles:[]};
+ const row=data.projection.rows[0],a=row.accounts[0];a.observedAt=iso(-4);
+ const [w0,w1]=a.windows;w0.remainingPercent=five;w0.resetsAt=iso(fiveIn);if(w1){w1.remainingPercent=week;w1.resetsAt=iso(weekIn);}
+ data.details.alerts=[];data.details.forecasts=forecast?[{source:row.id,subscriptionRef:a.subscriptionRef,windowId:(forecast.window===0?w0:w1).id,runsOutAt:iso(forecast.in),pace:'tight',basis:'recent-rate',observedAt:iso(-2)}]:[];
+ const d=data.details.subscriptions[0];
+ if(cards)d.resetCards={state:'complete',count:cards.length,truncated:false,sources:[],items:cards.map((m,i)=>({id:(i+1).toString(16).padStart(64,'0'),expiresAt:iso(m).replace('.000Z','Z')}))};
+ if(credits)d.credits={balance:credits,observedAt:iso(-4)};
+ return data;
+}
+const shot=async(page,name)=>{if(process.env.MODELPLAN_SUBS_SHOTS)await page.locator('.mfd-screen,.dk-mfd').first().screenshot({path:process.env.MODELPLAN_SUBS_SHOTS+'/'+name+'.png'}).catch(()=>{});};
+const box=(page,sel)=>page.locator(sel).first().boundingBox();
+
+test('b8-owner-45 the owner case (weekly used up, credits): hero says used up once, reset said once per row, dots under every segment',async({page})=>{
+ await open(page,fixture({week:0,credits:993,cards:[24*1440]}));await shot(page,'s1-used-up-en');
+ const hero=page.locator('.sp-w.hero');await expect(hero.locator('.lbl')).toHaveText('Weekly');
+ await expect(hero.locator('.v')).toHaveText('0%');await expect(hero.locator('.st em.crit')).toHaveText('used up');
+ await expect(hero.locator('.sg i')).toHaveCount(20);await expect(hero.locator('.td i')).toHaveCount(20);
+ const row=page.locator('.sp-w:not(.hero)').first();await expect(row.locator('.sg i')).toHaveCount(10);await expect(row.locator('.td i')).toHaveCount(10);
+ for(const el of await page.locator('.sp-w .rst').all())expect((await el.textContent()).match(/resets in/g)?.length).toBe(1);
+ await expect(page.locator('.sp-rs .pill.rc')).toContainText('1 banked reset');await expect(page.locator('.sp-rs .pill.cr')).toContainText('Credits');
+});
+test('b8-owner-45 one grid: bars start on one x, resets and % end on one x, the usage block sits at the bottom, nothing is clipped',async({page})=>{
+ await open(page,fixture({week:0,credits:993,cards:[24*1440]}));
+ const bars=await page.locator('.sp-w .bd').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().left)));
+ expect(new Set(bars).size,'bars on one start x').toBe(1);
+ const rights=await page.locator('.sp-w .rst').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().right)));
+ expect(new Set(rights).size,'resets on one end x').toBe(1);
+ for(const sel of ['.sp-w .rst','.sp-w .v','.sp-w .st em','.sp-h b','.stat-total','.u-lg .lg b'])for(const el of await page.locator(sel).all())expect(await el.evaluate(e=>e.scrollWidth<=e.clientWidth+1),sel+' is not clipped').toBe(true);
+ const fit=await page.locator('.sp-now').evaluate(e=>[e.scrollHeight,e.clientHeight]);expect(fit[0],'the owner case fits the screen without scrolling (scrollHeight '+fit[0]+' / '+fit[1]+')').toBeLessThanOrEqual(fit[1]+1);
+ const now=await box(page,'.sp-now'),use=await box(page,'.sp-stats');expect(use.y+use.height).toBeGreaterThan(now.y+now.height-12);
+ const sizes=await page.locator('.sp-now *').evaluateAll(els=>els.filter(e=>e.childElementCount===0&&e.textContent.trim()).map(e=>parseFloat(getComputedStyle(e).fontSize)));
+ expect(Math.min(...sizes)).toBeGreaterThanOrEqual(10);
+});
+test('b8-owner-45 Chinese owner case fits the screen without scrolling',async({page})=>{
+ await open(page,fixture({week:0,credits:993,cards:[24*1440]}),{locale:'zh-CN'});
+ const fit=await page.locator('.sp-now').evaluate(e=>[e.scrollHeight,e.clientHeight]);expect(fit[0],'scrollHeight '+fit[0]+' / '+fit[1]).toBeLessThanOrEqual(fit[1]+1);
+});
+test('b8-owner-45 D535 dots: one under each segment, lit = time left, the last lit dot is current and larger; no tick line',async({page})=>{
+ await open(page,fixture({week:80,five:60,fiveIn:150,weekIn:5000}));
+ const row=page.locator('.sp-w:not(.hero)').first();
+ const on=await row.locator('.td i.on').count(),now=await row.locator('.td i.now').count();
+ expect(now).toBe(1);expect(on).toBeGreaterThan(0);
+ const idx=await row.locator('.td i').evaluateAll(els=>els.findIndex(e=>e.classList.contains('now')));expect(idx).toBe(on-1);
+ const big=await row.locator('.td i.now').evaluate(e=>parseFloat(getComputedStyle(e,'::before').width)),small=await row.locator('.td i.on:not(.now)').first().evaluate(e=>parseFloat(getComputedStyle(e,'::before').width));
+ expect(big).toBeGreaterThan(small);
+ const dots=await row.locator('.td i').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2)),segs=await row.locator('.sg i').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2));
+ dots.forEach((x,i)=>expect(Math.abs(x-segs[i])).toBeLessThan(1.5));
+ await row.hover();await expect(page.locator('.mfd-tip')).toContainText('Time elapsed');
+ await expect(page.locator('.sp-now .tick,.sp-now .now-line')).toHaveCount(0);
+});
+test('b8-owner-45 a run-out on the weekly window is said once, in the hero, red',async({page})=>{
+ await open(page,fixture({week:38,five:71,weekIn:3*1440,fiveIn:108,forecast:{window:1,in:20*60+35}}));await shot(page,'s3-run-out-en');
+ await expect(page.locator('.sp-w.hero .lbl')).toHaveText('Weekly');await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('est. out in 20h35');
+ await expect(page.locator('.sp-now em.crit')).toHaveCount(1);
+});
+test('b8-owner-45 a banked reset expiring within 48 h is a notice (not amber), and the 5h window used up draws credits once',async({page})=>{
+ await open(page,fixture({week:60,five:0,fiveIn:190,weekIn:5000,cards:[30*60],credits:993}));await shot(page,'s5-expiry-en');
+ await expect(page.locator('.sp-rs .pill.rc.near')).toHaveCount(1);
+ const c=await page.locator('.sp-rs .pill.rc em').evaluate(e=>getComputedStyle(e).color);expect(c).toBe('rgb(159, 210, 255)');
+ await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('used up');
+});
+test('b8-owner-45 usage: total, ≈cost slot, split bar and legend; Today says no statistics yet',async({page})=>{
+ await open(page,fixture({week:50,five:90}));await shot(page,'s2-usage-en');
+ await expect(page.locator('.stat-h')).toContainText('7d usage');await expect(page.locator('svg.u-bar rect').first()).toBeVisible();
+ for(let i=0;i<2;i++)await page.locator('[data-opt="range"]').click({position:{x:2,y:2}});
+ await expect(page.locator('.sp-stats')).toContainText('No usage statistics for today yet');await shot(page,'s7-today-en');
+});
+test('b8-owner-45 Chinese: labels and one reset phrase; the white mark; accent strip colour is the maker accent',async({page})=>{
+ await open(page,fixture({week:0,credits:993,cards:[24*1440]}),{locale:'zh-CN'});await shot(page,'s1-used-up-zh');
+ await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('已用完');await expect(page.locator('.sp-w.hero .rst')).toContainText('后重置');
+ await expect(page.locator('.sp-rs .lbl')).toHaveText('储备');await expect(page.locator('.sp-rs .pill.rc')).toContainText('额外重置');
+ expect(await page.locator('.sp-h .acc').evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+});
