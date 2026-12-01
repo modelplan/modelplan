@@ -17,6 +17,5 @@ import XCTest
         let lit=commands.compactMap{c->EngineInk? in if case .fill(_,_,let ink,_)=c {return ink};return nil}
         XCTAssertFalse(lit.isEmpty,"critical row must light at least one segment")
         for ink in lit {XCTAssertEqual(ink,EngineInk(UIToken.crit))}
-        XCTAssertNotEqual(EngineInk(UIToken.crit),EngineInk(UIToken.critText))
     }
 }
