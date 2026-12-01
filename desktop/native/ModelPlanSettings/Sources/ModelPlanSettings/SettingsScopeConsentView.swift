@@ -226,10 +226,10 @@ import ModelPlanWire
     }
     static func scopeTitleName(forTool tool: String) -> String? {
         ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
-         "zai": "ZCode / GLM", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+         "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
     }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
-        // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode / GLM", not "Z.ai".
+        // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
         let name = Self.scopeTitleName(forTool: scope.tool)
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
         if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }

@@ -63,6 +63,6 @@ import ModelPlanWire
     }
 
     func testZCodeHistoryPathIsTitledWithZCodesName() throws {
-        XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "zai"), "ZCode / GLM")
+        XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "zai"), "ZCode")
     }
 }
