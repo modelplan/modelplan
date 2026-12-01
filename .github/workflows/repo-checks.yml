@@ -11,6 +11,9 @@ on:
   pull_request:
     # edited and labeled/unlabeled: the gate lint reads the PR body, the candidate pin check the labels and title.
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+  # Merge queue (D508): every check below runs on the group commit (no path filter, as on push).
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 permissions:
   contents: read
@@ -109,6 +112,9 @@ jobs:
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
+      - name: "source-policy: queue parity, no post-merge-only check (D508)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
@@ -176,7 +182,7 @@ jobs:
   # the notices inputs changed; main pushes and manual runs always do.
   notices-macos:
     needs: checks
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:

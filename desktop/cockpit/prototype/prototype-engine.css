@@ -90,3 +90,7 @@
 
 .ck-eng .qcell.lv-low .qnum small{opacity:1}
 .ck-eng .ec.dimmed:has(.qcell.lv-low){opacity:1}
+/* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (#ff5f5f, 4.5:1); bars and the lamp keep --st-low. */
+.ck-eng .qcell .qlines .ql2.crit{color:var(--st-crit-text)}
+/* D519: the narrow run-out line "{t}用完" is one CJK word longer than the old "{t}完"; it is fitted (10 px floor, tighter tracking) instead of clipped. */
+.cls-narrow .qlines .ql2.crit.crit{font-size:10px;letter-spacing:-.1em}

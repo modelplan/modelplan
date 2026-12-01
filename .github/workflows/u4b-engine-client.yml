@@ -24,6 +24,9 @@ on:
       - cli/internal/consent/**
       - cli/internal/quota/**
       - .github/workflows/u4b-engine-client.yml
+  # Merge queue (D508): merge_group has no paths filter; queue-scope applies the push list above.
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -31,7 +34,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Merge queue only (D508): run this workflow's jobs on the group commit ("PR + latest main") when the group changes a path
+  # from the push list above. No tree-reuse shortcut: the hosted macOS legs never run on a pull request, so the PR head's
+  # run proves nothing about them. Always produces a run, so no group can finish before it has started.
+  queue-scope:
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - id: scope
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_PATHS: ^(clients/swift/ModelPlanEngineClient/.*$|clients/swift/ModelPlanWire/.*$|schema/app-cli/child-environment\.json$|cli/cmd/modelplan/.*$|cli/internal/appserver/.*$|cli/internal/consent/.*$|cli/internal/quota/.*$|\.github/workflows/u4b-engine-client\.yml$)
+        run: |
+          set -eu
+          # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
+          # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
+          queue_paths_changed() {
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
+            return "$rc"
+          }
+          if queue_paths_changed; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
+          fi
+
   transport:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:

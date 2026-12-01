@@ -42,7 +42,7 @@
       "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median"
+      "reason": "D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head"
     },
     {
       "workflow": "desktop.yml",

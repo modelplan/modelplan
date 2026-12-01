@@ -224,7 +224,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, QUEUE_PATHS: V.VISUAL_PATHS }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, QUEUE_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {

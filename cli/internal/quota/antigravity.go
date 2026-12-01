@@ -522,6 +522,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		UserStatus *struct {
 			Config *struct {
 				Models []struct {
+					Label string `json:"label"`
 					Model struct {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
@@ -544,6 +545,12 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 	var reported []string
 	for _, m := range raw.UserStatus.Config.Models {
 		reported = append(reported, m.Model.Model)
+		if slug := antigravityLabelSlug(m.Label); slug != "" {
+			reported = append(reported, slug)
+		}
+		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
+			reported = append(reported, slug)
+		}
 	}
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
@@ -632,4 +639,40 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 		return errors.New("Antigravity loopback listener unavailable")
 	}
 	return nil
+}
+
+// antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
+// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
+// name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
+func antigravityLabelSlug(label string) string {
+	base := strings.ToLower(strings.TrimSpace(label))
+	if i := strings.Index(base, "("); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	slug := strings.Join(strings.Fields(base), "-")
+	if !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") && !strings.HasPrefix(slug, "gpt-") {
+		return ""
+	}
+	if !reportedSlug.MatchString(slug) {
+		return ""
+	}
+	return slug
+}
+
+// antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
+// ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
+// table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
+// opaque and adds nothing.
+var antigravityEnumSlugs = map[string]string{
+	"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
+	"model_placeholder_m298": "gemini-3.7-flash-high", "model_placeholder_m299": "gemini-3.7-flash-medium", "model_placeholder_m300": "gemini-3.7-flash-low",
+	"model_placeholder_m71": "gemini-3.6-flash-high", "model_placeholder_m72": "gemini-3.6-flash-medium", "model_placeholder_m73": "gemini-3.6-flash-low",
+	"model_placeholder_m417": "gemini-4-argon", "model_placeholder_m418": "gemini-4-argon", "model_placeholder_m419": "gemini-4-argon",
+	"model_placeholder_m402": "claude-opus-5-5", "model_placeholder_m50": "gemini-3.1-flash-lite",
+	"model_placeholder_m26": "claude-opus-4-6", "model_placeholder_m35": "claude-sonnet-4-6",
+	"model_placeholder_m36": "gemini-3.1-pro", "model_placeholder_m37": "gemini-3.1-pro", "model_placeholder_m16": "gemini-3.1-pro",
+	"model_placeholder_m18": "gemini-3-flash-preview", "model_placeholder_m84": "gemini-3-flash-preview", "model_placeholder_m47": "gemini-3-flash-preview",
+	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
+	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
+	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
 }

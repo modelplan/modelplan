@@ -147,9 +147,7 @@
           "claude-opus-5.5",
           "gemini-4-hydrogen"
         ]
-      },
-      "failsUntil": "modelplan/modelplan#1352",
-      "why": "only the opaque enums are reported, so no published model matches and the cards show raw ids; the card resolution itself is cmd/modelplan (TestB8AntigravityReportedModelsResolve in #1352)"
+      }
     },
     {
       "id": "ag-ls-no-secret",

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// D508 (owner 2026-11-30) supersedes this for merge groups: the legs below now run in the merge queue and gate it (a leg that
+// can turn main red must run before the merge). A pull request still never starts them and still sets them aside.
 // D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs no longer gate a merge. They waited 15-47 min for a runner,
 // were cancelled and flaked on wall-clock timing (process review 11-19), stopping whole merge groups. They now run on
 // every main commit and report through post-merge-hosted.yml (one `post-merge-red` issue), which never stops the line.
@@ -56,7 +58,9 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 //    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
 //    a few minutes and are required like any other job. Neither workflow runs in merge groups.
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
-export const PRE_MERGE_SKIP = "!contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name)";
+// D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
+// trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.
+export const PRE_MERGE_SKIP = "github.event_name != 'pull_request'";
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable
 // workflows (trusted-mac.yml) name the called jobs.

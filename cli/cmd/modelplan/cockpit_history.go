@@ -316,12 +316,11 @@ func cockpitPublishedModels(r wire.CockpitEntityRanking, models []digest.Model) 
 	filter := func(w wire.CockpitEntityWindow) wire.CockpitEntityWindow {
 		top := []wire.CockpitRankedEntity{}
 		for _, e := range w.Top {
-			for source := range cockpitSourceScopes {
-				if id := cockpitModelID(e.Name, source, models); id != "unknown" {
-					e.Name = id
-					top = append(top, e)
-					break
-				}
+			// The ranking carries no tool: resolve once, unattributed, so harness aliases that disagree leave the
+			// row unknown instead of picking one by map order (macrevb-1352-3).
+			if id := cockpitModelID(e.Name, "", models); id != "unknown" {
+				e.Name = id
+				top = append(top, e)
 			}
 		}
 		w.Top = top
