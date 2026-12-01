@@ -350,7 +350,7 @@ for(const locale of ['en','zh-CN'])
   }
  });
 test('N1 the network card with no readings says so, explicitly, instead of drawing a blank graph',()=>{
- for(const [locale,words] of [['en','No network data yet'],['zh-CN','暂无网络数据']]){
+ for(const [locale,words] of [['en','No network data yet'],['zh-CN','还没有网络数据']]){
   const state=history(30);// the host sends no rates (first read primes the counters)
   const area=drawInto(resourcePlugin.screen(state,context(locale)).draw,locale,362,213);
   const net=all(area,n=>n.attrs['data-card']==='network')[0];

@@ -39,7 +39,7 @@ test('CKP-FAD-51 unused, no usage record, effort unreported',()=>{
  const unused=channel(fader({live:false,current:null,rec:'High'}));
  assert.equal(unused.card.state,'unused');assert.deepEqual(cardText(unused.card),['Sol 6.1','未使用','★High']);
  const norecord=channel(fader({recorded:true,live:false,current:null}));
- assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'无用量记录');
+ assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'还没有用量');
  const unreported=channel(fader({current:null,use:{tokens:5e6,share:.4}}));
  assert.equal(unreported.card.eff.note,'档位未报告');
  setLanguage('en');

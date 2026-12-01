@@ -84,7 +84,7 @@ test('WP-12 a selected subscription counts only itself in totals and bars',()=>{
 test('WP-12 alert rows: three or more unreadable subscriptions merge into one grey line; at most four lines',()=>{
  const grey=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'unreadable',text:'S'+i+' not read'}));
  const html=alertList({alerts:[{level:'red',text:'r'},...grey(3)]},{max:4});
- assert.equal((html.match(/<li/g)||[]).length,2);assert.match(html,/3 subscriptions not read · Settings ›/);
+ assert.equal((html.match(/<li/g)||[]).length,2);assert.match(html,/3 subscriptions not read · Open Settings ›/);
  const many=Array.from({length:6},(_,i)=>({level:'blue',text:'b'+i}));
  const out=alertList({alerts:many},{max:4});assert.equal((out.match(/<li/g)||[]).length,4);assert.match(out,/\+3 ▸/);
 });
@@ -129,14 +129,14 @@ const bucket=(back,source,usd,priced,unpriced)=>({at:dayKey(back),source,estimat
 const viewData=(wire,accounts=[A])=>({now,accounts,alerts:[],daily:accounts.map(a=>dailyOf(a,[1])),cost:overviewCost(wire,refs,now)});
 
 test('macrevc-1057-3 only unreadable grey rows merge; retained readings stay as their own lines',()=>{
- const stale=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'stale',text:'S'+i+' last reading 2h ago'}));
+ const stale=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'stale',text:'S'+i+' stale 2h ago'}));
  const unread=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'unreadable',text:'U'+i+' not read'}));
  assert.equal((alertList({alerts:stale(3)},{max:4}).match(/<li/g)||[]).length,3,'three retained readings are not merged');
  assert.doesNotMatch(alertList({alerts:stale(3)},{max:4}),/not read ·/);
  const mixed=alertList({alerts:[...stale(2),...unread(2)]},{max:4});
  assert.equal((mixed.match(/<li/g)||[]).length,4,'two unreadable do not merge');
  const merged=alertList({alerts:[...stale(2),...unread(3)]},{max:4});
- assert.match(merged,/3 subscriptions not read/);assert.equal((merged.match(/<li[^>]*>[^]*?last reading/g)||[]).length,2);assert.equal((merged.match(/<li/g)||[]).length,3);
+ assert.match(merged,/3 subscriptions not read/);assert.equal((merged.match(/<li[^>]*>[^]*?stale/g)||[]).length,2);assert.equal((merged.match(/<li/g)||[]).length,3);
 });
 
 test('macrevc-1057-4 the unpriced note is calculated for the selected subscription and range',()=>{

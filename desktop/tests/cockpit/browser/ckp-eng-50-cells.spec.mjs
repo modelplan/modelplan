@@ -103,7 +103,7 @@ test('C27 failing reads put no dot on the 全部 key; the column says 失败 and
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-120),lastFailure:{at:iso(-1),code:'network'}});sync();
  await open(page,data);
  await expect(page.locator('.ek-all .ek-stale')).toHaveCount(0);
- await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Fail·2h');
+ await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Stale·2h');
 });
 test('D376 one page: no pager, no strip, the keys keep full height',async({page})=>{
  const {data}=fixture(3);await open(page,data);

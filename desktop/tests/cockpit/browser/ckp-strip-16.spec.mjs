@@ -49,7 +49,7 @@ test('CKP-STRIP-09 an idle line ends in its age only, with no speed and no curso
  const deadline=await page.evaluate(()=>window.__events.filter(e=>e.type==='nextDeadline').at(-1)?.deadlineUnixMs);expect(deadline).toBe(String(NOW+60000));
  expect(await receive(send('tick',{nowUnixMs:String(NOW+3*60000),reason:'deadline'}))).toBe(true);
  await expect(idle.locator('.t-live')).toHaveText('9m ago');await expect(page.locator('.ck-tape .t-observed').first().locator('.t-elapsed')).toHaveText('45m');
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle.locator('.t-live')).toHaveText('9m前');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle.locator('.t-live')).toHaveText('9m 前');
 });
 
 test('CKP-STRIP-17 tools use display names and an unknown model reads as dim "Unknown model"',async({page})=>{

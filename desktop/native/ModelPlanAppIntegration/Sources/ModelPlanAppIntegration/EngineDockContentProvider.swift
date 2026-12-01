@@ -298,7 +298,7 @@ public enum EngineDeadlineFacts {
                     label: wording.label(event), value: wording.title(event, now: context.now),
                     detail: event.isResetCredit && event.status == "confirmed" ? wording.bankedConfirmedDetail(event, now: context.now)
                                                                                 : wording.detail(rose: signal.reset?.readingRetiresDot == true),
-                    pill: event.status == "confirmed" ? (english ? "Confirmed" : "已确认") : (english ? "Announced" : "已预告")))
+                    pill: event.status == "confirmed" ? (english ? "Confirmed" : "已确认") : (english ? "Announced" : "已公告")))
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -710,7 +710,7 @@ public enum EngineDeadlineFacts {
         switch role {
         case .session:return english ? "5h":"5小时"
         case .weekly:return english ? "Weekly":"每周"
-        case .daily,.monthly,.other,.unknown:return english ? "Other":"其他"
+        case .daily,.monthly,.other,.unknown:return english ? "Extra":"额外"
         }
     }
     private func makeInput(_ member:EngineAccountMember, now: Date) -> DockInstrumentInput {

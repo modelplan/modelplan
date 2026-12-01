@@ -198,7 +198,7 @@ public struct DockContentRow: Sendable {
         var parts = [String]()
         if let resets {
             let number = String(resets.drop { $0 == "↺" })
-            parts.append((english ? "Resets " : "重置次数 ") + (number.isEmpty ? "--" : number))
+            parts.append((english ? "Banked resets " : "额外重置 ") + (number.isEmpty ? "--" : number))
         }
         if let credits {
             switch creditsClass {
@@ -237,7 +237,7 @@ public struct DockContentRow: Sendable {
         // "5d20h 后重置" / "resets 5d20h". Prototype: opus-r7/src/rocket-r1/window-time.js:6
         // (duration, imported as dhm by card.js:46) and strings/card.js:13 (card.resetIn).
         let minutes=Int(ceil(seconds/60))
-        return english ? "resets "+compactDuration(minutes):compactDuration(minutes)+" 后重置"
+        return english ? "resets in "+compactDuration(minutes):compactDuration(minutes)+" 后重置"
     }
     /// card.js expiryDuration: an expiry under two days stays in hours, "30h", "30h05".
     static func expiryDuration(_ minutes:Int) -> String {

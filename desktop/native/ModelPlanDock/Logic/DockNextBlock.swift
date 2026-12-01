@@ -50,7 +50,7 @@ public enum DockNextBlock {
         func words(_ fact: DockNextFact, later: Bool) -> String {
             let head = stamp(fact.at, later: later)
             switch fact.kind {
-            case .fiveHourReset: return head + (english ? " 5-hour reset" : " 5 小时额度重置")
+            case .fiveHourReset: return head + (english ? " 5h reset" : " 5小时额度重置")
             case .weeklyReset: return head + (english ? " weekly reset" : " 每周额度重置")
             case .monthlyReset: return head + (english ? " monthly reset" : " 每月额度重置")
             // D514: the clock-time form of the one run-out wording ("明天 09:00 预计用完"), in the one run-out red.

@@ -265,7 +265,7 @@ actor WP15Engine: EngineClient {
             XCTAssertFalse(content.rows.contains { [$0.value, $0.detail, $0.secondLine].contains { $0.contains("够用到重置") || $0.contains("lasts to reset") } }, "D522 guard: the card never says it lasts")
             let today = try XCTUnwrap(content.rows.first { $0.id == "today" })
             XCTAssertEqual(today.label, en ? "Today" : "今天", "C23: 今天 everywhere")
-            XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个在跑")
+            XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个运行中")
             let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
             XCTAssertTrue(reserve.emphasised, "a usable reset brightens the reserve line under an alert")
             let order = content.rows.map(\.id)

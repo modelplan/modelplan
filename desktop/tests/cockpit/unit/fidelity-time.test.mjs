@@ -8,7 +8,7 @@ test('prototype compact duration rounds with its exact m/h/d forms',()=>{
 });
 test('prototype relative time uses the supplied clock and keeps past and future distinct',()=>{
  const now=Date.parse('2026-11-03T12:00:00Z');
- for(const [delta,en,zh] of [[29000,'now','现在'],[90000,'in 2m','2m后'],[-90000,'2m ago','2m前'],[8280000,'in 2h18','2h18后'],[-90000000,'1d1h ago','1d1h前']]){
+ for(const [delta,en,zh] of [[29000,'now','现在'],[90000,'in 2m','2m后'],[-90000,'2m ago','2m 前'],[8280000,'in 2h18','2h18后'],[-90000000,'1d1h ago','1d1h 前']]){
   assert.equal(relativeMoment(now+delta,{now,lang:'en'}),en);
   assert.equal(relativeMoment(now+delta,{now,lang:'zh-CN'}),zh);
  }

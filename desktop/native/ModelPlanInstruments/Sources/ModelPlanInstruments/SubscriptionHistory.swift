@@ -88,9 +88,9 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
         func provenance(_ value:ResetProvenance)->String {
             switch value {
             case .natural:return zh ? "自然到期":"Window end"
-            case .publicAnnouncement:return zh ? "官方预告":"Official announcement"
+            case .publicAnnouncement:return zh ? "官方公告":"Official announcement"
             case .confirmedAwaitingReading:return zh ? "已确认 · 等新读数":"Confirmed · next read"
-            case .resetAllowance:return zh ? "重置次数":"Reset use"
+            case .resetAllowance:return zh ? "额外重置":"Banked reset use"
             case .correction:return zh ? "修正":"Correction"
             case .unknown:return "--"
             }
@@ -117,7 +117,7 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
                     let active=supplied.filter{$0.evidence.usable(at:now)}.prefix(4)
                     events=active.map { event in
                         let date=event.at.flatMap{$0.timeIntervalSinceReferenceDate.isFinite && $0<=now ? $0:nil}
-                        let state=(event.pending ? (zh ? " · 已预告":" · Announced"):"")+(event.waiting ? (zh ? " · 等新读数":" · next read"):"")
+                        let state=(event.pending ? (zh ? " · 已公告":" · Announced"):"")+(event.waiting ? (zh ? " · 等新读数":" · next read"):"")
                         let item=row(prefix+".reset."+event.id,provenance(event.provenance),when(date)+state)
                         return .init(at:date,provenance:event.provenance,pending:event.pending,waiting:event.waiting,row:item)
                     }

@@ -5,7 +5,7 @@ import {register} from '../i18n.js';
 register('mfd', {
   wuIndependent: ['line', '独立对话', 'Independent chats'],
   wuHome: ['line', '主目录', 'Home folder'],
-  wuNone: ['line', '无项目', 'No project'],
+  wuNone: ['line', '没有项目', 'No project'],
   wuHidden: ['line', '项目名已隐藏', 'Project name hidden'],
   wuUnnamed: ['line', '未命名项目', 'Unnamed project'],
   wuUntitled: ['line', '未命名会话', 'Untitled session'],

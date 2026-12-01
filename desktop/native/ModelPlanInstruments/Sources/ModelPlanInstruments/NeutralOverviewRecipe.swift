@@ -51,7 +51,7 @@ import CoreText
                 label:info.text,help:.init(title:zh ? "信息":"Information",body:info.text),role:info.actionLabel == nil ? .readout:.button))
         }
         let totalRect=CGRect(x:area.minX,y:area.minY+64,width:area.width,height:20)
-        let totals=(zh ? "今日 ":"Today ")+display.todayText+" · "+(zh ? "30天 ":"30 days ")+display.days30Text
+        let totals=(zh ? "今天 ":"Today ")+display.todayText+" · "+(zh ? "30天 ":"30d ")+display.days30Text
         text("overview.totals",totals,totalRect)
         regions.append(.init(id:"overview.totals",rect:totalRect,label:totals,help:.init(title:zh ? "用量":"Usage",body:totals),role:.readout))
         if display.visualization == .heatmap {

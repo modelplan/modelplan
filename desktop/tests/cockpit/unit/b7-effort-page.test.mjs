@@ -29,7 +29,7 @@ test('D177(3) a trial shows the relative change against the current effort (en a
  setLanguage('en');
  assert.equal(delta(comparison(view,ui,{modelId:'model0',current:'High',trial:'XHigh'})),'vs current ability +6% · cost +71%');
  setLanguage('zh-CN');
- assert.equal(delta(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High',trial:'XHigh'})),'比当前 能力 +6% · 花费 +71%');
+ assert.equal(delta(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High',trial:'XHigh'})),'比当前 能力 +6% · 成本 +71%');
  // down: High -> Low is negative with a real minus sign
  setLanguage('en');
  assert.match(delta(comparison(view,ui,{modelId:'model0',current:'High',trial:'Low'})),/^vs current ability −26% · cost −79%$/);
@@ -44,7 +44,7 @@ test('b7-owner-11e an unreported current is compared with ★ and says so, inste
  assert.match(html,/<em>unreported · vs ★<\/em>/);assert.doesNotMatch(html,/current unknown/);
  setLanguage('zh-CN');
  const zh=comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:null,trial:'Max'});
- assert.equal(delta(zh),'比 ★ 能力 +22% · 花费 +214%');assert.match(zh,/<em>未报告 · 比 ★<\/em>/);
+ assert.equal(delta(zh),'比 ★ 能力 +22% · 成本 +214%');assert.match(zh,/<em>未报告 · 比 ★<\/em>/);
 });
 
 test('D165 the absolute ability index is small secondary text of the shown configuration',()=>{

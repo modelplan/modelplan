@@ -166,7 +166,7 @@ test('CKP-MFD-33 no "★<number>": every ★ sits above its bar, every number be
   for(const box of b[k].numberBoxes)expect(box.top).toBeGreaterThanOrEqual(b[k].bar.bottom);
  }
  expect(await screen.innerText()).not.toMatch(/★\s*\d/);
- await expect(screen.locator('svg.cmp-bars .pc-label')).toHaveText(['能力','花费']);
+ await expect(screen.locator('svg.cmp-bars .pc-label')).toHaveText(['能力','成本']);
  await expect(screen.locator('svg.cmp-chart .pc-legend')).toContainText('耗时');
 });
 
