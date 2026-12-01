@@ -92,6 +92,16 @@ func (l accountingLedger) clone() accountingLedger {
 		}
 		out.Files[key] = f
 	}
+	if l.LiveFrom != nil {
+		out.LiveFrom = make(map[string]liveCoverage, len(l.LiveFrom))
+		for source, c := range l.LiveFrom {
+			if c.Epoch != nil {
+				e := *c.Epoch
+				c.Epoch = &e
+			}
+			out.LiveFrom[source] = c
+		}
+	}
 	return out
 }
 
