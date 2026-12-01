@@ -402,7 +402,7 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .sp-sub .pl::after{content:' · ';white-space:pre}.sp-sub .src.stale{color:var(--lcd-muted)}
 .sp-ws{display:grid;row-gap:2px}
 .sp-w{display:grid;grid-template-columns:var(--sp-lbl) minmax(0,1fr) var(--sp-pct,32px) var(--sp-rst);align-items:center;column-gap:6px;height:16px;font:11px/16px var(--f-lcd);white-space:nowrap;cursor:default}
-.sp-w .lbl{font-size:10px;color:var(--lcd-muted);overflow:hidden;text-overflow:ellipsis}
+.sp-w .lbl{font-size:10px;line-height:14px;color:var(--lcd-muted);overflow:hidden;text-overflow:ellipsis}
 .sp-w .bd{display:grid;gap:1px;min-width:0}
 .sp-w b.v{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
 .sp-w em{color:var(--lcd-ink-2);text-align:right;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:11px}
