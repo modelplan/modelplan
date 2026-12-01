@@ -18,7 +18,7 @@ import CoreText
         let foreground=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor)
         let input=rows.isEmpty ? [SubscriptionNowRow(id:identity+".empty",title:language == .chinese ? "暂无信息":"No information available",value:"--",help:HelpCatalog(language).explanation(.subscription))]:rows
         let rows=input.map { row -> MainScreenListRowRecipe in
-            let color=row.level == .critical ? EngineInk(NSColor.systemRed):row.level == .amber ? EngineInk(NSColor.systemOrange):foreground
+            let color=row.level == .critical ? EngineInk(UIToken.critText):row.level == .amber ? EngineInk(UIToken.warn):foreground
             let extra=row.reset == nil ? 0.0:36.0
             let height=(row.quota == nil ? 40.0:56.0)+extra,rect=CGRect(x:0,y:0,width:viewport.width,height:height)
             var commands:[EngineDrawingCommand]=[

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ModelPlan. Owner-released G/P6 port; source 1d3f82429f1b853314ee120d4bd0007f84fc051d. */
 :root[data-theme]{--fd-unlit:#ffffff2b;--fd-eb:#e9edf03d}
-:root[data-theme="night"]{--fd-lowbezel:#2c3238;--fd-tick:#ffffff33;--fd-dot:#e9edf0e0;--fd-dot-ring:#00000000;--fd-dot-ink:#e9edf0}
+:root[data-theme="night"]{--fd-lowbezel:#2c3238;--fd-tick:#ffffff33;--fd-dot:#e9edf0e0;--fd-dot-ring:#00000000;--fd-dot-ink:var(--lcd-ink)}
 :root[data-theme="day"]{--fd-tick:#0000002e;--fd-dot:#ffffff;--fd-dot-ring:#0000007a;--fd-dot-ink:#15181c}
 
 

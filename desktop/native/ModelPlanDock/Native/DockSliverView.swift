@@ -180,8 +180,8 @@ public struct DockSliverResolvedColorSegment: Equatable {
             let components: [CGFloat]
             switch mark.notice.tone {
             case .amber: components = [234.0/255,193.0/255,123.0/255,1]
-            case .blue: components = [159.0/255,210.0/255,1,1]
-            case .green: components = [52.0/255,199.0/255,89.0/255,1]
+            case .blue: components = [159.0/255,210.0/255,1,1] // info #9fd2ff
+            case .green: components = [90.0/255,217.0/255,186.0/255,1] // status.ok #5ad9ba
             case .white: components = [1,1,1,1]
             }
             let c = graphics.cgContext, color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: components)!
@@ -211,7 +211,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         switch mark.notice.tone {
         case .amber: components = [234.0/255, 193.0/255, 123.0/255]
         case .blue: components = [159.0/255, 210.0/255, 1]
-        case .green: components = [52.0/255, 199.0/255, 89.0/255]
+        case .green: components = [90.0/255, 217.0/255, 186.0/255]
         case .white: components = [1, 1, 1]
         }
         let bright = components.map { min(1, $0 * 2.2) } + [CGFloat(1)]

@@ -183,7 +183,7 @@ import AppKit
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
         // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
         let status = NSTextField(wrappingLabelWithString: text(row.status))
-        status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? .systemOrange : .secondaryLabelColor
+        status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : .secondaryLabelColor
         status.setAccessibilityIdentifier(prefix + "status." + row.id)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -196,7 +196,7 @@ import AppKit
         if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
-            field.font = .systemFont(ofSize: 11); field.textColor = .systemOrange; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
+            field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }

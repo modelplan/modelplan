@@ -382,7 +382,7 @@ import ModelPlanWire
         case .waitingForEngine: line(FirstRunCopy.waitingForReader, id: prefix + "reads." + id)
         case .reading: line(FirstRunCopy.reading, id: prefix + "reads." + id)
         case .slowReading(let seconds): line(FirstRunCopy.readingSlow(seconds), id: prefix + "reads." + id)
-        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: .systemOrange)
+        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: UIToken.warn)
         case .notRead: line(FirstRunCopy.notRead, id: prefix + "reads." + id)
         case .read, .readAfterDone, .signInNeeded, .unsupportedLogin, .notReadable:
             // An unsupported login is not read at all, so its card says only why (D52). A supported tool
@@ -391,7 +391,7 @@ import ModelPlanWire
                 line(tool.promptsKeychain ? FirstRunCopy.keychainLine : FirstRunCopy.detected, id: prefix + "reads." + id)
             }
             if let block = tool.block {
-                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.warn)
             } else if tool.detected, !tool.canRead {
                 // Only browser-session or unrecognised paths: never describe a read that will not happen.
                 line(Self.unreadableLine, id: prefix + "status." + id)
@@ -407,7 +407,7 @@ import ModelPlanWire
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
             if !(saidKeychain && !pre.needsAttention && pre.text.english == SubscriptionRowModel.keychainPromptLine.english) {
-                line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+                line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.warn : .secondaryLabelColor)
             }
         }
         // G3-155: ZCode's QR-code sign-in is its own choice, off until ticked; the tool's box never allows it.
@@ -498,7 +498,7 @@ import ModelPlanWire
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
         if !tool.detected {
             line(SettingsText("Not installed. ModelPlan reads it once it is installed on this Mac and you turn it on here.",
-                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: .systemOrange)
+                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: UIToken.warn)
         }
         // D90: in Settings a detected key-only tool carries the optional key entry on its own row.
         let keyEntry: ReaderKeyEntryView? = {
@@ -507,9 +507,9 @@ import ModelPlanWire
         }()
         var keyMissingShown = false
         if let block = tool.block {
-            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.warn)
         } else if tool.detected, tool.keyMissing, let missing = Self.keyMissingLine(tool, keyEntry: keyEntry != nil) {
-            line(missing, id: prefix + "status." + id, color: .systemOrange); keyMissingShown = true
+            line(missing, id: prefix + "status." + id, color: UIToken.warn); keyMissingShown = true
         } else if tool.detected, !tool.canRead {
             // Only browser-session or unrecognised paths: never describe a read that will not happen.
             line(Self.unreadableLine, id: prefix + "status." + id)
@@ -521,9 +521,9 @@ import ModelPlanWire
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
                 if !controller.isToolReading(id) {
                     if keyEntry.entry.status.present {
-                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: UIToken.warn)
                     } else if !keyMissingShown {
-                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: UIToken.warn)
                     }
                 }
                 column.addArrangedSubview(keyEntry)
@@ -535,7 +535,7 @@ import ModelPlanWire
         if !settings, tool.detected, tool.block == nil {
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
-            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.warn : .secondaryLabelColor)
         }
         let row = NSStackView(views: [box, mark, column]); row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
         row.setAccessibilityIdentifier(prefix + "row." + id)

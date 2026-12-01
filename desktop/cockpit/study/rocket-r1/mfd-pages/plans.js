@@ -6,7 +6,7 @@ import {secondaryLink} from './public-helpers.js';
 //   记录: header; 重置记录 with sources (自然到期 / 官方 / 额外重置 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
-import {esc, tok, dhm, hm, when, stamp, until, md, bar10, level, chip, clockIcon, tip, fill, relativeMoment, resetMoment} from './fmt.js';
+import {esc, tok, dhm, hm, when, stamp, until, md, bar10, level, pctShown, pctCell, pctCaption, chip, clockIcon, tip, fill, relativeMoment, resetMoment} from './fmt.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
 import {fillColour} from '../colour-mode.js';
 import {RUN_OUT_TONE} from '../strings/run-out-words.js';
@@ -16,7 +16,7 @@ const tightest = a => [...a.windows].filter(w => w.remaining != null).sort((x, y
 const lvOf = (r, ui) => r === 0 ? 'low' : level(r, ui.redAt); // used up is red; otherwise the one rule (spec 2.1)
 // round D2: the 10-segment bar's lit segments take fillColour() (status colours, or the subscription's identity colour
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
-const qbar = (r, lv, colour) => { const f = fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
+const qbar = (r, lv, colour, ui) => { const f = fillColour(lv, colour), n = pctShown(r, ui); return f ? bar10(n, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(n, lv); };
 
 // Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
 export const glyph = a => (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(a.logo)) ? `<img class="mg orig" src="assets/brands/${esc(a.logo)}" alt="">`
@@ -32,14 +32,14 @@ function header(a, ui) {
 function extraLine(w, ui, stale, colour) {
   const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
   const cd = w.trend != null && w.trend < 0 && w.runOutMin != null ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(w.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
-  return `<div class="sp-w x ${stale ? 'stale' : ''}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
+  return `<div class="sp-w x ${stale ? 'stale' : ''}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, colour, ui)}<b class="v lv-${lv}">${pctCell(r, ui)}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
 }
 function windows(a, ui) {
   const runOutW = a.forecast ? a.windows.find(w => w.trend != null && w.trend < 0) : null;
-  return a.windows.map(w => {
+  return pctCaption(ui) + a.windows.map(w => {
     const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
     const cd = w === runOutW ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(a.forecast.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
-    return `<div class="sp-w ${a.state === 'ok' ? '' : 'stale'}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, a.colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
+    return `<div class="sp-w ${a.state === 'ok' ? '' : 'stale'}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, a.colour, ui)}<b class="v lv-${lv}">${pctCell(r, ui)}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
   }).join('') + a.extras.map(w => extraLine(w, ui, a.state !== 'ok', a.colour)).join('');
 }
 // CodexBar's reset credits: "可用 N 张", a clock, up to four compact expiries and "+N"; hover lists every card.
@@ -114,15 +114,15 @@ export function cycles(d, a, ui, kind) {
 // scroll, as before.
 const VG = '<i class="vg" aria-hidden="true"></i>';
 // 专项 under its subscription in the list: the name with its period, the bar, the percentage and the time to the reset.
-const extraRow = (x, ui, colour) => { const lv = lvOf(x.remaining, ui); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour)}<span class="v lv-${lv}">${x.remaining == null ? '--' : x.remaining + '%'}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
+const extraRow = (x, ui, colour) => { const lv = lvOf(x.remaining, ui); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour, ui)}<span class="v lv-${lv}">${pctCell(x.remaining, ui)}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
 function list(d, ui) {
-  const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 12, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
-  return `<div class="sa-list ${two ? 'two' : ''}">${d.accounts.map(a => {
+  const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 24, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
+  return `<div class="sa-list ${two ? 'two' : ''}">${pctCaption(ui)}${d.accounts.map(a => {
     const w = tightest(a), r = w?.remaining, lv = lvOf(r, ui), near = a.cards.some(c => (c.expiresAt - ui.now) / 3600e3 <= 48);
     const reserve = [a.cards.length ? `<i class="${near ? 'amber' : ''}">↺${a.cards.length}</i>` : '', a.credits ? `<i class="${a.credits.drawing ? 'lv-low' : ''}">${esc(formatCredits(a.credits.balance,ui.lang))}</i>` : ''].join('');
     const abs = w ? resetMoment(w,ui) : '';
     const sub = two ? `<span class="sa-d">${esc([a.plan, w?.label, abs].filter(Boolean).join(' · '))}</span>` : '';
-    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour)}<span class="v lv-${lv}">${r == null ? '--' : r + '%'}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour)).join('')}`;
+    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour, ui)}<span class="v lv-${lv}">${pctCell(r, ui)}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour)).join('')}`;
   }).join(VG)}</div>`;
 }
 

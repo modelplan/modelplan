@@ -4,6 +4,7 @@
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
 // 5 h / weekly resets come from the local quota readings, all inside the `display` data the native host already sends.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
 import {currentWindow} from './prototype-data-adapter.js';
@@ -116,7 +117,7 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  // the whole display (macrev2-1291-7), so the band's last bank still has its strip.
  const members=bounded?cockpitMembers(data).slice(0,LIMITS.subs):cockpitMembers(data);
  const colours=memberColours(members);
- const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??'#c6ccd4',name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
+ const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??UI_TOKEN.ink2,name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
  // A published peak is plan-wide for its row: every subscription on that row has it (two ZCode accounts share one window),
  // not only the first (macrev2-1291-4).
  const subsOfRow=(rowId:string)=>members.flatMap((m,i)=>m.row.id===rowId?[i]:[]);

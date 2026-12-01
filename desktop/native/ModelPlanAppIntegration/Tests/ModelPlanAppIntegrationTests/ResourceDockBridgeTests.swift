@@ -311,7 +311,7 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
         XCTAssertEqual(DockPluginRing.readoutParts("CPU 96%").number, "96%")
         XCTAssertEqual(DockPluginRing.readoutParts("内存 47%").number, "47%")
         XCTAssertEqual(DockPluginRing.readoutParts("47%").label, "")
-        XCTAssertEqual(DockInstrumentView.communityNumberColor(.critical), .systemRed)
+        XCTAssertEqual(DockInstrumentView.communityNumberColor(.critical), UIToken.critText)
         XCTAssertEqual(DockInstrumentView.communityNumberColor(.normal), .labelColor)
     }
 
