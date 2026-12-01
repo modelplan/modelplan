@@ -261,6 +261,8 @@ html[data-reduce-motion="true"] #cockpit.ck[data-shutter-motion] .ck-portrow{ani
    rasterises as two half-covered rows with the desktop showing through. The slab now reaches 1 px under the walls' top. */
 :root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{display:block;left:0;width:620px;top:14px;height:17px;-webkit-mask-image:none;mask-image:none;clip-path:none;background:var(--hull-cap,none) center/620px 17px no-repeat;filter:saturate(.12) brightness(.78)}
 :root[data-theme="night"] #cockpit .ck-deck::before{left:0;right:0;clip-path:inset(0)}
+/* D434, left end (owner 2026-12-01, b8-owner-41): the trim above leaves the ledge ending in a sharp wedge on the left, while the right end turns down into the big screen's frame corner. The fader column gets the mirrored frame edge (4 px outside the deck, 2 px bezel inside, same radius, colour and edge as .ck-deck::after in prototype-faders.css). */
+#cockpit .ck-deck .dk-fad .fd-scale::after{content:"";position:absolute;z-index:-1;left:-6px;width:6px;top:-3px;height:calc(100% + 5px);border-radius:5px 0 0 5px;pointer-events:none;background:var(--mfd-frame,#1f2328);box-shadow:inset 0 0 0 1px var(--mfd-frame-edge,#ffffff0d),inset 0 1px 0 var(--mfd-frame-hi,#ffffff14)}
 
 /* Owner D76: the Reserve hint floats over the page in the MFD tip style. */
 .mfd-tip.eng-hint{position:fixed;z-index:40}
