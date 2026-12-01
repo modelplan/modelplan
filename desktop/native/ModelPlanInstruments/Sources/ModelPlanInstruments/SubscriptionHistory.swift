@@ -112,7 +112,7 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
                 let p=SubscriptionPresentation(id:input.id,windows:.init(windows:[],now:now),reserve:nil,credits:nil,statistics:.unavailable,
                     cycles:window.cycles ?? [],peak:input.peak,observedAt:input.evidence.observedAt,historyAttributed:attributed,now:now,language:language)
                 var rows:[SubscriptionNowRow]=[],events:[SubscriptionResetDisplay]=[]
-                if !attributed {rows.append(row(prefix+".unavailable",zh ? "记录":"History",zh ? "暂无可归属到此订阅的历史":"No history attributed to this subscription yet"))}
+                if !attributed {rows.append(row(prefix+".unavailable",zh ? "记录":"History",zh ? "还没有可归属到此订阅的历史":"No history attributed to this subscription yet"))}
                 else if let supplied=window.resets {
                     let active=supplied.filter{$0.evidence.usable(at:now)}.prefix(4)
                     events=active.map { event in
@@ -138,7 +138,7 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
                     return .init(id:prefix+".cycle."+cycle.id,endedAt:date,used:cycle.used,hadDrop:cycle.hadDrop,provenance:cycle.provenance,segments:segments,
                         title:zh ? "周期历史":"Cycles",value:value,help:help)
                 }
-                if cycles.isEmpty {rows.append(row(prefix+".cycles.empty",zh ? "周期历史":"Cycles",attributed && window.cycles?.isEmpty == true ? (zh ? "暂无周期记录":"No cycles yet"):"--"))}
+                if cycles.isEmpty {rows.append(row(prefix+".cycles.empty",zh ? "周期历史":"Cycles",attributed && window.cycles?.isEmpty == true ? (zh ? "还没有周期记录":"No cycles yet"):"--"))}
                 let label=window.period == .fiveHours ? format.rowName(.fiveHours):window.period == .weekly ? format.rowName(.weekly):format.period(window.period)
                 return .init(id:window.id,label:label,rows:rows,cycles:cycles,events:events)
             }

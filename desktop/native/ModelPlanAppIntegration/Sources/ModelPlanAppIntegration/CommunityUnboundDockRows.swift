@@ -318,7 +318,7 @@ enum CommunityUnboundDockRows {
             // A bare `timeout` or `runtime_missing` reason string (no engine errorCode) stays the generic line; the
             // specific cause above comes from the engine's errorCode.
             case "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
-            default: return (both("No current reading", "暂无当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
+            default: return (both("No current reading", "还没有当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
             }
         }
         var result: [CommunityUnboundDockRow] = [], represented = Set<String>(), emitted = Set<String>()

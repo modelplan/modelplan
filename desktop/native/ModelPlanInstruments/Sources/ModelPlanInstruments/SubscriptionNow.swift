@@ -150,7 +150,7 @@ public struct SubscriptionNowSnapshot: Equatable, Sendable {
                 let detail=attributed ? candidate?.detail:nil
                 let speed=attributed ? GenerationSums.weightedTPS(candidate?.generation ?? [],recording:candidate?.recording ?? false):nil
                 let base=prefix+".usage.\(days)",label=zh ? "\(days)天用量":"\(days)d usage"
-                var stats=[row(base+".basis",label,attributed ? (zh ? "此订阅":"This subscription"):(zh ? "暂无可归属到此订阅的统计":"No statistics attributed to this subscription yet"),.usage)]
+                var stats=[row(base+".basis",label,attributed ? (zh ? "此订阅":"This subscription"):(zh ? "还没有可归属到此订阅的统计":"No statistics attributed to this subscription yet"),.usage)]
                 let values:[(String,String,Double?)]=[("input",zh ? "输入":"Input",detail?.input),("output",zh ? "输出":"Output",detail?.output),
                     ("cache.read",zh ? "缓存读":"Cache read",detail?.cacheRead),("cache.write",zh ? "缓存写":"Cache write",detail?.cacheWrite)]
                 stats+=values.map{row(base+"."+$0.0,$0.1,format.tokens($0.2),.usage)}

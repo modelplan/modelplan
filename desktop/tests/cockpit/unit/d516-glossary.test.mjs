@@ -66,7 +66,7 @@ test('D516 glossary: native sources use none of the retired variants',async()=>{
  const {execFileSync}=await import('node:child_process');const {readFileSync}=await import('node:fs');
  const root=new URL('../../../native/',import.meta.url);
  const files=execFileSync('git',['ls-files','*.swift'],{cwd:root,encoding:'utf8'}).split('\n').filter(f=>f&&!/(^|\/)(Tests|LogicChecks|InstrumentProof|ContractChecks)\//.test(f));
- const BAN=[/今日/,/\d日用量/,/个在跑/,/"5 小时/,/悬窗/,/注意灯/,/-day usage/,/"预告|预告 /,/重置次数 "|"重置次数/,/\{t\}后重置|\\\(t\)后重置/];
+ const BAN=[/暂无/,/今日/,/\d日用量/,/个在跑/,/"5 小时/,/悬窗/,/注意灯/,/-day usage/,/"预告|预告 /,/重置次数 "|"重置次数/,/\{t\}后重置|\\\(t\)后重置/];
  const hits=[];
  for(const f of files){const s=readFileSync(new URL(f,root),'utf8');
   s.split('\n').forEach((line,i)=>{if(/^\s*(\/\/|\*)/.test(line))return;const code=line.replace(/\s\/\/ .*$/,'');for(const rx of BAN)if(rx.test(code))hits.push(f+':'+(i+1)+' '+rx);});}

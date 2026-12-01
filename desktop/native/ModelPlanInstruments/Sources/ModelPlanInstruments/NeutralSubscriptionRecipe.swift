@@ -16,7 +16,7 @@ import CoreText
     }
     static func make(rows:[SubscriptionNowRow],identity:String,language:InstrumentLanguage,in viewport:CGRect)->MainScreenListRecipe {
         let foreground=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor)
-        let input=rows.isEmpty ? [SubscriptionNowRow(id:identity+".empty",title:language == .chinese ? "暂无信息":"No information available",value:"--",help:HelpCatalog(language).explanation(.subscription))]:rows
+        let input=rows.isEmpty ? [SubscriptionNowRow(id:identity+".empty",title:language == .chinese ? "还没有信息":"No information available",value:"--",help:HelpCatalog(language).explanation(.subscription))]:rows
         let rows=input.map { row -> MainScreenListRowRecipe in
             let color=row.level == .critical ? EngineInk(NSColor.systemRed):row.level == .amber ? EngineInk(NSColor.systemOrange):foreground
             let extra=row.reset == nil ? 0.0:36.0
