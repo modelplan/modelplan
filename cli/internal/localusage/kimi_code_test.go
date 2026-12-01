@@ -2,12 +2,16 @@ package localusage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func kimiCodeRecord(scope, model string, at time.Time, in, out, read, write int) string {
@@ -87,5 +91,64 @@ func TestKimiDataDirOverridesDefaultsAndEmptyIsHonest(t *testing.T) {
 	r := RefreshHistory(context.Background(), "kimi", kimiHistoryRoot(home), t.TempDir(), a, testNow)
 	if len(r.Rows) != 0 || len(r.Unallocated) != 0 {
 		t.Fatalf("empty store invented usage: %+v", r)
+	}
+}
+
+func kimiInputTotal(r HistoryResult) (total int64) {
+	for _, row := range r.Rows {
+		total += *row.Input
+	}
+	return total
+}
+
+func TestKimiProductionPathReadsBothStoresOnce(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("KIMI_DATA_DIR", "")
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	at := testNow.Add(-2 * time.Hour)
+	fixtureFile(t, filepath.Join(home, ".kimi", "sessions", "grp/ses/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1)+kimiLegacyRecord(at.Add(time.Hour), 7, 1, 0, 0))
+	fixtureFile(t, filepath.Join(home, ".kimi-code", "sessions", kimiCodeWire), kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1))
+	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "kimi", true, "native:kimi", "native", testNow) }); err != nil {
+		t.Fatal(err)
+	}
+	root, a := ProductionHistoryAccess(home, "kimi", true)
+	if len(filepath.SplitList(root)) != 2 || len(a.Key) != 32 || a.ProfileRef == "" {
+		t.Fatalf("two-store root lost admission: %q %+v", root, a)
+	}
+	if !ProductionHistoryDue(home, cache, testNow) {
+		t.Fatal("two-store history never due")
+	}
+	r := ProductionHistory(home, cache, "kimi", false, testNow)
+	if kimiInputTotal(r) != 17 || r.Availability == "consent_required" {
+		t.Fatalf("both stores not read once: %+v", r)
+	}
+}
+
+func TestKimiLegacyCacheRebuildsWithoutDoubleCount(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	at := testNow.Add(-2 * time.Hour)
+	wire := filepath.Join(root, "grp/ses/wire.jsonl")
+	fixtureFile(t, wire, kimiLegacyRecord(at, 10, 2, 5, 1))
+	if r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow); kimiInputTotal(r) != 10 {
+		t.Fatalf("%+v", r)
+	}
+	// Downgrade the cache to what the old decoder wrote: another key, no decoder version.
+	s := historyReadState(cache, "kimi", a)
+	old := historyState{SchemaVersion: 1, Files: s.Files, Entries: map[string]historyStored{}}
+	for _, e := range s.Entries {
+		old.Entries["legacy-session-message-key"] = e
+	}
+	b, _ := json.Marshal(old)
+	if err := os.WriteFile(historyPath(cache, "kimi", a), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, wire, kimiLegacyRecord(at, 10, 2, 5, 1)+kimiLegacyRecord(at.Add(time.Hour), 7, 1, 0, 0))
+	r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(time.Hour))
+	if got := kimiInputTotal(r); got != 17 {
+		t.Fatalf("upgrade double counted or lost history: %d %+v", got, r.Rows)
 	}
 }

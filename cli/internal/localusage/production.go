@@ -88,6 +88,20 @@ func kimiHistoryRoot(home string) string {
 	return strings.Join(live, string(os.PathListSeparator))
 }
 
+// HistoryRootLive reports whether a history root exists. Only Kimi's root is a
+// path list; it is live when any listed store is.
+func HistoryRootLive(multi bool, root string) bool {
+	if multi {
+		for _, r := range filepath.SplitList(root) {
+			if detect.LocalRoot(r) {
+				return true
+			}
+		}
+		return false
+	}
+	return detect.LocalRoot(root)
+}
+
 // ProductionHistoryAccess resolves consent and a compiled local root. It reads
 // no source content. Read-only callers never create an installation key.
 func ProductionHistoryAccess(home, tool string, createKey bool) (string, HistoryAccess) {
@@ -117,7 +131,7 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		mode = consent.Off
 	}
 	root := productionHistoryRoot(home, tool)
-	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
 		return root, a
 	}
 	if (err != nil || setting.Key == "") && createKey {
@@ -195,7 +209,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 func ProductionHistoryDue(home, cache string, now time.Time) bool {
 	for _, tool := range HistoryProviders() {
 		root, a := ProductionHistoryAccess(home, tool, false)
-		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
 			continue
 		}
 		if len(a.Key) != 32 {
