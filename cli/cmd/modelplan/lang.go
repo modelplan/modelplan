@@ -2,10 +2,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
 // defaultLang resolves the CLI language the same way the desktop app does (D18): the first zh* or en*
@@ -61,12 +64,17 @@ func appleLanguages() []string {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
-	out, err := exec.Command("/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
+	cmd, err := toolcli.Command(context.Background(), "/usr/bin/defaults", "read", "-g", "AppleLanguages")
 	if err != nil {
 		return nil
 	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := toolcli.Run(cmd); err != nil {
+		return nil
+	}
 	var tags []string
-	for _, f := range strings.FieldsFunc(string(out), func(r rune) bool { return r == '(' || r == ')' || r == ',' || r == '\n' || r == '"' || r == ' ' }) {
+	for _, f := range strings.FieldsFunc(out.String(), func(r rune) bool { return r == '(' || r == ')' || r == ',' || r == '\n' || r == '"' || r == ' ' }) {
 		tags = append(tags, f)
 	}
 	return tags
