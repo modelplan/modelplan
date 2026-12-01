@@ -176,8 +176,10 @@ func antigravityCSRF(s string) bool {
 }
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer)
-	if !ok {
+	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
+		return fetchAntigravityServer(ctx, c, s, now)
+	}
+	{
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
 		if err != nil {
 			e.Error = antigravityNext("not_detected")
@@ -190,13 +192,38 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		if len(servers) != 1 {
-			e.Error = antigravityNext("not_supported_yet")
-			e.ErrorCode = "unsupported_login"
-			return e
+		// Antigravity.app, the IDE and Gemini.app's background agent can run together and only one
+		// answers (Token Monitor probe.js tries every process; Pulse 5fccaa8): try each, first reading wins.
+		// When none answers, the most specific failure is kept over a plain unsupported_login.
+		// macrevb-1386-2: the candidates run at once inside the caller's deadline, so a stalled listener cannot use up the
+		// budget a responding one needs. Each is still verified on its own; the first reading cancels the rest.
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		results := make([]codexbarEntry, len(servers))
+		done := make(chan int, len(servers))
+		for i, s := range servers {
+			go func(i int, s AntigravityServer) {
+				results[i] = fetchAntigravityServer(sctx, c, s, now)
+				done <- i
+			}(i, s)
 		}
-		s = servers[0]
+		for range servers {
+			if i := <-done; results[i].Status == "ok" {
+				return results[i]
+			}
+		}
+		best := results[0]
+		for _, got := range results[1:] {
+			if best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login" {
+				best = got
+			}
+		}
+		return best
 	}
+}
+
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)

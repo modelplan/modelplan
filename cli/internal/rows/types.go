@@ -183,7 +183,7 @@ type Window struct {
 // known, from its recent burn rate).
 type WindowForecast struct {
 	RunsOutAt *time.Time `null:"coalesced"`
-	Pace      string     // tight | on_track | surplus | exhausted
+	Pace      string     // tight | on_track | surplus | exhausted | full
 	Basis     string     // recent-rate | cycle-average | none
 }
 

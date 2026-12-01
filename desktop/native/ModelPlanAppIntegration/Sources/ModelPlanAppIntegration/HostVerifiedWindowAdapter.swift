@@ -170,7 +170,8 @@ enum HostVerifiedWindowError: Error, Equatable {
                 },
                 cardReadingState: unproved ? .error : (admitted || row.cardReadingState == .loading ? row.cardReadingState : .error),
                 // A forecast is about a current reading only.
-                runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) })
+                runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
+                fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             rows[input.id]?.actionLabel = row.actionLabel
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
