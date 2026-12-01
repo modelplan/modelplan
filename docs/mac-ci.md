@@ -147,7 +147,9 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, the whole GUI leg runs on the GUI Mac as before.
+answers there. D528 (owner, 2026-12-01) shrinks that list: the hosted GUI leg creates a temporary unlocked keychain
+(default for the job, deleted afterwards) so Keychain access raises no dialog, and a class moves to the hosted leg once it
+passes two runs in a row there. `D41KeychainJourneyTests` is the first one moved. Unset, the whole GUI leg runs on the GUI Mac as before.
 
 ## Ordinary owner Macs for headless workflows
 
