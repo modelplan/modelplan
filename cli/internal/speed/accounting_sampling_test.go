@@ -52,6 +52,37 @@ func TestAccountingKeepsLegacyUsageOutsideCoverage(t *testing.T) {
 	}
 }
 
+// ghglm-1082-1: the app-server rows path reads through PerfReadMemo and must match the history view.
+func TestPerfReadMemoKeepsLegacyUsageOutsideCoverage(t *testing.T) {
+	utc(t)
+	grantLocalHistory(t)
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	epoch := currentEpoch(consent.Capture(), "codex")
+	if epoch == nil {
+		t.Fatal("codex history not granted")
+	}
+	// Legacy timing usage from earlier today, never re-read by accounting.
+	legacy := PerfRow{GrantEpoch: epoch, Day: day(now), Source: "codex", Model: "fixture-model", EffortStatus: "unreported",
+		Parser: ParserCodex, Eligibility: EligibilityV1, ObservedRequests: 4, ObservedOutputTokens: 400}
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -5).UTC(), Rows: []PerfRow{legacy}})
+	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observeCx(t, cache, now, filepath.Join("testdata", "accounting", "sessions", "2026", "11", "16", "rollout-redacted.jsonl"))
+	want := view(t, cache, now).TodayTotals()
+	var m PerfReadMemo
+	for i := 0; i < 2; i++ { // cold and memoized reads
+		got := m.Read(cache, *both(), now).TodayTotals()
+		if len(got) != len(want) || len(got) == 0 || got[0].Sums != want[0].Sums {
+			t.Fatalf("read %d: memo today %+v differs from view %+v", i, got, want)
+		}
+	}
+}
+
 // S3: a user fork replays parent usage A, compaction B, then C. The replayed prefix runs across
 // the compaction record (deduplicated by its response identity), so C is not counted again.
 func TestAccountingForkPrefixSpansCompaction(t *testing.T) {
