@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 type title struct{ ID, EN, ZH, Vendor string }
@@ -185,7 +186,7 @@ func limitKey(raw string) string {
 
 // D417: an extra window is named by what it is. These short forms are the labels the widget and the
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
-var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
+var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
 
 // namedLimits: a provider's reviewed pool name, its limit key and the short label (at most 6 characters) both
 // surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is
@@ -195,7 +196,30 @@ var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": 
 
 // windowLabel is the one label for a window: a single reviewed model scope names the model, the
 // MCP key names itself, an unknown limit stays generic, and anything else keeps its role label.
-func windowLabel(r Role, key string, scope *ModelScope) Text {
+// SafeScopeName reduces a provider-supplied model name to what fits the label column in full: letters,
+// digits and . + - joined by single spaces, at most 6 characters. Empty when nothing safe remains.
+func SafeScopeName(raw string) string {
+	var out []rune
+	space := false
+	for _, c := range raw {
+		switch {
+		case unicode.IsLetter(c) || unicode.IsDigit(c) || c == '.' || c == '+' || c == '-':
+			if space && len(out) > 0 {
+				out = append(out, ' ')
+			}
+			space = false
+			out = append(out, c)
+		default:
+			space = true
+		}
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	if scope != nil && len(scope.Models) == 1 {
 		if name, ok := scopeLabels[scope.Models[0]]; ok {
 			return Text{EN: name, ZH: name}
@@ -203,6 +227,10 @@ func windowLabel(r Role, key string, scope *ModelScope) Text {
 	}
 	if key == "mcp" {
 		return Text{EN: "MCP", ZH: "MCP"}
+	}
+	// An unreviewed model scope still names itself by its safe provider name.
+	if scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown" && key == "other" && name != "" {
+		return Text{EN: name, ZH: name}
 	}
 	if name, ok := namedLimitLabels[key]; ok {
 		return Text{EN: name, ZH: name}
