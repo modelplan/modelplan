@@ -28,6 +28,7 @@ type TurnActivity struct {
 // default. Key is private correlation material and is not emitted on the wire.
 type ActivityBinding struct {
 	Source, Key, SubscriptionRef string
+	SessionRef                   string
 	Verified                     bool
 	NotBefore                    time.Time
 }
@@ -58,20 +59,27 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 	}
 	defer o.mu.Unlock()
 	owned := map[string]string{}
+	knownRefs := map[string]string{}
 	starts := map[string]time.Time{}
 	ambiguous := map[string]bool{}
 	for _, b := range bindings {
-		if !b.Verified || b.SubscriptionRef == "" {
+		if !b.Verified {
 			continue
 		}
 		key := b.Source + "\x00" + b.Key
+		if b.NotBefore.After(starts[key]) {
+			starts[key] = b.NotBefore
+		}
+		if b.SessionRef != "" {
+			knownRefs[key] = b.SessionRef
+		}
+		if b.SubscriptionRef == "" {
+			continue
+		}
 		if old := owned[key]; old != "" && old != b.SubscriptionRef {
 			ambiguous[key] = true
 		}
 		owned[key] = b.SubscriptionRef
-		if b.NotBefore.After(starts[key]) {
-			starts[key] = b.NotBefore
-		}
 	}
 	seen := map[string]bool{}
 	out := []SessionActivity{}
@@ -96,15 +104,18 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 		}
 		for _, v := range cached.verdicts {
 			key := v.Source + "\x00" + v.SessionKey
-			if o.refs[key] == "" {
-				if len(o.refs) >= maxSessions {
-					continue
-				}
-				o.refs[key] = newRef()
-			}
-			v.SessionRef = o.refs[key]
 			if !ambiguous[key] && !v.RecordAt.Before(starts[key]) {
 				v.SubscriptionRef = owned[key]
+				v.SessionRef = knownRefs[key]
+			}
+			if v.SessionRef == "" {
+				if o.refs[key] == "" {
+					if len(o.refs) >= maxSessions {
+						continue
+					}
+					o.refs[key] = newRef()
+				}
+				v.SessionRef = o.refs[key]
 			}
 			if !now.Before(v.ExpiresAt) {
 				v.Phase = "finished"
@@ -391,16 +402,14 @@ func ExistingActivityBindings(cache string, admission consent.Admission) []Activ
 	l = (PerfView{Ledger: l, OK: true}).Admitted(admission).Ledger
 	out := []ActivityBinding{}
 	for _, s := range l.Sessions {
-		if s.SubscriptionRef != "" {
-			out = append(out, ActivityBinding{s.Source, s.Key, s.SubscriptionRef, true, grantStart(admission, s.Source)})
-		}
+		out = append(out, ActivityBinding{Source: s.Source, Key: s.Key, SubscriptionRef: s.SubscriptionRef,
+			SessionRef: s.Ref, Verified: true, NotBefore: grantStart(admission, s.Source)})
 	}
 	// A session joins Sessions when its first turn completes, so a first turn in flight is only
 	// in Live. Its reference is the one account signed in to that tool, or none when several are.
 	for _, r := range l.Live {
-		if r.SubscriptionRef != "" {
-			out = append(out, ActivityBinding{r.Source, r.Key, r.SubscriptionRef, true, grantStart(admission, r.Source)})
-		}
+		out = append(out, ActivityBinding{Source: r.Source, Key: r.Key, SubscriptionRef: r.SubscriptionRef,
+			SessionRef: r.Ref, Verified: true, NotBefore: grantStart(admission, r.Source)})
 	}
 	return out
 }
