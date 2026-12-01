@@ -185,6 +185,9 @@ struct StatusNoticePresentation {
     /// Settings → Diagnostics → Export diagnostics…. The normal entry (a real .app) shows what is included, a save
     /// panel, and writes the zip; nil hides the row (v1 shows no dead control). Tests inject a recorder.
     public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout) -> Void)?
+    /// D531: the app updater. nil (the default build, D5) hides every update row; the normal entry supplies Sparkle
+    /// only when the build compiled it in and the bundle carries a valid feed and key. Tests inject a recorder.
+    public var updateService: (any AppUpdateServing)?
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
@@ -255,6 +258,7 @@ struct StatusNoticePresentation {
         }
         composition.settingsDidChange = { [weak self] value in
             guard let self, !self.terminating else { return }
+            self.applyUpdatePreferences(value.snapshot.preferences)
             if self.liveStatusMenu != nil { self.renderMenu() }
             self.console?.applySettings(value)
             self.dockHelp?.refresh()
@@ -718,6 +722,10 @@ struct StatusNoticePresentation {
                 }
             }
         }
+        if updateService == nil, let bundle = Bundle(url: appBundleURL),
+           bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL, bundle.bundleURL.pathExtension == "app" {
+            updateService = AppUpdateServiceFactory.make(bundle: bundle)
+        }
         let observedAuthorization = await notificationAuthorizationService?.authorization() ?? .unavailable
         guard !terminating else { return }
         notificationConsumer.observeAuthorization(observedAuthorization)
@@ -747,6 +755,11 @@ struct StatusNoticePresentation {
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
+        context.capabilities.updateServiceAvailable = updateService != nil
+        if updateService != nil {
+            for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
+            context.updateState = .notChecked
+        }
         // The choice stays visible; a service macOS refuses gets an honest reason and the fallback row.
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
         else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
@@ -779,6 +792,10 @@ struct StatusNoticePresentation {
         settings.update(context: context)
         shortcutRegistrar?.onPress = { [weak self] action in self?.performShortcut(action) }
         settings.editor.onHostRequest = { [weak self] request in self?.dispatchHostRequest(request) }
+        if let updateService, let preferences = settings.editor.snapshot?.preferences {
+            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
+            updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+        }
         if firstRunFlow == nil {
             firstRunFlow = try? CommunityConnectionFlow(application: settings,
                 canPresent: { [weak self] in self?.terminating == false && (self?.lifecyclePaused == false || self?.setupActive == true) },
@@ -978,6 +995,7 @@ struct StatusNoticePresentation {
         case .openPublicLink(let link): openPublicURL(link.url)
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache): clearAppCache()
+        case .checkForUpdates: updateService?.checkNow()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
             exportDiagnostics(preferences.language, settings.editor.context.about)
@@ -1007,6 +1025,18 @@ struct StatusNoticePresentation {
         }
     }
     var hasReadings: Bool { composition.provider.dockContent.dockRows.contains { !$0.accounts.isEmpty } }
+    /// D531: the updater's outcome reaches Settings > About (and, once D532 is approved, the update lamp).
+    private func observeUpdate(_ state: SettingsUpdateState, version: String?) {
+        guard !terminating else { return }
+        var context = settings.editor.context
+        guard context.updateState != state || context.availableUpdateVersion != version else { return }
+        context.updateState = state; context.availableUpdateVersion = version
+        settings.update(context: context)
+    }
+    /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
+    func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+    }
     private func revealFirstWidget(find: Bool) {
         pendingFirstWidget = nil
         allowDockPresentation()

@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import ModelPlanSettings
+#if MODELPLAN_SPARKLE && canImport(Sparkle)
+import Sparkle
+#endif
+
+/// D531: keeping ModelPlan up to date. The app talks to this protocol only; Sparkle sits behind it and is
+/// compiled in only when the package is built with `MODELPLAN_SPARKLE=1` (off by default, so a default build
+/// still has no updater, no feed and no Sparkle.framework: D5).
+///
+/// Reference: Pulse `Sources/Pulse/App/AppUpdate.swift` and CodexBar both drive Sparkle 2 from an accessory
+/// (menu-bar) app the same way: the standard updater controller, EdDSA-signed archives, scheduled checks
+/// that offer and never install silently, and a Settings toggle instead of Sparkle's first-launch prompt.
+@MainActor public protocol AppUpdateServing: AnyObject {
+    /// Called on the main actor whenever the observed state changes; the version is set only for `.available`.
+    var onStateChange: ((SettingsUpdateState, String?) -> Void)? { get set }
+    /// Starts the scheduler with the saved choices. Called once, after Settings has a snapshot.
+    func start(automaticChecks: Bool, channel: UpdateChannel)
+    /// The saved choices changed (Settings commit). Cheap and idempotent.
+    func apply(automaticChecks: Bool, channel: UpdateChannel)
+    /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
+    func checkNow()
+}
+
+/// What the bundle must carry before any updater starts. Read from Info.plist, never from user input.
+public struct AppUpdateConfiguration: Equatable, Sendable {
+    public let feedURL: URL
+    public let publicKey: String
+
+    public init?(info: [String: Any]) {
+        guard let feed = info["SUFeedURL"] as? String, let key = info["SUPublicEDKey"] as? String,
+              let url = URL(string: feed), url.scheme == "https", url.host?.isEmpty == false,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              let raw = Data(base64Encoded: key), raw.count == 32 else { return nil }
+        // Profiling or silent installs in the bundle mean someone changed the release recipe: refuse to start.
+        for forbidden in ["SUEnableSystemProfiling", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates"]
+            where info[forbidden] as? Bool == true { return nil }
+        feedURL = url; publicKey = key
+    }
+}
+
+/// The schedule: once a day plus up to an hour of jitter, re-drawn at every launch, so copies installed at the
+/// same moment do not hit the feed together (the same idea as the publication client's cadence + jitter). Sparkle
+/// measures from the last check, not from launch, so a relaunch does not add a request.
+public enum AppUpdateSchedule {
+    public static let baseInterval: TimeInterval = 86_400
+    public static let maximumJitter: TimeInterval = 3_600
+    /// `unit` is a uniform random number in 0..<1; out-of-range input is clamped.
+    public static func interval(unit: Double) -> TimeInterval {
+        baseInterval + maximumJitter * min(max(unit.isFinite ? unit : 0, 0), 1)
+    }
+}
+
+/// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
+public enum AppUpdateOutcome: Equatable, Sendable {
+    case found(version: String), noUpdate, unreachable, dismissed
+    public var settingsState: (SettingsUpdateState, String?)? {
+        switch self {
+        case .found(let version): return (.available, version)
+        case .noUpdate: return (.current, nil)
+        case .unreachable: return (.failed, nil)
+        // Closing Sparkle's window, cancelling or postponing is not a failed check: leave the row as it was.
+        case .dismissed: return nil
+        }
+    }
+}
+
+public enum AppUpdateServiceFactory {
+    /// nil unless this build has the updater compiled in and the bundle carries a valid configuration.
+    @MainActor public static func make(bundle: Bundle) -> (any AppUpdateServing)? {
+        guard let info = bundle.infoDictionary, AppUpdateConfiguration(info: info) != nil else { return nil }
+        #if MODELPLAN_SPARKLE && canImport(Sparkle)
+        return SparkleAppUpdateService()
+        #else
+        return nil
+        #endif
+    }
+}
+
+#if MODELPLAN_SPARKLE && canImport(Sparkle)
+/// Sparkle 2 behind `AppUpdateServing`. Offers updates, never installs behind the user (SUAutomaticallyUpdate is
+/// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
+@MainActor final class SparkleAppUpdateService: AppUpdateServing {
+    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    private let relay = SparkleUpdaterRelay()
+    private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
+                                                               userDriverDelegate: relay)
+    private var started = false
+
+    init() { relay.owner = self }
+
+    func start(automaticChecks: Bool, channel: UpdateChannel) {
+        guard !started else { return apply(automaticChecks: automaticChecks, channel: channel) }
+        started = true
+        relay.channel = channel
+        let updater = controller.updater
+        updater.sendsSystemProfile = false
+        updater.automaticallyDownloadsUpdates = false
+        updater.updateCheckInterval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
+        updater.automaticallyChecksForUpdates = automaticChecks
+        controller.startUpdater()
+        onStateChange?(.notChecked, nil)
+    }
+
+    func apply(automaticChecks: Bool, channel: UpdateChannel) {
+        guard started else { return }
+        let updater = controller.updater
+        if updater.automaticallyChecksForUpdates != automaticChecks { updater.automaticallyChecksForUpdates = automaticChecks }
+        if relay.channel != channel {
+            relay.channel = channel
+            // A found beta must not stay on the row after switching back to stable: ask again quietly.
+            onStateChange?(.notChecked, nil)
+            if updater.canCheckForUpdates, !updater.sessionInProgress { updater.checkForUpdateInformation() }
+        }
+    }
+
+    func checkNow() {
+        guard started else { return }
+        controller.checkForUpdates(nil)
+    }
+
+    fileprivate func observe(_ outcome: AppUpdateOutcome) {
+        guard let (state, version) = outcome.settingsState else { return }
+        onStateChange?(state, version)
+    }
+}
+
+/// Sparkle's delegates are @objc protocols and cannot be main-actor isolated; Sparkle calls them on the main
+/// thread, so each hops with `MainActor.assumeIsolated` (the Pulse `UpdaterRelay` pattern).
+private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    weak var owner: SparkleAppUpdateService?
+    /// Read by Sparkle at every check, so a channel change applies to the next one.
+    var channel: UpdateChannel = .stable
+
+    nonisolated func allowedChannels(for updater: SPUUpdater) -> Set<String> { channel.sparkleChannels }
+
+    // Nothing but the feed URL goes out: no profile, no extra parameters.
+    nonisolated func feedParameters(for updater: SPUUpdater, sendingSystemProfile sendingProfile: Bool) -> [[String: String]] { [] }
+
+    nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let version = item.displayVersionString
+        MainActor.assumeIsolated { owner?.observe(.found(version: version)) }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { owner?.observe(.noUpdate) }
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        // Only a feed or archive that could not be reached or read is a failed check (Pulse's reading of
+        // Sparkle's errors); "no update" arrives here too for a user-initiated check.
+        let nsError = error as NSError
+        let outcome: AppUpdateOutcome
+        if nsError.domain == SUSparkleErrorDomain, nsError.code == Int(SUError.noUpdateError.rawValue) {
+            outcome = .noUpdate
+        } else if nsError.domain == NSURLErrorDomain || (nsError.domain == SUSparkleErrorDomain && [
+            SUError.downloadError.rawValue, SUError.appcastParseError.rawValue, SUError.appcastError.rawValue,
+        ].contains(Int32(nsError.code))) {
+            outcome = .unreachable
+        } else {
+            outcome = .dismissed
+        }
+        MainActor.assumeIsolated { owner?.observe(outcome) }
+    }
+
+    // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.
+    // The About row shows the version; the update lamp (D532) will be the visible reminder once approved.
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
+                                                                          andInImmediateFocus immediateFocus: Bool) -> Bool {
+        immediateFocus
+    }
+}
+#endif

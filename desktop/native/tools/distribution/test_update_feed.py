@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: MIT
+"""Synthetic feeds only: no key, archive or network."""
+import base64
+import importlib.util
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+
+spec = importlib.util.spec_from_file_location('update_feed', Path(__file__).with_name('update_feed.py'))
+feed_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(feed_module)
+NS = feed_module.NS
+FEED = 'https://updates.example.invalid/macos/appcast.xml'
+SIG = base64.b64encode(bytes(64)).decode()
+
+
+def add(previous, version, channel='stable', **overrides):
+    values = dict(feed=FEED, version=version, display_version='1.0.' + version, channel=channel,
+                  archive_url=f'https://updates.example.invalid/macos/ModelPlan-{version}.zip', length=10,
+                  signature=SIG, notes_en='Fixes.', notes_zh='修复。')
+    values.update(overrides)
+    return feed_module.add_item(previous, **values)
+
+
+def versions(data, channel=None):
+    root = ET.fromstring(data)
+    return [(item.findtext(f'{{{NS}}}version'), item.findtext(f'{{{NS}}}channel'))
+            for item in root.find('channel').findall('item')]
+
+
+class UpdateFeedTests(unittest.TestCase):
+    def test_one_feed_carries_stable_and_beta_newest_first(self):
+        data = add(None, '10')
+        data = add(data, '11', 'beta')
+        data = add(data, '12')
+        self.assertEqual(versions(data), [('12', None), ('11', 'beta'), ('10', None)])
+
+    def test_build_number_must_rise_across_channels(self):
+        data = add(add(None, '10'), '11', 'beta')
+        for version in ('11', '10', '9'):
+            with self.assertRaisesRegex(ValueError, 'increase'):
+                add(data, version)
+
+    def test_rejects_unsigned_insecure_or_unlocalized_items(self):
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            add(None, '1', signature='c2hvcnQ=')
+        for url in ('http://updates.example.invalid/a.zip', 'https://user:pw@updates.example.invalid/a.zip',
+                    'https://updates.example.invalid/a.zip?id=1'):
+            with self.assertRaisesRegex(ValueError, 'HTTPS'):
+                add(None, '1', archive_url=url)
+        with self.assertRaisesRegex(ValueError, 'channel'):
+            add(None, '1', 'nightly')
+        with self.assertRaisesRegex(ValueError, 'Chinese'):
+            add(None, '1', notes_zh='  ')
+        with self.assertRaisesRegex(ValueError, 'nonempty'):
+            add(None, '1', length=0)
+
+    def test_notes_are_escaped_text_and_no_remote_notes_link(self):
+        data = add(None, '1', notes_en='<script>alert(1)</script>')
+        self.assertNotIn(b'<script>', data)
+        self.assertNotIn(b'releaseNotesLink', data)
+        langs = [d.get(feed_module.XML_LANG) for d in ET.fromstring(data).iter('description')]
+        self.assertEqual(langs, ['en', 'zh-Hans', 'zh-Hant'])
+
+    def test_previous_feed_is_validated_before_merging(self):
+        good = add(None, '1')
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            feed_module.add_item(good, **{**dict(feed=FEED.replace('appcast', 'other'), version='2', display_version='1.0.2',
+                                 channel='stable', archive_url='https://updates.example.invalid/2.zip', length=1,
+                                 signature=SIG, notes_en='a', notes_zh='b')})
+        tampered = good.replace(SIG.encode(), b'AAAA')
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            add(tampered, '2')
+        linked = good.replace(b'</item>', b'<sparkle:releaseNotesLink>https://x.invalid/</sparkle:releaseNotesLink></item>')
+        with self.assertRaisesRegex(ValueError, 'release-notes'):
+            add(linked, '2')
+
+    def test_keeps_at_most_twenty_items(self):
+        data = None
+        for version in range(1, 26):
+            data = add(data, str(version))
+        kept = versions(data)
+        self.assertEqual(len(kept), feed_module.MAX_ITEMS)
+        self.assertEqual(kept[0][0], '25')
+
+    def test_withdraw_removes_one_build_for_rollback(self):
+        data = add(add(None, '10'), '11')
+        data = feed_module.withdraw(data, feed=FEED, version='11')
+        self.assertEqual(versions(data), [('10', None)])
+        with self.assertRaisesRegex(ValueError, 'not in the feed'):
+            feed_module.withdraw(data, feed=FEED, version='11')
+        # The fix ships as a new, higher build, never as a downgrade.
+        with self.assertRaisesRegex(ValueError, 'increase'):
+            add(data, '10')
+        self.assertEqual(versions(add(data, '12'))[0], ('12', None))
+
+    def test_display_version_shape(self):
+        for good in ('1.0.0', '1.2.3-beta.1', '1.2.3-rc.2'):
+            add(None, '1', display_version=good)
+        for bad in ('1.0', 'v1.0.0', '1.0.0 ', '1.0.0-dev'):
+            with self.assertRaisesRegex(ValueError, 'display version'):
+                add(None, '1', display_version=bad)
+
+
+class UpdateWorkflowShapeTests(unittest.TestCase):
+    """D531: the update workflow stays off by default and keeps the key in one approved job."""
+    def setUp(self):
+        self.text = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-update.yml').read_text()
+        self.build, self.sign = self.text.split('\n  sign:\n', 1)
+
+    def test_manual_main_only_behind_a_repository_switch(self):
+        self.assertIn('workflow_dispatch:', self.text)
+        for trigger in ('\n  push:', '\n  pull_request', '\n  schedule:', 'merge_group'):
+            self.assertNotIn(trigger, self.text)
+        self.assertIn("vars.MODELPLAN_UPDATES_ENABLED == 'true'", self.build)
+        self.assertIn("github.ref == 'refs/heads/main'", self.build)
+
+    def test_only_the_approved_sign_job_reads_the_key(self):
+        self.assertNotIn('secrets.', self.build)
+        self.assertNotIn('contents: write', self.build)
+        self.assertIn('environment: macos-update', self.sign)
+        self.assertEqual(self.text.count('secrets.'), 1)
+        self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.sign)
+
+    def test_publishes_nothing_but_a_draft(self):
+        self.assertIn('--draft', self.sign)
+        for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
+            self.assertNotIn(publisher, self.text)
+
+
+if __name__ == '__main__':
+    unittest.main()

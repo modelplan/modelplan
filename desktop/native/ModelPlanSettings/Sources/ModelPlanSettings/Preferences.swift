@@ -122,6 +122,8 @@ public struct SettingsPreferences: Codable, Sendable {
     public var openAtLogin = true
     /// Saved preference only; observing/performing update checks belongs to the application service.
     public var automaticUpdates = true
+    /// D531: which update builds this copy is offered. Missing reads stable; any other stored value fails closed.
+    public var updateChannel: UpdateChannel = .stable
     /// D377: automatic is the default: the icon alone, a compact number below the alert line, a red dot when used up.
     public var menuDisplay: MenuDisplay = .automatic
     public var openShortcut = ShortcutChord.unassigned
@@ -144,7 +146,7 @@ public struct SettingsPreferences: Codable, Sendable {
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, sliverAlert, showAllModels
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
-        case openAtLogin, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
+        case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
@@ -164,6 +166,7 @@ public struct SettingsPreferences: Codable, Sendable {
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
         openAtLogin = try value(.openAtLogin, openAtLogin)
         automaticUpdates = try value(.automaticUpdates, automaticUpdates)
+        updateChannel = try value(.updateChannel, updateChannel)
         menuDisplay = try value(.menuDisplay, menuDisplay); openShortcut = try value(.openShortcut, openShortcut)
         dockShortcut = try value(.dockShortcut, dockShortcut)
         followsSystemLanguage = try value(.followsSystemLanguage, followsSystemLanguage)
@@ -326,4 +329,12 @@ public actor SettingsStore {
         current = candidate; revision &+= 1
         return snapshot()
     }
+}
+
+/// D531: the update channel. Stable is offered only builds without a Sparkle channel tag; beta also
+/// gets items tagged `beta` in the same feed (Sparkle 2 `allowedChannels`).
+public enum UpdateChannel: String, CaseIterable, Codable, Sendable {
+    case stable, beta
+    /// The Sparkle channels this choice allows, beyond the default channel every copy reads.
+    public var sparkleChannels: Set<String> { self == .beta ? ["beta"] : [] }
 }
