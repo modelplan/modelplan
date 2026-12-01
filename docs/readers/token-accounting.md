@@ -91,3 +91,5 @@ For Claude set root to `$HOME/.claude/projects` and source to
 Pricing is not added by this token-count change; no D127 cost-parity claim is made.
 Other tool families and the GLM account 30-day view follow the coordinator's
 separate family plan; quota/reset readers are unchanged.
+
+Codex history import reads `.jsonl` and `.jsonl.zst` rollouts under `sessions` and `archived_sessions` (ccusage `rust/adapters/codex/src/reader.rs`). While both a rollout and its `.zst` twin exist the plain file is read; a rollout compressed or restored between listing and reading is reopened in its other encoding. Copies and forks count each response once through the session id and response keys above.

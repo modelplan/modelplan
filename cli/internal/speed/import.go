@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"io/fs"
@@ -861,8 +862,18 @@ func (j *importJob) walkDir(root string, since time.Time, out []string, visited 
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(path, ".jsonl") || !strings.HasPrefix(d.Name(), j.prefix) {
+		if d.Type()&os.ModeSymlink != 0 || !strings.HasPrefix(d.Name(), j.prefix) {
 			return nil
+		}
+		if !strings.HasSuffix(path, ".jsonl") {
+			// ccusage codex reader.rs: Codex compresses cold rollouts to .jsonl.zst. The plain copy
+			// wins while both exist (resuming restores it before the .zst is removed).
+			if j.source != "codex" || !isZstRollout(path) {
+				return nil
+			}
+			if _, e := os.Lstat(strings.TrimSuffix(path, ".zst")); e == nil {
+				return nil
+			}
 		}
 		if fi, e := d.Info(); e != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(since) {
 			return nil
@@ -877,6 +888,12 @@ func (j *importJob) walkDir(root string, since time.Time, out []string, visited 
 // that is too long or does not parse is skipped by the parser; an unfinished last turn is dropped.
 func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 	fh, err := importOpen(path)
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		// Codex may compress or restore a rollout between listing and reading: try the other encoding.
+		if other := otherRolloutEncoding(path); other != "" {
+			fh, err = importOpen(other)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -884,11 +901,20 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
+	var src io.Reader = fh
+	if isZstRollout(fh.Name()) {
+		dec, err := zstd.NewReader(fh, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(256<<20))
+		if err != nil {
+			return nil, err
+		}
+		defer dec.Close()
+		src = dec
+	}
 	// The read buffer and the line buffer are reused from log to log: a first-run import opens
 	// hundreds of logs, and fresh 256 KB buffers for each were a fifth of its allocations.
 	buf := wholeBufs.Get().(*wholeBuf)
 	defer buf.put()
-	buf.r.Reset(fh)
+	buf.r.Reset(src)
 	r := buf.r
 	var off int64
 	line := buf.line
@@ -1286,4 +1312,18 @@ func lockWait(cache, name string) (func(), bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
+}
+
+// isZstRollout: a Codex rollout Codex compressed (name.jsonl.zst).
+func isZstRollout(path string) bool { return strings.HasSuffix(path, ".jsonl.zst") }
+
+// otherRolloutEncoding is the same rollout in its other encoding ("" for any other file).
+func otherRolloutEncoding(path string) string {
+	switch {
+	case isZstRollout(path):
+		return strings.TrimSuffix(path, ".zst")
+	case strings.HasSuffix(path, ".jsonl"):
+		return path + ".zst"
+	}
+	return ""
 }
