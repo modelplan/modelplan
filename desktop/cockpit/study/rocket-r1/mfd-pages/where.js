@@ -6,7 +6,7 @@ import '../strings/review49.js';
 import '../strings/where-usage.js';
 import {scopedProject} from '../project-attribution.js';
 import {esc, tok, dhm, stamp, chip, bolt, approxCost, when} from './fmt.js';
-import {accountOf, modelOf, poolsIn, sessionsIn, accountsIn, rangeOf} from './scope.js';
+import {accountOf, modelOf, poolsIn, sessionsIn, accountsIn, rangeOf, rangeKey} from './scope.js';
 import {rangeWord} from './page-range.js';
 import {toolName} from '../session-line.js';
 
@@ -176,10 +176,10 @@ function usageSessions(d, ui, w) {
 
 export const where = {
   id: 'where', title: 'mfd.pWhere',
-  // 项目 | 会话 only: the page has no range key of its own; it follows the header range (V1-FINAL 8.4, CKP-MFD-67).
+  // 项目 | 会话, and the range key in the middle (D536: the same slot on every page); it mirrors the header range.
   optionKeys: ui => [
     {id: 'where', a: {value:'proj', text: t('mfd.oProj'), on: ui.where !== 'time'}, b: {value:'time', text: t('mfd.oSessions'), on: ui.where === 'time'}},
-    null, null],
+    rangeKey(ui), null],
   render: (d, ui) => { const w = usageWindow(d, ui); if (w) return ui.where === 'time' ? usageSessions(d, ui, w) : usageProjects(d, ui, w); return ui.where === 'time' ? timeline(d, ui) : projects(d, ui); },
   onClick(act, val, ui) {
     if (act === 'opt' && val === 'where') return {patch: {mfdWhere: ui.optionChoice ?? (ui.where === 'time' ? 'proj' : 'time')}};

@@ -49,7 +49,7 @@ const SEG_OVERVIEW='<svg class="ic" viewBox="0 0 10 10" width="10" height="10" a
 // D466: 日历 is the fixed 5th page (总览 · 订阅 · 模型 · 去向 · 日历), no longer a plugin screen, so it has no "‹ 总览 │ 日历"
 // switch. Its body is drawn by calendar-page.ts (DOM, not study markup); the module only names it.
 // b8-owner-2: the bottom range key (今天 / 7天 / 30天) is the same app range the header and the other pages show; it picks the view.
-const calendarPage:Page=Object.freeze({id:'calendar',title:'cal.tab',render:()=>'',optionKeys:(ui:unknown)=>[rangeKey(ui as {range?:unknown})]});
+const calendarPage:Page=Object.freeze({id:'calendar',title:'cal.tab',render:()=>'',optionKeys:(ui:unknown)=>[null,rangeKey(ui as {range?:unknown}),null]});
 const cockpitPageRegistry=Object.freeze([Object.freeze({module:overview,key:'host.pageOverview'}),Object.freeze({module:plans,key:'host.pageSubscription'}),Object.freeze({module:tune,key:'host.pageEffort'}),Object.freeze({module:where,key:'host.pageBreakdown'}),Object.freeze({module:calendarPage,key:'cal.tabAria'})]);
 export const cockpitPageIds=Object.freeze(cockpitPageRegistry.map(p=>p.module.id));
 export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boolean,fixture:PrototypeDetailsFixture=unavailablePrototypeDetailsFixture(),redBelow:()=>number=()=>effectiveRedBelow(undefined),reportPins:(ids:string[])=>void=()=>{},onSettings:()=>boolean=()=>false,onRange?:(range:CockpitRange)=>boolean,onRefresh:(key:string)=>boolean=()=>false,appRange?:()=>CockpitRange,isRefreshing:()=>boolean=()=>false,onOpenCompare:()=>boolean=()=>false,beforeRedraw:()=>void=()=>{}){
@@ -376,7 +376,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   paintSwitch();
   // The page's own measured size (the screen is absolute, so it does not depend on the content): the overview's alert budget reads it (V1-FINAL §13).
  if(page.clientHeight>0)pageFill={w:page.clientWidth,h:page.clientHeight};
-  const d=publicData(),selectedId=scope==='all'?null:d.ids.get(scope)??null,subId=selectedId??subjectOf(d,{scope:null})?.id??null,ui={page:modules[selected].id,view:null,days:rangeNow()==='today'?24:rangeNow()==='7d'?7:30,range:rangeNow(),stack:uiStack,chart:uiChart,where:uiWhere,project:uiWhere==='time'?uiProject:null,models:uiModels,time:rangeNow()==='today'?'today':'7d',subTab:uiSubTab,subDays:rangeNow()==='30d'?30:7,cycle:uiCycle,older:false,scope:selectedId,selModel:listPick??tuneModel,trials:{},now:d.now,lang:locale,fill:{...(selected===0&&uiChart==='grid'&&gridFill?{ov:gridFill}:{}),...(pageFill?{page:pageFill}:{})},redAt:redBelow()};
+  const d=publicData(),selectedId=scope==='all'?null:d.ids.get(scope)??null,subId=selectedId??subjectOf(d,{scope:null})?.id??null,ui={page:modules[selected].id,view:null,days:rangeNow()==='today'?24:rangeNow()==='7d'?7:30,range:rangeNow(),stack:uiStack,chart:uiChart,where:uiWhere,project:uiWhere==='time'?uiProject:null,models:uiModels,time:rangeNow()==='today'?'today':'7d',subTab:uiSubTab,subDays:rangeNow()==='30d'?30:7,cycle:uiCycle,older:false,scope:selectedId,selModel:listPick??tuneModel,trials:{},now:d.now,lang:locale,fill:{...(selected===0&&gridFill?{ov:gridFill}:{}),...(pageFill?{page:pageFill}:{})},redAt:redBelow()};
   root.querySelector('[data-caution]')?.classList.toggle('mfd-src',alertsView?.from==='caution');
   bar.classList.remove('dark');footer.className='mfd-ok';footer.onclick=null;
   // D387: a plugin screen is the whole view; the page underneath and its option keys are not shown.
