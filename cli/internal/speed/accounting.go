@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,6 +65,7 @@ type usageFile struct {
 	Size         int64         `json:"size"`
 	Modified     int64         `json:"modified"`
 	Records      []usageRecord `json:"records"`
+	Background   bool          `json:"background,omitempty"` // an imported thread Codex runs by itself: no timing rows
 }
 type accountingLedger struct {
 	Version int                  `json:"version"`
@@ -327,7 +329,7 @@ type usageCoverage struct {
 	imported map[string]bool
 	// timed: days with a live timing row; scanned: logs the timing reader counts (not skipped).
 	timed   map[string]bool
-	scanned map[string]bool
+	scanned map[string]Cursor
 }
 
 func coverageKey(source string, epoch *GrantEpoch) string {
@@ -356,10 +358,19 @@ func (c *usageCoverage) keeps(key string, f usageFile, r usageRecord) bool {
 	if from, ok := c.live[k]; ok && day(r.At) >= from {
 		return true
 	}
-	return !c.scanned[key] || !c.timed[k+"\x00"+day(r.At)]
+	cur, ok := c.scanned[key]
+	if !ok {
+		return true
+	}
+	// A log that counted no timing turn on this day left no timing usage here, whatever other
+	// logs' rows say about the day.
+	if cur.DaysKnown && !slices.Contains(cur.Days, day(r.At)) {
+		return true
+	}
+	return !c.timed[k+"\x00"+day(r.At)]
 }
 func newUsageCoverage(l accountingLedger, perf PerfLedger, clear Cleared) *usageCoverage {
-	c := &usageCoverage{live: map[string]string{}, imported: map[string]bool{}, timed: map[string]bool{}, scanned: map[string]bool{}}
+	c := &usageCoverage{live: map[string]string{}, imported: map[string]bool{}, timed: map[string]bool{}, scanned: map[string]Cursor{}}
 	for _, r := range perf.Rows {
 		if r.Origin != OriginImport {
 			c.timed[coverageKey(r.Source, r.GrantEpoch)+"\x00"+r.Day] = true
@@ -367,7 +378,7 @@ func newUsageCoverage(l accountingLedger, perf PerfLedger, clear Cleared) *usage
 	}
 	for key, cur := range perf.Files {
 		if !cur.Skip {
-			c.scanned[key] = true
+			c.scanned[key] = cur
 		}
 	}
 	for source, lc := range l.LiveFrom {
@@ -375,7 +386,8 @@ func newUsageCoverage(l accountingLedger, perf PerfLedger, clear Cleared) *usage
 	}
 	for _, f := range l.Files {
 		for _, r := range f.Records {
-			if r.Imported && !r.At.Before(clear.floor(f.Source)) {
+			// A background log never made timing rows, so it proves nothing about a day's imported ones.
+			if r.Imported && !f.Background && !r.At.Before(clear.floor(f.Source)) {
 				c.imported[coverageKey(f.Source, f.Epoch)+"\x00"+day(r.At)] = true
 			}
 		}

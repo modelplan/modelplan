@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,4 +159,98 @@ func TestAccountingReimportKeepsDaysWhoseLogsAreGone(t *testing.T) {
 	if _, out := total(after, "codex"); out != 600 {
 		t.Fatalf("re-read erased the day whose log is gone or double-counted the other: output %d, want 600", out)
 	}
+}
+
+// macrevd-1082-1 (two logs): a log the timing reader scanned that counted no turn on a day adds
+// its accounting usage there, even when another log left a timing row on that day.
+func TestAccountingNoticeOnlyLogKeptNextToOtherLogsTimingRow(t *testing.T) {
+	utc(t)
+	grantLocalHistory(t)
+	logDay := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	epoch := currentEpoch(consent.Capture(), "codex")
+	if epoch == nil {
+		t.Fatal("codex history not granted")
+	}
+	legacy := PerfRow{GrantEpoch: epoch, Day: day(logDay), Source: "codex", Model: "fixture-model", EffortStatus: "unreported",
+		Parser: ParserCodex, Eligibility: EligibilityV1, ObservedRequests: 4, ObservedOutputTokens: 400}
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(PerfLedger{SchemaVersion: 1, Since: logDay.AddDate(0, 0, -1).UTC(), Rows: []PerfRow{legacy}})
+	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("testdata", "accounting", "sessions", "2026", "11", "16", "rollout-redacted.jsonl")
+	// Observed two days later: the log's day lies before live coverage, so only the per-log
+	// timing days decide what overlaps.
+	now := logDay.AddDate(0, 0, 2)
+	if err := ObserveCodex(cache, []string{path}, func(string) bool { return false }, Ingest{}, now); err != nil {
+		t.Fatal(err)
+	}
+	v := view(t, cache, logDay.Add(time.Hour))
+	if today := v.TodayTotals(); len(today) != 1 || today[0].Sums.ObservedOutputTokens != 430 {
+		t.Fatalf("notice-only log hidden by another log's timing row: want 430, got %+v", today)
+	}
+}
+
+// macrevd-1082-2: a day whose 300-token foreground log is gone keeps its imported rows when only
+// a background log is still readable, however often the day is re-imported.
+func TestAccountingReimportKeepsRowsBesideBackgroundLog(t *testing.T) {
+	f := newFixture(t)
+	gone := f.codexLog("rollout-foreground.jsonl", -1)
+	seedPerf(t, f.cache, t0)
+	f.run(7, both())
+	if got := mergedImportedOutput(t, f); got != 300 {
+		t.Fatalf("setup: %d, want 300", got)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	// A legacy import: its rows exist, but no accounting records were stored for the log.
+	acct, ok := loadAccounting(f.cache)
+	if !ok {
+		t.Fatal("accounting unreadable")
+	}
+	acct.Files = map[string]usageFile{}
+	if err := saveAccounting(f.cache, acct); err != nil {
+		t.Fatal(err)
+	}
+	f.codexLog("rollout-background.jsonl", -1)
+	for i := 0; i < 2; i++ {
+		l, _ := LoadImported(f.cache)
+		span := l.Coverage["codex"]
+		span.AccountingVersion = 0
+		l.Coverage["codex"] = span
+		if err := writeImported(f.cache, l); err != nil {
+			t.Fatal(err)
+		}
+		bg := func(p string) bool { return strings.Contains(p, "background") }
+		if _, err := Import(context.Background(), f.cache, ImportOptions{Days: 7, Codex: &ImportRoot{Dir: f.home, Background: bg}, Now: f.now, Admission: both()}); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergedImportedOutput(t, f); got != 600 {
+			t.Fatalf("re-import %d: want 300 retained + 300 background = 600, got %d", i+1, got)
+		}
+	}
+}
+
+// mergedImportedOutput: the 30-day output the history view shows once imported rows and
+// accounting usage are merged, as the app reads them.
+func mergedImportedOutput(t *testing.T, f *fixture) int64 {
+	t.Helper()
+	l, ok := LoadPerf(f.cache)
+	if !ok {
+		t.Fatal("unreadable perf")
+	}
+	imp, _ := LoadImported(f.cache)
+	adm := *both()
+	v := (PerfView{Ledger: l, OK: true, Recording: true, Now: f.now}).Admitted(adm)
+	v = v.WithImported(v.ImportedRows(imp, adm))
+	for _, w := range v.HistoryWindows() {
+		if w.Source == "codex" {
+			return w.Recent30d.ObservedOutputTokens
+		}
+	}
+	return 0
 }
