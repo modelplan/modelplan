@@ -36,6 +36,14 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
+  // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
+  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
+  ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
+  ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",
+  ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+  ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
+  ".github/workflows/verification-pointer-helper.yml",
 ]);
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -1088,8 +1096,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
     if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
   }
-  // D314: hosted macOS legs never gate a group, unless a member PR changes a workflow (its evaluatePr says so).
-  const hosted = steps.every((s) => s.prResult.hostedExempt === true);
+  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+  // PRs still set them aside (hosted legs never start on a pull request).
+  const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
