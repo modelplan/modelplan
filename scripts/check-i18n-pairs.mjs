@@ -4,13 +4,15 @@
 //  - Swift (desktop/native, not tests): a string literal containing Chinese must sit within two lines of a second string
 //    literal that has English words and no Chinese (the (en, zh) pair or the `chinese ? "中" : "en"` ternary).
 //  - Cockpit string tables: every zh-CN entry has a non-empty English entry (checkTables().untranslated).
-// A pre-existing exception goes in scripts/i18n-pairs-allow.json as {"path:line": "reason"}; the list may only shrink.
+// An exception goes in scripts/i18n-pairs-allow.json as {"path|literal": "reason"} (keyed by file and the exact literal, so
+// edits elsewhere in the file do not break it) and needs a reason that names where the English counterpart is.
 import {readdirSync,readFileSync,existsSync} from 'node:fs';
 import {join,relative,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const cjk = /[\u{3400}-\u{9fff}\u{ff00}-\u{ffef}]/u;
+// Ideographs only: full-width punctuation alone ("；") is a separator, not text that needs a pair.
+const cjk = /[\u{3400}-\u{9fff}]/u;
 const literal = /"((?:[^"\\]|\\.)*)"/g;
 
 function swiftFiles(dir, out = []) {
@@ -33,7 +35,7 @@ export function swiftFindings(base = join(root, 'desktop/native'), allow = []) {
         if (!cjk.test(m[1])) continue;
         const lo = Math.max(0, i - 2);
         const hasEnglish = lines.slice(lo, i + 3).some((w, wi) => [...w.matchAll(literal)].some(x => !(lo + wi === i && x.index === m.index) && !cjk.test(x[1]) && /[A-Za-z]{2,}/.test(x[1])));
-        if (!hasEnglish && !allow.includes(rel + ':' + (i + 1))) found.push(rel + ':' + (i + 1) + '  ' + line.trim().slice(0, 100));
+        if (!hasEnglish && !allow.includes(rel + '|' + m[1])) found.push(rel + ':' + (i + 1) + '  ' + line.trim().slice(0, 100) + '   [allow key: ' + rel + '|' + m[1] + ']');
       }
     });
   }
