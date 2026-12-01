@@ -238,7 +238,8 @@ public enum EngineDeadlineFacts {
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
-            let input = makeInput(member, now: context.now)
+            var input = makeInput(member, now: context.now)
+            input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
             let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
