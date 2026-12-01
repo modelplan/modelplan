@@ -239,7 +239,7 @@ actor WP15Engine: EngineClient {
             let expected = AlertSentence.quota(subscription: .init("Tight", "Tight"), window: language == .english ? .init("5h", "5h") : .init("5小时", "5小时"),
                                                remaining: 9, runOutMinutes: 40, resetMinutes: 120).short.value(language)
             XCTAssertEqual(line, expected)
-            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. out in 40m · resets 2h00" : "Tight 5小时 9% · 预计 40m 后用完 · 2h00后重置")
+            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. out in 40m · resets in 2h00" : "Tight 5小时 9% · 预计 40m 后用完 · 2h00 后重置")
             let (calm, _) = try await launch([.keptRecent], language: language)
             XCTAssertNil(MenuAlertLine.text(calm.composition.presentedContent, redBelow: 25, now: base, language: language), "a kept reading never alerts")
         }
