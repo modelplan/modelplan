@@ -177,6 +177,26 @@ import ModelPlanWire
         XCTAssertFalse(controller.canAllowKeychain(tool: "kimi"), "no saved-login path for that press to grant")
     }
 
+    /// macrevb-1390-4: the ordinary first-run Done action (`commitFirstRunChoices`, through the real commands' intent check)
+    /// delivers the scan-login permission and its Keychain choice to the engine client in one grant. Fails if Done stops
+    /// sending either.
+    func testFirstRunDoneDeliversTheSignInAndItsKeychainChoiceToTheEngine() async throws {
+        let engine = ScopeConsentTestClient()
+        let controller = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs,
+                      keychain: intent.keychainIDs.isEmpty ? nil : Dictionary(uniqueKeysWithValues: intent.keychainIDs.map { ($0, WireKeychainChoice.allow) }))
+        }))
+        controller.receiveAcceptedFacts(try facts())
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        let committed = await controller.commitFirstRunChoices()
+        XCTAssertTrue(committed, "Done sent its one grant")
+        let sent = await engine.recordedGrants()
+        XCTAssertEqual(sent.count, 1)
+        let grant = try XCTUnwrap(sent.first)
+        XCTAssertTrue(grant.allow.contains(login), "Done allows the scan login")
+        XCTAssertEqual(grant.keychain?[login], .allow, "Done sends the scan login's Keychain choice (D380), or the engine never reads it")
+    }
     func testTheOptInLineSaysMacOSMayAskForTheKeychain() {
         XCTAssertTrue(SettingsScopeConsentView.zcodeOptInTitle.chinese.contains("钥匙串"))
         XCTAssertTrue(SettingsScopeConsentView.zcodeOptInTitle.english.contains("Keychain"))
