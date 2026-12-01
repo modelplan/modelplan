@@ -36,7 +36,10 @@ import ModelPlanWire
         let editor = app.settingsHost.application.editor
         try editor.request(.openLink(.repository))
         try editor.request(.openLink(.feedback))
-        XCTAssertEqual(opened, [SettingsPublicLink.repository.url, SettingsPublicLink.feedback.url])
+        // D534: Feedback opens a new issue prefilled with diagnostics fields, not the bare template link.
+        XCTAssertEqual(opened.count, 2)
+        XCTAssertEqual(opened.first, SettingsPublicLink.repository.url)
+        XCTAssertTrue(opened.last?.absoluteString.hasPrefix(SettingsFeedbackIssue.newIssueURL + "?template=" + SettingsFeedbackIssue.template) ?? false)
     }
 
     func testNotificationConsentFromSettingsAsksTheSystemOnce() async throws {
