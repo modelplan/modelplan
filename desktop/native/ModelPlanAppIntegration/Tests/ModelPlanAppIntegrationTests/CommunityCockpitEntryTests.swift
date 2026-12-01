@@ -1199,6 +1199,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
         let capture=Self.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
+        try Self.namePublishedModelInRoster(&json)
         let details=try XCTUnwrap(json["details"] as? [String:Any])
         let publication=try XCTUnwrap(details["publication"] as? [String:Any])
         let model=try XCTUnwrap((publication["models"] as? [[String:Any]])?.first)
@@ -1245,6 +1246,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(parts.dropFirst().first,"rec","the recommended-effort star marker is on the fader (\(result))")
         XCTAssertEqual(parts.last,"k","and sits at a numeric travel position (\(result))")
     }
+    /// b8-owner-15 (#1352): a subscription's `reportedModels` are published model ids and decide, alone, which faders it
+    /// carries. The capture reports the placeholder "synthetic", which names no published model, so no fader would show.
+    /// The page tests that need a model card give the capture's one subscription the capture's one published model.
+    static func namePublishedModelInRoster(_ json:inout [String:Any]) throws {
+        var details=try XCTUnwrap(json["details"] as? [String:Any])
+        var subscriptions=try XCTUnwrap(details["subscriptions"] as? [[String:Any]])
+        for i in subscriptions.indices { subscriptions[i]["reportedModels"]=["synthetic-model"] }
+        details["subscriptions"]=subscriptions;json["details"]=details
+    }
     /// CKP-FAD-54 step 2 (WP-08): on the real official page opened by the normal factory, a real pointer click on a model
     /// card (a trusted mouse down and up delivered to the web view through its window) selects that model and opens the
     /// effort page. Page JS cannot make a trusted click, so this is the one place the whole path is proved. Needs the
@@ -1263,7 +1273,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let settings=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
         let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
         let capture=Self.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        let wire=try WireDecoder.decode(WireCockpitData.self,from:Data(contentsOf:capture))
+        var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
+        try Self.namePublishedModelInRoster(&json)
+        let wire=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:json))
         let context=try CockpitEngineContext(sessionID:UUID(),storeEpoch:"synthetic-fad54",generation:1)
         let page=try owner.makePage(context:context,executable:app.appendingPathComponent("Contents/Helpers/modelplan"))
         defer{page.discard()}
