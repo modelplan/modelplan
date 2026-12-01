@@ -69,9 +69,10 @@ html:not([data-reduce-motion="true"]) #cockpit[data-thrust="out"][data-fade="tru
    flip period (8.4-9.6 fps), a phase offset, a length breath (scaleY about the root, 1.2-1.8 s) and a brightness flicker
    (opacity 0.95-1), set deterministically per bell index by prototype-base.ts. Transform (scale) and opacity only. */
 #cockpit[data-thrust="full"] .ck-base .bz-flame{transform-origin:50% 0}
+/* b8-owner-42 (coordinator): the breath also sways the jet 1-2 deg about its root (--sw sets each nozzle's direction) and the tip lengthens unevenly (--fa scales the length swing per nozzle). */
 /* b8-owner-42: the length gutters and the jet narrows and swells unevenly (uneven stops, length +-10 %, width +-3 %, root stays on the mouth); the brightness
    gutters through several dips per cycle instead of one slow ease between two levels. Scale and opacity only, still full thrust only. */
-@keyframes cockpit-flame-breathe{0%{scale:1 .9}18%{scale:1.03 1.06}37%{scale:.97 .95}58%{scale:1.02 1.1}79%{scale:.98 .98}100%{scale:1 .92}}
+@keyframes cockpit-flame-breathe{0%{scale:1 calc(1 - .1 * var(--fa,1));rotate:calc(.4deg * var(--sw,1))}18%{scale:1.03 calc(1 + .06 * var(--fa,1));rotate:calc(1.6deg * var(--sw,1))}37%{scale:.97 calc(1 - .05 * var(--fa,1));rotate:calc(-1.2deg * var(--sw,1))}58%{scale:1.02 calc(1 + .1 * var(--fa,1));rotate:calc(1.9deg * var(--sw,1))}79%{scale:.98 calc(1 - .02 * var(--fa,1));rotate:calc(-1.5deg * var(--sw,1))}100%{scale:1 calc(1 - .08 * var(--fa,1));rotate:calc(.4deg * var(--sw,1))}}
 @keyframes cockpit-flame-flicker{0%{opacity:var(--fmin,.8)}13%{opacity:1}29%{opacity:.9}44%{opacity:var(--fmin,.8)}61%{opacity:1}77%{opacity:.88}100%{opacity:var(--fmin,.8)}}
 @media (prefers-reduced-motion:no-preference){
 html:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame{animation:cockpit-flame-breathe calc(var(--fb,1.5s) / 2) ease-in-out var(--fbo,0s) infinite alternate,cockpit-flame-flicker calc(var(--fl,1s) / 2) ease-in-out var(--flo,0s) infinite alternate!important}
