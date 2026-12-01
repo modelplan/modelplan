@@ -99,7 +99,7 @@ if (official) {
   css+='\n'+stripCss.toString('utf8');
   // WP-10 (owner 2026-11-18, round 3): the header layout rules, loaded after the approved strip stylesheet.
   const headerCss=await readFile(resolve(strip,'header.css'));
-  if(createHash('sha256').update(headerCss).digest('hex')!=='f8faddc887a0bd1367abf14024b99f514b7c907e158f9775aea75af83d90d801')throw Error('Unapproved cockpit header stylesheet');
+  if(createHash('sha256').update(headerCss).digest('hex')!=='6a1058a30a4a5709a8ef5f8893d025d648f1a9944588e9cc605e4891162acb06')throw Error('Unapproved cockpit header stylesheet');
   css+='\n'+headerCss.toString('utf8');
   // G3-47: the released base-bell rasters (owner 2026-11-08), each checked against the reserved-visuals registry.
   const bells=resolve(assets,'cockpit/bells'),bellFiles=['bell-night-2x.png','bell-night-3x.png','bell-silver-2x.png'];

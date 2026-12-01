@@ -41,6 +41,7 @@ test.describe(`${theme} ${profile} @${dsf}x`,()=>{
    const g0=lum(img.rows[y(33.1)],x),g1=lum(img.rows[y(34.9)-1],x),face=lum(img.rows[y(32.5)],x);
    expect(Math.abs(g0-g1)).toBeLessThanOrEqual(1);expect(Math.abs(g0-face)).toBeGreaterThan(8);
    if(theme==='night')expect(g0).toBeLessThanOrEqual(6);
+   expect(g0,'the groove is recessed: darker than the face in both themes').toBeLessThan(face-8);
   }
   // Gaps (night, open or closed): plate top rim to the settings key's top edge = settings key's bottom edge to the groove.
   const key=await page.locator('[data-settings]').boundingBox();

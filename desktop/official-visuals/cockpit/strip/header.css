@@ -18,9 +18,10 @@
    edge (y 33-35), directly above the console panel's own lit edge. The keys move up 1 pt: a whole device pixel at 2x and 3x, so
    nothing is resampled. Open: 5 pt above the keys (6 before) and 5 pt below to the groove (2 before); closed: 4.5 pt and 4.5 pt. No box changes size. */
 .ck-head::before{clip-path:inset(0 0 8px)}
-.ck-head::after{content:"";position:absolute;z-index:-1;left:calc(-1 * var(--pad-x));right:calc(-1 * var(--pad-x));top:27px;height:8px;background:linear-gradient(to bottom,transparent 0 6px,#030304 6px 8px),url('./assets/strip-panel@3x.png') center -30px/620px 48px no-repeat;pointer-events:none}
+.ck-head::after{content:"";position:absolute;z-index:-1;left:calc(-1 * var(--pad-x));right:calc(-1 * var(--pad-x));top:27px;height:8px;background:linear-gradient(to bottom,transparent 0 6px,var(--seam-groove,#030304) 6px 8px),url('./assets/strip-panel@3x.png') center -30px/620px 48px no-repeat;pointer-events:none}
 :root[data-theme="night"] #cockpit .ck-head::after{clip-path:inset(0 16px)}
-:root[data-theme="day"] .ck-head::after{filter:invert(.76) hue-rotate(180deg)}
+/* Day: the whole pseudo-element goes through the art's invert filter (face band), so the groove colour is given pre-inverted: #8e8e8e comes out near rgb(120) against the face's ~172, a recessed groove (the lit lip is the console panel's own edge below it). */
+:root[data-theme="day"] .ck-head::after{--seam-groove:#8e8e8e;filter:invert(.76) hue-rotate(180deg)}
 .ck-head :is(.ck-brand,.shutter-slider,.ck-lamp,.ck-range,.key){translate:0 -1px}
 /* Closed shell: the plate starts 1 pt lower (no top rim, the cap's bottom edge at y -8), so the keys move 0.5 pt (1 device pixel at 2x) for equal gaps of 4.5 pt. */
 #cockpit[data-shell="closed"] .ck-head :is(.ck-brand,.shutter-slider,.ck-lamp,.ck-range,.key){translate:0 -.5px}
