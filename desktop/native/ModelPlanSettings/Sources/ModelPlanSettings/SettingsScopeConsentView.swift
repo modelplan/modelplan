@@ -229,6 +229,7 @@ import ModelPlanWire
                     "zai": "Z.ai", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][scope.tool]
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
         if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }
+        if scope.scope == OpenCodeStoredKey.scope { return Self.openCodeStoreTitle }
         if ScopeConsentController.separateOptInScopes.contains(scope.scope) {
             // D232: the separate refresh choice names the endpoint it reaches.
             return .init(tool.english + " · Renew the Gemini CLI sign-in when it lapses (Google's token endpoint; the new token stays in memory)",
@@ -412,7 +413,8 @@ import ModelPlanWire
         }
         // G3-155: ZCode's QR-code sign-in is its own choice, off until ticked; the tool's box never allows it.
         if let optIn = controller.firstRunOptIn(forTool: id) {
-            let optInBox = synchronousButton(Self.zcodeOptInTitle, id: prefix + "optin." + id, enabled: controller.canMutate) { [weak self] in
+            let optInTitle = optIn.scope == OpenCodeStoredKey.scope ? Self.openCodeStoreOptInTitle : Self.zcodeOptInTitle
+            let optInBox = synchronousButton(optInTitle, id: prefix + "optin." + id, enabled: controller.canMutate) { [weak self] in
                 guard let self else { return }
                 self.controller.chooseFirstRunOptIn(optIn.scope, chosen: !self.controller.isFirstRunOptInChosen(optIn.scope))
             }
@@ -423,7 +425,7 @@ import ModelPlanWire
             optInBox.font = .systemFont(ofSize: 12); optInBox.lineBreakMode = .byWordWrapping
             optInBox.cell?.truncatesLastVisibleLine = false; optInBox.cell?.wraps = true
             optInBox.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            optInBox.setAccessibilityLabel(Self.zcodeOptInTitle.value(language))
+            optInBox.setAccessibilityLabel(optInTitle.value(language))
             // Add the box to the column before pinning it to the column: activating a constraint between views that
             // share no ancestor raises an NSException (PR #1153 abort in G3153FirstRunDefaultsTests).
             column.addArrangedSubview(optInBox); wrappingButtons.append(optInBox)
@@ -531,6 +533,18 @@ import ModelPlanWire
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
         }
+        // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
+        if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
+            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: .systemOrange)
+            let allow = synchronousButton(Self.openCodeStoreOfferButton, id: prefix + "storedKey.allow." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestOpenCodeStoredKey(forTool: id, allow: true)
+            }
+            let decline = synchronousButton(Self.openCodeStoreDeclineButton, id: prefix + "storedKey.deny." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestOpenCodeStoredKey(forTool: id, allow: false)
+            }
+            let offer = NSStackView(views: [allow, decline]); offer.orientation = .horizontal; offer.spacing = 6
+            column.addArrangedSubview(offer)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows.
         if !settings, tool.detected, tool.block == nil {
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
@@ -588,6 +602,15 @@ import ModelPlanWire
     /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
     static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded)",
                                               "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）")
+    /// D529: OpenCode's stored OpenCode Go key, read only with this consent, in memory for the quota request, never kept.
+    static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (in memory for the quota request only; never stored or uploaded)",
+                                                 "OpenCode Go · 读取 OpenCode 已保存的密钥（只在内存中用于查询额度，不保存、不上传）")
+    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it to look up quota (in memory only, never stored or uploaded)",
+                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它查询额度（只在内存中使用，不保存、不上传）")
+    static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, uses it in memory for the quota request, and never stores it.",
+                                                     "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只在内存中用于查询额度，不会保存。")
+    static let openCodeStoreOfferButton = SettingsText("Read the key OpenCode saved…", "读取 OpenCode 已保存的密钥…")
+    static let openCodeStoreDeclineButton = SettingsText("Don't read it", "不读取")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
@@ -613,8 +636,8 @@ import ModelPlanWire
             base = .init("Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
                          "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。")
         case "opencodego":
-            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY).",
-                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量时，也读取 OpenCode Go 额度。")
+            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
+                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。")
         case "zai":
             base = .init("Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
                          "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。")

@@ -256,6 +256,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
+					x.KeySet = openCodeGoStorePresent()
+				}
 			}
 			switch {
 			case nativeOff():
@@ -279,6 +283,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && mode == consent.Automatic && (x.Origin == "connections.json" || x.Origin == "codexbar.json") {
 			allowed = true
+		}
+		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
+			// D529: the OpenCode store scope is its own route to the same request.
+			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
 		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"

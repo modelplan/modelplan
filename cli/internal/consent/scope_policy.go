@@ -29,7 +29,7 @@ func Definitions() []ScopeDefinition {
 		ScopeKimiLocalHistory, ScopeKimiAccountUsageSavedLogin, ScopeKimiAccountUsageAPIKey,
 		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
 		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
-		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
+		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey, ScopeOpenCodeGoAccountUsageOpenCodeStore,
 		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
 	} {
 		tool, path, _ := strings.Cut(id, ".")
@@ -43,6 +43,10 @@ func Definitions() []ScopeDefinition {
 			d.Class, d.Route = Credential, "saved_login_api"
 		case "account_usage.api_key":
 			d.Class, d.Route = ExplicitKey, "api_key_api"
+		case "account_usage.opencode_store":
+			// D529: another app's credential store is a credential read: opt-in, off by default,
+			// never in Passive mode. It reaches the same pinned request as the key scope.
+			d.Class, d.Route = Credential, "saved_login_api"
 		case "account_usage.token_refresh":
 			// Same saved-login route, one more pinned request; never pre-selected (D232).
 			d.Class, d.Route, d.Requires = Credential, "saved_login_api", ScopeGeminiAccountUsageSavedLogin

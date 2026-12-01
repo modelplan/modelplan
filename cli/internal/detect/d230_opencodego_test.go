@@ -110,9 +110,17 @@ func TestD230OpenCodeGoSubscriptionIsFoundByEntryExistenceOnly(t *testing.T) {
 			if tool.Subscription != tc.want {
 				t.Fatalf("subscription %q, want %q", tool.Subscription, tc.want)
 			}
+			// D529: the OpenCode store path is detected only by a store entry; an OPENCODE_API_KEY alone is not one.
 			undetected := strings.Join(tool.UndetectedScopes(), ",")
-			if (tc.want == SubscriptionNotFound) != (undetected == OpenCodeGoScope) {
-				t.Fatalf("undetected scopes %q", undetected)
+			want := ""
+			switch {
+			case tc.want == SubscriptionNotFound:
+				want = OpenCodeGoScope + "," + OpenCodeGoStoreScope
+			case tc.name == "OPENCODE_API_KEY set":
+				want = OpenCodeGoStoreScope
+			}
+			if undetected != want {
+				t.Fatalf("undetected scopes %q, want %q", undetected, want)
 			}
 		})
 	}

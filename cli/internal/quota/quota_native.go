@@ -412,9 +412,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
 				e = n.Collect(readerCtx, nativeClient, p.Cache, now)
+			} else if x.Provider == "opencodego" && openCodeGoStoreRoute(p) {
+				// D529: with its own consent, the key OpenCode saved in its store, held in memory for this one
+				// pinned request. It is not kept: the reference below is a keyed hash, as for a detected key.
+				key = openCodeGoStoredKey()
+				e = fetchOpenCodeGoScoped(ctx, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, nativeClient, x.Region, key, now)
 			} else {
-				// D230: for OpenCode Go only OPENCODE_API_KEY is a detected key; OpenCode's own saved
-				// login is checked for existence by detection and never read here.
+				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
+				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(ctx, nativeClient, x.Region, key, now)
 			}
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it

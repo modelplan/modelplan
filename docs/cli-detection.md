@@ -50,7 +50,9 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   that selects no value column, or an `opencode-go` top-level key in `auth.json`,
   scanned for key names only with the buffer zeroed afterwards) or a set
   `OPENCODE_API_KEY`. The key value is never read into a variable, stored, logged
-  or sent (owner decision D230). Without it the `opencodego.account_usage.api_key`
+  or sent by detection (owner decision D230); the reader reads it only under its own
+  opt-in scope `opencodego.account_usage.opencode_store` (D529), reported as not detected
+  unless the store has that entry. Without it the `opencodego.account_usage.api_key`
   path is reported as not detected and Settings says "OpenCode installed · no
   OpenCode Go subscription found".
 - `{"type":"command","name":"claude"}`: locate/stat a literal executable

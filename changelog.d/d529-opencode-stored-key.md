@@ -1,0 +1,1 @@
+OpenCode Go can now be read with the key OpenCode itself saved, once you allow it: first run asks with its own tick, and an OpenCode Go row with no key offers "Read the key OpenCode saved…" (or "Don't read it", which is remembered). The key is used in memory for the quota request only and never stored; withdraw it any time in Settings › Data & Privacy.

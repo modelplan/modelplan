@@ -20,6 +20,10 @@ import (
 // OpenCodeGoScope is the account-usage path that only an OpenCode Go subscription can serve.
 const OpenCodeGoScope = "opencodego.account_usage.api_key"
 
+// OpenCodeGoStoreScope (D529) reads the OpenCode Go key from OpenCode's own store after its own consent.
+// Its fact is detected only when that store has an opencode-go entry (an OPENCODE_API_KEY alone is not).
+const OpenCodeGoStoreScope = "opencodego.account_usage.opencode_store"
+
 const (
 	SubscriptionFound    = "found"
 	SubscriptionNotFound = "not-found"
@@ -28,8 +32,15 @@ const (
 // UndetectedScopes lists the tool's paths whose own evidence is missing although the tool is
 // detected (OpenCode installed, no OpenCode Go key): consent facts report them as not detected.
 func (t Tool) UndetectedScopes() []string {
-	if t.ProviderID == "opencodego" && t.Detected && t.Subscription == SubscriptionNotFound {
-		return []string{OpenCodeGoScope}
+	if t.ProviderID == "opencodego" && t.Detected {
+		var out []string
+		if t.Subscription == SubscriptionNotFound {
+			out = append(out, OpenCodeGoScope)
+		}
+		if !t.openCodeGoStore {
+			out = append(out, OpenCodeGoStoreScope)
+		}
+		return out
 	}
 	if t.ProviderID == "zai" && t.Detected && !t.zcodeLogin {
 		return []string{ZaiSavedLoginScope}
@@ -47,15 +58,12 @@ func (e Env) openCodeDataDir() string {
 	return filepath.Join(e.Home, ".local", "share", "opencode")
 }
 
-// openCodeGoSubscription: an OPENCODE_API_KEY in the environment, an active opencode-go row in
-// opencode.db's credential table, or an "opencode-go" entry in the legacy auth.json.
-func (e Env) openCodeGoSubscription() string {
-	if e.OpenCodeKeySet {
-		return SubscriptionFound
-	}
+// OpenCodeGoStorePresent: an active opencode-go row in opencode.db's credential table, or an
+// "opencode-go" entry in the legacy auth.json. Existence only; no value is read.
+func (e Env) OpenCodeGoStorePresent() bool {
 	dir := e.openCodeDataDir()
 	if dir == "" {
-		return SubscriptionNotFound
+		return false
 	}
 	db := filepath.Join(dir, "opencode.db")
 	switch {
@@ -67,12 +75,9 @@ func (e Env) openCodeGoSubscription() string {
 		db = filepath.Join(dir, e.OpenCodeDB)
 	}
 	if db != "" && openCodeDBHasGoEntry(db) {
-		return SubscriptionFound
+		return true
 	}
-	if authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go") {
-		return SubscriptionFound
-	}
-	return SubscriptionNotFound
+	return authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go")
 }
 
 // openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists. The database is
