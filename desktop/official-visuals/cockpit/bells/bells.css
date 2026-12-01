@@ -26,17 +26,17 @@
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent);mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent)}
 
 /* D454/D459 (owner 2026-11-26): two layers per bell.
-   1. Subscription output: the soft in-mouth wash in the subscription's colour (the sheet's ::before above) while that
-      subscription works; no flame shape (the cone stays hidden). Shown only while the cockpit is docked at rest (ember):
-      under a full flame or when out it is hidden completely.
+   1. Subscription output (D294): verified account activity lights the mouth and faint downward cone at rest,
+      attached or detached. Older history-only replies keep the D459 docked mouth wash. Both yield during full thrust.
    2. Cockpit thrust (#cockpit[data-thrust], view.ts): the owner's final blue flame set (assets/flames, see SOURCES.md) on
       every nozzle. Docked = ember, while the host ignites (the launch burn after a detach, the put-back flight, the approach
       in the catch zone) = full thrust, detached and parked = out (D468, replacing D459's short flame: the last full frame fades
       away in 0.4 s and the sprite is then hidden, so nothing paints or animates). One sprite hangs under each bell, its root on the
       lower lip (drawn over the bell and the wash), its root width 0.95 x the bell (88 css px at the 93 px bell of the
       636 px cockpit, the width of the owner's nozzle close-up). It replaces the landing-burn flare of the base edition. */
-.ck-base .bz .bz-sheet::after{display:none}
-#cockpit:not([data-thrust="ember"]) .ck-base .bz .bz-sheet{display:none}
+.ck-base .bz .bz-sheet:not([data-observed-activity])::after{display:none}
+#cockpit[data-thrust="out"] .ck-base .bz .bz-sheet:not([data-observed-activity]),
+#cockpit[data-thrust="full"] .ck-base .bz .bz-sheet{display:none}
 .ck-base :is(.bz,.bz-empty)::before,.ck-base :is(.bz,.bz-empty)::after{content:none}
 .ck-base .bz-flame{display:block;position:absolute;left:50%;top:var(--bell-m);width:calc(var(--bell-w) * .95);aspect-ratio:160/176;transform:translateX(-50%);
   pointer-events:none;z-index:4;background:no-repeat 0 0/100% 100%;background-image:url('./assets/bells/flame-short-2x.png');background-image:image-set(url('./assets/bells/flame-short-1x.png') 1x,url('./assets/bells/flame-short-2x.png') 2x)}
