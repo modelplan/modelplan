@@ -25,6 +25,10 @@ test('option keys and countdown meet their contrast; quota-only cell has its rea
  // B3 the countdown is lighter than the muted label colour and reads 4.5:1 on the glass.
  const ql=await page.evaluate(()=>{const e=document.querySelector('.qlines .ql1');return e?getComputedStyle(e).color:null;});
  if(ql){expect(ql).not.toBe('rgb(135, 147, 158)');expect(ratio(rgb(ql),[5,8,15])).toBeGreaterThanOrEqual(4.5);}
+ // B3 in day theme the LCD glass stays dark: countdown and quota-only action keep the same floor.
+ expect(await receive(send('appearance',{...appearance,theme:'day',reduceMotion:true}))).toBe(true);await expect(page.locator('html')).toHaveAttribute('data-theme','day');
+ const day=await page.evaluate(()=>{const g=s=>{const e=document.querySelector(s);return e?getComputedStyle(e).color:null;};return {ql:g('.qlines .ql1'),go:g('.qq-go')};});
+ for(const v of [day.ql,day.go])if(v)expect(ratio(rgb(v),[5,8,15])).toBeGreaterThanOrEqual(4.5);
  // E1 the quota-only cell: label, reason and one action; the label is the existing short word.
  const cell=page.locator('.qrow-t:has(.qq-why)').first();
  await expect(cell).toBeVisible();

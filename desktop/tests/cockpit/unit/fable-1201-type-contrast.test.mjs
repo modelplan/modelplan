@@ -39,8 +39,10 @@ test('B1 the option-key text token reads 4.5:1 on both metal keys',()=>{
  assert.match(readFileSync(new URL('prototype/prototype-mfd.css',root),'utf8'),/\.ok-l b\{[^}]*color:var\(--ink-key\)/);
 });
 test('B3 the countdown uses ink.2, not the muted label colour',()=>{
- assert.ok(ratio(token('ink-2'),'#05080f')>=7);
- assert.match(readFileSync(new URL('web/cockpit.css',root),'utf8'),/\.ck-eng \.qlines \.ql1,\.ck-eng \.qlines \.ql1\.warn,\.ck-eng \.qlines \.ql1\.crit\{color:var\(--ink-2\)\}/);
+ assert.ok(ratio(token('lcd-ink-2'),'#05080f')>=7);
+ // the day block must not redefine the LCD ink (the glass stays dark by day)
+ assert.ok(!/data-theme="day"\][^}]*--lcd-ink-2/.test(theme));
+ assert.match(readFileSync(new URL('web/cockpit.css',root),'utf8'),/\.ck-eng \.qlines \.ql1,\.ck-eng \.qlines \.ql1\.warn,\.ck-eng \.qlines \.ql1\.crit\{color:var\(--lcd-ink-2\)\}/);
 });
 test('B4 the resource plugin tick labels are at least 3:1 on the plugin glass',()=>{
  const tick=readFileSync(new URL('src/resource-plugin.ts',root),'utf8').match(/TICK='(#[0-9a-f]{6})'/)[1];
