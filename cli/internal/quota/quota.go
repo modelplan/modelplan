@@ -32,7 +32,7 @@ type RequestUsage struct {
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
-	Over *int64 `json:"over,omitempty"`
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.

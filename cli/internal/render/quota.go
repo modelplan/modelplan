@@ -283,7 +283,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				}
 				line += fmt.Sprintf(" · %s %s / %s", q.Requests, used, limit)
 				if r.Over != nil && *r.Over > 0 {
-					line += fmt.Sprintf(" (+%d %s)", *r.Over, q.Over)
+					line += fmt.Sprintf(" (+%g %s)", *r.Over, q.Over)
 				}
 			}
 			fmt.Fprintln(w, line)

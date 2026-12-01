@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -250,8 +251,8 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			Reset     string   `json:"resetDate"`
 			Unlimited bool     `json:"isUnlimitedEntitlement"`
 			// SDK AccountQuotaSnapshot: overage counts requests beyond the entitlement; the bool says whether use may continue.
-			Overage        *int64 `json:"overage"`
-			OverageAllowed *bool  `json:"overageAllowedWithExhaustedQuota"`
+			Overage        *float64 `json:"overage"`
+			OverageAllowed *bool    `json:"overageAllowedWithExhaustedQuota"`
 		} `json:"quotaSnapshots"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
@@ -286,12 +287,12 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 				hundred := 100.0
 				w.UsedPercent = &hundred
 			}
-			var over int64
+			var over float64
 			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
-				over = *w.Requests.Used - *q.Limit
+				over = float64(*w.Requests.Used - *q.Limit)
 			}
-			if q.Overage != nil && *q.Overage > over {
-				over = *q.Overage
+			if o := finite(q.Overage, 0, math.MaxFloat64); o != nil && *o > over {
+				over = *o
 			}
 			if over > 0 {
 				w.Requests.Over = &over

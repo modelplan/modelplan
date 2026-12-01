@@ -2584,7 +2584,7 @@ struct DockHelpInteraction: Equatable {
             additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
         }
         let footerAlert = loading || unreadable ? nil
-            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, redBelow: effectiveRedBelow, now: now)
+            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, now: now)
         if footerAlert != nil {
             // DOCK-3.8-52: a reset the user can spend is the one thing to do now, so its reserve line brightens.
             if row.hasResetAvailable(at: now) {

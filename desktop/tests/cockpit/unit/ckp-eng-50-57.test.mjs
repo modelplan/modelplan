@@ -224,7 +224,7 @@ for(const [lang,full,usedUp] of [['en','Full · overage allowed','used up'],['zh
    account('spent',[win('5h',0,90),win('week',40,3000)])
   ],lang);
   const over=col(html,'over'),spent=col(html,'spent');
-  assert.equal(lines(over)[1].full,full);
+  assert.ok(!lines(over).some(l=>l.full===full||l.full===usedUp),'line 2 stays empty for a full window');
   assert.doesNotMatch(over,/qcell lv-low/);assert.ok(!lines(over).some(l=>l.full===usedUp||l.cls==='crit'));
   assert.ok(lines(spent).some(l=>l.full===usedUp&&l.cls==='crit'));
  });

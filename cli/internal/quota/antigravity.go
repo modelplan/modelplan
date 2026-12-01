@@ -195,13 +195,26 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		// Antigravity.app, the IDE and Gemini.app's background agent can run together and only one
 		// answers (Token Monitor probe.js tries every process; Pulse 5fccaa8): try each, first reading wins.
 		// When none answers, the most specific failure is kept over a plain unsupported_login.
-		var best codexbarEntry
+		// macrevb-1386-2: the candidates run at once inside the caller's deadline, so a stalled listener cannot use up the
+		// budget a responding one needs. Each is still verified on its own; the first reading cancels the rest.
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		results := make([]codexbarEntry, len(servers))
+		done := make(chan int, len(servers))
 		for i, s := range servers {
-			got := fetchAntigravityServer(ctx, c, s, now)
-			if got.Status == "ok" {
-				return got
+			go func(i int, s AntigravityServer) {
+				results[i] = fetchAntigravityServer(sctx, c, s, now)
+				done <- i
+			}(i, s)
+		}
+		for range servers {
+			if i := <-done; results[i].Status == "ok" {
+				return results[i]
 			}
-			if i == 0 || (best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login") {
+		}
+		best := results[0]
+		for _, got := range results[1:] {
+			if best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login" {
 				best = got
 			}
 		}

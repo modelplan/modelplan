@@ -290,3 +290,33 @@ func TestAntigravityTriesEveryServer(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// macrevb-1386-2: two stalled listeners ahead of a responding one must not use up the caller's deadline.
+func TestAntigravityStalledCandidatesDoNotStarveResponder(t *testing.T) {
+	isolateHome(t)
+	release := make(chan struct{})
+	stall := func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}
+	a, _ := antigravityTestServer(t, stall)
+	b, _ := antigravityTestServer(t, stall)
+	live, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(antigravityFixture)) })
+	t.Cleanup(func() { close(release) }) // runs before the servers close
+	var raw string
+	for i, s := range []AntigravityServer{a, b, live} {
+		raw += fmt.Sprintf("%d %d language_server language_server --app_data_dir %s --csrf_token tok-%d --extension_server_port %d\n", s.PID+i, os.Getuid(), []string{"antigravity", "antigravity-ide", "antigravity"}[i], i, s.Port)
+	}
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return []byte(raw), nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	e := fetchAntigravity(ctx, nil, "", "", now)
+	if e.Status != "ok" || len(e.Windows) != 2 || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v %+v", time.Since(start), e)
+	}
+}

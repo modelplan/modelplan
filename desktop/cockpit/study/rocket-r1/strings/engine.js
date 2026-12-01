@@ -88,7 +88,6 @@ register('eng', {
   noData: ['lcd', '无数据', 'No data'], // a good reading without a value for this window
   failed: ['lcd', '读取失败', 'No read'],
   unreadable: ['lcd', '读不到', 'no reading'], // CKP-ENG-50: dim -- with this grey word; the cause is in the card, Settings and the overview
-  full: ['lcd', '已满 · 可超额', 'Full · overage allowed'], // D507 step 3: a limit that may run over is full at 100%, not used up
   usedUp: ['lcd', '已用完', 'used up'], // CKP-ENG-50: red 0% with this word; the reset time is in the dots and the alert line
   failedAge: ['lcd', '失败·{a}', 'Fail·{a}'],
   failedShort: ['lcd', '失败', 'Failed'],

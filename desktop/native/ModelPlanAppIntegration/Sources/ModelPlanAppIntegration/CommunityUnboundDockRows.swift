@@ -115,7 +115,7 @@ public struct DockContentRow: Sendable {
             let resetDate = resetTimes[window.id] ?? window.resetsAt
             let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
             if remaining <= 0 && fullWindowIDs.contains(window.id) {
-                result[window.id] = .init(kind: .full, text: WidgetCardText.fullOverage.value(language))
+                return // D522: a full window (may run over) has no second line; the ring at 100% in the normal ink says it
             } else if remaining <= 0 {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
             } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {

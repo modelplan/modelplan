@@ -239,7 +239,7 @@ func TestCopilotOverageIsFullAndOverrunHonest(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, snap, pace string
-		over             int64
+		over             float64
 	}{
 		{"overage allowed at 100%", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overageAllowedWithExhaustedQuota":true`, "full", 0},
 		{"overage refused at 100%", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overageAllowedWithExhaustedQuota":false`, "exhausted", 0},
@@ -247,6 +247,7 @@ func TestCopilotOverageIsFullAndOverrunHonest(t *testing.T) {
 		{"350 of 300 with overage", `"usedRequests":350,"entitlementRequests":300,"remainingPercentage":-16.7,"overageAllowedWithExhaustedQuota":true`, "full", 50},
 		{"350 of 300 without remaining", `"usedRequests":350,"entitlementRequests":300`, "exhausted", 50},
 		{"overage count reported", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overage":12,"overageAllowedWithExhaustedQuota":true`, "full", 12},
+		{"fractional overage keeps the windows", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overage":1.5,"overageAllowedWithExhaustedQuota":true`, "full", 1.5},
 	} {
 		w := parse(tc.snap)
 		if w.UsedPercent == nil || *w.UsedPercent != 100 || w.Pace != tc.pace {
