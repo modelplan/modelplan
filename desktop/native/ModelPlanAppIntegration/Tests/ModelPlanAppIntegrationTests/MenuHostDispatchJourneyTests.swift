@@ -100,7 +100,7 @@ import ModelPlanWire
             let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
             while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
-            if cleanQuit { app.uncleanQuitMarker?.endRun() }
+            if cleanQuit { marker.endRun() }
         }
         try await run(boot: boot, cleanQuit: false)
         XCTAssertEqual(prompts, 0, "first launch, no prompt")
