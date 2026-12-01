@@ -75,6 +75,7 @@
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
           "D504PlentyHintTests",
+          "D516DockNoticeTokenTests",
           "D65ZeroQuotaTests",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
