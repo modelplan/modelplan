@@ -18,7 +18,7 @@ const FUEL:Readonly<Record<string,string>>={ok:'#5ad9ba',mid:'#eac17b',low:'#ef4
 const RANK:Readonly<Record<string,number>>={ok:1,mid:2,low:3};
 const COLOUR=/^#[0-9a-f]{6}$/i;
 
-export type BaseLight={key:string;col:string;x:number;w:number;cw:number;colour:string;fuel:string;state:'work'|'stale'|'idle'|'plugin';rate:number|null;len:number;name?:string};
+export type BaseLight={key:string;col:string;x:number;w:number;cw:number;colour:string;fuel:string;state:'work'|'stale'|'idle'|'plugin';rate:number|null;len:number;observedActivity?:boolean;name?:string};
 
 // Glow sheet length: 30 t/s or less -> 12, 120 t/s or more -> 24, no rate -> the middle (study flameLen).
 // D454/D468 per-nozzle flame dynamics, deterministic per nozzle index (bells then empty sockets), spread wide enough to read at a glance:
@@ -42,11 +42,15 @@ export function sessionMemberKey(members:readonly Member[],session:Pick<Session,
 }
 
 // A member works while one of its sessions is running (the in-use state the engine reports).
-function running(data:WireCockpitData,members:readonly Member[],key:string):{working:boolean;rate:number|null} {
- const detail=data.details;if(!detail||detail.sessionCoverage!=='local-last-seen')return {working:false,rate:null};
- const live=detail.sessions.filter(s=>s.state==='running'&&sessionMemberKey(members,s)===key);
+function running(data:WireCockpitData,members:readonly Member[],key:string) {
+ const detail=data.details;
+ const live=detail?.sessionCoverage==='local-last-seen'?
+  detail.sessions.filter(s=>s.state==='running'&&sessionMemberKey(members,s)===key):[];
  const rates=live.map(s=>s.rate).filter((r):r is number=>typeof r==='number'&&Number.isFinite(r)&&r>=0);
- return {working:live.length>0,rate:rates.length?rates.reduce((a,b)=>a+b,0):null};
+ const activity=members.find(m=>m.key===key)?.account.activity??[];
+ const observedActivity=live.some(s=>s.subscriptionRef===key&&activity.some(a=>
+  a.bindingVerified&&a.subscriptionRef===key&&a.sessionRef===s.sessionRef));
+ return {working:live.length>0,observedActivity,rate:rates.length?rates.reduce((a,b)=>a+b,0):null};
 }
 
 export function baseLights(root:HTMLElement,data:WireCockpitData):{lights:BaseLight[];sockets:{x:number;cw:number}[]} {
@@ -59,10 +63,10 @@ export function baseLights(root:HTMLElement,data:WireCockpitData):{lights:BaseLi
   const r=(column??key).getBoundingClientRect();if(!r.width)continue;
   const vendor=key.querySelector<HTMLElement>('.bl')?.style.getPropertyValue('--v').trim()??'';
   const level=[...(column?.querySelectorAll<HTMLElement>('.qcell')??[])].map(c=>['ok','mid','low'].find(l=>c.classList.contains('lv-'+l))).filter((l):l is string=>!!l).sort((a,b)=>RANK[b]-RANK[a])[0];
-  const grey=!!column?.classList.contains('grey'),live=keys.has(member)?running(data,members,member):{working:false,rate:null};
+  const grey=!!column?.classList.contains('grey'),live=keys.has(member)?running(data,members,member):{working:false,observedActivity:false,rate:null};
   const state=grey?'stale':live.working?'work':'idle',cw=r.width*k;
   lights.push({key:member,col:id,x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:COLOUR.test(vendor)?vendor:'#7d868e',
-   fuel:level?FUEL[level]:'#7d868e',state,rate:live.rate,len:state==='work'?flameLength(live.rate):0});
+   fuel:level?FUEL[level]:'#7d868e',state,rate:live.rate,len:state==='work'?flameLength(live.rate):0,observedActivity:live.observedActivity});
  }
  // D377: a plugin column (Calendar, Resources) hangs the same nozzle. It is never working or stale: dark at rest, lit only by the landing burn with the whole row.
  for(const column of root.querySelectorAll<HTMLElement>('.ck-eng .eng-cols .ec.pl-col[data-plugin]')){
@@ -94,8 +98,12 @@ export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|nul
     ['--fd',(.19+(j*37%5)*.017).toFixed(3)+'s'],
     ...flameDynamics(j)] as const)b.style.setProperty(k,v);
    const glow=document.createElement('i');glow.className='bz-glow';const line=document.createElement('i');line.className='bz-line';b.append(glow,line);
-   // D85: a working bell shows the study's in-mouth glow only; no flame or plume.
-   if(z.state==='work'){const sheet=document.createElement('i');sheet.className='bz-sheet';b.append(sheet);}
+   // D294: verified account activity lights the mouth and faint cone while at rest.
+   if(z.state==='work'){
+    const sheet=document.createElement('i');sheet.className='bz-sheet';
+    if(z.observedActivity)sheet.dataset.observedActivity='';
+    b.append(sheet);
+   }
    // D454/D459: every nozzle hangs the owner's blue flame (official edition; the community edition hides it). Its kind is
    // the cockpit's thrust (#cockpit[data-thrust], view.ts), never the subscription's output, which is the sheet's glow.
    b.append(flameNode());

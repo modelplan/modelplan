@@ -603,6 +603,11 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 	}
 	defer resp.Body.Close()
 	switch {
+	case resp.StatusCode == http.StatusForbidden && isEntitlementError(io.LimitReader(resp.Body, 16<<10)):
+		// The key is good and the account has no plan: a quiet state, not an error. Read from the
+		// application's own error type, never from the status alone (a proxy or WAF can also answer 403).
+		// Token Monitor src/shared/providers/opencode/goApi.js:234-238 @0bb85fd4.
+		return codeError("no_plan", "no subscription on this account")
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return codeError(httpErrorCode(resp.StatusCode), "the API key was rejected (HTTP "+strconv.Itoa(resp.StatusCode)+")")
 	case resp.StatusCode != http.StatusOK:
@@ -620,6 +625,15 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError("parse_error", "unreadable response")
 	}
 	return nil
+}
+
+func isEntitlementError(r io.Reader) bool {
+	var body struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	return json.NewDecoder(r).Decode(&body) == nil && body.Error.Type == "EntitlementError"
 }
 
 func nativeProviderIDs() []string {

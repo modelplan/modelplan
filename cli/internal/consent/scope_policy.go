@@ -4,6 +4,7 @@ package consent
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ScopeDefinition is compiled authority. Catalogue detection is presence only;
@@ -18,7 +19,24 @@ type ScopeDefinition struct {
 	Requires string
 }
 
-func Definitions() []ScopeDefinition {
+// Definitions returns a fresh copy of the compiled scope table; callers may keep or change it.
+func Definitions() []ScopeDefinition { return append([]ScopeDefinition(nil), scopeTable()...) }
+
+// scopeTable and scopeIndex are compiled once: the table is constant, and Definition sits on the
+// per-row admission path of every view (first-run profile: rebuilding it per call was a sixth of
+// the engine's CPU after a history import).
+var (
+	scopeTable = sync.OnceValue(compileDefinitions)
+	scopeIndex = sync.OnceValue(func() map[string]ScopeDefinition {
+		index := map[string]ScopeDefinition{}
+		for _, d := range scopeTable() {
+			index[d.ID] = d
+		}
+		return index
+	})
+)
+
+func compileDefinitions() []ScopeDefinition {
 	var out []ScopeDefinition
 	for _, id := range []string{
 		ScopeOpenCodeV2LocalHistory, ScopeClaudeLocalHistory, ScopeClaudeAccountUsageSavedLogin,
@@ -77,10 +95,8 @@ func Definitions() []ScopeDefinition {
 }
 
 func Definition(id string) (ScopeDefinition, bool) {
-	for _, d := range Definitions() {
-		if d.ID == id {
-			return d, true
-		}
+	if d, ok := scopeIndex()[id]; ok {
+		return d, true
 	}
 	tool, path, ok := strings.Cut(id, ".")
 	if ok && ValidTool(tool) && (path == "account_usage.codexbar" || path == "account_usage.browser_session") {
