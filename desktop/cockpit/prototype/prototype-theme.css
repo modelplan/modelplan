@@ -13,7 +13,7 @@
 
 
   --lcd-glass:radial-gradient(130% 120% at 25% 0%,#05080f,#03060a 72%);
-  --lcd-ink:#e9edf0;--lcd-muted:#87939e;--lcd-ghost:#ffffff0c;--lcd-rule:#ffffff12;--lcd-glare:#ffffff0a;
+  --lcd-ink:#e9edf0;--lcd-muted:#87939e;--ink-2:#c6ced7;--ink-key:#a1aab3;--lcd-ghost:#ffffff0c;--lcd-rule:#ffffff12;--lcd-glare:#ffffff0a;
   --port-bg:radial-gradient(ellipse at 50% 30%,#14202c,#070a0f 75%);
   --well-in:inset 0 2px 4px #000c,inset 0 0 0 1px #000;
   --slot-1:#090c10;--slot-2:#121820;--slot-deep:#03060a;--tog-well:#06090d;
@@ -72,7 +72,7 @@
   --well:var(--well-in),0 1px 0 #ffffff8c;
   --seam-dark:#0000002e;--seam-light:#ffffff73;
 
-  --silk:#262b31;--silk-hi:#0d1013;--silk-dim:#3a4047;
+  --silk:#262b31;--silk-hi:#0d1013;--silk-dim:#3a4047;--ink-2:#3a4047;--ink-key:#3a4047;
   --led-off:#868c93;--slat-1:#b8bdc2;--slat-2:#9da3a9;
   --pin-well-1:#6f747b;--pin-well-2:#5f646b;
   --key-logo-filter:brightness(0) opacity(.78);
