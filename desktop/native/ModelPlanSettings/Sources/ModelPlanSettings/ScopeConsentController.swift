@@ -524,8 +524,11 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Sampling #954: requiring every path showed Off while the history was still read (Off, then On while the
     /// OpenCode Go key was absent, then the key returns still refused), and the next click sent Allow instead of a stop.
     /// Off refuses every path (`requestToolChoice`), so On here always means one click stops all reading.
+    /// macrevb-1388-4: OpenCode's stored-key path (D529) is a separate opt-in, not one of the row's paths, but while it is
+    /// allowed the tool reads credentials: the switch shows On, and its one confirmed Off refuses that path too.
     public func isToolReading(_ tool: String) -> Bool {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
+        if tool == "opencodego", isAllowed(OpenCodeStoredKey.scope) { return true }
         return entry.scopes.contains { isReading($0) }
     }
     /// Settings: turn a whole tool on or off with one confirmed choice (the same grant the first-run Done sends).
@@ -555,8 +558,9 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// G3-155: the tool's own opt-in path (ZCode's QR-code sign-in; D529: OpenCode's stored OpenCode Go key), when the
     /// engine found it on this Mac. The OpenCode store path is detected only when OpenCode's store has an opencode-go entry.
+    /// macrevb-1388-4: a refused OpenCode store path is never presented again, in first run as in Settings.
     public func firstRunOptIn(forTool tool: String) -> WireConsentScope? {
-        facts?.scopes.first { $0.tool == tool && ($0.scope == ZCodeSavedLogin.scope || $0.scope == OpenCodeStoredKey.scope)
+        facts?.scopes.first { $0.tool == tool && ($0.scope == ZCodeSavedLogin.scope || ($0.scope == OpenCodeStoredKey.scope && $0.state != .denied))
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
     /// Off unless the user ticked it, or it is already allowed.

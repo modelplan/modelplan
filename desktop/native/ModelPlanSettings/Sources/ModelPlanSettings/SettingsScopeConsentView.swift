@@ -603,12 +603,14 @@ import ModelPlanWire
     static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded)",
                                               "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）")
     /// D529: OpenCode's stored OpenCode Go key, read only with this consent, in memory for the quota request, never kept.
-    static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (in memory for the quota request only; never stored or uploaded)",
-                                                 "OpenCode Go · 读取 OpenCode 已保存的密钥（只在内存中用于查询额度，不保存、不上传）")
-    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it to look up quota (in memory only, never stored or uploaded)",
-                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它查询额度（只在内存中使用，不保存、不上传）")
-    static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, uses it in memory for the quota request, and never stores it.",
-                                                     "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只在内存中用于查询额度，不会保存。")
+    /// macrevb-1388-8: the copy names where the key goes (OpenCode's own usage endpoint, opencode.ai) instead of promising
+    /// that nothing leaves the Mac.
+    static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (sent only to opencode.ai to look up quota; never stored)",
+                                                 "OpenCode Go · 读取 OpenCode 已保存的密钥（只发送给 opencode.ai 查询额度，不保存）")
+    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
+                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）")
+    static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, sends it only to opencode.ai to look up quota, and never stores it.",
+                                                     "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只发送给 opencode.ai 查询额度，不会保存。")
     static let openCodeStoreOfferButton = SettingsText("Read the key OpenCode saved…", "读取 OpenCode 已保存的密钥…")
     static let openCodeStoreDeclineButton = SettingsText("Don't read it", "不读取")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")

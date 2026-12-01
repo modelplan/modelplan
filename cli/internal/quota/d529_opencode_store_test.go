@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
 // d529Grant records the OpenCode store scope as allowed or refused in the isolated home's consent store.
@@ -49,7 +51,7 @@ func TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast(t *testing.T) {
 	}{
 		{"store scope allowed, no other key: the stored key", false, false, true, []string{"Bearer " + fakeGoKey}},
 		{"OPENCODE_API_KEY comes first", false, true, true, []string{"Bearer " + fakeOtherKey}},
-		{"the entered key comes first", true, false, true, []string{"Bearer " + fakeZaiKey}},
+		{"the entered key comes first (under the key scope)", true, false, true, []string{"Bearer " + fakeZaiKey}},
 		{"store scope refused: nothing sent", false, false, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -57,8 +59,9 @@ func TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast(t *testing.T) {
 			ks := &keyServer{body: goOKBody}
 			useClient(t, ks.serve(t), "opencode.ai")
 			p := nativePaths(t)
-			if c.env {
-				// OPENCODE_API_KEY is sent under the key scope; granting only the store scope never sends it.
+			if c.env || c.manual {
+				// OPENCODE_API_KEY and the entered key are sent under the key scope; granting only the store scope
+				// never sends them (TestD529StoreGrantReleasesOnlyTheStoredKey).
 				d529Grant(t, c.allowed, consent.ScopeOpenCodeGoAccountUsageAPIKey)
 			} else {
 				d529Grant(t, c.allowed)
@@ -207,5 +210,323 @@ func TestD529StoredKeyParsing(t *testing.T) {
 		if got := plainOpenCodeKey(c.in); got != c.want {
 			t.Fatalf("plainOpenCodeKey(%q) = %q", c.in, got)
 		}
+	}
+}
+
+// d529Set records allow and deny decisions in the isolated home's consent store.
+func d529Set(t *testing.T, allow, deny []string, keyEnv ...string) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := consent.Record{ReaderID: "native:opencodego", Backend: "native"}
+	if len(keyEnv) == 1 {
+		record.KeyEnv = keyEnv[0] // the selection's configured key variable, as the connection records it
+	}
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) { return record, nil }}
+	request := consent.Grant{RequestID: "d529-set-" + strconv.FormatUint(s.Generation, 10), ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: allow, Deny: deny}
+	if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil && !strings.Contains(err.Error(), "cleanup") {
+		t.Fatal(err)
+	}
+}
+
+// d529StoreDir points XDG_DATA_HOME at a fresh OpenCode store directory.
+func d529StoreDir(t *testing.T) string {
+	t.Helper()
+	t.Setenv("OPENCODE_DB", "")
+	dir := filepath.Join(t.TempDir(), "xdg")
+	store := filepath.Join(dir, "opencode")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", dir)
+	return store
+}
+
+func d529StoreFiles(t *testing.T, store string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	entries, err := os.ReadDir(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(store, e.Name()))
+		out[e.Name()] = string(b)
+	}
+	return out
+}
+
+func keysOf(m map[string]string) []string {
+	out := []string{}
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// macrevb-1388-1: reading OpenCode's WAL-mode database never creates a -wal or -shm file and never changes the WAL.
+// Idle (OpenCode closed it, no sidecars): nothing is created. Live (OpenCode has it open, the credential row
+// committed but still only in the WAL): the row is seen, and the WAL and the directory are unchanged.
+func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
+	isolateHome(t)
+	store := d529StoreDir(t)
+	path := filepath.Join(store, "opencode.db")
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.SetMaxOpenConns(1)
+	for _, q := range []string{`PRAGMA journal_mode=WAL`, `PRAGMA wal_autocheckpoint=0`,
+		`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"idle-go"}', 1)`} {
+		if _, err := writer.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil { // a clean close checkpoints and removes the sidecars
+		t.Fatal(err)
+	}
+	idle := d529StoreFiles(t, store)
+	if _, ok := idle["opencode.db-wal"]; ok {
+		t.Fatalf("fixture: the idle store still has a WAL: %v", keysOf(idle))
+	}
+	if got := openCodeGoStoredKey(); got != "idle-go" {
+		t.Fatalf("idle store key = %q", got)
+	}
+	if !openCodeGoStorePresent() {
+		t.Fatal("idle store: detection found no entry")
+	}
+	if after := d529StoreFiles(t, store); !reflect.DeepEqual(idle, after) {
+		t.Fatalf("reading the idle store changed it: %v", keysOf(after))
+	}
+
+	// Live: a running OpenCode holds the database open and its newest row is only in the WAL.
+	live, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	live.SetMaxOpenConns(1)
+	for _, q := range []string{`PRAGMA wal_autocheckpoint=0`, `UPDATE credential SET active = 0`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"live-go"}', 1)`} {
+		if _, err := live.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := d529StoreFiles(t, store)
+	if _, ok := before["opencode.db-wal"]; !ok {
+		t.Fatalf("fixture: the live store has no WAL: %v", keysOf(before))
+	}
+	if got := openCodeGoStoredKey(); got != "live-go" {
+		t.Fatalf("live store key = %q (a committed row still in the WAL must be seen)", got)
+	}
+	if !openCodeGoStorePresent() {
+		t.Fatal("live store: detection found no entry")
+	}
+	after := d529StoreFiles(t, store)
+	if !reflect.DeepEqual(keysOf(before), keysOf(after)) || before["opencode.db"] != after["opencode.db"] || before["opencode.db-wal"] != after["opencode.db-wal"] {
+		t.Fatalf("reading the live store changed it: %v -> %v", keysOf(before), keysOf(after))
+	}
+	if before["opencode.db-shm"] != after["opencode.db-shm"] {
+		t.Log("the -shm wal-index changed (read marks); it is SQLite's shared-memory file, not store data")
+	}
+
+	// Half a WAL pair is not opened at all (and nothing is created next to it).
+	if err := live.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+"-wal", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	half := d529StoreFiles(t, store)
+	if got := openCodeGoStoredKey(); got != "" {
+		t.Fatalf("half a WAL pair was read: %q", got)
+	}
+	if after := d529StoreFiles(t, store); !reflect.DeepEqual(half, after) {
+		t.Fatalf("reading a half WAL pair changed the store: %v", keysOf(after))
+	}
+}
+
+// macrevb-1388-2: allowing only the store scope never sends a key that only the key scope admits: not the entered
+// key (refused key scope: nothing is sent), not the environment's key (the stored key is sent instead).
+func TestD529StoreGrantReleasesOnlyTheStoredKey(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		manual, env bool
+		want        []string
+	}{
+		{"entered key, key scope refused", true, false, nil},
+		{"entered key and OPENCODE_API_KEY, key scope refused", true, true, nil},
+		{"OPENCODE_API_KEY, key scope refused", false, true, []string{"Bearer " + fakeGoKey}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHome(t)
+			ks := &keyServer{body: goOKBody}
+			useClient(t, ks.serve(t), "opencode.ai")
+			p := nativePaths(t)
+			t.Setenv("OPENCODE_API_KEY", "")
+			openCodeSavedLogin(t)
+			d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey})
+			if c.env {
+				t.Setenv("OPENCODE_API_KEY", fakeOtherKey)
+			}
+			if c.manual {
+				if err := SetManualKey(p.Cache, "opencodego", fakeZaiKey, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			_ = RefreshNative(context.Background(), p, time.Now())
+			if got := ks.seen(); !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("requests = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// macrevb-1388-2: a withdrawal committed after the provider-level fence check stops the credential read, and one
+// committed after the key was read stops the dispatch (the read transport checks the scope live).
+func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
+	t.Run("before the key is read", func(t *testing.T) {
+		isolateHome(t)
+		ks := &keyServer{body: goOKBody}
+		useClient(t, ks.serve(t), "opencode.ai")
+		openCodeSavedLogin(t)
+		d529Grant(t, true)
+		admitted, _ := consent.Current()
+		d529Grant(t, false)
+		read := false
+		previous := readOpenCodeGoStoredKey
+		readOpenCodeGoStoredKey = func() string { read = true; return previous() }
+		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
+		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now())
+		if read || key != "" || e.ErrorCode != "consent_required" || len(ks.seen()) != 0 {
+			t.Fatalf("read=%v key set=%v code=%q requests=%d", read, key != "", e.ErrorCode, len(ks.seen()))
+		}
+	})
+	t.Run("after the key is read, before the dispatch", func(t *testing.T) {
+		isolateHome(t)
+		ks := &keyServer{body: goOKBody}
+		useClient(t, ks.serve(t), "opencode.ai")
+		p := nativePaths(t)
+		t.Setenv("OPENCODE_API_KEY", "")
+		openCodeSavedLogin(t)
+		if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		d529Grant(t, true)
+		previous := readOpenCodeGoStoredKey
+		readOpenCodeGoStoredKey = func() string { key := previous(); d529Grant(t, false); return key }
+		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
+		_ = RefreshNative(context.Background(), p, time.Now())
+		if got := ks.seen(); len(got) != 0 {
+			t.Fatalf("the stored key was sent after its scope was withdrawn: %d requests", len(got))
+		}
+		if hasOpenCodeGoAccount(Read(p, time.Now())) {
+			t.Fatal("a reading is shown after the withdrawal")
+		}
+	})
+	t.Run("a withdrawal at the transport stops the dispatch", func(t *testing.T) {
+		isolateHome(t)
+		ks := &keyServer{body: goOKBody}
+		useClient(t, ks.serve(t), "opencode.ai")
+		openCodeSavedLogin(t)
+		d529Grant(t, true)
+		admitted, _ := consent.Current()
+		// Both checks around the key read pass; the withdrawal lands just before the transport's own check.
+		ctx := readers.WithLiveAdmission(context.Background(), func() bool { d529Grant(t, false); return true })
+		e, _ := fetchOpenCodeGoFromStore(ctx, nativeClient, admitted.Fence(), "global", time.Now())
+		if got := ks.seen(); len(got) != 0 || e.Status == "ok" {
+			t.Fatalf("dispatched after withdrawal: status=%q requests=%d", e.Status, len(got))
+		}
+	})
+}
+
+// macrevb-1388-3: the configured key variable of the selection is a key-scope source and comes before the stored key;
+// the reading is stamped with the key scope it was sent under.
+func TestD529ConfiguredKeyEnvComesBeforeTheStoredKey(t *testing.T) {
+	isolateHome(t)
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	p := nativePaths(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	t.Setenv("D529_CUSTOM_GO_KEY", fakeOtherKey)
+	openCodeSavedLogin(t)
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil, "D529_CUSTOM_GO_KEY")
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true, KeyEnv: "D529_CUSTOM_GO_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ks.seen(); !reflect.DeepEqual(got, []string{"Bearer " + fakeOtherKey}) {
+		t.Fatalf("requests = %v, want the configured variable's key", got)
+	}
+	snap := loadNative(p.Cache)
+	if snap == nil {
+		t.Fatal("no reading")
+	}
+	for _, e := range snap.Providers {
+		if e.Provider == "opencodego" && (e.Admission == nil || e.Admission.Scope != consent.ScopeOpenCodeGoAccountUsageAPIKey) {
+			t.Fatalf("the reading is stamped %+v, want the key scope", e.Admission)
+		}
+	}
+	if !hasOpenCodeGoAccount(Read(p, time.Now())) {
+		t.Fatal("the configured key's reading is not shown")
+	}
+}
+
+// macrevb-1388-5: Forget on the store scope removes the readings taken with the stored key from native.json and
+// keeps every other provider's reading.
+func TestD529ForgetErasesStoreReadings(t *testing.T) {
+	isolateHome(t)
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	p := nativePaths(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	openCodeSavedLogin(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	d529Grant(t, true)
+	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(nativePath(p.Cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(doc["providers"], &entries); err != nil || len(entries) != 1 {
+		t.Fatalf("providers = %d (%v)", len(entries), err)
+	}
+	entries = append(entries, map[string]any{"provider": "minimax", "status": "ok", "observedAt": time.Now().UTC().Format(time.RFC3339)})
+	doc["providers"], _ = json.Marshal(entries)
+	b, _ = json.Marshal(doc)
+	if err := os.WriteFile(nativePath(p.Cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EraseScope(p, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, true); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(nativePath(p.Cache))
+	var after struct {
+		Providers []struct{ Provider string } `json:"providers"`
+	}
+	if err := json.Unmarshal(b, &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Providers) != 1 || after.Providers[0].Provider != "minimax" {
+		t.Fatalf("after Forget: %+v, want only the unrelated reading", after.Providers)
 	}
 }

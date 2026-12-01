@@ -111,5 +111,39 @@ import ModelPlanWire
         if case .revoke(let scope) = revoke.intent.mutation { XCTAssertEqual(scope, store) } else { XCTFail("not a revoke") }
     }
 
+    /// macrevb-1388-4: with only the store path allowed the tool reads credentials, so its Settings switch shows On, and the
+    /// one confirmed Off refuses the store path too. Turning the tool back On never re-allows it (its own opt-in only).
+    func testAStoreOnlyToolShowsOnAndOneConfirmedOffRefusesTheStorePath() throws {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts([("opencodego.local_history", "opencodego", "local_log", "denied", true, true),
+                                                   ("opencodego.account_usage.api_key", "opencodego", "api_key_api", "denied", true, false),
+                                                   (store, "opencodego", "saved_login_api", "allowed", true, false)]))
+        XCTAssertTrue(controller.isToolReading("opencodego"), "the stored-key route is active: the switch must not read Off")
+        XCTAssertNotNil(controller.requestToolChoice("opencodego", on: !controller.isToolReading("opencodego")))
+        guard case .confirmation(let off) = controller.phase else { return XCTFail("Off asks to confirm") }
+        XCTAssertTrue(off.intent.denyIDs.contains(store), "the ordinary Off refuses the stored-key route")
+        XCTAssertTrue(off.intent.allowIDs.isEmpty)
+        controller.cancelConfirmation()
+        controller.receiveAcceptedFacts(try facts([("opencodego.local_history", "opencodego", "local_log", "denied", true, true),
+                                                   ("opencodego.account_usage.api_key", "opencodego", "api_key_api", "denied", true, false),
+                                                   (store, "opencodego", "saved_login_api", "denied", true, false)]))
+        XCTAssertFalse(controller.isToolReading("opencodego"))
+        XCTAssertNotNil(controller.requestToolChoice("opencodego", on: true))
+        guard case .confirmation(let on) = controller.phase else { return XCTFail("On asks to confirm") }
+        XCTAssertFalse(on.intent.allowIDs.contains(store), "the tool switch never allows the separate opt-in")
+    }
+
+    /// macrevb-1388-4: a refused store path is not presented again when first run is reopened, and Done leaves it refused.
+    func testARefusedStorePathIsNotOfferedAgainInFirstRun() throws {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts(paths(store: "denied")))
+        controller.receiveAcceptedRows(try keyMissingRows())
+        XCTAssertNil(controller.firstRunOptIn(forTool: "opencodego"), "first run does not present a refused path again")
+        XCTAssertNil(controller.openCodeStoredKeyOffer(forTool: "opencodego"), "nor does Settings")
+        let intent = controller.firstRunChoiceIntent()
+        XCTAssertFalse(intent?.allowIDs.contains(store) ?? false)
+        XCTAssertFalse(intent?.denyIDs.contains(store) ?? false, "already refused: nothing to send")
+    }
+
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { views($0) } }
 }

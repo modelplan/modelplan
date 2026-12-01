@@ -80,16 +80,52 @@ func (e Env) OpenCodeGoStorePresent() bool {
 	return authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go")
 }
 
+// OpenCodeDBReadURI is the only way ModelPlan opens OpenCode's database: read-only and query-only, and it never
+// creates or changes a file next to it (macrevb-1388-1). OpenCode runs in WAL mode. Opening a WAL database
+// read-only from a writable directory makes SQLite create -wal and -shm sidecars when they are absent, so:
+//   - no sidecars (OpenCode closed it; every committed row is in the main file): immutable=1, which opens no
+//     sidecar and takes no lock;
+//   - both sidecars (OpenCode has it open; committed rows may still be only in the WAL): plain read-only, which
+//     uses the existing sidecars (nothing is created; a read-only connection never checkpoints or truncates);
+//   - only one of them, or a sidecar that cannot be checked: ok is false and the database is not opened.
+//
+// Cursor's reader (quota/cursor.go) opens its store the same way.
+func OpenCodeDBReadURI(path string) (uri string, ok bool) {
+	wal, shm := false, false
+	for i, suffix := range []string{"-wal", "-shm"} {
+		fi, err := os.Lstat(path + suffix)
+		if err != nil && !os.IsNotExist(err) || err == nil && !fi.Mode().IsRegular() {
+			return "", false
+		}
+		if i == 0 {
+			wal = err == nil
+		} else {
+			shm = err == nil
+		}
+	}
+	if wal != shm {
+		return "", false
+	}
+	query := "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"
+	if !wal {
+		query += "&immutable=1"
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	return u.String(), true
+}
+
 // openCodeDBHasGoEntry asks only whether an active opencode-go credential row exists. The database is
-// opened read-only and query-only (never immutable: OpenCode runs in WAL mode, and an immutable open
-// ignores the WAL, so a committed credential still in the WAL of a running OpenCode would be missed).
-// No checkpoint is run and no row of the source is changed.
+// opened through OpenCodeDBReadURI (no sidecar is created; a committed row still in a running OpenCode's
+// WAL is seen). No checkpoint is run and no row of the source is changed.
 func openCodeDBHasGoEntry(path string) bool {
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"}
-	db, err := sql.Open("sqlite", u.String())
+	uri, ok := OpenCodeDBReadURI(path)
+	if !ok {
+		return false
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return false
 	}

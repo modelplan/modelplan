@@ -11,7 +11,7 @@ func captureScope(p Paths, provider string, bridge bool) string {
 	if g, ok := p.ReaderAccessGrant(provider); ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool {
 		return consent.ScopeZaiAccountUsageSavedLogin // D369: ZCode's sign-in has its own scope
 	}
-	if provider == "opencodego" && openCodeGoStoreRoute(p) {
+	if provider == "opencodego" && openCodeGoSource(p, openCodeGoKeyEnv(p)) == openCodeGoFromStore {
 		return consent.ScopeOpenCodeGoAccountUsageOpenCodeStore // D529: the key from OpenCode's own store
 	}
 	class := consent.Credential

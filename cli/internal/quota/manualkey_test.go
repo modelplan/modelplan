@@ -430,9 +430,9 @@ func openCodeSavedLogin(t *testing.T) func() map[string]string {
 	}
 }
 
-// D90 + D230 (owner 2026-11-14): the key the user entered first, then OPENCODE_API_KEY. Without its own D529 scope (undecided
-// here), OpenCode's own saved login is never read, copied or sent (detection only checks that it exists), whatever else is or is
-// not set (macrev2-795-10). With the scope: d529_opencode_store_test.go.
+// D90 + D230 (owner 2026-11-14): the key the user entered first, then OPENCODE_API_KEY. OpenCode's own saved login is never read,
+// copied or sent (detection only checks that it exists), whatever else is or is not set (macrev2-795-10).
+// Its own opt-in scope (owner 2026-12-01) is undecided here; with it allowed see d529_opencode_store_test.go.
 func TestOpenCodeGoSourceOrder(t *testing.T) {
 	for _, c := range []struct {
 		name        string

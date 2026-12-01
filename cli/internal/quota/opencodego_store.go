@@ -2,16 +2,19 @@
 package quota
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
-	"net/url"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
 // D529 (owner 2026-12-01, amends D230 for OpenCode Go): when the OpenCode Go key exists only in
@@ -45,8 +48,9 @@ func openCodeGoDataDir() string {
 // openCodeGoStoredKey returns the active opencode-go key from OpenCode's store (the database when it has
 // a credential table, as OpenCode V2 uses it; otherwise the legacy auth.json), or "" when there is none
 // or it is not a plain key.
-// Read-only: the database is opened mode=ro and query_only, the file is only read. Callers hold the
-// value in memory for one request.
+// Read-only: the database is opened through detect.OpenCodeDBReadURI (mode=ro, query_only, immutable when
+// OpenCode has it closed; no sidecar is ever created), the file is only read. Callers hold the value in
+// memory for one request.
 func openCodeGoStoredKey() string {
 	dir := openCodeGoDataDir()
 	if dir == "" {
@@ -75,11 +79,15 @@ func openCodeGoDBKey(path string) (key string, modern bool) {
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"}
-	db, err := sql.Open("sqlite", u.String())
+	uri, ok := detect.OpenCodeDBReadURI(path) // never creates or changes a sidecar (macrevb-1388-1)
+	if !ok {
+		return "", true // a half-present WAL pair: unreadable, never the older file
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return "", true
 	}
+	db.SetMaxOpenConns(1)
 	defer db.Close()
 	var tables int
 	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'credential'`).Scan(&tables); err != nil {
@@ -161,28 +169,101 @@ func openCodeGoStorePresent() bool {
 	return detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB")}.OpenCodeGoStorePresent()
 }
 
-// openCodeGoStoreRoute: this read takes the OpenCode Go key from OpenCode's store (D529). Only when the
-// store scope is allowed, no key was entered in the app, and no OPENCODE_API_KEY may be used.
-func openCodeGoStoreRoute(p Paths) bool {
+// OpenCode Go key sources (D90 order, D529 last). Each source is sent only under its own scope.
+const (
+	openCodeGoFromManual = "manual" // the key entered in the app, under the key scope
+	openCodeGoFromEnv    = "env"    // the configured key variable (OPENCODE_API_KEY unless set otherwise), under the key scope
+	openCodeGoFromStore  = "store"  // the key OpenCode saved in its own store, under the store scope (D529)
+)
+
+// openCodeGoSource names the one source this read may send, or "" when none may be sent.
+//   - An entered key is the only key used (D90) and goes only under the key scope: allowing just the store
+//     scope never sends it, nor falls back to another key (macrevb-1388-2).
+//   - Then the configured key variable keyEnv (the selection's, macrevb-1388-3) under the key scope.
+//   - Then, with the store scope allowed, the key OpenCode saved.
+//
+// Granting only the store scope never sends the entered key or the environment's key.
+func openCodeGoSource(p Paths, keyEnv string) string {
 	admission := admissionFor(p)
 	state, mode := admission.State(), admission.Mode()
-	if !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
-		return false
+	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
+	if _, pasted, err := loadManualKeyChecked(p.Cache, "opencodego"); err != nil {
+		return ""
+	} else if pasted {
+		if keyAllowed {
+			return openCodeGoFromManual
+		}
+		return ""
 	}
-	if _, pasted, err := loadManualKeyChecked(p.Cache, "opencodego"); err != nil || pasted {
-		return false
+	if keyEnv == "" {
+		keyEnv = opencodegoReader.KeyEnv
 	}
-	return os.Getenv(opencodegoReader.KeyEnv) == "" || !openCodeGoEnvKeyAllowed(p)
+	if keyAllowed && os.Getenv(keyEnv) != "" {
+		return openCodeGoFromEnv
+	}
+	if state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+		return openCodeGoFromStore
+	}
+	if keyAllowed {
+		return openCodeGoFromEnv // nothing set: the key route reports no_key as before
+	}
+	return ""
 }
 
-// openCodeGoEnvKeyAllowed: OPENCODE_API_KEY may be sent under the key scope (or the legacy undecided
-// connections.json admission). Granting only the store scope never sends the environment's key.
-func openCodeGoEnvKeyAllowed(p Paths) bool {
-	admission := admissionFor(p)
-	state, mode := admission.State(), admission.Mode()
+// openCodeGoKeyScopeAllowed: the key scope admits the entered key or the configured key variable (or the
+// legacy undecided connections.json admission). Granting only the store scope never does.
+func openCodeGoKeyScopeAllowed(state consent.State, mode string) bool {
 	if state.Allows("opencodego", consent.ExplicitKey, mode) {
 		return true
 	}
 	_, decided := state.Tools["opencodego"]
 	return !decided && !state.ScopeDecided("opencodego", consent.ExplicitKey) && !state.RequireConsent && mode == consent.Automatic
+}
+
+// openCodeGoKeyEnv: the key variable of the configured OpenCode Go selection (OPENCODE_API_KEY by default).
+func openCodeGoKeyEnv(p Paths) string {
+	if ss, err := Selections(p); err == nil {
+		for _, x := range ss {
+			if x.Provider == "opencodego" && x.Backend == BackendNative && x.KeyEnv != "" {
+				return x.KeyEnv
+			}
+		}
+	}
+	return opencodegoReader.KeyEnv
+}
+
+// openCodeGoStoreLive: the store scope is still allowed and consent has not changed since fence. It guards
+// the credential read and, through the read transport, the dispatch itself (macrevb-1388-2): a withdrawal
+// committed after the provider-level fence check stops the next stage instead of only its publication.
+func openCodeGoStoreLive(fence consent.Fence) func() bool {
+	return func() bool {
+		if !consent.CurrentFence(fence) {
+			return false
+		}
+		s, mode := consent.Current()
+		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
+	}
+}
+
+// readOpenCodeGoStoredKey is openCodeGoStoredKey; tests replace it to act between the key read and the dispatch.
+var readOpenCodeGoStoredKey = openCodeGoStoredKey
+
+// fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
+// one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
+// reference only (never stored).
+func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string) {
+	live := openCodeGoStoreLive(fence)
+	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
+	if !live() {
+		return withdrawn, ""
+	}
+	key := readOpenCodeGoStoredKey()
+	if !live() {
+		return withdrawn, ""
+	}
+	e := fetchOpenCodeGoScoped(readers.WithLiveAdmission(ctx, live), consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, c, region, key, now)
+	if e.Status != "ok" && !live() {
+		return withdrawn, ""
+	}
+	return e, key
 }
