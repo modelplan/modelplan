@@ -32,8 +32,9 @@ final class FeedbackIssueTests: XCTestCase {
         XCTAssertTrue(SettingsFeedbackIssue.clipboardText(about: about(), language: .chinese).hasPrefix("可选："))
     }
     func testChineseCopyHasNoEnglishWords() {
-        let zh: [String] = [SettingsFeedbackIssue.attachHint, .copiedNote, .confirmQuestion, .confirmDetail, .openForm, .cancel,
-                            .quitNote, .feedbackTitle, .quitTitle].map { $0.chinese }
+        let zh: [String] = [SettingsFeedbackIssue.attachHint, SettingsFeedbackIssue.copiedNote, SettingsFeedbackIssue.confirmQuestion,
+                            SettingsFeedbackIssue.confirmDetail, SettingsFeedbackIssue.openForm, SettingsFeedbackIssue.cancel,
+                            SettingsFeedbackIssue.quitNote, SettingsFeedbackIssue.feedbackTitle, SettingsFeedbackIssue.quitTitle].map { $0.chinese }
         for text in zh {
             let stripped = text.replacingOccurrences(of: "ModelPlan", with: "")
             XCTAssertNil(stripped.range(of: "[A-Za-z]{2,}", options: .regularExpression), text)
