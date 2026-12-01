@@ -42,6 +42,22 @@ test('WP-12 a day before the record draws nothing, a recorded day without cost k
  assert.doesNotMatch(g[2],/ov-bar|ov-stub/);
  assert.doesNotMatch(g[6-1],/ov-bar|ov-stub/);
 });
+test('b8-owner-46 after the record start a day without sessions keeps the 3 px stub; before it nothing',()=>{
+ const list=listOf([A,[4,null,null,null,null,null,null]]);
+ const recordStart=new Date(2026,9,29).getTime();
+ const g=svg=>[...svg.matchAll(/<g class="ov-bucket[^"]*"[^>]*>[\s\S]*?<\/g>/g)].map(m=>m[0]);
+ const a=g(overviewBars({now,accounts:[A],daily:[],recordStart,cost:{daily:[],hourly:[]}},ui,list));
+ assert.equal(a.length,7);
+ assert.match(a[0],/ov-bar/);
+ for(const i of [1,2,3,4,5,6])assert.match(a[i],/class="ov-stub"[^>]*height="3"/,'day '+i);
+ const late=g(overviewBars({now,accounts:[A],daily:[],recordStart:new Date(2026,9,31).getTime(),cost:{daily:[],hourly:[]}},ui,list));
+ assert.doesNotMatch(late[1],/ov-stub/);
+ assert.match(late[2],/ov-stub/);
+});
+test('b8-owner-46 the deck measures the overview chart area for bars too',async()=>{
+ const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ assert.doesNotMatch(src,/selected===0&&uiChart==='grid'\)\{const area=page\.querySelector<HTMLElement>\('\[data-fill="ov"\]'\)/);
+});
 test('WP-12 six subscriptions stack six layers in their own colours, no legend',()=>{
  const six=['A','B','C','D','E','F'].map((id,i)=>acc(id,'#'+String(i+1).repeat(6)));
  const list=six.map((a,i)=>({a,daily:dailyOf(a,[1+i,2,3,4,5,6,7])}));

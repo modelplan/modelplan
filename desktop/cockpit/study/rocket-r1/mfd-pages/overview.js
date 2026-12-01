@@ -111,7 +111,7 @@ export function overviewBars(d,ui,list){
    return `<path class="ov-bar" data-sub="${esc(x.a.id)}" data-value="${value}" d="${path}" fill="${x.fill}"/>`;
   }).join('');
   // A recorded day that cost nothing keeps a 3 px base; a day before the record has nothing.
-  const stub=per.length&&!active.length?`<rect class="ov-stub" x="${i*pitch+1}" y="${base-3}" width="${bw}" height="3"/>`:'';
+  const dayEnd=hourly?0:daysBefore(startOfDay(d.now),n-1-i)+864e5,afterStart=!hourly&&d.recordStart!=null&&dayEnd>d.recordStart,stub=(afterStart||per.length)&&!active.length?`<rect class="ov-stub" x="${i*pitch+1}" y="${base-3}" width="${bw}" height="3"/>`:'';
   body+=`<g class="ov-bucket${i===n-1?' ov-last':''}" data-hour="${hourly?i:''}" data-total="${total[i]}" data-tip="${tip(lines)}"><rect class="ov-hit" x="${i*pitch}" y="0" width="${pitch}" height="${base}"/>${rects}${stub}</g>`;
  }
  // The two ends, and the middle only at 30 days; the one dashed line carries the highest value (no other scale).
