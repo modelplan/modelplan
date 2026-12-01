@@ -185,7 +185,7 @@ test('CKP-ENG-56 three or more subscriptions show no add affordance',async({page
  await expect(page.locator('.ec-add')).toHaveCount(0);
 });
 
-for(const [locale,text,button] of [['en','No quota read yet. Sign in to a coding tool and it appears here.','Open Settings › Subscriptions'],['zh-CN','还没读到订阅额度。登录一个编程工具后，这里会自动显示。','打开 设置 › 订阅']])
+for(const [locale,text,button] of [['en','No quota read yet. Sign in to a coding tool and it appears here.','Open Settings › Subscriptions'],['zh-CN','还没读到订阅额度。登录一个编程工具后，这里会自动显示。','去设置 › 订阅']])
  test(`CKP-ENG-57 no subscriptions: one line, one way in, and the rest stays dark (${locale})`,async({page})=>{
   const {data}=fixture(1);for(const r of data.projection.rows)r.surfaces=r.surfaces.filter(s=>s!=='dock');
   await open(page,data,locale);

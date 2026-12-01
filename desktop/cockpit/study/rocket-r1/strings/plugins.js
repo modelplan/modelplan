@@ -45,7 +45,7 @@ register('plugin', {
   // The calendar plugin (v1.1, D137…D145, D323): key, Settings sentence, bottom line and the fallback cells.
   calendarTitle: ['lcd', '日历', 'Calendar'],
   calendarTitleShort: ['silk', '日历', 'Cal'],
-  calendarSummary: ['text', '未来 12 小时的高峰和重置，点开看 7 天。', 'Peaks and resets for the next 12 hours; open for 7d.'],
+  calendarSummary: ['text', '未来 12 小时的高峰和重置，点开看 7 天。', 'Peaks and resets for the next 12 hours; open for 7 days.'],
   calendarNow: ['lcd', '现在', 'Now'],
   calendarNowShort: ['lcd', '现在', 'Now'],
   calendarReset: ['lcd', '下次重置', 'Next reset'],

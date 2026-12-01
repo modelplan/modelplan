@@ -160,8 +160,8 @@ test('CKP-MFD-55 a partial reset-card list says resets are available without a c
  detail.resetCards={state:'partial',count:2,truncated:false,sources:[{observedAt:iso(-5),source:'saved_login'}],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(60*30)}]};
  await open(page,data);await lamp(page).click();
  const text=await rows(page).locator('.al-l2').allTextContents();
- expect(text.join('|')).toContain('Resets available');
- expect(text.join('|')).not.toMatch(/\b1 reset available\b/);
+ expect(text.join('|')).toContain('Banked resets available');
+ expect(text.join('|')).not.toMatch(/\b1 banked reset available\b/);
 });
 
 // macrev2 11-19 finding 4: a refresh that re-sorts the list keeps keyboard focus on the same alert, never on another subscription.
