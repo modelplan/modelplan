@@ -308,9 +308,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: canvasHeight - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false) -> CockpitShellState {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy)
     }
     /// G3-159, D500 (owner 11-30): the flame-only strip under the body (hull, strip, panels and the bell row), in window points.
     /// A cockpit is kept on screen by its BODY (`bodyContained`), so only this strip may hang below the visible frame's bottom
