@@ -559,7 +559,7 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 const REFERENCE_MAP = referenceMap;
 const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
-export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy" });
+export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
 const REFERENCE_REF = /^([0-9a-f]{7,40}|v?[0-9][A-Za-z0-9._-]*)$/;
 
@@ -668,6 +668,60 @@ export function parseDeviations(body) {
 export const portCitations = (body) => [...new Map(parsePorted(body).entries.map((e) => [e.key, e])).values()];
 export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGate);
 
+// ---- Per-tool reference (D507, owner 2026-12-02) ----
+// reference-map.json "tools": tool -> aspect (quota, credential, local, reset, activity) -> path regexes, a primary and a secondary
+// reference. In "toolScope" every changed path (tests and Markdown aside) must match a tool aspect or a "shared" regex. A tool path
+// needs its aspect's PRIMARY app in "Ported from:"; the secondary alone needs a Deviations line naming the primary. A path that
+// matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
+// "Tool: <tool>/<aspect>".
+const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
+const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
+const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
+const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
+export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
+const TOOL_LINE = /^\s*\*{0,2}Tool(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i;
+
+// The "Tool: <tool>/<aspect>[, ...]" declarations of a body: {declared: [{tool, aspect, ok}]}.
+export function parseToolDecl(body) {
+  const line = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, "")).map((l) => TOOL_LINE.exec(l)).find(Boolean);
+  const declared = (line?.[1] ?? "").split(/[,\s]+/).filter(Boolean).map((s) => {
+    const [tool, aspect] = s.toLowerCase().split("/");
+    return { tool, aspect, entry: TOOL_ASPECTS.find((a) => a.tool === tool && a.aspect === aspect) ?? null };
+  });
+  return { declared };
+}
+
+// Why the changed paths fall short of the per-tool rule, or null.
+export function toolProblem(pr, paths) {
+  const scoped = [...new Set(paths)].filter((p) => TOOL_SCOPE.some((re) => re.test(p)) && !TOOL_EXEMPT.test(p));
+  if (!scoped.length) return null;
+  const { declared } = parseToolDecl(pr.body);
+  const named = declared.filter((d) => d.entry).map((d) => d.entry);
+  const cited = new Set(portCitations(pr.body).map((c) => c.app));
+  const deviations = parseDeviations(pr.body);
+  const notes = [];
+  for (const p of scoped) {
+    const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
+    const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
+    if (shared && !named.length) continue;
+    if (!own.length && !shared && !named.length) {
+      if (declared.length) return `${NEW_ADAPTER}; 'Tool: ${declared.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
+      return `${NEW_ADAPTER}: ${p}`;
+    }
+    const cands = own.length ? own : named;
+    if (cands.some((c) => cited.has(c.primary.app))) continue;
+    const label = cands.map((c) => `${c.tool}/${c.aspect}`).join(" or ");
+    const primary = [...new Set(cands.map((c) => c.primary.app))].join(" or ");
+    const second = cands.some((c) => c.secondary && cited.has(c.secondary.app));
+    const why = deviations.items.some((d) => cands.some((c) => d.toLowerCase().includes(c.primary.app.toLowerCase())));
+    if (second && why) continue;
+    notes.push(second ? `${p} (${label}) cites only the secondary: add a Deviations line naming ${primary} and why`
+      : `${p} (${label}) must port from ${cands.map((c) => `${c.primary.app} ${c.primary.file}`).join(" or ")} in Ported from:`);
+  }
+  return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
+}
+
 // {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
 // "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
 export function portProblem(pr, paths, refs = null) {
@@ -689,6 +743,8 @@ export function portProblem(pr, paths, refs = null) {
   const dev = parseDeviations(pr.body);
   if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
+  const tool = toolProblem(pr, paths);
+  if (tool) return fail(tool);
   const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const cites = portCitations(pr.body);
   const missing = cites.filter((c) => get(c.key) === "missing");

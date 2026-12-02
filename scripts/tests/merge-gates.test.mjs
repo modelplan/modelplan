@@ -65,7 +65,7 @@ test("trust needs the login and the numeric id; deleted authors and drafts never
 });
 
 test("D395 stateless landing: a REVIEWER assignment never changes what lands; any counting block at the head blocks", () => {
-  const t2 = [file("cli/internal/quota/x.go")];
+  const t2 = [file("cli/internal/quota/kimi.go")];
   const rv = (lane) => `REVIEWER: ${lane}`;
   const mixed = [comment(v("block", H, "macrev2")), comment(v("block", H, "macrevb")), comment(v("merge", H, "macrevd"))];
   assert.equal(evalPr({ files: t2, comments: mixed }).state, R.FAILURE, "any block stops it");
@@ -94,7 +94,7 @@ test("tier: path rules, test-only rule, override and gate self-protection", () =
   for (const p of ["desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController.swift",
     "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/Store.swift", "desktop/cockpit/src/bridge/host.ts"]) assert.equal(R.pathTier([p]), 1, p);
   for (const p of ["desktop/native/ModelPlanEngineClient/Sources/ModelPlanEngineClient/Client.swift", "cli/internal/readers/transport.go",
-    "cli/internal/quota/x.go", "cli/internal/connections/c.go", "schema/app-cli/a.json", "cli/internal/swiftwire/w.go", "clients/swift/a.swift"]) assert.equal(R.pathTier([p]), 2, p);
+    "cli/internal/quota/kimi.go", "cli/internal/connections/c.go", "schema/app-cli/a.json", "cli/internal/swiftwire/w.go", "clients/swift/a.swift"]) assert.equal(R.pathTier([p]), 2, p);
   // a renamed file contributes its old path (prPaths): the old path under schema/app-cli keeps tier 2, an ordinary rename is tier 1
   assert.equal(R.pathTier(R.prPaths([{ filename: "docs/moved.json", previous_filename: "schema/app-cli/a.json", status: "renamed" }])), 2);
   assert.equal(R.pathTier(R.prPaths([{ filename: "desktop/cockpit/src/bridge/b.ts", previous_filename: "desktop/cockpit/src/bridge/a.ts", status: "renamed" }])), 1);
@@ -1053,7 +1053,7 @@ test("data-sync: with a REVIEWER assignment only the assigned lane's merge admit
     assert.equal(evalSync({ comments: [comment(`REVIEWER: ${bad}`), comment(v("merge", H, bad)), comment(v("merge", H, "macrev2"))] }).state, R.FAILURE, `assigned ${bad} does not admit`);
   }
   assert.equal(evalSync({ comments: [comment("REVIEWER: macrevc"), comment(v("merge", H, "macrevc"))] }).state, R.SUCCESS, "Terra is fine on tier 1");
-  assert.equal(evalSync({ files: [file("cli/internal/quota/x.go")], comments: [comment("REVIEWER: macrevc"), comment(v("merge", H, "macrevc"))] }).state, R.FAILURE, "Terra cannot admit a tier 2 data-sync PR");
+  assert.equal(evalSync({ files: [file("cli/internal/quota/kimi.go")], comments: [comment("REVIEWER: macrevc"), comment(v("merge", H, "macrevc"))] }).state, R.FAILURE, "Terra cannot admit a tier 2 data-sync PR");
   assert.equal(evalSync({ comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "no REVIEWER keeps old behaviour");
 });
 
@@ -1164,7 +1164,7 @@ test("D239/D507: reader, detection and metric PRs name the reference app they fo
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift", "scripts/merge-gates/rules.mjs"])
     assert.equal(R.referenceTouch([p]), false, p);
 
-  const reader = [file("cli/internal/quota/claude.go")];
+  const reader = [file("cli/internal/quota/kimi.go")];
   // D507: the reader group is enforced, a missing or malformed line fails (the widget and shell groups stay advisory below).
   const missing = ok("Scenarios: none", reader);
   assert.equal(missing.state, R.FAILURE);
@@ -1209,7 +1209,7 @@ test("D239/D507: reader, detection and metric PRs name the reference app they fo
     "Reference: CodexBar 0827f30 Sources/a.swift",
     "Reference: CodexBar@main Sources/a.swift",
     "Reference: Tokscale@abc1234 src/a.ts",
-    "Reference: OpenUsage@abc1234 src/a.ts",
+    "Reference: Bifrost@abc1234 src/a.ts",
     "Reference: CodexBar@0827f30 the Claude fetcher",
     "Reference: CodexBar@0827f30 Sources/a.swift; Pulse",
     "References: CodexBar@0827f30 Sources/a.swift",
@@ -1229,8 +1229,61 @@ test("D239/D507: reader, detection and metric PRs name the reference app they fo
   assert.equal(R.parseReference("References: #12").declared, false, "a References line is not the declaration");
 });
 
+test("D507 per tool: a mapped path needs its primary in Ported from, the secondary needs a deviation, a new adapter fails", () => {
+  const ok = (body, paths, labels = []) => evalPr({ p: pr({ body, labels }), files: paths.map((p) => file(p)), rawPort: true, portRefs: new Proxy({}, { get: () => "ok" }), comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const body = (app, deviations = "none", ref = app) => `Scenarios: none\nReference: ${ref}@0827f30 a/b.swift\nPorted from:\n- ${app}@0827f30 a/b.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: ${deviations}`;
+  const kimi = ["cli/internal/quota/kimi.go"];
+  // the primary (kimi quota: CodexBar) passes
+  assert.equal(ok(body("CodexBar"), kimi).state, R.SUCCESS);
+  // another panel app is not the primary: fails and names the primary
+  const wrong = ok(body("ccusage"), kimi);
+  assert.equal(wrong.state, R.FAILURE);
+  assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) must port from CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
+  // codex quota: Pulse is primary, TokenMonitor the secondary; the secondary needs a deviation naming the primary
+  const codex = ["cli/internal/quota/codexaccount.go"];
+  assert.equal(ok(body("Pulse"), codex).state, R.SUCCESS);
+  const second = ok(body("TokenMonitor"), codex);
+  assert.equal(second.state, R.FAILURE);
+  assert.match(second.why, /cites only the secondary: add a Deviations line naming Pulse and why/);
+  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates"), codex).state, R.SUCCESS);
+  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move"), codex).state, R.FAILURE, "the deviation must name the primary");
+  // Tokei is never a primary or secondary for code
+  assert.equal(ok(body("Tokei"), kimi).state, R.FAILURE);
+  // the vendor client is the primary for ZCode reset cards
+  assert.equal(ok(body("ZCode"), ["cli/internal/quota/zcode_reset.go"]).state, R.SUCCESS);
+  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/zcode_reset.go"]).state, R.FAILURE);
+  // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
+  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/claude_credential_agent.go"]).state, R.SUCCESS);
+  // every changed path is checked
+  assert.equal(ok(body("CodexBar"), [...kimi, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE);
+  // an unknown tool (a new adapter) fails with the fixed message, even with a valid port block
+  const fresh = ok(body("CodexBar"), ["cli/internal/quota/newtool.go"]);
+  assert.equal(fresh.state, R.FAILURE);
+  assert.match(fresh.why, /new adapter: add the tool's entry to reference-map\.json tools first \(see integration-standard\.md section 3a\): cli\/internal\/quota\/newtool\.go/);
+  assert.match(ok(body("CodexBar"), ["cli/internal/localusage/newtool_history.go"]).why, /new adapter: add the tool's entry/);
+  // shared, test and Markdown files need no tool entry; a Tool: line attributes a shared file to one tool
+  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/quota.go", "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
+  assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, ["cli/internal/quota/quota.go"]).state, R.SUCCESS);
+  assert.equal(ok(`${body("Pulse")}\nTool: kimi/quota`, ["cli/internal/quota/quota.go"]).state, R.FAILURE, "the declared tool's primary is required");
+  assert.match(ok(`${body("CodexBar")}\nTool: newtool/quota`, ["cli/internal/quota/newtool.go"]).why, /new adapter: add the tool's entry.*names no entry/);
+  assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, ["cli/internal/quota/newtool.go"]).state, R.SUCCESS, "a declared existing tool attributes an unmapped file");
+  // a Reference: none PR with the label still skips the per-tool rule (coordinator decision)
+  assert.equal(ok("Scenarios: none\nReference: none (no reference covers this tool at all)", ["cli/internal/quota/newtool.go"], [{ name: R.PORT_NONE_LABEL }]).state, R.SUCCESS);
+  // the map itself: every tool aspect names a primary the reference list knows, no Tokei, and every mapped file of today is covered
+  const map = JSON.parse(readFileSync(join(root, "scripts/merge-gates/reference-map.json"), "utf8"));
+  for (const t of map.tools) for (const [name, a] of Object.entries(t.aspects)) {
+    assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${t.tool}/${name} primary`);
+    if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${t.tool}/${name} secondary`);
+  }
+  const tracked = execFileSync("git", ["ls-files", "cli/internal/quota", "cli/internal/detect", "cli/internal/localusage", "cli/internal/speed"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  for (const p of tracked.filter((f) => /\.go$/.test(f) && !/_test\.go$/.test(f))) {
+    const r = ok(body("CodexBar"), [p]);
+    assert.doesNotMatch(r.why, /new adapter/, `${p} is mapped to no tool and not shared: add it to reference-map.json`);
+  }
+});
+
 test("D507: reader PRs need Ported from and Deviations blocks, existing citations, and the label for none", async () => {
-  const reader = [file("cli/internal/localusage/codex.go")];
+  const reader = [file("cli/internal/quota/kimi.go")];
   const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   const REF = "Reference: CodexBar@0827f30 Sources/a.swift";
   const PORT = "Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g";
@@ -1338,7 +1391,7 @@ test("D239: widget, menu-bar and native-shell PRs name an allowed reference (ref
     assert.doesNotMatch(ok(`Scenarios: none\nReference: ${l}`, shell).why, /Reference/, l);
   assert.match(ok("Scenarios: none\nReference: ccusage@e42e1b4 src/a.ts", shell).why, /menu-bar and native shell PR must follow one of CodexBar, Stats, Maccy, Pulse/);
   // reader group unchanged: Stats is not a reader reference
-  assert.match(ok("Scenarios: none\nReference: Stats@v2.11.0 a/b.swift", [file("cli/internal/quota/claude.go")]).why, /reader PR must follow/);
+  assert.match(ok("Scenarios: none\nReference: Stats@v2.11.0 a/b.swift", [file("cli/internal/quota/kimi.go")]).why, /reader PR must follow/);
   // a PR across two groups needs an allowed app for each
   assert.match(ok("Scenarios: none\nReference: Stats@v2.11.0 a/b.swift", [...widget, ...shell]).why, /widget PR must follow/);
   assert.doesNotMatch(ok("Scenarios: none\nReference: Stats@v2.11.0 a/b.swift; Pulse@v1.12.4 c/d.swift", [...widget, ...shell]).why, /Reference/);
@@ -1386,7 +1439,7 @@ test("D239: check-reference.mjs runs the gate rule on a local diff", async () =>
   assert.equal(run("Reference: CodexBar@0827f30 a/b.swift").status, 1);
   // D507: a reader diff also needs the port blocks, and none needs the label
   execFileSync("mkdir", ["-p", join(dir, "cli/internal/quota")]);
-  writeFileSync(join(dir, "cli/internal/quota/claude.go"), "x"); git("add", "."); git("commit", "-qm", "reader");
+  writeFileSync(join(dir, "cli/internal/quota/kimi.go"), "x"); git("add", "."); git("commit", "-qm", "reader");
   const reader = (body, ...more) => { const f = join(dir, "body.txt"); writeFileSync(f, body); return spawnSync(process.execPath, [script, "--diff", "HEAD~1", "--body", f, ...more], { cwd: dir, encoding: "utf8" }); };
   const PORT = "Reference: CodexBar@0827f30 a/b.swift\nPorted from:\n- CodexBar@0827f30 a/b.swift:f -> cli/internal/quota/claude.go:g\nDeviations: none";
   assert.equal(reader(PORT).status, 0);
@@ -1592,7 +1645,7 @@ test("gh lanes: shadow lanes never admit data-sync; ghglm counts only on its con
   assert.equal(evalSync({ comments: [comment(v("merge", H, "ghsolshadow")), comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "an eligible lane still admits beside a shadow");
   assert.equal(evalSync({ comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS, "ghsol admits");
   assert.equal(evalSync({ comments: [comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "ghglm never admits by default (D358/D361: GLM is advisory)");
-  assert.equal(evalSync({ files: [file("cli/internal/quota/x.go")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "ghglm does not admit tier 2 by default");
+  assert.equal(evalSync({ files: [file("cli/internal/quota/kimi.go")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.FAILURE, "ghglm does not admit tier 2 by default");
   assert.deepEqual(R.eligibleLanes(0), R.eligibleLanes(0, [1, 2]), "tier 0 has no GLM lane for any configuration");
   assert.ok(!R.eligibleLanes(0, [1, 2]).includes("(ghglm)") && !R.eligibleLanes(0).includes("(ghglm)"));
   assert.ok(!R.eligibleLanes(1).includes("(ghglm)") && R.eligibleLanes(1, [1]).includes("(ghglm)") && !R.eligibleLanes(2, [1]).includes("(ghglm)") && R.eligibleLanes(2, [2]).includes("(ghglm)"));
@@ -1606,7 +1659,7 @@ test("gh lanes: shadow lanes never admit data-sync; ghglm counts only on its con
 // owner D367 addendum: on a PR labelled review:gpt the GPT verdict decides; (ghglm) is advisory whatever REVIEW_GLM_TIERS says.
 test("review:gpt: GLM is advisory and a REVIEWER: ghglm assignment pins nothing on a labelled PR", () => {
   const labelled = pr({ labels: [{ name: "review:gpt" }] });
-  const files = [file("cli/internal/quota/x.go")];   // tier 2
+  const files = [file("cli/internal/quota/kimi.go")];   // tier 2
   const glmTiers = [1, 2];
   const ev = (p, comments) => R.evaluatePr({ pr: { body: PORTED_BODY, ...p }, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers, portRefs: PORTED_REFS });
   // labelled: GLM block + GPT merge -> merge
@@ -1647,7 +1700,7 @@ test("review:gpt / IMPORTANT: a GLM fallback verdict (marked or not) is advisory
     assert.equal(ev(p, [marked("merge"), comment(v("block", H, "ghsol"))]).state, R.FAILURE, "a Sol block still blocks");
   }
   assert.equal(R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers: [2] }).state, R.PENDING, "D482: REVIEW_GLM_TIERS never widens an IMPORTANT PR");
-  assert.equal(R.evaluatePr({ pr: pr({ body: PORTED_BODY }), items: R.feed([comment(v("merge", H, "ghglm"))]), files: [file("cli/internal/quota/x.go")], runs: greenCi, statuses: [], verifiedEdge: () => false, conf, portRefs: PORTED_REFS }).state, R.SUCCESS, "D482: a tier-2 NORMAL PR lands on the GLM verdict");
+  assert.equal(R.evaluatePr({ pr: pr({ body: PORTED_BODY }), items: R.feed([comment(v("merge", H, "ghglm"))]), files: [file("cli/internal/quota/kimi.go")], runs: greenCi, statuses: [], verifiedEdge: () => false, conf, portRefs: PORTED_REFS }).state, R.SUCCESS, "D482: a tier-2 NORMAL PR lands on the GLM verdict");
 });
 
 test("D374: a native head cannot merge without a mac-compile success status at its head", () => {
@@ -1682,7 +1735,7 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
   // D482: wire, the Swift<->Go seam, readers, timing/lifecycle and path tier 2 alone are NORMAL now
   for (const p of [
     "desktop/native/Sources/ModelPlanCore/Wire.swift", "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/HostDeadlineFence.swift",
-    "cli/internal/readers/transport.go", "cli/internal/appserver/server.go", "cli/internal/quota/x.go",
+    "cli/internal/readers/transport.go", "cli/internal/appserver/server.go", "cli/internal/quota/kimi.go",
     "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineLifecycleController.swift",
     "desktop/native/Sources/ModelPlanCore/CLITransport.swift", "cli/internal/speed/lock_unix.go", "cli/internal/localusage/codex.go",
     "desktop/native/ModelPlanShell/MainThreadHangWatchdog.swift", "desktop/cockpit/src/bridge/host.ts",
@@ -1691,8 +1744,8 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
     "desktop/tests/cockpit/browser/deadline-refresh.spec.mjs", "desktop/official-visuals/cockpit/throttle/throttle.css",
     ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml", ".github/workflows/e2e-journey.yml",
   ]) assert.equal(cls([p]), R.NORMAL, p);
-  assert.equal(R.pathTier(["cli/internal/quota/x.go"]), 2, "a tier-2 path ...");
-  assert.equal(cls(["cli/internal/quota/x.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");
+  assert.equal(R.pathTier(["cli/internal/quota/kimi.go"]), 2, "a tier-2 path ...");
+  assert.equal(cls(["cli/internal/quota/kimi.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");
   // spanning native Swift and cockpit web is NORMAL
   assert.equal(cls(["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StatusItemAnchor.swift", "desktop/cockpit/src/screens/today.ts"]), R.NORMAL);
   // mixed: one important path makes the whole PR important
@@ -1756,7 +1809,7 @@ test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader a
   assert.equal(u.state, R.SUCCESS); assert.equal(u.review, R.NORMAL); assert.equal(u.tier >= 1, true, "still tier 1 or more: a verdict is needed");
   assert.equal(evalPr({ p: led, files: ui, comments: [] }).state, R.PENDING, "no verdict, no merge");
   assert.equal(evalPr({ p: led, files: ui, comments: [comment(v("block", H, "ghglm"))] }).state, R.FAILURE);
-  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/web/cockpit.css"), file("cli/internal/localusage/codex.go")]]) {
+  for (const files of [[file("cli/internal/readers/transport.go")], [file(".github/workflows/ci.yml")], [file("desktop/cockpit/web/cockpit.css"), file("cli/internal/quota/kimi.go")]]) {
     const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
     assert.equal(r.state, R.PENDING, files[0].filename); assert.equal(r.review, R.IMPORTANT);
     assert.equal(evalPr({ p: led, files, comments: [comment(v("merge", H, "macrev2"))] }).state, R.SUCCESS, "Sol lands it");
@@ -1815,7 +1868,7 @@ test("D395 fallback: a NORMAL PR also lands on a Codex verdict, and a GLM verdic
   const imp = [file("cli/cmd/modelplan/consent_scopes.go")];
   assert.equal(evalPr({ files: imp, comments: [comment("REVIEWER: macrevb"), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
   assert.equal(evalPr({ files: [file("cli/internal/setup/oauth_flow.go")], comments: [comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "important tier 1: Terra does not admit");
-  assert.equal(evalPr({ files: [file("cli/internal/quota/x.go")], comments: [comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "D482: normal tier 2: Terra does not admit (D149)");
+  assert.equal(evalPr({ files: [file("cli/internal/quota/kimi.go")], comments: [comment(v("merge", H, "macrevc"))] }).state, R.PENDING, "D482: normal tier 2: Terra does not admit (D149)");
 });
 
 test("D396 sticky ghsol: the workflow pair accepts the GLM quota-fallback verdict wherever GLM may decide", () => {

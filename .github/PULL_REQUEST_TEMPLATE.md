@@ -13,6 +13,7 @@
 Ported from:
 <!-- one line per ported behaviour: - <app>@<sha> <path>:<function> -> <our path>:<function> -->
 Deviations: none
+<!-- reader files shared by several tools (listed under "shared" in scripts/merge-gates/reference-map.json) need no more; to bind one to a tool add: Tool: <tool>/<part>, e.g. Tool: kimi/quota. A brand-new tool: add its entry to reference-map.json first (docs/readers/integration-standard.md section 3a) -->
 <!-- or one line per deviation with its reason, e.g. "- no token refresh because the app never renews credentials" -->
 
 ## Checks

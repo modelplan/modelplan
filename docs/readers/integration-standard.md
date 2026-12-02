@@ -119,6 +119,7 @@ Reader, detection and metric work follows one of these apps. The per-tool winner
 
    Each deviation is one line with its reason (`... because ...`, `... - ...` or `reason: ...`), or write `Deviations: none`. The gate fails a PR with a missing or empty block or a malformed line. It also checks that every cited `<app>@<sha> <path>` exists in the app's repository (resolved through `reference-map.json`) at that sha, using the GitHub contents API; a missing file fails, and an unreachable API leaves the check pending, never passing. `Reference: none (<reason>)` in a reader PR passes only when the coordinator has applied the `reference-none-ok` label; the reason text alone is not enough. Check locally with `node scripts/merge-gates/check-reference.mjs --diff origin/main --body <file> --online`.
 5. Reviewers check that the change matches the cited reference's behaviour; a deviation needs a reason in the PR.
+6. **One primary per tool and part (owner 2026-12-02).** `reference-map.json` `tools` maps each tool's files to its parts (quota, credential and detection, local usage, reset, activity) and names one primary app and one secondary per part, with the 2026-12-02 pin. A reader PR that touches a mapped file must cite that part's primary in `Ported from:`. Citing only the secondary needs a `Deviations:` line that names the primary and says why (privacy, a different route, the primary is wrong). A file shared by several tools (listed under `shared`) needs nothing extra unless you attribute it with a body line `Tool: <tool>/<part>`, for example `Tool: kimi/quota`, which then requires that part's primary. A reader file that matches no tool entry fails with "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)".
 
 ### Wider list
 
@@ -135,6 +136,27 @@ Reader, detection and metric work follows one of these apps. The per-tool winner
 | [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | MIT | Python | Claude windows and burn-rate prediction |
 
 The 10-23 coverage research found that 9 of 12 principal projects send borrowed credentials to account endpoints. That shows the practice is common. It does not show the practice is safe.
+
+### 3a. Adding a new tool
+
+Every new adapter picks its references by these rules, so nobody chooses the reference ad hoc.
+
+**Selection rules** (survey 2026-12-02; the tool table is in `reference-map.json` `tools`):
+
+1. Same data source first. The primary is the app that reads the same endpoint, RPC, file or database table we read. An app with a different route for the same tool is a field-semantics reference only.
+2. Choose per part, not per tool: quota, credential and detection, local usage and activity. The three parts often have different primaries (Claude: Pulse for quota, CodexBar for credentials, ccusage for local usage).
+3. Maintained: the app has commits touching that tool in the last 30 days. A stale app can still be the secondary.
+4. Licence: only MIT and Apache-2.0 apps may be ported from. Tokei has no licence file, so it is cited for definitions and behaviour (speed, cache hit) and is never a primary or secondary for code.
+5. Privacy wins over parity (section 2: no borrowed keys, no browser cookies, no Keychain without consent, no token refresh). A reference whose route breaks a red line is downgraded to field semantics for that part, and the PR says so.
+
+**Fallback order** when no panel app covers the tool or part: the vendor's own open-source client or SDK (for example the ZCode client, the Copilot SDK, gemini-cli); then a wider-search app from the Wider list. Only then write `Reference: none (...)`, with the list of apps and repositories you searched; the gate accepts it only with the `reference-none-ok` label.
+
+**Steps, in this order, as separate PRs:**
+
+1. **Survey.** Read the latest main of each candidate at a pinned commit. Per part, record the primary and secondary with a file and symbol, the licence and the last commit date.
+2. **Table entry (PR 1, docs and map only).** Add the tool to `scripts/merge-gates/reference-map.json` `tools`: `aspects` -> path regexes, `primary` and `secondary` (`app`, `sha`, `file`, `symbol`). If the tool needs a new reference app, add it to `repos`, to `REFERENCE_APPS` in `rules.mjs` and to the reader group's `apps`. Run `node scripts/merge-gates/reference-docs.mjs --write` to regenerate the per-directory `AGENTS.md`. This PR touches no reader code.
+3. **Reader PR (ported from the primary).** The body carries `Reference:`, a `Ported from:` block that cites the primary for every part the PR touches, and `Deviations:`. The gate checks this against the table entry from step 2.
+4. **Route registry.** Fill the tool's routes in `cli/internal/quota/routes.registry.json` with the primary as `authority` (full commit, licence, files), then migrate each route to a pilot entry with its replay when a defect or an upstream change touches it.
 
 ## 4. Decision procedure
 
