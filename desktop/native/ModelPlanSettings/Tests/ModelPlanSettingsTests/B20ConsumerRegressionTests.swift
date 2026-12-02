@@ -66,10 +66,11 @@ final class B20ConsumerRegressionTests: XCTestCase {
         var disconnected = connected
         disconnected.windows.removeAll { $0.id == "weekly" }
 
+        // D539: the weekly window has 60% remaining, above the default 50% warning threshold.
         for (source, expectedID, expectedText, expectedStatus) in [
-            (connected, "weekly", "40%", DockQuotaStatus.warning),
+            (connected, "weekly", "40%", DockQuotaStatus.normal),
             (disconnected, "short", "91%", .critical),
-            (connected, "weekly", "40%", .warning),
+            (connected, "weekly", "40%", .normal),
         ] {
             let reading = try DockInstrumentProjection.evaluate(preferences.applying(to: source), now: now)
             XCTAssertEqual(reading.selectedWindowID, expectedID)
