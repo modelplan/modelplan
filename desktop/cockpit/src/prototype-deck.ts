@@ -66,7 +66,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  let pageFill:{w:number;h:number}|null=null,alertsView:{from:'caution'|'mfd';mark?:string|null;flash?:boolean}|null=null,returnPage:number|null=null,tuneModel:string|null=null;
  // The study's comparison view (mfd.js openComparison, views.js round D1): a fader trial shows "Compare · <model>" over
  // the current page, whose key goes dark; ‹ back, Esc, a page key or the same source again returns. One trial at a time.
- let compare:{modelId:string;current:string|null;trial?:string;fast?:boolean;currentFast:boolean}|null=null,cmpFill:{w:number;h:number}|null=null,cmpWatch:ResizeObserver|null=null;root.dataset.detailsAvailable=String(details.liveSessions!==null);
+ let compare:{modelId:string;current:string|null;trial?:string;fast?:boolean;currentFast:boolean}|null=null,cmpFill:{w:number;h:number}|null=null,cmpWatch:ResizeObserver|null=null,clearView:(()=>boolean)|null=null,viewFocus:{on:(e:FocusEvent)=>void;off:(e:FocusEvent)=>void}|null=null;root.dataset.detailsAvailable=String(details.liveSessions!==null);
  // The study controller's fixed three-channel skeleton. No fixture data is
  // bundled; absent publication and session capabilities leave all bays empty, and the bank row says so.
  const skeleton=(i:number)=>`<div class="fd-ch empty" data-slot="${i}"><div class="fd-leds"></div><button class="fd-strip" data-mat="well" tabindex="-1"></button>
@@ -498,7 +498,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   compare=refreshComparison(compare!,f);
   const fast=compareSpeedTiers(f,f.tier),{model,args:input}=comparisonInput(f,compare,fast.pool),view={models:[model],speedTiers:fast.speedTiers,sessionRanking:[],accounts:[],now:d.now};
   const args:CompareArgs=input;
-  const back=t(pages[selected]!.module.title),draw=()=>{page.innerHTML=inertStyles(comparison(view,{...ui,scope:null,trialNote:true,starMode:root.dataset.starMode||undefined,laneMode:root.dataset.laneMode||undefined,fill:cmpFill?{cmp:cmpFill}:{}},args));};
+  const back=t(pages[selected]!.module.title),draw=()=>{const kept=page.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.hover??null:null;page.classList.remove('viewing');page.innerHTML=inertStyles(comparison(view,{...ui,scope:null,trialNote:true,fill:cmpFill?{cmp:cmpFill}:{}},args));/* a click or Enter redraws the page: the keyboard stays on the same effort key */if(kept!==null)[...page.querySelectorAll<HTMLElement>('.lad[data-hover]')].find(k=>k.dataset.hover===kept)?.focus({preventScroll:true});};
   bar.classList.add('dark');for(const {b} of buttons){b.classList.remove('on');b.setAttribute('aria-pressed','false');}
   // CSP (style-src 'self') drops the key block's inline geometry (the ladder and the numbers under it inherit it); apply it through CSSOM after every draw.
   const ladder=()=>{for(const e of page.querySelectorAll<HTMLElement>('.cmp-keys[data-study-style]')){const css=e.getAttribute('data-study-style')??'';e.removeAttribute('data-study-style');for(const m of css.matchAll(/(--c[lr]):(\d+(?:\.\d+)?px)/g))e.style.setProperty(m[1]!,m[2]!);}};
@@ -522,11 +522,16 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   footer.onclick=e=>{if(!e.isTrusted)return;const key=(e.target as Element).closest<HTMLElement>('[data-mfd]');if(!key)return;
    if(key.dataset.mfd==='back'){closeCompare();return;}
    const next=compareView.onClick('fast','',ui,view,args);if(next&&compare){compare={...compare,fast:next.trial.fast!};paint();}};
-  // The bars, the chart and the effort keys are linked: the pointer on an effort (data-hover) previews it everywhere; on an
-  // Ability / Cost row (data-hk) it sets that chart line apart. Pure marking: nothing is tried, the page is not redrawn.
-  const hover=(effort:string|null,row:string|null)=>{if(row)page.dataset.hk=row;else delete page.dataset.hk;for(const el of page.querySelectorAll<SVGElement>('.pc-preview,.pc-band-hover'))el.classList.toggle('hot',effort!==null&&el.dataset.effort===effort);};
-  page.onpointerover=e=>{if(e.pointerType==='touch')return;const target=e.target as Element;hover(target.closest<HTMLElement>('[data-hover]')?.dataset.hover??null,target.closest<HTMLElement>('[data-hk]')?.dataset.hk??null);};
-  page.onpointerleave=e=>{if(e.pointerType!=='touch')hover(null,null);};
+  // The effort keys, the chart columns and the reading line are linked: the pointer on an effort (data-hover), or keyboard focus on its key, only
+  // shows that effort's reading and its neutral dashed marks (a temporary view). Nothing is tried and the page is not redrawn; the selected
+  // configuration (title, blue column, fader, deltas) stays. Leaving, blurring or Esc puts the selected reading back; a click or Enter tries it.
+  const hover=(effort:string|null)=>{/* the selected effort is already what the screen reads: looking at it is no temporary view */if(effort!==null&&effort===page.querySelector<HTMLElement>('.er-r.base')?.dataset.hv)effort=null;for(const el of page.querySelectorAll<HTMLElement>('[data-hv]'))el.classList.toggle('hot',effort!==null&&el.dataset.hv===effort);page.classList.toggle('viewing',effort!==null);};
+  clearView=()=>{const was=page.classList.contains('viewing');hover(null);return was;};
+  page.onpointerover=e=>{if(e.pointerType==='touch')return;hover((e.target as Element).closest<HTMLElement>('[data-hover]')?.dataset.hover??null);};
+  page.onpointerleave=e=>{if(e.pointerType!=='touch')hover(null);};
+  if(viewFocus){page.removeEventListener('focusin',viewFocus.on);page.removeEventListener('focusout',viewFocus.off);}
+  viewFocus={on:(e:FocusEvent)=>{const key=(e.target as Element).closest<HTMLElement>('[data-hover]');if(key)hover(key.dataset.hover??null);},off:(e:FocusEvent)=>{const next=(e.relatedTarget as Element|null)?.closest?.('[data-hover]');if(!next)hover(null);}};
+  page.addEventListener('focusin',viewFocus.on);page.addEventListener('focusout',viewFocus.off);
   page.onclick=e=>{const target=e.target as HTMLElement;if(target.closest('a')){e.preventDefault();return;}const key=target.closest<HTMLElement>('[data-mfd^="try:"]');if(!e.isTrusted||!key||!compare)return;
    const level=(key.dataset.mfd??'').slice(4),c={id:compare.modelId,current:compare.current,base:compare.current??f.rec,currentFast:compare.currentFast};tryEffort(c,level);};
   return true;
@@ -535,7 +540,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  function openPage(i:number){if(!Number.isInteger(i)||i<0||i>=modules.length)return;endScreen();alertsView=null;if(compare){delete previews[compare.modelId];compare=null;}returnPage=null;tuneModel=null;selected=i;paint(true);buttons[i]?.b.focus({preventScroll:true});}
  function closeTune(){if(returnPage===null)return false;selected=0;returnPage=null;tuneModel=null;paint();return true;}
  function closeAlerts(){if(!alertsView)return false;const focus=mfd.contains(document.activeElement);alertsView=null;paint();if(focus)buttons[selected]?.b.focus({preventScroll:true});return true;}
- const escape=(e:KeyboardEvent)=>{if(e.isTrusted&&e.key==='Escape'&&!e.altKey&&(alertsView?closeAlerts():compare?cancelTrial()||closeCompare():closeTune()))e.preventDefault();};window.addEventListener('keydown',escape);
+ const escape=(e:KeyboardEvent)=>{if(e.isTrusted&&e.key==='Escape'&&!e.altKey&&(alertsView?closeAlerts():compare?clearView?.()||cancelTrial()||closeCompare():closeTune()))e.preventDefault();};window.addEventListener('keydown',escape);
  // CKP-FAD-15: [ and ] page the fader banks, as the ◀ ▶ keys do.
  const bankKeys=(e:KeyboardEvent)=>{if(!e.isTrusted||e.altKey||e.ctrlKey||e.metaKey||e.repeat||(e.key!=='['&&e.key!==']'))return;const target=e.target;if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;if(!bank.querySelector('[data-bank]'))return;e.preventDefault();bankIndex+=e.key===']'?1:-1;paintFaders();};window.addEventListener('keydown',bankKeys);
  // Audit F 1: fader ids are positions in the adapter's order, which a delivery can change (models in use lead). The
