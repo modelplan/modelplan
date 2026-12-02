@@ -258,3 +258,24 @@ func TestCopilotOverageIsFullAndOverrunHonest(t *testing.T) {
 		}
 	}
 }
+
+// Pulse@9ebe859's token-billed Business fixture expressed as the owning
+// runtime's account.getQuota result. The SDK exposes the issued counters.
+func TestCopilotTokenBilledBusinessSeatRemainsVisible(t *testing.T) {
+	reply := json.RawMessage(`{"quotaSnapshots":{
+		"chat":{"usedRequests":0,"entitlementRequests":0,"remainingPercentage":100,"isUnlimitedEntitlement":true},
+		"completions":{"usedRequests":0,"entitlementRequests":0,"remainingPercentage":100,"isUnlimitedEntitlement":true},
+		"premium_interactions":{"usedRequests":40000,"entitlementRequests":40000,"remainingPercentage":0,"isUnlimitedEntitlement":false,"overageAllowedWithExhaustedQuota":false}
+	}}`)
+	e := parseCopilot(reply, now)
+	if e.Status != "ok" || len(e.Windows) != 3 {
+		t.Fatalf("Business seat disappeared: %+v", e)
+	}
+	w := e.Windows[0]
+	evalWindow(&w, now)
+	if w.Limit != "premium_interactions" || w.Pace != "exhausted" || w.Requests == nil ||
+		w.Requests.Used == nil || *w.Requests.Used != 40000 ||
+		w.Requests.Limit == nil || *w.Requests.Limit != 40000 {
+		t.Fatalf("issued allowance was lost: %+v", w)
+	}
+}

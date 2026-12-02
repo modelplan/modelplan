@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+package localusage
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCopilotReceiptsAndRecordedCredits(t *testing.T) {
+	// Receipt and cumulative shutdown shape from ccusage's
+	// session-recorded-credits and session-receipts fixtures.
+	root := filepath.Join(t.TempDir(), "session-state")
+	a, cache := historyTestAccess(t), t.TempDir()
+	receipt := `{"type":"session.usage_record","id":"record-1","timestamp":"2026-10-23T09:00:05.000Z","data":{"usage":{"model":"gpt-5.4","inputTokens":16476,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":16473,"reasoningTokens":0,"cost":1.0,"accounting":{"sourceSessionId":"receipt-private-canary","sequence":1},"apiCallId":"response-private-canary","serviceRequestId":"service-private-canary","copilotUsage":{"totalNanoAiu":371236500}}}}`
+	fixtureFile(t, filepath.Join(root, "receipt-private-canary", "events.jsonl"),
+		`{"type":"session.start","timestamp":"2026-10-23T09:00:00Z"}`+"\n"+receipt+"\n"+
+			`{"type":"session.usage_record","id":"record-2","timestamp":"2026-10-23T09:01:05.000Z","data":{"usage":{"model":"gpt-5.4","inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"reasoningTokens":0,"accounting":{"sourceSessionId":"receipt-private-canary","sequence":2},"copilotUsage":{"totalNanoAiu":0}}}}`+"\n"+
+			`{"type":"session.usage_checkpoint","id":"checkpoint-1","timestamp":"2026-10-23T09:01:05.010Z","data":{"totalNanoAiu":371236500,"usageAccountingWatermarks":{"receipt-private-canary":2}}}`+"\n"+
+			`{"type":"session.shutdown","id":"shutdown-1","timestamp":"2026-10-23T09:01:05.020Z","data":{"totalNanoAiu":371236500,"modelMetrics":{"gpt-5.4":{"requests":{"count":2,"cost":2},"usage":{"inputTokens":16476,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":16473,"reasoningTokens":0},"totalNanoAiu":371236500}},"usageAccountingWatermarks":{"receipt-private-canary":2}}}`+"\n")
+	fixtureFile(t, filepath.Join(root, "copy", "events.jsonl"), receipt+"\n")
+	got := RefreshHistory(context.Background(), "copilot", root, cache, a, testNow)
+	if got.Availability != "ok" || len(got.Rows) != 1 || len(got.Unallocated) != 0 {
+		t.Fatalf("unexpected receipt report: %+v", got)
+	}
+	row := got.Rows[0]
+	if row.Model != "gpt-5.4" || row.Day != "2026-10-23" || copilotNum(row.Calls) != 2 ||
+		copilotNum(row.Input) != 3 || copilotNum(row.Total) != 16481 ||
+		row.RecordedCostUSD == nil || math.Abs(*row.RecordedCostUSD-0.003712365) > 1e-12 {
+		t.Fatalf("wrong receipt accounting: %+v", row)
+	}
+	b, err := os.ReadFile(historyPath(cache, "copilot", a))
+	if err != nil || strings.Contains(string(b), "private-canary") {
+		t.Fatalf("cached raw accounting identity, read error: %v", err)
+	}
+}
+
+func TestCopilotRecoversOnlyVerifiedResidualCredits(t *testing.T) {
+	for _, tc := range []struct {
+		name, watermark string
+		wantResidual    bool
+	}{
+		{"verified partial export", "1", true},
+		{"missing sequence", "2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "session-state")
+			a := historyTestAccess(t)
+			// A second process keeps the session total and loses the earlier model
+			// breakdown. As in ccusage@3f1c6fea, the watermark proves what was
+			// covered by the first receipt, while the remaining credits have no model.
+			fixtureFile(t, filepath.Join(root, "session-1", "events.jsonl"), fmt.Sprintf(`{"type":"session.start","timestamp":"2026-10-23T09:00:00Z"}
+{"type":"session.usage_record","id":"receipt","timestamp":"2026-10-23T09:01:00Z","data":{"usage":{"model":"gpt-5.4","inputTokens":100,"outputTokens":15,"accounting":{"sourceSessionId":"session-1","sequence":1},"copilotUsage":{"totalNanoAiu":10000000000}}}}
+{"type":"session.usage_checkpoint","id":"checkpoint","timestamp":"2026-10-23T09:02:00Z","data":{"totalNanoAiu":15000000000,"usageAccountingWatermarks":{"session-1":%s}}}
+{"type":"session.shutdown","id":"shutdown","timestamp":"2026-10-23T09:03:00Z","data":{"totalNanoAiu":15000000000,"modelMetrics":{},"usageAccountingWatermarks":{"session-1":%s}}}
+`, tc.watermark, tc.watermark))
+			r := RefreshHistory(context.Background(), "copilot", root, t.TempDir(), a, testNow)
+			want := 1
+			if tc.wantResidual {
+				want++
+			}
+			if r.Availability != "ok" || len(r.Rows) != want || copilotNum(r.Rows[0].Calls) != 1 {
+				t.Fatalf("unexpected credit report: %+v", r)
+			}
+			if tc.wantResidual {
+				row := r.Rows[1]
+				if row.Model != "unknown" || row.RecordedCostUSD == nil || *row.RecordedCostUSD != .05 || row.Total == nil || *row.Total != 0 {
+					t.Fatalf("wrong residual: %+v", row)
+				}
+			}
+		})
+	}
+}
+
+func TestCopilotOTelCopiesAcrossFiles(t *testing.T) {
+	// ccusage@174d0c6c uses the JSONL span representation from the file
+	// exporter. The later copy can supply the request ID. The second genuine
+	// service call shares a response ID without being a duplicate.
+	span := func(id string, secs, input int, extra string) string {
+		return fmt.Sprintf(`{"type":"span","traceId":"trace-1","spanId":%q,"name":"chat test-model","endTime":[%d,0],"attributes":{"gen_ai.operation.name":"chat","gen_ai.conversation.id":"session-1","gen_ai.usage.input_tokens":%d,"gen_ai.usage.output_tokens":1%s}}`, id, secs, input, extra)
+	}
+	sec := int(testNow.Unix()) - 3600
+	lines := []string{
+		span("span-1", sec, 10, `,"gen_ai.response.model":"test-model","gen_ai.response.id":"response-1"`),
+		span("span-1", sec+20, 10, `,"gen_ai.response.id":"response-1","github.copilot.service_request_id":"request-1"`),
+		span("span-2", sec+30, 12, `,"gen_ai.response.id":"response-1","github.copilot.service_request_id":"request-2"`),
+	}
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprint("split=", split), func(t *testing.T) {
+			home := t.TempDir()
+			root, otel := filepath.Join(home, "session-state"), filepath.Join(home, "otel")
+			if split {
+				for i, line := range lines {
+					fixtureFile(t, filepath.Join(otel, "nested", fmt.Sprintf("%d.jsonl", i)), line+"\n")
+				}
+			} else {
+				fixtureFile(t, filepath.Join(otel, "spans.jsonl"), strings.Join(lines, "\n")+"\n")
+			}
+			fixtureFile(t, filepath.Join(root, "session-1", "events.jsonl"), `{"type":"session.usage_record","id":"receipt","timestamp":"2026-10-23T09:01:00Z","data":{"usage":{"model":"test-model","inputTokens":100,"outputTokens":10,"accounting":{"sourceSessionId":"session-1","sequence":1},"serviceRequestId":"request-1"}}}`+"\n")
+			r := RefreshHistory(context.Background(), "copilot", root, t.TempDir(), historyTestAccess(t), testNow)
+			if r.Availability != "ok" || len(r.Rows) != 1 {
+				t.Fatalf("unexpected cross-file report: %+v", r)
+			}
+			row := r.Rows[0]
+			if row.Model != "test-model" || copilotNum(row.Calls) != 2 || copilotNum(row.Input) != 112 || row.RecordedCostUSD != nil {
+				t.Fatalf("wrong deduplicated usage: %+v", row)
+			}
+		})
+	}
+}
