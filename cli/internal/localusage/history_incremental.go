@@ -31,6 +31,7 @@ type HistoryAccess struct {
 	Allowed, Denied     bool
 	Privacy, ProfileRef string
 	Key                 []byte
+	kimiProfiles        []kimiHistoryProfile
 }
 type HistoryRow struct {
 	Day    string `json:"day,omitempty"`
@@ -100,7 +101,8 @@ type historyState struct {
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
-	KimiDecoder int `json:"kimiDecoder,omitempty"`
+	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
+	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
 }
 
 // Version 2 stores each wire file's turns independently and pairs copies at read time.
@@ -213,6 +215,14 @@ func historySave(path string, v any) bool {
 	return err == nil && closeErr == nil && os.Rename(f.Name(), path) == nil
 }
 func historyReadState(cache, tool string, a HistoryAccess) historyState {
+	s := historyReadProfile(cache, tool, a)
+	if tool == "kimi" && len(a.kimiProfiles) > 0 {
+		readPreviousKimiProfiles(cache, a, &s)
+	}
+	return s
+}
+
+func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 	s := historyState{}
 	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > 256 || len(s.Entries) > 20000 {
 		s = historyState{SchemaVersion: 1}
@@ -488,6 +498,12 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	var firstErr error
 	for i, r := range roots {
 		files, lim, err := historyDiscoverOne(r, tool)
+		if os.IsNotExist(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if err != nil {
 			firstErr = err
 			limited = true
@@ -665,21 +681,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.ProjectionOrder = projectionOrder
 		projection.start(s.Projection)
 	}
-	if tool == "kimi" && s.KimiDecoder < kimiDecoderVersion {
-		if s.KimiDecoder == 1 {
-			for id, entry := range s.Entries {
-				cursor, known := s.Files[entry.File]
-				// Version 1 could keep the Code model on a legacy row. Use
-				// source provenance when it survives; an orphan with a model
-				// is the remaining evidence of a Code copy.
-				entry.KimiCode = cursor.Decode.Protocol == "kimi-code" || (!known && entry.Model != "")
-				s.Entries[id] = entry
-			}
-		}
-		// Rescan reachable files. Each file's old rows remain live until
-		// a complete replay supplies their replacements.
-		clear(s.Files)
-		s.KimiDecoder = kimiDecoderVersion
+	if tool == "kimi" {
+		upgradeKimiHistoryDecoder(&s)
 	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
@@ -767,6 +770,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return ReadHistoryCache(cache, tool, a, now)
 		}
 		fileKey := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)
+		if tool == "kimi" && len(a.kimiProfiles) > 0 {
+			movePreviousKimiFileEntries(&s, kimiFiles, root, rel, fileKey, a)
+		}
 		// Budget exhaustion ends count history's pass. The projection still
 		// confirms unchanged files and records what it could not read yet.
 		exhausted := s.BytesRead >= 32<<20 || (projection != nil && projection.records >= projectionRecordLimit)
@@ -1142,7 +1148,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	}
 	save := func() error {
 		s.Admission = admission
-		if !historySave(historyPath(cache, tool, a), s) {
+		if len(s.Entries) > 20000 || !historySave(historyPath(cache, tool, a), s) {
 			return errors.New("history cache unavailable")
 		}
 		historySave(gatePath, gate)
