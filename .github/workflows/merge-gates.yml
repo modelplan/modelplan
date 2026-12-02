@@ -4,7 +4,8 @@
 # plus green CI for a PR head, with GLMREV, DESIGN and scenario evidence reported as advisory (D243), and for a
 # merge-queue group the same for every PR in it plus
 # a clean-merge proof and the group's own CI. Rules: scripts/merge-gates/rules.mjs.
-# Every trigger here runs the default branch's copy of this file and of the rules, never a PR's copy.
+# issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
+# The evaluator checks out the default branch's rules.
 name: merge-gates
 on:
   issue_comment:

@@ -1157,3 +1157,25 @@ test("workflow policy: merge-gates.yml is the only route to the gates runner, on
   ];
   for (const v of variants) assert.ok(workflowProblems(v, MERGE_GATES_PATH).length > 0, v.slice(0, 60));
 });
+
+
+test("merge gate runner policy rejects reserved labels and structural bypasses", { skip: !HAVE_YAML }, () => {
+  const other = ".github/workflows/other.yml";
+  for (const route of ["modelplan-gates", "[self-hosted, Linux, modelplan-gates]", "\n      - self-hosted\n      - modelplan-gates", "MODELPLAN-GATES", '"modelplan-gat\\u0065s"']) {
+    const text = `name: probe\non: push\njobs:\n  test:\n    runs-on: ${route}\n    steps:\n      - run: echo ok\n`;
+    assert.ok(workflowProblems(text, other).some((x) => /gates runner label|self-hosted/.test(x)), route);
+  }
+  const escapedKey = 'on: push\njobs:\n  test:\n    "runs\\u002don": modelplan-gates\n';
+  assert.ok(workflowProblems(escapedKey, other).some((x) => x.includes("gates runner label")));
+  const matrix = `on: push\njobs:\n  test:\n    runs-on: \${{ matrix.runner }}\n    strategy:\n      matrix:\n        runner: [ubuntu-latest, modelplan-gates]\n    steps:\n      - run: echo ok\n`;
+  assert.ok(workflowProblems(matrix, other).some((x) => x.includes("gates runner label")));
+  const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
+  const cases = [
+    [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
+    [text.replace("GITHUB_TOKEN: \${{ github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
+    [text.replace("          persist-credentials: false\n", "").replace("      - run: node scripts/merge-gates/evaluate.mjs", "      - name: unrelated\n        run: echo ok\n        with:\n          persist-credentials: false\n      - run: node scripts/merge-gates/evaluate.mjs"), "on that checkout"],
+    [text.replace("persist-credentials: false", "persist-credentials: true"), "on that checkout"],
+  ];
+  for (const [fixture, expected] of cases) assert.ok(workflowProblems(fixture, MERGE_GATES_PATH).some((x) => x.includes(expected)), expected);
+});
