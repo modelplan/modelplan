@@ -136,7 +136,9 @@ type WindowInput struct {
 	// ModelIDs is explicit provider scope; nil means plan-wide.
 	ModelIDs []string
 	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
-	ScopeName        string
+	ScopeName string
+	// OtherModel: a per-model quota without a reviewed model name (G8), labelled "Other model" / 其他模型.
+	OtherModel       bool
 	Kind             string
 	DurationSeconds  *int64
 	Limit            string

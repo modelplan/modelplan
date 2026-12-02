@@ -1,5 +1,5 @@
 {
-  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page.",
+  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page. `otherModel` is the D516 label of an Antigravity quota whose model has no reviewed name (rows.otherModelLabel) and its six-character card form.",
   "signInReason": "causeSignIn",
   "recoveryTargets": {
     "signIn": [
@@ -250,6 +250,32 @@
         "tool": "copilot",
         "rowCode": "ok"
       }
+    }
+  ],
+  "otherModel": [
+    {
+      "count": 1,
+      "n": 1,
+      "en": "Other model",
+      "zh": "其他模型",
+      "shortEn": "Other",
+      "shortZh": "其他模型"
+    },
+    {
+      "count": 2,
+      "n": 1,
+      "en": "Other model 1",
+      "zh": "其他模型 1",
+      "shortEn": "Other1",
+      "shortZh": "其他模型 1"
+    },
+    {
+      "count": 2,
+      "n": 2,
+      "en": "Other model 2",
+      "zh": "其他模型 2",
+      "shortEn": "Other2",
+      "shortZh": "其他模型 2"
     }
   ]
 }

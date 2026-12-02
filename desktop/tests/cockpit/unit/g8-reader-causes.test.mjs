@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {alertSentence,isUnreadable,unreadableCause,unreadableCauseKey} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {otherModelShort} from '../../../cockpit/study/rocket-r1/engine-model.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reader-causes.json',import.meta.url),'utf8'));
 const signIn=unreadableCause('not_signed_in');
@@ -42,4 +43,15 @@ test('G8: every reason key in the fixture has words in both languages, and the g
  assert.deepEqual(unreadableCause('option_rejected'),{en:'incompatible version',zh:'版本不兼容'});
  assert.deepEqual(unreadableCause('unsupported_client'),{en:'no longer supported',zh:'已停止支持'});
  assert.deepEqual(unreadableCause('unsupported_login','cursor'),signIn);
+});
+
+test('G8 D516: an unreviewed model quota is Other model / 其他模型, short form within six characters',()=>{
+ for(const o of fixture.otherModel){
+  assert.equal(otherModelShort(o.en),o.shortEn);
+  assert.equal(otherModelShort(o.zh),null);  // a named scope of at most six characters is shown in full
+  assert.equal(o.shortZh,o.zh);
+  assert.ok([...o.shortEn].length<=6&&[...o.shortZh].length<=6);
+ }
+ assert.equal(otherModelShort('Opus'),null);
+ assert.equal(otherModelShort('Other limit'),null);
 });

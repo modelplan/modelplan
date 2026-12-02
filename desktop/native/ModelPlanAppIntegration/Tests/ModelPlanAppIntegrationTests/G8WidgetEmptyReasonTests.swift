@@ -11,7 +11,8 @@ import ModelPlanWire
 final class G8WidgetEmptyReasonTests: XCTestCase {
     private struct Both: Decodable { let en: String; let zh: String }
     private struct Case: Decodable { let name: String; let tool: String; let toolName: String; let rowCode: String; let cause: Both }
-    private struct Fixture: Decodable { let cases: [Case] }
+    private struct OtherModel: Decodable { let en: String; let zh: String; let shortEn: String; let shortZh: String }
+    private struct Fixture: Decodable { let cases: [Case]; let otherModel: [OtherModel] }
 
     private func here() -> URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent() }
     private func rows(_ c: Case) throws -> [RowsRow] {
@@ -35,6 +36,18 @@ final class G8WidgetEmptyReasonTests: XCTestCase {
             let r = try rows(c)
             XCTAssertEqual(WidgetEmptyReason.text(status: .ready, rows: r, language: .english), "\(c.toolName) no reading · \(c.cause.en)", c.name)
             XCTAssertEqual(WidgetEmptyReason.text(status: .ready, rows: r, language: .chinese), "\(c.toolName) 读不到 · \(c.cause.zh)", c.name)
+        }
+    }
+
+    /// G8 (D516): the card's six-character column shows an unreviewed model quota as the fixture's short form, the same
+    /// as the cockpit's `otherModelShort`.
+    @MainActor func testOtherModelShortLabelsMatchTheFixture() throws {
+        let url = here().appendingPathComponent("../../../../tests/shared/reader-causes.json").standardizedFileURL
+        let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        XCTAssertGreaterThanOrEqual(f.otherModel.count, 3)
+        for o in f.otherModel {
+            XCTAssertEqual(EngineDockContentProvider.rowLabel(role: .other, limitKey: "other", scoped: true, name: o.en, english: true), o.shortEn)
+            XCTAssertEqual(EngineDockContentProvider.rowLabel(role: .other, limitKey: "other", scoped: true, name: o.zh, english: false), o.shortZh)
         }
     }
 }

@@ -586,7 +586,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			ids = rows.SanitizeModelIDs([]string{slugs[i]})
 		}
 		w := &e.Windows[first+i]
-		w.ModelIDs, w.ScopeKnown, w.ScopeName = ids, true, name
+		// G8: a model without a reviewed enum is an "Other model" (其他模型) on the row, numbered there when there are two.
+		w.ModelIDs, w.ScopeKnown, w.ScopeName, w.OtherModel = ids, true, name, slugs[i] == ""
 	}
 	if len(e.Windows) > 0 {
 		e.Status = "ok"
@@ -666,7 +667,8 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 // antigravityWindowNames gives each per-model quota of one reading its own label, whatever the order. A slug the
 // rows vocabulary reviews keeps its fixed label (rows.ScopeLabel, e.g. "gemini-2.5-flash" Flash), reserved first so
 // no other quota can take it (macrevb-1407-4); a reviewed enum's slug gives its model word; a model without a reviewed
-// enum is "Model". A repeated name takes a digit ("Flash", "Flash2").
+// enum gets no name here: the row labels it "Other model" / 其他模型 (rows.otherModelLabel). A repeated name takes a digit
+// ("Flash", "Flash2").
 func antigravityWindowNames(slugs []string) []string {
 	names := make([]string, len(slugs))
 	used := map[string]bool{}
@@ -681,7 +683,7 @@ func antigravityWindowNames(slugs []string) []string {
 		}
 	}
 	for i, slug := range slugs {
-		if names[i] == "" {
+		if names[i] == "" && slug != "" {
 			names[i] = antigravityScopeName(slug, used)
 		}
 	}
@@ -690,11 +692,8 @@ func antigravityWindowNames(slugs []string) []string {
 
 // antigravityScopeName is the short label (at most six characters, rows.SafeScopeName) for a reviewed model slug: the
 // model's own word after the vendor and version ("claude-opus-5-5" Opus, "gemini-3.1-pro" Pro, "gpt-oss-120b-medium"
-// GPT); "" (no reviewed enum) is "Model". A name already used in this reading takes a digit ("Flash", "Flash2").
+// GPT). A name already used in this reading takes a digit ("Flash", "Flash2").
 func antigravityScopeName(slug string, used map[string]bool) string {
-	if slug == "" {
-		slug = "model"
-	}
 	parts := strings.Split(slug, "-")
 	word := ""
 	if parts[0] == "gpt" {

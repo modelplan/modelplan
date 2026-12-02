@@ -122,6 +122,12 @@ func TestAntigravityScopeNamesAreDistinct(t *testing.T) {
 		got := antigravityWindowNames(order)
 		seen := map[string]bool{}
 		for i, name := range got {
+			if order[i] == "" {
+				if name != "" {
+					t.Fatalf("order %v: an unreviewed model got a reader name %q", order, name)
+				}
+				continue
+			}
 			if seen[name] || name == "" {
 				t.Fatalf("order %v: names %v repeat or are empty", order, got)
 			}
@@ -133,8 +139,8 @@ func TestAntigravityScopeNamesAreDistinct(t *testing.T) {
 				t.Fatalf("the reviewed Flash lost its label: %v", got)
 			}
 		}
-		if !seen["Model"] || !seen["Model2"] {
-			t.Fatalf("models without a reviewed enum: %v", got)
+		if seen["Model"] || seen["Model2"] {
+			t.Fatalf("models without a reviewed enum are named by the row, not the reader: %v", got)
 		}
 	}
 }

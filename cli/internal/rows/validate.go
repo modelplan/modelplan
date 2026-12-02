@@ -327,6 +327,14 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 						expectedLabel = w.Label
 					}
 				}
+				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+				if n := otherModelCount(account.Windows); n > 0 {
+					for i := 1; i <= n; i++ {
+						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+							expectedLabel = w.Label
+						}
+					}
+				}
 			}
 		}
 		switch w.Role {
