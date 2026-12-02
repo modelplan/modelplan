@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -290,7 +291,10 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
 	}
 	antigravityAttempts.Store(cache, now)
-	e := fetchAntigravity(ctx, nil, "local", "", now)
+	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
+		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
+		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
+	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}

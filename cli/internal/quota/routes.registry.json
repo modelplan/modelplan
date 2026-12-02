@@ -234,7 +234,7 @@
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
-      "summary": "Antigravity 2.34 hub mode: language_server found by ps, port and token from ~/.gemini/antigravity/daemon/hub_<port>.json, socket owner checked, RetrieveUserQuotaSummary then GetUserStatus",
+      "summary": "Antigravity 2.34 hub mode: language_server found by ps, port and token from ~/.gemini/antigravity/daemon/hub_<port>.json, socket owner checked, RetrieveUserQuotaSummary with GetUserStatus fallback before any grouped reading",
       "ours": [
         {
           "path": "cli/internal/quota/antigravity_hub.go",
@@ -244,7 +244,7 @@
         {
           "path": "cli/internal/quota/antigravity.go",
           "lines": "177-316",
-          "covers": "fetch: summary first, GetUserStatus fallback"
+          "covers": "fetch: summary first, keep grouped readings through transient failures"
         },
         {
           "path": "cli/internal/quota/antigravity.go",
@@ -342,11 +342,6 @@
           "behaviour": "first failure waits 10 min (references retry in seconds to minutes; CodexBar hides the first failure)",
           "where": "cli/internal/quota/antigravity_state.go:318",
           "decide": "D507 step 4"
-        },
-        {
-          "behaviour": "keep the last valid grouped reading through a transient failure",
-          "where": "cli/internal/quota/antigravity_state.go:189",
-          "decide": "todo ref-tokenmonitor-antigravity-0afcf6f, D507 step 4"
         }
       ],
       "replay": {
