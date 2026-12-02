@@ -66,7 +66,8 @@ type Cursor struct {
 	Source string `json:"source,omitempty"`
 	// Total: Codex's cumulative token usage at Offset, so a cumulative-only usage record read in a
 	// later run still has the baseline its request's delta is taken from.
-	Total *cxUsage `json:"total,omitempty"`
+	Total     *cxUsage `json:"total,omitempty"`
+	CodexTier string   `json:"codexTier,omitempty"` // active thread service tier at Offset
 	// Days: the local days this log's timing turns were counted on. DaysKnown is false for a cursor
 	// written before the list existed; accounting then falls back to the day-level overlap rule.
 	Days      []string `json:"days,omitempty"`

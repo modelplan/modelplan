@@ -110,8 +110,11 @@ func TestImportForkOfCompressedParentCountsReplayOnce(t *testing.T) {
 	parent := f.metaLog(dir, "rollout-p-0199aaaa-0000-7000-8000-000000000001.jsonl", -4, -3)
 	child := f.metaLog(dir, "rollout-c-0199bbbb-0000-7000-8000-000000000002.jsonl", -4, -3, -2)
 	b, _ := os.ReadFile(child)
-	b = []byte(strings.Replace(string(b), `{"id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`, `{"id":"0199bbbb-0000-7000-8000-000000000002","forked_from_id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`, 1))
-	os.WriteFile(child, b, 0o600)
+	_, turns, _ := strings.Cut(string(b), "\n")
+	meta := cx(-2*dayS, "session_meta", `{"id":"0199bbbb-0000-7000-8000-000000000002","forked_from_id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`)
+	if err := os.WriteFile(child, []byte(meta+"\n"+turns), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	os.Chtimes(child, f.now, f.now)
 	zstOf(t, f, parent, parent[:len(parent)-len(".jsonl")])
 	os.Remove(parent)
