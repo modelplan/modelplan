@@ -6,7 +6,7 @@ import ModelPlanSettings
 /// Master spec S2 / §3.2 / C30 (D474, ALR-50): the menu's one alert line is the worst quota alert in the SHORT form
 /// ("Codex 每周 53% · 预计 2d16h 后用完 · 4d14h后重置"; used up "Codex 5小时 已用完 · 3h18 后重置"). It keeps the reset time.
 /// Quota only: a reserve item expiring soon never raises it (§4.1 reserve-line scope). The same alert rule as the widget
-/// card footer (`DockCardAlertRule`: red at or under the red line or used up; amber only for a run-out before the reset).
+/// card (`DockCardAlertRule`, D539): fixed thresholds and an independent run-out forecast.
 enum MenuAlertLine {
     static func text(_ content: DockContent, redBelow: Double, yellowBelow: Double = Double(QuotaColour.defaultYellow), now: Date, language: SettingsLanguage) -> String? {
         var worst: (alert: DockCardAlert, name: String)?
