@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"net/http"
@@ -29,9 +30,11 @@ import (
 const (
 	NativeEvery      = 10 * time.Minute
 	nativeRetryAfter = 30 * time.Minute
-	nativeKeep       = 6 * time.Hour
-	nativeTimeout    = 20 * time.Second
-	nativeMaxBody    = 1 << 20
+	// nativeKeep (b8-owner-61, Pulse UsageCache.maximumAge): the last good reading stays, marked stale,
+	// for up to 24 hours; windows whose reset has passed still drop.
+	nativeKeep    = 24 * time.Hour
+	nativeTimeout = 20 * time.Second
+	nativeMaxBody = 1 << 20
 )
 
 // nativeReader is one compiled reader: its regions (the first is the default), the default key
@@ -357,7 +360,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		n := nativeReaders[x.Provider]
 		// Antigravity "not running" is a quick re-check, and Settings Retry (a changed login generation) is
 		// due at once: neither waits behind the outer failure reservation (the reader keeps its own gates).
-		retry := x.Provider == "antigravity" && antigravityRetryDue(p)
+		retry := x.Provider == "antigravity" && antigravityRetryDue(p) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now)
 		if !retry && (!n.budgetDue(p.Cache, now) || !legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)) {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -668,6 +671,9 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		_, pending := PolicyPending("zai")
 		r.ZaiSubscriptionEstablished = !pending && len(zaiMembership(p.Cache, s, admission.State())) != 0
 	}
+	if r.ZaiSubscriptionEstablished {
+		r.Established = map[string]rows.Established{"zai": {SubscriptionRef: zaiEstablishedRef(p, s, now)}}
+	}
 	by := map[string]codexbarEntry{}
 	if s != nil {
 		for _, e := range s.Providers {
@@ -724,7 +730,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter:
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
 		case now.Sub(e.ObservedAt) > nativeKeep || e.ObservedAt.After(now.Add(5*time.Minute)):
-			st.Status, st.Reason = "stale", "last reading older than 6 hours"
+			st.Status, st.Reason = "stale", "last reading older than 24 hours"
 		case e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":"):
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep
 			st.ErrorCode = "runtime_missing"
@@ -818,11 +824,15 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 		_, pasted, err := loadManualKeyChecked(p.Cache, x.Provider)
 		switch {
 		case login:
+			ctx := productionReaderContext(context.Background(), p, x.Provider)
+			access, blocked := zaiConfigAdmission(ctx)
 			if ok && (e.Status == "ok" || len(e.Windows) != 0) {
-				ctx := productionReaderContext(context.Background(), p, x.Provider)
-				access, blocked := zaiConfigAdmission(ctx)
 				// Saved-login results become visible only after the aggregate write.
 				ok = blocked == "" && e.ZCodeLoginGeneration != "" && e.ZCodeLoginGeneration == access.LoginGeneration
+			}
+			if !ok && blocked == "" {
+				// b8-owner-61 (2): the sign-in's stamp moved but the account is not proven different.
+				e, ok = zcodeHeldReading(p, ctx, now)
 			}
 		case err != nil || pasted:
 			ok = err == nil && ok && glmEntryOfPastedKey(p.Cache, e)
@@ -1100,12 +1110,21 @@ func credentialStageFailure(e readerEntry) bool {
 // With ZCode's QR-code sign-in present but its saved-login scope not allowed (D369), the fixed reason
 // is "consent required": the row offers the consent action and shows no data.
 func applyZCodeNoProviderFile(r *Report, p Paths) {
-	if !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" {
+	if !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" && p.ZCodeLoginSkipped == "" {
 		return
 	}
 	// S6 (#1031 sampling): a selected, admitted pasted GLM key is a route that can run; its own
 	// status (for instance "missing / not read yet" after a key change) stands.
 	if pastedGLMKeyRoute(p) {
+		return
+	}
+	if p.ZCodeLoginSkipped != "" && !p.ZCodeNoProviderFile && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" {
+		// b8-owner-61 (3): the sign-in route was skipped for this projection. An established ZCode
+		// subscription says why instead of "not read yet" or nothing; any other status stands.
+		if !r.ZaiSubscriptionEstablished {
+			return
+		}
+		applyZaiCause(r, SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "zcode sign-in skipped: " + p.ZCodeLoginRoute, ErrorCode: p.ZCodeLoginSkipped})
 		return
 	}
 	cause := SourceStatus{Source: "native:zai", Status: "unavailable", Reason: "unsupported_login", ErrorCode: "unsupported_login"}
@@ -1119,10 +1138,15 @@ func applyZCodeNoProviderFile(r *Report, p Paths) {
 	if code := map[string]string{"unset": "keychain_unset", "denied": "keychain_denied"}[p.ZCodeKeychainPending]; code != "" {
 		cause = SourceStatus{Source: "native:zai", Status: "unavailable", Reason: code, ErrorCode: code}
 	}
+	applyZaiCause(r, cause)
+}
+
+// applyZaiCause puts a fixed cause on GLM's source: it replaces a "missing" status (a bare legacy GLM
+// allow reports its absent environment key, or "not read yet"; post-merge #711 (2)) or is added when
+// there is none. Any other status stands.
+func applyZaiCause(r *Report, cause SourceStatus) {
 	for i, s := range r.Sources {
 		if s.Source == "native:zai" {
-			// A bare legacy GLM allow reports its absent environment key; ZCode's missing
-			// provider file is the actual cause (post-merge #711 (2)). Any other status stands.
 			if s.Status == "missing" {
 				r.Sources[i] = cause
 			}
@@ -1130,4 +1154,101 @@ func applyZCodeNoProviderFile(r *Report, p Paths) {
 		}
 	}
 	r.Sources = append(r.Sources, cause)
+}
+
+// zcodeHeldReadingReason marks a ZCode reading kept through a sign-in change that did not prove another account.
+const zcodeHeldReadingReason = "the sign-in changed; reading again"
+
+// zcodeHeldReading (b8-owner-61 (2); Pulse UsageCache keeps the last reading for up to 24 hours and
+// restores it before the first request): ZCode's sign-in generation moved (a token reseal, or a
+// Keychain-bound store the projection cannot open), so the aggregate reading no longer joins. When
+// the projection cannot name the account now (its stamp is unresolved), nothing proves another account:
+// the last good reading stays, marked stale, until the read that is due at once settles it
+// (zcodeGenerationRetryDue). A stamp that resolves to another account (or another consent watermark)
+// is a proven switch and never borrows the reading (privacy, macrev2-1284-2). Windows whose reset has
+// passed still drop.
+func zcodeHeldReading(p Paths, ctx context.Context, now time.Time) (codexbarEntry, bool) {
+	g, ok := p.ReaderAccessGrant("zai")
+	if !ok || g.ConfigSource == nil || g.ConfigSource.Tool != zcodeLoginTool || !strings.Contains(g.Generation, ":zcode-login:"+zcodeUnresolved) {
+		return codexbarEntry{}, false
+	}
+	s := loadZaiConfigState(p.Cache)
+	if s.Good == nil || s.GoodGeneration == "" || s.Good.ObservedAt.IsZero() || now.Sub(s.Good.ObservedAt) > nativeKeep || s.Good.ObservedAt.After(now.Add(5*time.Minute)) {
+		return codexbarEntry{}, false
+	}
+	e := zaiConfigCachedEntryScope(s, now, s.GoodGeneration, zaiConfigScope(ctx))
+	if len(e.Windows) == 0 {
+		return codexbarEntry{}, false
+	}
+	e.Provider = "zai"
+	e.Status, e.ErrorCode, e.Error = "error", "other", zcodeHeldReadingReason
+	return e, true
+}
+
+// zcodeGenerationRetryFloor bounds re-reads after ZCode's sign-in or provider file changes.
+const zcodeGenerationRetryFloor = time.Minute
+
+// zcodeGenerationRetryDue (b8-owner-61 (2), d507-zcode-keyfile-rewrite): ZCode's route generation
+// moved since the last attempt (a token reseal, a provider-file rewrite), so a read is due at once,
+// not after the outer schedule: it settles which account the new files name. One attempt per
+// generation, at most one a minute.
+func zcodeGenerationRetryDue(p Paths, now time.Time) bool {
+	if p.ReaderAccess == nil || p.Cache == "" {
+		return false
+	}
+	g, ok := p.ReaderAccess.Grants["zai"]
+	if !ok || g.ConfigSource == nil || (g.ConfigSource.Tool != "zcode" && g.ConfigSource.Tool != zcodeLoginTool) || g.Generation == "" {
+		return false
+	}
+	s := loadZaiConfigState(p.Cache)
+	attempted := s.AttemptGeneration
+	if attempted == "" {
+		attempted = s.LoginGeneration
+	}
+	return s.Good != nil && attempted != "" && attempted != readerGenerationID(g.Generation) && !now.Before(s.AttemptAt.Add(zcodeGenerationRetryFloor))
+}
+
+// zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still
+// the current route's subscription as far as this projection can tell: the aggregate entry's own
+// (a detected key's reference is looked up, never allocated) or, on ZCode's provider-file route, the
+// typed cache's last good reading. ZCode's sign-in keeps no reference (D369).
+func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
+	if IdentityOff() {
+		return nil
+	}
+	ss, err := Selections(p)
+	if err != nil {
+		return nil
+	}
+	var x Selection
+	for _, s := range ss {
+		if s.Provider == "zai" {
+			x = s
+		}
+	}
+	if x.Provider == "" {
+		return nil
+	}
+	ref := ""
+	if snap != nil {
+		for _, e := range snap.Providers {
+			if e.Provider == "zai" && e.SubscriptionRef != "" && captureAllowed(p, "zai", e.Admission, false) && retainedReadingShown(p, x, e) {
+				ref = e.SubscriptionRef
+			}
+		}
+	}
+	if ref == "" && legacyConfigRoute(p, "zai") && !zcodeLoginRoute(p, "zai") {
+		g, _ := p.ReaderAccessGrant("zai")
+		current := readerGenerationID(g.Generation)
+		// A read under the current generation that did not rebind the reading proved nothing
+		// (or another account): its reference is not carried.
+		if s := loadZaiConfigState(p.Cache); s.Good != nil && s.Good.SubscriptionRef != "" && captureAllowed(p, "zai", s.Good.Admission, false) &&
+			(s.GoodGeneration == current || s.AttemptGeneration != current) {
+			ref = s.Good.SubscriptionRef
+		}
+	}
+	if ref == "" {
+		return nil
+	}
+	return &ref
 }

@@ -37,6 +37,10 @@ type ReaderDiagnostic struct {
 	// CodexCLI: the Codex CLI the newest read ran, "<source> <version>": source is override, app (the
 	// desktop app's own CLI), homebrew, npm or path. Never a path (codexbin.go). Codex only.
 	CodexCLI string `json:"codexCli,omitempty"`
+	// ZCodeLogin (b8-owner-61): which branch decided ZCode's sign-in route in this projection, a
+	// fixed name (Paths.ZCodeLoginRoute: "selected", "selected_unresolved", "login_file_missing:<file>",
+	// "login_dir_not_local", "login_stamp_unkeyed", "provider_key_route", ...). GLM (zai) only.
+	ZCodeLogin string `json:"zcodeLogin,omitempty"`
 }
 
 // readingLostState: the reader read this subscription under the current consent, but the report
@@ -262,6 +266,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		if id == "zai" {
+			row.ZCodeLogin = p.ZCodeLoginRoute
+		}
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"

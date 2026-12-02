@@ -97,7 +97,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
    continue;
   }
   if(account.valueState==='none'){
-   const code=account.lastFailure?.code??null;
+   // b8-owner-61: a member with no value always says why; the row's reason stands in when the account has no failure.
+   const code=account.lastFailure?.code??row.reason.code??null;
    if(isUnreadable(code)){const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,settings:true,detail:openSettingsAction(),text:s.text,short:s.short});}
    continue;
   }
@@ -188,7 +189,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  }
  // D474 decision 3: a subscription never read on this Mac has no column, but its grey line still says why.
  for(const {key,row,account} of unseenMembers(data)){
-  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??null;if(!isUnreadable(code))continue;
+  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!isUnreadable(code))continue;
   const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
   grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,settings:true,detail:openSettingsAction(),text:s.text,short:s.short});
  }
