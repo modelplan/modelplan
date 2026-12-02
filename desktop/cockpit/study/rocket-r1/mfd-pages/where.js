@@ -175,7 +175,7 @@ function usageSessions(d, ui, w) {
     // b8-owner-64: line 1 is the session's own title (else the tool and its start time); line 2 adds only what line 1 lacks
     // (project, model and effort, last active), so nothing is said twice, and the ▶ sits inline before line 1.
     const a = accountOf(d, x.sub), where = sessionProject(x), name = x.title || `${toolName(x.tool)} · ${stamp(x.firstAt ?? x.lastAt, ui)}`;
-    const meta = [x.title ? toolName(x.tool) : '', where, `${modelName(d, x.model, x.modelApprox)}${x.effort ? ' ' + x.effort : ''}`, x.title && !x.running ? stamp(x.lastAt, ui) : ''].filter(Boolean).join(' · ');
+    const meta = [where, `${modelName(d, x.model, x.modelApprox)}${x.effort ? ' ' + x.effort : ''}`, x.title && !x.running ? stamp(x.lastAt, ui) : ''].filter(Boolean).join(' · ');
     return `<div class="wd wu wu-s${x.running ? ' run' : ''}" data-session="${esc(x.ref)}" data-tip="${esc(rowTip(name, x, ui, [`${x.tool} · ${where}`, modelName(d, x.model, x.modelApprox)]))}"><i class="chip" data-v="${esc(a?.colour || 'var(--lcd-muted)')}"></i><span class="wd-n"><span class="wu-l1">${runMark(x.running)}${esc(name)}</span><small class="wu-meta">${esc(meta)}</small></span>${withBar(cells(x), a?.colour ?? null)}</div>`;
   }).join('')}${moreRow}${ui.project ? '' : otherRow(w.otherSessions, ui)}</div>${ui.project ? scopedNote : cutNote(w.otherSessions.count, ui)}${scopeSess}`;
 }

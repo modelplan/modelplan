@@ -1,15 +1,20 @@
 package speed
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"sync/atomic"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 )
 
 // LiveWithin is how recently a log must have changed to be tailed, and how long a turn can read as
@@ -343,7 +348,7 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 			if log.Idle && l.hasLive(fileKey(log.Path), log.Source) {
 				continue // already recorded while it was active; its record only ages
 			}
-			x, ok := probeLog(log, fi, now)
+			x, ok := probeLog(log, now)
 			if !ok {
 				continue
 			}
@@ -375,36 +380,82 @@ func (l *PerfLedger) hasLive(key, source string) bool {
 	return false
 }
 
-// liveTailMax bounds how far back a live read goes to find the turn's configuration.
+// liveTailMax bounds the total bytes read to find a live turn's configuration.
 const liveTailMax = 8 << 20
 
-// probeLog reads the tail of a log. A long turn can push its turn_context (the model and folder) out of the
-// 256 KiB tail; the read then widens, fourfold each time, up to liveTailMax, rather than dropping the session
-// (b8-owner-64: a busy Codex session missing from the strip).
-func probeLog(log LiveLog, fi os.FileInfo, now time.Time) (liveProbe, bool) {
-	for tail := int64(liveTail); ; tail *= 4 {
-		files := map[string]Cursor{fileKey(log.Path): {Offset: max(0, fi.Size()-tail), Seen: day(now)}}
+// probeLog widens the initial 256 KiB tail for a verbose turn whose context was pushed out of it.
+func probeLog(log LiveLog, now time.Time) (liveProbe, bool) {
+	fh, err := openLog(log.Path)
+	if err != nil {
+		return liveProbe{}, false
+	}
+	defer fh.Close()
+	idlework.Open()
+	fi, err := fh.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return liveProbe{}, false
+	}
+
+	size := fi.Size()
+	limit := min(size, liveTailMax)
+	var data []byte
+	for tail := min(limit, liveTail); ; tail = min(limit, 4*tail) {
+		start := size - tail
+		prefix := tail - int64(len(data))
+		wider := make([]byte, tail)
+		// Freeze the end at the original size and read only the newly exposed prefix.
+		if _, err := io.ReadFull(idlework.Reader(io.NewSectionReader(fh, start, prefix)), wider[:prefix]); err != nil {
+			return liveProbe{}, false
+		}
+		copy(wider[prefix:], data)
+		data = wider
+
 		var x liveProbe
 		switch log.Source {
 		case "claude-code":
 			p := newClaude(now)
 			p.sidechains = log.Sidechain
-			scanLog(files, log.Path, log.Source, p, now)
+			scanLiveTail(data, start, p)
 			x = p.probe
 		case "codex":
 			p := newCodex()
 			p.liveOnly = true
-			scanLog(files, log.Path, log.Source, p, now)
+			scanLiveTail(data, start, p)
 			x = p.probe
 			x.np.Thread = codexThreadOfPath(log.Path)
 		default:
 			return x, false
 		}
-		if x.cfg.model != "" || fi.Size() <= tail || tail >= liveTailMax {
+		if x.cfg.model != "" || tail == limit {
 			return x, true
 		}
 	}
 }
+
+func scanLiveTail(data []byte, offset int64, p parser) {
+	if offset > 0 {
+		firstEnd := bytes.IndexByte(data, '\n')
+		if firstEnd < 0 {
+			return
+		}
+		data = data[firstEnd+1:]
+		offset += int64(firstEnd + 1)
+	}
+	idlework.Decode()
+	r := bufio.NewReaderSize(bytes.NewReader(data), liveTail)
+	for {
+		line, n, err := readLine(r)
+		if err != nil {
+			break
+		}
+		if line != nil {
+			p.line(offset, offset+n, line)
+		}
+		offset += n
+	}
+	p.finish()
+}
+
 func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription string, now time.Time) bool {
 	start := l.start(source)
 	window := LiveWithin

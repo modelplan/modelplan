@@ -191,6 +191,7 @@ test('b8-owner-64: a session row has the title on line 1 with the ▶ inline, an
  assert.ok(!/▶/.test(run[1]),'no second marker on line 2');
  const titled=/data-session="1111111111111111"[\s\S]*?<small class="wu-meta">([^<]*)<\/small>/.exec(html)[1];
  assert.equal((titled.match(/alpha/g)||[]).length,1,'the project is said once');
+ assert.doesNotMatch(titled, /Codex/,'a titled row leaves the tool out of its metadata');
  // A session with no title: line 1 is the tool and time; the project is on line 2 only.
  const bare=/data-session="2222222222222222"[\s\S]*?<span class="wu-l1">([^<]*)<\/span><small class="wu-meta">([^<]*)<\/small>/.exec(html);
  assert.ok(!/Independent chats/.test(bare[1]),'line 1 does not repeat the project');

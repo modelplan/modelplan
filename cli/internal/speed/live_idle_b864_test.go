@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 )
 
@@ -16,6 +17,7 @@ import (
 func TestLiveReadWidensWhenTheTurnConfigIsOutOfTail(t *testing.T) {
 	utc(t)
 	cache, dir := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
 	p := filepath.Join(dir, "big.jsonl")
 	lines := cxTurnLines(1, `{"model":"real-model","effort":"high","cwd":"/nonexistent/proj"}`, 5, req{40, 1, 2})
 	// The running turn: a task_started and turn_context, then more output than the tail holds.
@@ -40,11 +42,38 @@ func TestLiveReadWidensWhenTheTurnConfigIsOutOfTail(t *testing.T) {
 	}
 }
 
+func TestLiveReadStopsAtEightMiB(t *testing.T) {
+	utc(t)
+	for _, tc := range []struct {
+		mib   int
+		model string
+	}{{6, "real-model"}, {10, ""}} {
+		t.Run(fmt.Sprintf("%dMiB", tc.mib), func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "long.jsonl")
+			lines := cxTurnLines(1, `{"model":"real-model","effort":"high"}`, 5, req{40, 1, 2})[:2]
+			filler := cx(3, "response_item", fmt.Sprintf(`{"type":"function_call_output","output":%q}`, strings.Repeat("x", 4000)))
+			for range (tc.mib << 20) / len(filler) {
+				lines = append(lines, filler)
+			}
+			writeLines(t, p, lines...)
+			before := idlework.Snapshot().Bytes
+			got, ok := probeLog(LiveLog{Path: p, Source: "codex"}, t0.Add(10*time.Second))
+			if !ok || got.cfg.model != tc.model {
+				t.Errorf("model = %q, want %q (ok=%v)", got.cfg.model, tc.model, ok)
+			}
+			if read := idlework.Snapshot().Bytes - before; read > 8<<20 {
+				t.Errorf("read %d bytes, want at most 8 MiB", read)
+			}
+		})
+	}
+}
+
 // b8-owner-64: a session that went quiet before the observer started is seeded once as idle, never as running,
 // and is not re-read once recorded.
 func TestIdleLogSeedsAnIdleSession(t *testing.T) {
 	utc(t)
 	cache, home := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
 	day := filepath.Join(home, "sessions", "2026", "01", "01")
 	os.MkdirAll(day, 0o700)
 	p := filepath.Join(day, "rollout-2026-01-01T00-00-00-01a18f29-d8d9-7832-84f6-1ea90a899eaa.jsonl")
