@@ -76,7 +76,7 @@ export function faderModel(d, ui) {
 
 function channel(f, ui, colour) {
   const row = l => f.e.find(r => r[0] === l) || null, levels = f.e.map(r => r[0]);
-  const cur = f.current && row(f.current) ? f.current : null, base = cur || f.rec;
+  const cur = f.current && (f.unlisted || row(f.current)) ? f.current : null, base = cur || f.rec;
   const tier = f.tier, costOf = (l, fast) => { const n = row(l)?.[2], factor = fast && tier ? tier.cost : 1; return typeof n === 'number' && Number.isFinite(n) && n >= 0 && typeof factor === 'number' && Number.isFinite(factor) ? n * factor : null; }, speedOf = fast => fast && tier ? tier.speed : 1;
   // The trial: the effort being tried (S.previews, the ghost cap) and/or ⚡ being tried (the comparison view's args).
   // G3-87 (build 14c, owner): an open comparison alone is not a trial. Pressing the LCD only selects the model for the
@@ -145,8 +145,14 @@ const pctOf = share => Math.max(share > 0 ? 1 : 0, Math.round(share * 100));
 export function card(c, f = {}) {
   const use = f.use && f.use.tokens > 0 ? f.use : null;
   const lines = {name: c.label, state: 'normal', big: '', bigKind: '', bar: null, use: null, eff: null, tryLine: '', nowLine: ''};
-  // G3-134: a model the publication does not list has no efforts, no ★ and no lever; the card says so.
-  if (c.unlisted) { lines.state = 'unlisted'; lines.big = t('fad.cardUnlisted'); lines.bigKind = 'note'; return lines; }
+  // An unlisted model can report its current effort independently of the publication.
+  if (c.unlisted) {
+    lines.state = 'unlisted';
+    lines.big = t('fad.cardUnlisted');
+    lines.bigKind = 'note';
+    if (c.cur) lines.eff = {cur: c.cur, rec: ''};
+    return lines;
+  }
   if (c.trial) {
     const tr = c.trial, fastOnly = tr.fast != null && tr.effort === c.base;
     lines.state = 'try';
@@ -230,7 +236,10 @@ export function lcdView(c) {
 }
 
 export function stripAria(c) {
-  if (c.unlisted) return `${c.name}: ${t('fad.cardUnlisted')}`;
+  if (c.unlisted) {
+    const label = `${c.name}: ${t('fad.cardUnlisted')}`;
+    return c.cur ? `${label} · ${c.cur}` : label;
+  }
   const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
     more: c.others.length ? t('fad.stripAriaMore', {more: c.others.map(([e, n]) => `${e}×${n}`).join(' ')}) : '',
     use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.useFull[0] !== c.card.bigFull ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});

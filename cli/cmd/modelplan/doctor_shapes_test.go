@@ -4,11 +4,16 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"database/sql"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/shapecapture"
 )
 
 func TestDoctorShapesRefusesUnknownToolAndNonEmptyOut(t *testing.T) {
@@ -292,5 +297,245 @@ func TestDoctorShapesDescriptorNoRunsNoReader(t *testing.T) {
 		if m := shapesManifest(t, out); strings.Count(m, `"skipped": "skipped (descriptor declined)"`) != 2 {
 			t.Errorf("answers %q: manifest %s", answers, m)
 		}
+	}
+}
+
+// opencodeShapesHome: an OpenCode V2 history database with one message row, which the app reads
+// only after the opencode history consent.
+func opencodeShapesHome(t *testing.T) {
+	t.Helper()
+	home := shapesPromptHome(t)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	p := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT)`,
+		`INSERT INTO session_message VALUES('msg_canary','ses_canary','assistant',1764000000000,'{"role":"assistant","modelID":"glm-5","tokens":{"input":3,"output":7}}')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func opencodeDBEntry(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var m struct {
+		Tools []struct {
+			Tool  string           `json:"tool"`
+			Files []map[string]any `json:"files"`
+		} `json:"tools"`
+	}
+	raw := shapesManifest(t, out)
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatalf("manifest %v: %s", err, raw)
+	}
+	for _, tool := range m.Tools {
+		for _, f := range tool.Files {
+			if tool.Tool == "opencode" && f["source"] == "db" {
+				return f
+			}
+		}
+	}
+	t.Fatalf("no opencode db entry: %s", raw)
+	return nil
+}
+
+// Audit A01 (G1): OpenCode V2 history is read by the app only after consent, so doctor shapes
+// asks before opening opencode.db; no answer, an empty line or n reads no row and the manifest
+// says "skipped by user".
+func TestDoctorShapesOpenCodeHistoryAsksFirst(t *testing.T) {
+	for _, answer := range []string{"", "\n", "n\n"} {
+		opencodeShapesHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(answer), &o, &e, "opencode", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if !strings.Contains(o.String(), "[opencode] db") {
+			t.Fatalf("answer %q: no prompt for the history database: %s", answer, o.String())
+		}
+		if _, err := os.Stat(filepath.Join(out, "opencode", "db-1.shape.json")); err == nil {
+			t.Fatalf("answer %q read the history database", answer)
+		}
+		f := opencodeDBEntry(t, out)
+		if f["skipped"] != "skipped by user" || f["records"] != nil && f["records"] != float64(0) {
+			t.Fatalf("answer %q: manifest entry %v", answer, f)
+		}
+	}
+}
+
+func TestDoctorShapesOpenCodeHistoryYesCaptures(t *testing.T) {
+	for _, c := range []struct {
+		in  string
+		yes bool
+	}{{"y\n", false}, {"", true}} {
+		opencodeShapesHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(c.in), &o, &e, "opencode", out, c.yes); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		b, err := os.ReadFile(filepath.Join(out, "opencode", "db-1.shape.json"))
+		if err != nil {
+			t.Fatalf("%+v: database not captured: %s", c, shapesManifest(t, out))
+		}
+		if !strings.Contains(string(b), `"modelID": "glm-5"`) || strings.Contains(string(b), "canary") {
+			t.Fatalf("%+v: sample %s", c, b)
+		}
+		if f := opencodeDBEntry(t, out); f["skipped"] != nil || f["records"] != float64(1) {
+			t.Fatalf("%+v: manifest entry %v", c, f)
+		}
+	}
+}
+
+// shapesDenyHistory records a local-history refusal in the test home's store.
+func shapesDenyHistory(t *testing.T, scope string) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := consent.GrantHooks{
+		Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+			return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+		},
+		Cleanup: func(string, bool) error { return nil },
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "deny", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{scope}}, hooks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func shapesCodexSession(t *testing.T, home string) {
+	t.Helper()
+	day := filepath.Join(home, ".codex", "sessions", "2026", "11", "30")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"2026-11-30T11:00:00Z","type":"session_meta","payload":{"id":"t","source":"cli"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(day, "rollout-2026-11-30T11-00-00-019a0000-0000-7000-8000-000000001408.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// macrevb-1408-1: with Codex local history refused, doctor shapes samples Codex sessions only
+// after an explicit yes; no answer or a no writes no sample. Without a refusal they are sampled
+// unprompted, as the app reads them (D27, D240).
+func TestDoctorShapesCodexHistoryRefusalAsksFirst(t *testing.T) {
+	for _, c := range []struct {
+		name, in      string
+		deny, capture bool
+	}{
+		{"refused-empty", "", true, false},
+		{"refused-decline", "n\n", true, false},
+		{"refused-yes", "y\n", true, true},
+		{"not-refused", "", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := shapesPromptHome(t)
+			shapesCodexSession(t, home)
+			if c.deny {
+				shapesDenyHistory(t, consent.ScopeCodexLocalHistory)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			var o, e bytes.Buffer
+			if rc := doctorShapes(strings.NewReader(c.in), &o, &e, "codex", out, false); rc != 0 {
+				t.Fatal(rc, e.String())
+			}
+			_, err := os.Stat(filepath.Join(out, "codex", "sessions-1.shape.jsonl"))
+			if got := err == nil; got != c.capture {
+				t.Fatalf("sample written=%v, want %v: %s", got, c.capture, shapesManifest(t, out))
+			}
+			if asked := strings.Contains(o.String(), "[codex] sessions"); asked != c.deny {
+				t.Fatalf("prompted=%v, want %v: %s", asked, c.deny, o.String())
+			}
+			if !c.capture && !strings.Contains(shapesManifest(t, out), `"skipped": "skipped by user"`) {
+				t.Fatalf("manifest: %s", shapesManifest(t, out))
+			}
+		})
+	}
+}
+
+func TestDoctorShapesZCodeOverrideRequiresConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, readers string
+		yes, capture         bool
+	}{
+		{name: "refused-eof"},
+		{name: "refused-empty", input: "\n"},
+		{name: "refused-no", input: "n\n"},
+		{name: "readers-off", readers: "off"},
+		{name: "explicit-answer", input: "y\n", capture: true},
+		{name: "yes-flag", yes: true, capture: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_CACHE", t.TempDir())
+			t.Setenv("MODELPLAN_READERS", "")
+			if tc.readers == "" {
+				shapesDenyHistory(t, consent.ScopeZaiLocalHistory)
+			}
+			t.Setenv("MODELPLAN_READERS", tc.readers)
+
+			path := filepath.Join(t.TempDir(), "custom.sqlite")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if _, err := db.Exec("CREATE TABLE model_usage(model_id TEXT, output_tokens INTEGER)"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("INSERT INTO model_usage VALUES('glm-4.5-air', 5)"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MODELPLAN_ZCODE_DB", path)
+
+			out := filepath.Join(t.TempDir(), "out")
+			args := []string{"doctor", "shapes", "--tool", "zcode", "--out", out}
+			if tc.yes {
+				args = append(args, "--yes")
+			}
+			rc, stdout, stderr := consentRun(args, tc.input)
+			if rc != 0 {
+				t.Fatalf("doctor shapes exited %d: %s", rc, stderr)
+			}
+			if asked := strings.Contains(stdout, "[zcode] db:"); asked != !tc.yes {
+				t.Errorf("database prompt shown=%v, want %v", asked, !tc.yes)
+			}
+			var manifest struct {
+				Tools []shapecapture.Manifest `json:"tools"`
+			}
+			if err := json.Unmarshal([]byte(shapesManifest(t, out)), &manifest); err != nil {
+				t.Fatal(err)
+			}
+			if len(manifest.Tools) != 1 || len(manifest.Tools[0].Files) != 1 {
+				t.Fatalf("expected one override database entry: %+v", manifest)
+			}
+			entry := manifest.Tools[0].Files[0]
+			if entry.Source != "db" {
+				t.Fatalf("unexpected manifest source: %+v", entry)
+			}
+			sample, err := os.ReadFile(filepath.Join(out, "zcode", "db-1.shape.json"))
+			if tc.capture {
+				if err != nil || !bytes.Contains(sample, []byte(`"glm-4.5-air"`)) || entry.Records != 1 || entry.Skipped != "" {
+					t.Fatalf("expected one approved sample: %+v, %s, %v", entry, sample, err)
+				}
+			} else if !os.IsNotExist(err) || entry.Records != 0 || entry.Output != "" || entry.Skipped != shapecapture.SkippedByUser {
+				t.Fatalf("declined override was not left unread: %+v, %v", entry, err)
+			}
+		})
 	}
 }

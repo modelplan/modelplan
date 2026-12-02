@@ -20,14 +20,14 @@ function fixture(){
  data.subscriptions=[];
  return data;
 }
-async function open(page,locale){
+async function open(page,locale,data=fixture()){
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  await page.clock.setFixedTime(NOW);
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
- expect(await receive(send('display',{data:fixture()}))).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);
 }
 
 for(const locale of ['zh-CN','en'])test(`D417 extra windows are named in full, never Other (${locale})`,async({page})=>{
@@ -43,4 +43,20 @@ for(const locale of ['zh-CN','en'])test(`D417 extra windows are named in full, n
  for(const name of ['MCP','Opus'])expect(joined,name).toContain(name);
  expect(joined,'Sonnet or its short form Snt').toMatch(/Sonnet|Snt/);
  for(const c of cells){expect(c,JSON.stringify(c)).toMatchObject({fits:true,inside:true});expect(c.text).not.toMatch(/其他|Other/);}
+});
+
+for(const locale of ['zh-CN','en'])test(`Kiro's monthly credits and agent requests have separate names (${locale})`,async({page})=>{
+ const data=fixture(),row=data.projection.rows[0];
+ row.id='kiro';row.name={en:'Kiro',zh:'Kiro'};
+ data.projection.rows=[row];
+ const credit=win('monthly:2592000:kiro_credits:main','monthly',2592000,'Credit','kiro_credits',42);
+ credit.label.zh='积分';
+ const agent=win('monthly:2592000:kiro_agentic_requests:main','monthly',2592000,'Agent','kiro_agentic_requests',60);
+ agent.label.zh='智能体';
+ row.accounts[0].windows=[credit,agent];
+ await open(page,locale,data);
+ const cell=page.locator('.eng-cols .qcell[data-kind=extra]');
+ const names=locale==='en'?['Credit','Agent']:['积分','智能体'];
+ await expect(cell).toHaveAttribute('data-tag',new RegExp(names[0]));
+ await expect(cell).toHaveAttribute('data-hc-facts',new RegExp(names[1]));
 });

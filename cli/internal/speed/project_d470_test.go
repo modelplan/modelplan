@@ -1,15 +1,19 @@
 package speed
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
+	"modernc.org/sqlite"
 )
 
 // Owner decision D470: a project is a repository root (worktrees merged), else a workspace the tool names, else
@@ -505,19 +509,66 @@ func TestUsageViewHoldsNoPathOrUserName(t *testing.T) {
 	}
 }
 
-// A Codex thread's title is threads.name (the app-generated or user-set name), never the first-message title.
+// A Codex thread's title is threads.name (the app-generated or user-set name); a thread with no name falls back to
+// its title column (the first message, one bounded line; b8-owner-64: the owner's session list read "Codex · no
+// project · date" for every unnamed thread). The title stays local like every title.
 func TestCodexTitleIsTheThreadName(t *testing.T) {
 	home := d470Home(t)
 	db := sqliteDB(t, filepath.Join(home, ".codex", "state_5.sqlite"), `CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT);`)
-	exec(t, db, `INSERT INTO threads VALUES ('t-1', 'Fix the tape', 'FIRST MESSAGE SECRET'), ('t-2', '', 'FIRST MESSAGE SECRET')`)
-	var l PerfLedger
-	if got := l.codexTitle("t-1"); got != "Fix the tape" {
+	exec(t, db, `INSERT INTO threads VALUES ('t-1', 'Fix the tape', 'FIRST MESSAGE'), ('t-2', '', 'Read the brief
+and fix it'), ('t-3', NULL, '')`)
+	l := PerfLedger{titles: true}
+	if got := l.codexLabels("t-1").title; got != "Fix the tape" {
 		t.Fatalf("%q", got)
 	}
-	if got := l.codexTitle("t-2"); got != "" {
-		t.Fatalf("a thread with no name has no title, not its first message: %q", got)
+	if got := l.codexLabels("t-2").title; got != "Read the brief and fix it" {
+		t.Fatalf("a thread with no name is titled by its first message: %q", got)
 	}
-	if got := l.codexTitle("missing"); got != "" {
+	if got := l.codexLabels("t-3").title; got != "" {
+		t.Fatalf("no name and no first message: %q", got)
+	}
+	if got := l.codexLabels("missing").title; got != "" {
 		t.Fatalf("%q", got)
+	}
+}
+
+var registerCodexTitleProbe sync.Once
+var codexFirstMessageReads atomic.Int64
+
+func TestCodexFirstMessageReadRequiresProjectLabels(t *testing.T) {
+	utc(t)
+	home := d470Home(t)
+	const thread = "00000000-0000-4000-8000-000000000002"
+	registerCodexTitleProbe.Do(func() {
+		sqlite.MustRegisterScalarFunction("test_first_message", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+			codexFirstMessageReads.Add(1)
+			return "Synthetic first message\n" + strings.Repeat("x", 200), nil
+		})
+	})
+	sqliteDB(t, filepath.Join(home, ".codex", "state_5.sqlite"), `CREATE VIEW threads AS
+		SELECT '`+thread+`' AS id, '' AS name, test_first_message() AS title;`)
+	cache := t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	p := filepath.Join(t.TempDir(), "rollout-"+thread+".jsonl")
+	for i, labels := range []bool{false, true, false} {
+		now := t0.Add(time.Duration(i+1) * time.Minute)
+		writeLines(t, p, cxSession(home, float64(20*i), 700)...)
+		before := codexFirstMessageReads.Load()
+		if err := ObserveCodex(cache, []string{p}, func(string) bool { return false }, Ingest{Labels: labels}, now); err != nil {
+			t.Fatal(err)
+		}
+		l, ok := LoadPerf(cache)
+		if !ok || len(l.Sessions) != 1 {
+			t.Fatal("expected one stored session")
+		}
+		title := l.Sessions[0].Title
+		read := codexFirstMessageReads.Load() - before
+		if labels {
+			if read == 0 || title != "Synthetic first message "+strings.Repeat("x", maxTitle-1-len("Synthetic first message "))+"…" {
+				t.Errorf("opt-in fallback: %d query evaluations, title %q", read, title)
+			}
+		} else if read != 0 || title != "" {
+			t.Errorf("labels disabled: %d query evaluations, title %q", read, title)
+		}
 	}
 }
