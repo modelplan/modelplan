@@ -86,5 +86,6 @@ export function alertSentence(input) {
 }
 /** The alert list's second line. */
 export const openSettingsAction = () => both('openSettings');
+export const adviceAction = () => both('adviceAction');
 /** `null`: the producer listed only some of the cards, so no number is claimed. */
 export const resetsAvailable = n => n === null ? both('resetsAvailableSome') : both('resetsAvailable', () => ({n: String(n)}));

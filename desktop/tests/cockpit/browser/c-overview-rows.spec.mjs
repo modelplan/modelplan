@@ -173,11 +173,11 @@ const blue=page=>page.locator('.pg-overview .mfd-alerts li.al-blue');
 test('CKP-MFD-27 a running session on a red quota gets one blue lower-effort line that does not light the lamp more',async({page})=>{
  await open(page,advice());
  await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-red\b/);
- await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toHaveText('Synthetic A High→★Med ×0.50 cost, −2.0');
+ await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
  await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
  await expect(page.locator('[data-caution]')).toHaveClass(/\bred\b/);
  // The full list from the lamp carries it too.
- await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toHaveText('Synthetic A High→★Med ×0.50 cost, −2.0');
+ await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
 });
 test('CKP-MFD-27 Chinese advice line',async({page})=>{
  await open(page,advice(),'zh-CN');
