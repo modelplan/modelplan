@@ -86,6 +86,7 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes int64                    `json:"validationBytes"`
 	SchemaVersion   int                      `json:"schemaVersion"`
@@ -101,7 +102,6 @@ type historyState struct {
 	GrokDecoder int `json:"grokDecoder,omitempty"`
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
 	KimiDecoder int `json:"kimiDecoder,omitempty"`
-	AmpDecoder  int `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 }
 
 // Version 2 stores each wire file's turns independently and pairs copies at read time.
