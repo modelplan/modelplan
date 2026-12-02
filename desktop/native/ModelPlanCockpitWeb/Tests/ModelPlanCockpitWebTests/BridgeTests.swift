@@ -19,8 +19,10 @@ final class BridgeTests: XCTestCase {
   func reply(_ outgoing: String, _ type: String, _ sequence: Int, extra: [String: Any] = [:]) throws
     -> String
   {
-    var value = try object(outgoing)
-    for key in ["data", "appearance", "shell", "visible", "occluded", "key", "nowUnixMs", "reason", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "showUsedPercent", "showAllModels", "memberOrder", "hiddenMembers"] { value[key] = nil }
+    let header: Set<String> = [
+      "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
+    ]
+    var value = try object(outgoing).filter { header.contains($0.key) }
     if type == "ready" {
       value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
     }
@@ -56,6 +58,14 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try FlatReply.parse("{\"value\":{\"nested\":1}}"))
     XCTAssertEqual(try state.accept(raw, source: source), .ready)
     XCTAssertThrowsError(try state.accept(raw, source: source))
+  }
+  func testD539YellowThresholdStaysInHostAppearance() throws {
+    let state = CockpitBridgeState(context: try context())
+    let load = try state.load(.init(theme: .day, locale: .en, profile: .full, yellowBelow: 60),
+      shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+    XCTAssertEqual(try object(load)["yellowBelow"] as? Int, 60)
+    XCTAssertThrowsError(try state.accept(reply(load, "ready", 1, extra: ["yellowBelow": 60]), source: source))
+    XCTAssertEqual(try state.accept(reply(load, "ready", 1), source: source), .ready)
   }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
