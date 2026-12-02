@@ -947,6 +947,7 @@ import ModelPlanWire
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
+        case .restartTool: return SubscriptionFixLauncher.appURL(for: fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
     }
@@ -967,6 +968,11 @@ import ModelPlanWire
             // G8: a fix may open another tool's app (Gemini's migration opens Antigravity).
             if !SubscriptionFixLauncher.openApplication(for: fix.appTool ?? row.tool) {
                 fixNotices[row.id] = .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。"); render()
+            }
+        case .restartTool:
+            Task { @MainActor [weak self] in
+                guard let self, let notice = await SubscriptionFixLauncher.restart(tool: fix.appTool ?? row.tool) else { return }
+                self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
         }
@@ -1042,13 +1048,27 @@ public struct SubscriptionRowActions {
     private static let appNames = ["zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "claude": "Claude", "codex": "Codex",
                                    "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini",
                                    "antigravity": "Antigravity"]
-    static func openApplication(for tool: String) -> Bool {
-        guard let name = appNames[tool] else { return false }
+    /// The installed app for a tool, in /Applications or ~/Applications; nil when there is none.
+    static func appURL(for tool: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL? {
+        guard let name = appNames[tool] else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for folder in ["/Applications", home + "/Applications"] {
             let path = folder + "/" + name + ".app"
-            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            if exists(path) { return URL(fileURLWithPath: path) }
         }
-        return false
+        return nil
+    }
+    static func openApplication(for tool: String) -> Bool {
+        guard let url = appURL(for: tool) else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+    /// G8: the Settings `.restartTool` action. Quits and reopens the tool's app through ToolAppRestart; nil when that
+    /// worked, else the notice the row shows.
+    static func restart(tool: String, appURL url: URL?? = nil, ops: ToolAppRestart.Ops = ToolAppRestart.live) async -> SettingsText? {
+        switch await ToolAppRestart.restart(appAt: url ?? appURL(for: tool), ops: ops) {
+        case .reopened, .opened: return nil
+        case .didNotQuit: return .init("The app did not quit. Quit it yourself, then open it again.", "应用没有退出。请手动退出后再打开。")
+        case .notFound: return .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。")
+        }
     }
 }

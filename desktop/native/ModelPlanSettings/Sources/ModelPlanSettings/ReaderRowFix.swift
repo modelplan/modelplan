@@ -8,6 +8,8 @@ public enum RowFixTarget: String, Sendable, Equatable {
     case installNode, retry, allowKeychain, openTool, openSettings, explain
     /// Open the tool's install page (kiro-cli) or reveal the manual key entry (D90).
     case installTool, addKey
+    /// G8: quit the tool's running app and open it again (ToolAppRestart), for a local service that could not be verified.
+    case restartTool
 }
 
 /// One row cause: a short reason and one fix action, in both languages.
@@ -134,10 +136,10 @@ extension ReaderCauseTable {
             // G8: Cursor reports a signed-out tool as unsupported_login; its button opens Cursor.app.
             return rowFix(code: "not_signed_in", tool: tool, toolName: toolName, keyEntryAvailable: keyEntryAvailable)
         case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
-            // G8 (owner 50): the running app's local service could not be verified. The button opens Antigravity
-            // (what it does, macrevb-1407-2); the card's guidance says to quit and reopen it.
+            // G8 (owner 50, macrevb-1407-2 ruling): the running app's local service could not be verified. The button
+            // really quits and reopens Antigravity (ToolAppRestart); when it is not running it opens it.
             return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
-                         action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool)
+                         action: .init("Restart Antigravity", "重启 Antigravity"), target: .restartTool)
         case "unsupported_client" where (tool ?? "").lowercased() == "gemini":
             // G8 (owner 50): signing in again cannot help; the button opens Antigravity, which is read on its own row.
             return .init(reason: geminiRetired, action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, appTool: "antigravity")

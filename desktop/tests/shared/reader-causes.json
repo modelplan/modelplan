@@ -7,7 +7,7 @@
       "explain"
     ],
     "restartTool": [
-      "openTool"
+      "restartTool"
     ],
     "switchTool": [
       "openTool"
@@ -79,10 +79,10 @@
           "zh": "无法确认 Antigravity 的本地服务"
         },
         "action": {
-          "en": "Open Antigravity",
-          "zh": "打开 Antigravity"
+          "en": "Restart Antigravity",
+          "zh": "重启 Antigravity"
         },
-        "target": "openTool",
+        "target": "restartTool",
         "app": "antigravity"
       },
       "card": {

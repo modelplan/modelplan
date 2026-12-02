@@ -61,6 +61,10 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
                 XCTAssertEqual(app, c.settings.app, c.name)
                 XCTAssertNotNil(SubscriptionFixLauncher.appName(for: app), c.name)
                 if c.recovery.kind == "switchTool" || c.recovery.kind == "restartTool" { XCTAssertEqual(app, c.recovery.tool, c.name) }
+            case .restartTool:
+                // The ruling: the Antigravity action quits and reopens the app that then reads (testRestartAction...).
+                XCTAssertNotNil(SubscriptionFixLauncher.appName(for: c.tool), c.name)
+                XCTAssertEqual(c.tool, c.recovery.tool, c.name)
             case .explain, .installTool, .installNode:
                 let url = try XCTUnwrap(SubscriptionFixLauncher.url(for: row.target, tool: c.tool), c.name)
                 if c.reason == f.signInReason { XCTAssertNotEqual(url, SettingsAbout.consentHelpURL, c.name) }
@@ -75,5 +79,44 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
         let line = AlertSentence.unreadable(subscription: .init("Gemini CLI", "Gemini CLI"), cause: "unsupported_client", tool: "gemini")
         XCTAssertEqual(line.text.chinese, "Gemini CLI 读不到 · 请改用 Antigravity")
         XCTAssertFalse(line.text.chinese.contains("未登录"))
+    }
+
+    /// macrevb-1407-2 ruling: the Settings Antigravity action, from the row's own fix (`rowEntry`) through the Settings
+    /// launcher (`SubscriptionFixLauncher.restart`, what `performFix` runs for `.restartTool`), really quits the running
+    /// app, waits for it to exit and opens it again; an app that is not running is opened; one that will not quit is
+    /// never reopened and the row says so.
+    @MainActor func testRestartActionQuitsAndReopensAntigravity() async throws {
+        let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "unsupported_login", tool: "antigravity", toolName: "Antigravity"))
+        XCTAssertEqual(row.target, .restartTool)
+        XCTAssertEqual(row.action, SettingsText("Restart Antigravity", "重启 Antigravity"))
+        let app = URL(fileURLWithPath: "/Applications/Antigravity.app")
+        var fake = FakeApp(running: true, exits: true)
+        var notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
+        XCTAssertNil(notice)
+        XCTAssertEqual(fake.log, ["running? Antigravity.app", "quit Antigravity.app", "wait 10s", "open Antigravity.app"])
+        fake = FakeApp(running: false, exits: true)
+        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
+        XCTAssertNil(notice)
+        XCTAssertEqual(fake.log, ["running? Antigravity.app", "open Antigravity.app"])
+        fake = FakeApp(running: true, exits: false)
+        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
+        XCTAssertEqual(notice?.english, "The app did not quit. Quit it yourself, then open it again.")
+        XCTAssertFalse(fake.log.contains("open Antigravity.app"))
+        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: .some(nil), ops: FakeApp(running: true, exits: true).ops)
+        XCTAssertEqual(notice?.english, "Could not find the app on this Mac.")
+    }
+}
+
+/// A fake app for ToolAppRestart: records each step and exits on quit when `exits`.
+@MainActor private final class FakeApp {
+    var log: [String] = []
+    var alive: Bool
+    let exits: Bool
+    init(running: Bool, exits: Bool) { alive = running; self.exits = exits }
+    var ops: ToolAppRestart.Ops {
+        .init(isRunning: { [self] in log.append("running? \($0.lastPathComponent)"); return alive },
+              quit: { [self] in log.append("quit \($0.lastPathComponent)"); if exits { alive = false } },
+              waitUntilExited: { [self] _, timeout in log.append("wait \(Int(timeout))s"); return !alive },
+              open: { [self] in log.append("open \($0.lastPathComponent)"); return true })
     }
 }
