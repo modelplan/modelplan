@@ -28,8 +28,12 @@ const liveTail = 256 << 10
 type LiveLog struct {
 	Path, Source string
 	Sidechain    bool
+	// Idle: a log that last changed before LiveWithin but within LiveIdleKeep. It seeds a session the observer
+	// never saw while it was active (the app started after it went quiet); b8-owner-64.
+	Idle bool
 }
 type liveProbe struct {
+	idle        bool // read from an Idle log: recency is LiveIdleKeep and the session never reads as running
 	cfg         config
 	start, last time.Time
 	running     bool
@@ -164,6 +168,52 @@ func ActiveLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.
 	return recentLogsCached(inv, fence, []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}, now, now, nil, ticket)
 }
 
+// IdleLogsIn selects, per harness, the newest LiveIdleMax logs that changed after LiveIdleKeep ago but before
+// LiveWithin: sessions that went quiet before this observer started. A session recorded while it was active is
+// already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
+// sessions because only logs changed in the last five minutes were ever tailed.
+func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ticket, claudeHome, codexHome string, now time.Time) []LiveLog {
+	if inv == nil {
+		inv = &logindex.Inventory{}
+	}
+	roots := []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}
+	var want []logindex.Root
+	for _, root := range roots {
+		if root.enabled && filepath.IsAbs(root.dir) {
+			want = append(want, logindex.Root{Dir: root.dir, Source: root.source})
+		}
+	}
+	if len(want) == 0 {
+		return []LiveLog{}
+	}
+	files, gen, _ := inv.FilesIfChanged(fence, want, now, now, 0, ticket)
+	if gen == 0 {
+		return []LiveLog{}
+	}
+	var cands []liveCandidate
+	for _, f := range files {
+		if f.Mod.Before(now.Add(-LiveIdleKeep)) || !f.Mod.Before(now.Add(-LiveWithin)) {
+			continue
+		}
+		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents", Idle: true}, f.Mod})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].at.Equal(cands[j].at) {
+			return cands[i].log.Path < cands[j].log.Path
+		}
+		return cands[i].at.After(cands[j].at)
+	})
+	out, per := []LiveLog{}, map[string]int{}
+	for _, c := range cands {
+		if c.log.Sidechain || per[c.log.Source] == LiveIdleMax {
+			continue
+		}
+		per[c.log.Source]++
+		out = append(out, c.log)
+	}
+	return out
+}
+
 type liveRoot struct {
 	dir, source string
 	enabled     bool
@@ -278,32 +328,30 @@ var liveCandidateVisits atomic.Int64
 func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[string]string, now time.Time) error {
 	return observePerf(cache, now, Ingest{Labels: labels}, func(l *PerfLedger) bool {
 		changed := false
-		for i, log := range logs {
-			if i == maxLive {
-				break
+		active := 0
+		for _, log := range logs {
+			if !log.Idle {
+				if active == maxLive {
+					continue
+				}
+				active++
 			}
 			fi, err := os.Stat(log.Path)
 			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-			files := map[string]Cursor{fileKey(log.Path): {Offset: max(0, fi.Size()-liveTail), Seen: day(now)}}
-			var x liveProbe
-			switch log.Source {
-			case "claude-code":
-				p := newClaude(now)
-				p.sidechains = log.Sidechain
-				scanLog(files, log.Path, log.Source, p, now)
-				x = p.probe
-			case "codex":
-				p := newCodex()
-				p.liveOnly = true
-				scanLog(files, log.Path, log.Source, p, now)
-				x = p.probe
-				x.np.Thread = codexThreadOfPath(log.Path)
-			default:
+			if log.Idle && l.hasLive(fileKey(log.Path), log.Source) {
+				continue // already recorded while it was active; its record only ages
+			}
+			x, ok := probeLog(log, fi, now)
+			if !ok {
 				continue
 			}
+			x.idle = log.Idle
 			changed = l.setLive(fileKey(log.Path), log.Source, x, subscriptions[log.Source], now) || changed
+			if log.Idle {
+				continue
+			}
 			// Reuse the decisive lifecycle parser without changing token/rate eligibility.
 			if verdicts, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
 				for j := range l.Live {
@@ -317,9 +365,53 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 		return changed
 	})
 }
+
+func (l *PerfLedger) hasLive(key, source string) bool {
+	for _, r := range l.Live {
+		if r.Key == key && r.Source == source {
+			return true
+		}
+	}
+	return false
+}
+
+// liveTailMax bounds how far back a live read goes to find the turn's configuration.
+const liveTailMax = 8 << 20
+
+// probeLog reads the tail of a log. A long turn can push its turn_context (the model and folder) out of the
+// 256 KiB tail; the read then widens, fourfold each time, up to liveTailMax, rather than dropping the session
+// (b8-owner-64: a busy Codex session missing from the strip).
+func probeLog(log LiveLog, fi os.FileInfo, now time.Time) (liveProbe, bool) {
+	for tail := int64(liveTail); ; tail *= 4 {
+		files := map[string]Cursor{fileKey(log.Path): {Offset: max(0, fi.Size()-tail), Seen: day(now)}}
+		var x liveProbe
+		switch log.Source {
+		case "claude-code":
+			p := newClaude(now)
+			p.sidechains = log.Sidechain
+			scanLog(files, log.Path, log.Source, p, now)
+			x = p.probe
+		case "codex":
+			p := newCodex()
+			p.liveOnly = true
+			scanLog(files, log.Path, log.Source, p, now)
+			x = p.probe
+			x.np.Thread = codexThreadOfPath(log.Path)
+		default:
+			return x, false
+		}
+		if x.cfg.model != "" || fi.Size() <= tail || tail >= liveTailMax {
+			return x, true
+		}
+	}
+}
 func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription string, now time.Time) bool {
 	start := l.start(source)
-	if x.cfg.model == "" || autoReview(x.cfg.model) || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-LiveWithin)) || x.last.After(now) || x.start.IsZero() {
+	window := LiveWithin
+	if x.idle {
+		window, x.running = LiveIdleKeep, false
+	}
+	if x.cfg.model == "" || autoReview(x.cfg.model) || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-window)) || x.last.After(now) || x.start.IsZero() {
 		return false
 	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}

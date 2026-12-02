@@ -67,7 +67,7 @@ test('§7.2 a project row opens its sessions; sessions rank by tokens, a running
 
 test('a session without a title or project reads tool, bucket and start time (b7-owner-3), never a path',()=>{
  const html=where.render(data(),ui({where:'time'}));
- assert.doesNotMatch(html,/Untitled session/);assert.match(html,/Codex · Independent chats · \d\d:\d\d/);assert.match(html,/codex · Independent chats/);
+ assert.doesNotMatch(html,/Untitled session/);assert.match(html,/<span class="wu-l1">Codex · \d\d:\d\d<\/span><small class="wu-meta">Independent chats · /);assert.match(html,/codex · Independent chats/);
 });
 
 test('a subscription scope keeps its own rows and drops the global Auto Review and other rows',()=>{
@@ -168,4 +168,40 @@ test('a scoped drill-down into a project shared with another subscription shows 
  const v={...u,recent7d:{...u.recent7d,sessions:[u.recent7d.sessions[1]]}};
  const none=where.render(data(v),ui({where:'time',project:'shared',scope:'acc-a'}));
  assert.doesNotMatch(none,/No sessions in this period|not listed/);assert.match(none,/top-ranked sessions are listed/);
+});
+
+// b8-owner-64 (owner screenshots 2026-12-02): zero rows are not listed, the session row says nothing twice, the ▶ is
+// inline before the title, and an unpriced Auto Review row says why.
+test('b8-owner-64: a project or session with no tokens is not listed or counted',()=>{
+ const u=wire();
+ u.recent7d.projects.push(project('p0',null,'workspace',0,0,{label:null}));u.recent7d.projectCount=4;
+ u.recent7d.sessions.push(session('4444444444444444',null,'p0',0,0));
+ const html=where.render(data(u),ui()),r=rows(html);
+ assert.ok(!r.some(x=>x.ref==='p0'),'the zero project row is hidden');
+ assert.ok(!html.includes('Unnamed project'));
+ assert.match(html,/7d · 3 projects/,'the count does not include it');
+ const s=rows(where.render(data(u),ui({where:'time'})));
+ assert.ok(!s.some(x=>x.ref==='4444444444444444'),'the zero session row is hidden');
+});
+
+test('b8-owner-64: a session row has the title on line 1 with the ▶ inline, and line 2 repeats nothing',()=>{
+ const html=where.render(data(),ui({where:'time'}));
+ const run=/<div class="wd wu wu-s run" data-session="3333333333333333"[\s\S]*?<span class="wd-n"><span class="wu-l1"><b class="wu-run" aria-hidden="true">▶<\/b>Docs<\/span><small class="wu-meta">([^<]*)<\/small>/.exec(html);
+ assert.ok(run,'the marker is inside line 1, before the title');
+ assert.ok(!/▶/.test(run[1]),'no second marker on line 2');
+ const titled=/data-session="1111111111111111"[\s\S]*?<small class="wu-meta">([^<]*)<\/small>/.exec(html)[1];
+ assert.equal((titled.match(/alpha/g)||[]).length,1,'the project is said once');
+ // A session with no title: line 1 is the tool and time; the project is on line 2 only.
+ const bare=/data-session="2222222222222222"[\s\S]*?<span class="wu-l1">([^<]*)<\/span><small class="wu-meta">([^<]*)<\/small>/.exec(html);
+ assert.ok(!/Independent chats/.test(bare[1]),'line 1 does not repeat the project');
+ assert.ok(/Independent chats/.test(bare[2]));
+});
+
+test('b8-owner-64: an unpriced Auto Review row says why, a priced one does not',()=>{
+ const unpriced=wire();
+ unpriced.recent7d.backgroundReview={...unpriced.recent7d.backgroundReview,costUsd:null,costState:'unpriced'};
+ const tip=where.render(data(unpriced),ui()).match(/class="wd wu wu-review" data-tip="([^"]*)"/)[1];
+ assert.match(tip,/Not priced: Auto Review is priced as/);
+ const priced=where.render(data(),ui()).match(/class="wd wu wu-review" data-tip="([^"]*)"/)[1];
+ assert.ok(!/Not priced/.test(priced));
 });

@@ -102,7 +102,10 @@ function extras(w, ui) {
 }
 function reviewRow(d, r, ui) {
   const name = t('mfd.wuReview');
-  return `<div class="wd wu wu-review" data-tip="${esc(rowTip(name, r, ui, [t('mfd.wuReviewTip'), modelName(d, r.model, true)]))}"><i class="chip" data-v="var(--lcd-muted)"></i><span class="wd-n">${esc(name)} <em class="wd-c">${esc(t('mfd.wuReviewRuns', {n: r.runs}))}</em></span>${cells(r)}</div>`;
+  // b8-owner-64: Auto Review is priced as the dated fallback model; when the publication has no price for it the cell
+  // stays empty and the hover says why, never a silent gap.
+  const why = approxCost(r.cost) ? [] : [t('mfd.wuReviewUnpriced', {m: modelName(d, r.model, false)})];
+  return `<div class="wd wu wu-review" data-tip="${esc(rowTip(name, r, ui, [t('mfd.wuReviewTip'), modelName(d, r.model, true), ...why]))}"><i class="chip" data-v="var(--lcd-muted)"></i><span class="wd-n">${esc(name)} <em class="wd-c">${esc(t('mfd.wuReviewRuns', {n: r.runs}))}</em></span>${cells(r)}</div>`;
 }
 function otherRow(o, ui) {
   if (ui.scope || !o.count) return '';
@@ -133,7 +136,8 @@ const cutNote = (count, ui) => ui.scope && count > 0 ? `<p class="wu-cut">${esc(
 const barColour = (d, subs, bucket) => !bucket && subs.length === 1 ? accountOf(d, subs[0])?.colour ?? null : null;
 const withBar = (html, colour) => colour ? html.replace('<i class="wu-bar"', `<i class="wu-bar" data-v="${esc(colour)}"`) : html;
 function usageProjects(d, ui, w) {
-  const all = mergeBuckets(w.projects), rows = all.filter(p => !ui.scope || p.subs.includes(ui.scope));
+  // b8-owner-64: a row with no tokens (a session of only zero-token turns) says nothing and is not listed or counted.
+  const all = mergeBuckets(w.projects).filter(p => p.tokens.total > 0), rows = all.filter(p => !ui.scope || p.subs.includes(ui.scope));
   const list = [...rows, ...extras(w, ui)].sort(byTokens);
   if (!list.length) return `<p class="mp-empty">${t('mfd.noSessions')}</p>${cutNote(w.otherProjects.count, ui)}${scopeNote(all.filter(r => !rows.includes(r)), w, ui)}`;
   const n = ui.scope ? rows.length : w.projectCount - (w.projects.length - all.length);
@@ -145,7 +149,7 @@ function usageProjects(d, ui, w) {
   }).join('')}${otherRow(w.otherProjects, ui)}</div>${cutNote(w.otherProjects.count, ui)}${scopeNote(all.filter(r => !rows.includes(r)), w, ui)}`;
 }
 function usageSessions(d, ui, w) {
-  let rows = w.sessions.filter(x => !ui.scope || x.sub === ui.scope);
+  let rows = w.sessions.filter(x => x.tokens.total > 0 && (!ui.scope || x.sub === ui.scope));
   const project = ui.project ? mergeBuckets(w.projects).find(p => refsOf(p).includes(ui.project)) : null;
   if (ui.project) rows = rows.filter(x => (project ? refsOf(project) : [ui.project]).includes(x.projectRef ?? 'unattributed'));
   const back = ui.project ? `<button class="wu-back" type="button" data-mfd="where:all">${esc(t('mfd.wuAllSessions'))}</button>` : '';
@@ -168,9 +172,11 @@ function usageSessions(d, ui, w) {
   const moreRow = more ? `<div class="wd wu wu-other" data-tip="${esc(t('mfd.wuMoreBelow', {n: more.count}))}"><i class="chip" data-v="var(--lcd-ghost)"></i><span class="wd-n">${esc(t('mfd.wuMoreBelow', {n: more.count}))}</span>${cells(more)}</div>` : '';
   return `${back}${project ? `<div class="wd-h">${esc(title)}</div>` : header(title, w, ui)}<div class="wd-list wu-list wu-sess" tabindex="0">${list.map(x => {
     if (x.review) return reviewRow(d, x, ui);
-    const a = accountOf(d, x.sub), where = sessionProject(x), name = x.title || `${toolName(x.tool)} · ${where} · ${stamp(x.firstAt ?? x.lastAt, ui)}`;
-    const meta = `${x.tool} · ${where} · ${modelName(d, x.model, x.modelApprox)}${x.effort ? ' ' + x.effort : ''} · ${x.running ? '▶' : stamp(x.lastAt, ui)}`;
-    return `<div class="wd wu wu-s${x.running ? ' run' : ''}" data-session="${esc(x.ref)}" data-tip="${esc(rowTip(name, x, ui, [`${x.tool} · ${where}`, modelName(d, x.model, x.modelApprox)]))}"><i class="chip" data-v="${esc(a?.colour || 'var(--lcd-muted)')}"></i><span class="wd-n">${runMark(x.running)}${esc(name)}<small class="wu-meta">${esc(meta)}</small></span>${withBar(cells(x), a?.colour ?? null)}</div>`;
+    // b8-owner-64: line 1 is the session's own title (else the tool and its start time); line 2 adds only what line 1 lacks
+    // (project, model and effort, last active), so nothing is said twice, and the ▶ sits inline before line 1.
+    const a = accountOf(d, x.sub), where = sessionProject(x), name = x.title || `${toolName(x.tool)} · ${stamp(x.firstAt ?? x.lastAt, ui)}`;
+    const meta = [x.title ? toolName(x.tool) : '', where, `${modelName(d, x.model, x.modelApprox)}${x.effort ? ' ' + x.effort : ''}`, x.title && !x.running ? stamp(x.lastAt, ui) : ''].filter(Boolean).join(' · ');
+    return `<div class="wd wu wu-s${x.running ? ' run' : ''}" data-session="${esc(x.ref)}" data-tip="${esc(rowTip(name, x, ui, [`${x.tool} · ${where}`, modelName(d, x.model, x.modelApprox)]))}"><i class="chip" data-v="${esc(a?.colour || 'var(--lcd-muted)')}"></i><span class="wd-n"><span class="wu-l1">${runMark(x.running)}${esc(name)}</span><small class="wu-meta">${esc(meta)}</small></span>${withBar(cells(x), a?.colour ?? null)}</div>`;
   }).join('')}${moreRow}${ui.project ? '' : otherRow(w.otherSessions, ui)}</div>${ui.project ? scopedNote : cutNote(w.otherSessions.count, ui)}${scopeSess}`;
 }
 

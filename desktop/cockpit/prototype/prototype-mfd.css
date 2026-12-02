@@ -410,7 +410,8 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .wu-run{font-weight:400;color:var(--teal,var(--lcd-ink));margin-right:3px}
 .wd.wu-s{min-height:30px}
 .wu-s .wd-n{display:flex;flex-direction:column;line-height:13px}
-.wu-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.wu-l1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wu-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wu-review .wd-n em{font-style:normal;margin-left:4px}
 .wu-other{color:var(--muted)}
 .wu-back{flex:none;align-self:flex-start;font:10px/15px var(--f-lcd);color:var(--text);background:none;border:0;padding:0;cursor:pointer}

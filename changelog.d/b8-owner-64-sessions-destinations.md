@@ -1,0 +1,1 @@
+The cockpit now lists sessions that went quiet earlier today (not only ones it saw working), keeps a busy Codex session in the strip when its model line is far back in the log, names unnamed Codex sessions by their first message, and the Destinations page hides zero rows, keeps the title and the running marker on one line and says why Auto Review has no cost.

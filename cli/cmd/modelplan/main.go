@@ -1373,6 +1373,7 @@ func observeLive(st *store.Store, codexHome string, refs func() map[string]strin
 		codexHome = ""
 	}
 	logs := x.activeLogs(claude, codexHome, now)
+	logs = append(logs, x.idleLogs(claude, codexHome, now)...)
 	paths := make([]string, len(logs))
 	for i, log := range logs {
 		paths[i] = log.Path

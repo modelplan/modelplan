@@ -10,10 +10,12 @@ import (
 	"strings"
 )
 
-// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Its title
-// column is the first message, which is conversation content and never read (Token Monitor's titleForRow and
-// isGeneratedTitle make the same split). The database is opened read-only; only the name of a thread this ledger
-// already tracks is read.
+// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Most threads
+// have none (the owner's own database: about half), so the session list would read "Codex · no project · date" for
+// them; the thread's title column, which Codex fills with the first message, then names the session (b8-owner-64,
+// Pulse's session list titles each row from the session's own task text). The text is cut to one bounded line
+// (cleanTitle) and, like every title, is kept only while project labels are on and never leaves this machine. The
+// database is opened read-only; only the title of a thread this ledger already tracks is read.
 
 var codexRolloutThread = regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$`)
 
@@ -75,6 +77,12 @@ func (l *PerfLedger) codexTitle(thread string) string {
 		if hasColumns(db, "threads", "id", "name") {
 			var n sql.NullString
 			if db.QueryRow(`SELECT name FROM threads WHERE id = ?`, thread).Scan(&n) == nil && strings.TrimSpace(n.String) != "" {
+				name = n.String
+			}
+		}
+		if name == "" && hasColumns(db, "threads", "id", "title") {
+			var n sql.NullString
+			if db.QueryRow(`SELECT title FROM threads WHERE id = ?`, thread).Scan(&n) == nil && strings.TrimSpace(n.String) != "" {
 				name = n.String
 			}
 		}

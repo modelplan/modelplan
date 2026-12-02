@@ -505,17 +505,23 @@ func TestUsageViewHoldsNoPathOrUserName(t *testing.T) {
 	}
 }
 
-// A Codex thread's title is threads.name (the app-generated or user-set name), never the first-message title.
+// A Codex thread's title is threads.name (the app-generated or user-set name); a thread with no name falls back to
+// its title column (the first message, one bounded line; b8-owner-64: the owner's session list read "Codex · no
+// project · date" for every unnamed thread). The title stays local like every title.
 func TestCodexTitleIsTheThreadName(t *testing.T) {
 	home := d470Home(t)
 	db := sqliteDB(t, filepath.Join(home, ".codex", "state_5.sqlite"), `CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT);`)
-	exec(t, db, `INSERT INTO threads VALUES ('t-1', 'Fix the tape', 'FIRST MESSAGE SECRET'), ('t-2', '', 'FIRST MESSAGE SECRET')`)
+	exec(t, db, `INSERT INTO threads VALUES ('t-1', 'Fix the tape', 'FIRST MESSAGE'), ('t-2', '', 'Read the brief
+and fix it'), ('t-3', NULL, '')`)
 	var l PerfLedger
 	if got := l.codexTitle("t-1"); got != "Fix the tape" {
 		t.Fatalf("%q", got)
 	}
-	if got := l.codexTitle("t-2"); got != "" {
-		t.Fatalf("a thread with no name has no title, not its first message: %q", got)
+	if got := l.codexTitle("t-2"); got != "Read the brief\nand fix it" {
+		t.Fatalf("a thread with no name is titled by its first message: %q", got)
+	}
+	if got := l.codexTitle("t-3"); got != "" {
+		t.Fatalf("no name and no first message: %q", got)
 	}
 	if got := l.codexTitle("missing"); got != "" {
 		t.Fatalf("%q", got)
