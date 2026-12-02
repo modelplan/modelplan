@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // b8-owner-10/11 (owner 2026-11-30), rule: every subscription key shows the vendor's white mark (its alpha only, filled
 // white; dark ink by day as the white marks already were), never the vendor's colours; a vendor without a mark shows a
-// white monogram in the same box, never a blank. The Dock ring and card follow the same rule (SubscriptionMarksAreWhiteTests).
+// white monogram in the same box, never a blank. The native card follows the same rule (SubscriptionMarksAreWhiteTests).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
