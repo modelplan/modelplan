@@ -1153,7 +1153,7 @@ test("an action_required run never ran: it is skipped when picking the latest ru
   assert.equal(R.ciState([run(".github/workflows/ci.yml", "success", 3), run(".github/workflows/ci.yml", "action_required", 9)]).state, R.SUCCESS);
 });
 
-test("D239/D507: reader, detection and metric PRs name the reference app they follow, or none with a reason and the label", () => {
+test("D239: reader, detection and metric PRs name the reference app they follow, or none with a reason (advisory, D243)", () => {
   const ok = (body, files, extra = {}) => evalPr({ p: pr({ body, ...extra }), files, rawPort: true, portRefs: new Proxy({}, { get: () => "ok" }), comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   // Scope: the reader packages and the reader-cause copy table; everything else is untouched by the rule.
   for (const p of ["cli/internal/quota/claude.go", "cli/internal/detect/catalogue.go", "cli/internal/localusage/codex.go",
