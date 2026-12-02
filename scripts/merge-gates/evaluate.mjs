@@ -13,8 +13,9 @@ import { client } from "./github.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
+import { resolveCitations } from "./port-refs.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, parseMap } from "./gui-map.mjs";
-import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -122,6 +123,15 @@ async function guiMaps(pr, files) {
   return [mainGuiMap, parseMap(Buffer.from(blob.content ?? "", "base64").toString("utf8"), `${pr.head.sha.slice(0, 8)}:${MAP_PATH}`)];
 }
 
+// Owner 2026-12-02: the ownerGui classes of main's native-test-partition.json (merge-gates.yml checks out
+// desktop/native/tools/ci). Unreadable -> null: a hosted PR GUI run must then show native-owner-gui green as before.
+function ownerGuiClasses() {
+  try {
+    const m = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+    return Object.values(m.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);
+  } catch { return null; }
+}
+
 // D481: the jobs of the newest PR GUI run bound to this head (rules.mjs prGuiState needs them to see that its GUI leg ran)
 // and the class set its gui-scope job recorded (a notice annotation titled RECORD_TITLE; check-run id = job id). An
 // unreadable list or record leaves it unset, which never passes.
@@ -217,12 +227,13 @@ async function prResult(number) {
   await readJobs(runs.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readPrGuiJobs(pr, runs);
   const maps = await guiMaps(pr, files);
+  const ownerGui = ownerGuiClasses();
   const visual = await readVisual(runs, prRunScope(pr), pr);
   // REVIEW_GLM_TIERS (repository variable, default empty): the tiers the (ghglm) workflow lane may decide.
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const result = evaluatePr({ pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, visual, decisionTests: decisionTestsApply(head) });
+  const result = evaluatePr({ pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };
 }
 

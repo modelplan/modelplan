@@ -6,7 +6,8 @@
 // hour drops it, the next burst brings it back with another ETA). Its window still has a real reading meanwhile, so the
 // G3-56 clear rule took the pause for a clear and the return for a recurrence. An amber acknowledgement therefore keeps
 // the window cycle it was given in (`CautionItem.cycle`, the reset moment) and ends only when that window is read in a
-// new cycle. A red caution keeps the G3-56 rule: its reading itself must rise above the red line.
+// new cycle. A red caution keeps the G3-56 rule: a reading above the red line clears it within the cycle.
+// A red window that remains exhausted across a reset also starts a new condition.
 // G3-135: blinking itself marks the caution seen (no press needed), so it also reaches the host.
 // The acknowledged identities are opaque (no readings). The host keeps them in the app's own preferences: the page
 // reports every change through `onChange` and gets them back in the `load` message, so they outlive a restart. The
@@ -79,9 +80,15 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    for(const set of [acked,shown])for(const [id,cycle] of [...set]){
     const w=window_(id),r=w===null?undefined:read.get(w);if(!r)continue;
     let over:boolean;
-    if(cycle===null&&amberStable(id))over=refilled.has(id);
-    else if(cycle===null)over=!litIds.includes(id);
-    else{const now=lit.find(x=>x.stable===id)?.cycle??r.resetAt;over=now!==null&&now!==undefined&&!sameCycle(cycle,now,r.span);}
+    const condition=lit.find(x=>x.stable===id),reset=condition?.cycle??r.resetAt;
+    if(!amberStable(id)&&!condition)over=true;
+    else if(cycle===null)over=refilled.has(id);
+    else over=reset!==null&&!sameCycle(cycle,reset,r.span);
+    // Upgrade an older red acknowledgement on its first current reading after load.
+    if(!over&&!amberStable(id)&&cycle===null&&reset!==null){
+     set.set(id,reset);
+     if(set===acked&&keepable(persisted(id,reset)))changed=true;
+    }
     if(over){set.delete(id);if(set===acked&&keepable(persisted(id,cycle)))changed=true;}
    }
    if(changed)report();

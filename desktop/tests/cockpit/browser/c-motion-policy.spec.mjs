@@ -116,7 +116,7 @@ test('inactive cockpit schedules no animation frames or fast timers',async({page
   const after=row&&getComputedStyle(row).animationName;
   return {before,accepted,after};
  },send('visibility',{visible:true,occluded:true,key:false}));
- expect(flash).toEqual({before:'cockpit-alert-row-flash',accepted:true,after:'none'});
+ expect(flash).toEqual({before:'cockpit-red-alert-row-flash',accepted:true,after:'none'});
  expect(await running(page)).toEqual([]);
  const before=await page.evaluate(()=>({...window.idleEnergyCalls}));
  await page.waitForTimeout(1100);
@@ -219,7 +219,14 @@ test('system Reduce Motion clears the display pulse before motion resumes',async
  expect(await receive(send('display',{data:fx.data}))).toBe(true);
  const lamp=page.locator('.activity');await expect(lamp).toHaveClass(/state-pulse/);
  await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>window.__motionQueries.forEach(q=>{Object.defineProperty(q,'matches',{configurable:true,value:true});q.dispatchEvent(new Event('change'));}));await expect(lamp).not.toHaveClass(/state-pulse/);
- await page.emulateMedia({reducedMotion:'no-preference'});await expect(lamp).not.toHaveClass(/state-pulse/);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
+ // Release the forced match used to deliver the reduced-motion transition above.
+ await page.evaluate(()=>window.__motionQueries.forEach(q=>{
+  Reflect.deleteProperty(q,'matches');
+  q.dispatchEvent(new Event('change'));
+ }));
+ await expect(lamp).not.toHaveClass(/state-pulse/);
  fx.data.projection.rows[0].accounts[0].windows[0].remainingPercent=18;
  expect(await receive(send('display',{data:fx.data}))).toBe(true);await expect(lamp).toHaveClass(/state-pulse/);
 });

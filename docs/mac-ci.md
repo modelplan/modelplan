@@ -147,9 +147,30 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. D528 (owner, 2026-12-01) shrinks that list: the hosted GUI leg creates a temporary unlocked keychain
-(default for the job, deleted afterwards) so Keychain access raises no dialog, and a class moves to the hosted leg once it
-passes two runs in a row there. `D41KeychainJourneyTests` is the first one moved. Unset, the whole GUI leg runs on the GUI Mac as before.
+answers there. D528 (owner, 2026-12-01) shrinks that list: the hosted GUI leg creates a temporary unlocked keychain (default for the job, deleted afterwards) so Keychain access raises no dialog, and a class moves to the hosted leg once it passes two runs in a row there. `D41KeychainJourneyTests` is the first one moved. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
+and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
+dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
+slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
+later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
+`MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
+capacity and the existing five-minute hosted overflow. Non-GUI test legs stay on hosted Macs.
+
+"Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
+`ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
+`ownerGui` list: with none selected (a PR GUI dispatch of other classes) `native-owner-gui` is skipped instead of
+queueing for a GUI Mac, and modelplan-gates accepts that for a PR GUI run whose recorded plain class list holds no
+`ownerGui` class (rules.mjs `prGuiState`; a hashed record or an unreadable manifest keeps the pair required). A targeted
+dispatch checks the selected classes against main’s partition. A disagreement requires the whole owner GUI leg. The merge
+queue and the nightly select `full`, so they always run it. With `ownerGui` classes in scope and the GUI Macs down
+the leg keeps waiting while owner admission is enabled. When admission is disabled, a required owner leg produces an explicit failure unless approved deferral applies. Owner decision 2026-12-02: in the merge queue,
+when the GUI Macs have started no GUI job for 30 minutes (`MAC_CI_OWNER_DEFER_MINUTES`) while GUI work waits (a GUI job
+queued that long, with complete recent job evidence), `gui-pool` sets `deferred=true`; `native-owner-gui` is
+not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
+place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
+`rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
+`gui-deferral-alert` names the PRs deferred since the last nightly with a successful owner GUI job (error annotation, summary, an issue). A running or
+recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
+another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
 ## Ordinary owner Macs for headless workflows
 
