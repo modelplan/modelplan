@@ -371,7 +371,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		admitted := historyDiagnosticAdmission(root, a)
+		admitted := historyDiagnosticAdmission(id, root, a)
 		r := localusage.ReadHistoryCache(p.Cache, id, a, now)
 		state := diagnosticState(r.Availability)
 		if r.Availability == "ok" && r.Freshness != "fresh" {
@@ -390,12 +390,12 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if grant == "none" && a.Allowed {
 			grant = "granted"
 		}
-		rows = append(rows, ReaderDiagnostic{Provider: id + ":history", Detected: yesNo(detect.LocalRoot(root)), Consent: grant, Admitted: yesNo(admitted), State: state, Last: diagnosticAge(r.ObservedAt, now), Beta: true})
+		rows = append(rows, ReaderDiagnostic{Provider: id + ":history", Detected: yesNo(localusage.HistoryDetected(id, root)), Consent: grant, Admitted: yesNo(admitted), State: state, Last: diagnosticAge(r.ObservedAt, now), Beta: true})
 	}
 	rows = append(rows, importDiagnostics(p, policy, now)...)
 	a := p.ClaudeSessionAccess
 	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: diagnosticConsent(policy, "claude", consent.Local), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
-	if a != nil && historyDiagnosticAdmission(p.ClaudeSessionRoot, *a) {
+	if a != nil && historyDiagnosticAdmission("claude", p.ClaudeSessionRoot, *a) {
 		row.Admitted = "yes"
 		r := localusage.ReadProjectionCache(p.Cache, "claude", *a, now)
 		row.State, row.Last = diagnosticState(r.Availability), diagnosticAge(r.ObservedAt, now)
@@ -426,8 +426,11 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Provider < rows[j].Provider })
 	return rows
 }
-func historyDiagnosticAdmission(root string, a localusage.HistoryAccess) bool {
-	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && detect.LocalRoot(root) && (a.StillValid == nil || a.StillValid())
+
+// historyDiagnosticAdmission applies the production reader's own admission and liveness check;
+// Kimi's root is a path list that is live when any listed store is.
+func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) bool {
+	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryRootLive(tool == "kimi", root) && (a.StillValid == nil || a.StillValid())
 }
 
 // RefreshReaderDiagnostics is an explicit foreground read. Existing provider
@@ -441,7 +444,7 @@ func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error
 			return ctx.Err()
 		}
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		if historyDiagnosticAdmission(root, a) {
+		if historyDiagnosticAdmission(id, root, a) {
 			localusage.RefreshProductionHistory(ctx, home, p.Cache, id, now)
 		}
 	}
@@ -468,6 +471,14 @@ func diagnosticSessionDue(p Paths, now time.Time) bool {
 	return r.CapturedAt.IsZero() || !now.Before(r.CapturedAt.Add(5*time.Minute))
 }
 
+func codexImportRoots(codexHome string) []string {
+	var roots []string
+	for _, d := range speed.CodexImportDirs {
+		roots = append(roots, filepath.Join(codexHome, d))
+	}
+	return roots
+}
+
 // importDiagnostics: the Codex and Claude Code past-usage import (G3-112). It reads only
 // imported.json and presence metadata: never a log. Last is the age of the imported span's end.
 func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDiagnostic {
@@ -478,12 +489,19 @@ func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDia
 		claudeRoot = filepath.Join(home, ".claude")
 	}
 	var out []ReaderDiagnostic
-	for _, src := range []struct{ id, source, scope, root string }{
-		{"claude", "claude-code", consent.ScopeClaudeLocalHistory, filepath.Join(claudeRoot, "projects")},
-		{"codex", "codex", consent.ScopeCodexLocalHistory, filepath.Join(p.CodexHome, "sessions")},
+	for _, src := range []struct {
+		id, source, scope string
+		roots             []string
+	}{
+		{"claude", "claude-code", consent.ScopeClaudeLocalHistory, []string{filepath.Join(claudeRoot, "projects")}},
+		{"codex", "codex", consent.ScopeCodexLocalHistory, codexImportRoots(p.CodexHome)},
 	} {
+		detected := false
+		for _, r := range src.roots {
+			detected = detected || detect.LocalRoot(r)
+		}
 		admitted := p.Cache != "" && admission.State().AllowsScope(src.scope, admission.Mode()) && os.Getenv("MODELPLAN_HISTORY") != "off"
-		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detect.LocalRoot(src.root)), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
+		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detected), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 		if row.Consent == "none" && admitted {
 			row.Consent = "granted"
 		}

@@ -59,7 +59,7 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink){
   // CKP-STRIP-50: the last line of an overflowing strip is a button to the where page ("另有 3 个会话 ▸"); with no
   // session at all one grey line says so.
   if(sessions.length>shown.length)rows.push(`<button class="tl t-overflow" type="button" data-more="1">${esc(ht(locale,'host.moreSessions',{n:sessions.length-shown.length}))}</button>`);
-  else if(coverage==='local-last-seen'&&sessions.length===0)rows.push(`<span class="tl t-none">${esc(ht(locale,'host.noSessions'))}</span>`);
+  else if(coverage==='local-last-seen'&&sessions.length===0)rows.push(`<span class="tl t-none">${esc(ht(locale,'host.noSessions'))}</span>`,`<span class="tl t-hint">${esc(ht(locale,'host.noSessionsHint'))}</span>`);
   while(rows.length<count)rows.push('<span class="tl t-blank" aria-hidden="true"></span>');
   // macrev2-1024-3: a repaint keeps the keyboard focus on the same still-listed session (or the overflow button).
   const had=host.contains(document.activeElement)?document.activeElement as HTMLElement:null,keep=had?.dataset.session??(had?.dataset.more?'':null);

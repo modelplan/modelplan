@@ -143,9 +143,10 @@ test('b7-owner-11k the merged bucket opens the sessions of every project it hold
 test('b7-owner-3 a session without a title reads tool, project and start time, never identical "Untitled session" rows',()=>{
  const html=where.render(wdata(win()),wui({where:'time'}));
  assert.doesNotMatch(html,/Untitled session/);
- const rows=[...html.matchAll(/data-session="(\d+)"[^>]*>.*?<span class="wd-n">(?:<b[^>]*>[^<]*<\/b>)?([^<]*)</g)].map(m=>[m[1],m[2]]);
+ const rows=[...html.matchAll(/data-session="(\d+)"[^>]*>.*?<span class="wd-n"><span class="wu-l1">(?:<b[^>]*>[^<]*<\/b>)?([^<]*)</g)].map(m=>[m[1],m[2]]);
  const label=ref=>rows.find(x=>x[0]===ref)[1];
- assert.match(label('1111111111111111'),/^Codex · alpha · \d\d:\d\d$/);
+ assert.match(label('1111111111111111'),/^Codex · \d\d:\d\d$/,'b8-owner-64: the project is on line 2 only');
+ assert.match(html,/data-session="1111111111111111"[\s\S]*?<small class="wu-meta">alpha · /);
  assert.notEqual(label('1111111111111111'),label('2222222222222222'),'different starts, different names');
  assert.equal(label('3333333333333333'),'Fix the tape','a real title wins');
 });

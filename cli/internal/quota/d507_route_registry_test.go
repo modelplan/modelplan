@@ -168,8 +168,20 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		}
 		switch r.Status {
 		case "unmigrated":
-			if r.Note == "" || r.Authority != nil || r.Replay != nil {
-				t.Errorf("%s: an unmigrated route carries a note and no authority or replay yet", where)
+			if r.Note == "" || r.Replay != nil {
+				t.Errorf("%s: an unmigrated route carries a note and no replay yet", where)
+			}
+			// The per-tool table (2026-12-02) may name the primary before the route migrates: the pin, licence and file are
+			// checked like a pilot's, but line ranges wait for the migration.
+			if a := r.Authority; a != nil {
+				if registryPanel[a.App] == "" || registryPanel[a.App] != a.Repo || !registrySHA.MatchString(a.Commit) || !registryLicences[a.Licence] || len(a.Files) == 0 {
+					t.Errorf("%s: unmigrated authority %s needs a panel app and repo, a full commit, a licence we can port from and files", where, a.App)
+				}
+				for _, f := range a.Files {
+					if f.Path == "" || strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, "..") || f.Covers == "" {
+						t.Errorf("%s: authority file %+v needs a relative path and what it covers", where, f)
+					}
+				}
 			}
 			for _, app := range r.Upstream {
 				if registryPanel[app] == "" {
