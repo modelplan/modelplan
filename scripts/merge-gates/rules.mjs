@@ -13,6 +13,7 @@
 import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
+import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
@@ -559,7 +560,7 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 const REFERENCE_MAP = referenceMap;
 const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
-export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy" });
+export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
 const REFERENCE_REF = /^([0-9a-f]{7,40}|v?[0-9][A-Za-z0-9._-]*)$/;
 
@@ -591,8 +592,10 @@ export function parseReference(body) {
 }
 
 // null when the PR is out of scope or declares an allowed reference; else why it falls short.
-export function referenceProblem(pr, paths) {
-  const groups = referenceGroups(paths);
+// gated: true checks only the port-gated groups, false only the advisory ones, null all (macrev2-1410-2: a mixed PR keeps the
+// widget and shell groups advisory).
+export function referenceProblem(pr, paths, gated = null) {
+  const groups = referenceGroups(paths).filter((g) => gated === null || Boolean(g.portGate) === gated);
   if (!groups.length) return null;
   const names = groups.map((g) => g.name).join(" + ");
   const { declared, refs, none, malformed } = parseReference(pr.body);
@@ -602,6 +605,175 @@ export function referenceProblem(pr, paths) {
   const used = new Set(refs.map((r) => r.app));
   const bad = groups.find((g) => !g.apps.some((a) => used.has(a)));
   return bad ? `${bad.name} PR must follow one of ${bad.apps.join(", ")} (D239); got ${[...used].join(", ")}` : null;
+}
+
+// ---- Port gate (D507, owner 2026-12-02: "port the reference, do not invent") ----
+// A group marked "portGate" in reference-map.json (the reader group) is enforced. Besides the Reference: line the body needs
+//   Ported from:
+//   - <app>@<sha> <path>:<function> -> <our path>:<function>      (one line per ported behaviour)
+//   Deviations: none      (or one line per deviation, each with its reason: "... because ...", "... - ...", "reason: ...")
+// Every cited <app>@<sha> <path> must exist in the app's repository at that sha (port-refs.mjs resolves them; evaluate.mjs
+// passes the result as refs). "Reference: none (...)" passes only with the PORT_NONE_LABEL label, applied by the coordinator.
+export const PORT_NONE_LABEL = "reference-none-ok";
+const PORTED_LINE = /^\s*\*{0,2}Ported from(?::\*{0,2}|\*{0,2}:)\s*/i;
+const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
+const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
+const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
+const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
+
+// The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
+// blank line, a heading or another "Name:" line. HTML comments (the PR template's) are ignored. null: no such line.
+function blockLines(body, re) {
+  const ls = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, ""));
+  const i = ls.findIndex((l) => re.test(l));
+  if (i < 0) return null;
+  const first = ls[i].replace(re, "").replace(/\*+\s*$/, "").trim();
+  const out = first ? [first] : [];
+  let j = i + 1;
+  if (!first) while (j < ls.length && !ls[j].trim()) j++;
+  for (; j < ls.length && ls[j].trim(); j++) {
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    out.push(ls[j].replace(BULLET, "").trim());
+  }
+  return out;
+}
+
+const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
+
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+export function parsePorted(body) {
+  const block = blockLines(body, PORTED_LINE);
+  if (block === null) return { declared: false, entries: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  const entries = [];
+  for (const l of block) {
+    const m = PORTED_ENTRY.exec(l);
+    const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
+    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
+      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+    entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
+  }
+  return { declared: true, entries, malformed: null };
+}
+
+// {declared, none, items, malformed}
+export function parseDeviations(body) {
+  const block = blockLines(body, DEVIATIONS_LINE);
+  if (block === null) return { declared: false, none: false, items: [], malformed: null };
+  if (!block.length) return { declared: true, none: false, items: [], malformed: "is empty" };
+  if (block.length === 1 && /^none\.?$/i.test(block[0])) return { declared: true, none: true, items: [], malformed: null };
+  const bad = block.find((l) => /^none\b/i.test(l) || !REASON_MARK.test(l));
+  return { declared: true, none: false, items: block, malformed: bad === undefined ? null : `needs a reason on '${bad.slice(0, 60)}' (because ..., - ..., reason: ...) or 'Deviations: none'` };
+}
+
+// The distinct citations a body names (valid lines only), for the caller to resolve.
+// Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
+export function portCitations(body) {
+  const out = new Map();
+  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  const ref = parseReference(body);
+  for (const r of ref.refs) {
+    const repo = repoOf(r.app);
+    if (!repo) continue;
+    for (const raw of r.paths) {
+      const path = raw.replace(/:\d+(?:-\d+)?$/, "");
+      const key = `${r.app}@${r.ref} ${path}`;
+      if (!out.has(key)) out.set(key, { app: r.app, repo, sha: r.ref, path, key });
+    }
+  }
+  return [...out.values()];
+}
+export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGate);
+
+// ---- Per-tool reference (D507, owner 2026-12-02) ----
+// reference-map.json "tools": tool -> aspect (quota, credential, local, reset, activity) -> path regexes, a primary and a secondary
+// reference. In "toolScope" every changed path (tests and Markdown aside) must match a tool aspect or a "shared" regex. A tool path
+// needs its aspect's PRIMARY app in "Ported from:"; the secondary alone needs a Deviations line naming the primary. A path that
+// matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
+// "Tool: <tool>/<aspect>".
+const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
+const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
+const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
+const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
+export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
+const TOOL_LINE = /^\s*\*{0,2}Tool(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i;
+
+// The "Tool: <tool>/<aspect>[, ...]" declarations of a body: {declared: [{tool, aspect, ok}]}.
+export function parseToolDecl(body) {
+  const line = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, "")).map((l) => TOOL_LINE.exec(l)).find(Boolean);
+  const declared = (line?.[1] ?? "").split(/[,\s]+/).filter(Boolean).map((s) => {
+    const [tool, aspect] = s.toLowerCase().split("/");
+    return { tool, aspect, entry: TOOL_ASPECTS.find((a) => a.tool === tool && a.aspect === aspect) ?? null };
+  });
+  return { declared };
+}
+
+// Why the changed paths fall short of the per-tool rule, or null. Evidence is per changed file: a Ported from line must name the
+// file as its destination (our path) and cite the primary of the file's part (macrev2-1410-8). A path that is neither mapped to a
+// tool nor shared is a new adapter and fails whatever Tool: line the body has (macrev2-1410-7); Tool: only binds a shared file.
+export function toolProblem(pr, paths) {
+  const scoped = [...new Set(paths)].filter((p) => TOOL_SCOPE.some((re) => re.test(p)) && !TOOL_EXEMPT.test(p));
+  if (!scoped.length) return null;
+  const { declared } = parseToolDecl(pr.body);
+  const unknownDecl = declared.filter((d) => !d.entry);
+  const named = declared.filter((d) => d.entry).map((d) => d.entry);
+  const entries = parsePorted(pr.body).entries;
+  const deviations = parseDeviations(pr.body);
+  const notes = [];
+  for (const p of scoped) {
+    const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
+    const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (shared && !named.length) {
+      if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
+      continue;
+    }
+    const cands = own.length ? own : named;
+    const here = entries.filter((e) => e.ours === p);
+    const label = cands.map((c) => `${c.tool}/${c.aspect}`).join(" or ");
+    const primary = [...new Set(cands.map((c) => c.primary.app))].join(" or ");
+    if (here.some((e) => cands.some((c) => c.primary.app === e.app))) continue;
+    const second = here.some((e) => cands.some((c) => c.secondary?.app === e.app));
+    const why = deviations.items.some((d) => cands.some((c) => d.toLowerCase().includes(c.primary.app.toLowerCase())));
+    if (second && why) continue;
+    notes.push(second ? `${p} (${label}) cites only the secondary: add a Deviations line naming ${primary} and why`
+      : `${p} (${label}) needs a Ported from line with it as destination, citing ${cands.map((c) => `${c.primary.app} ${c.primary.file}`).join(" or ")}`);
+  }
+  return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
+}
+
+// {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
+// "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
+export function portProblem(pr, paths, refs = null) {
+  if (!portTouch(paths)) return null;
+  const names = referenceGroups(paths).filter((g) => g.portGate).map((g) => g.name).join(" + ");
+  const fail = (why) => ({ fail: why, pending: null });
+  const ref = parseReference(pr.body);
+  if (!ref.declared) return fail(`${names} PR: no Reference: line (D239)`);
+  if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
+  if (ref.none) {
+    const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
+    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+  }
+  const app = referenceProblem(pr, paths, true);
+  if (app) return fail(app);
+  const ported = parsePorted(pr.body);
+  if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
+  if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const dev = parseDeviations(pr.body);
+  if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
+  if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
+  const tool = toolProblem(pr, paths);
+  if (tool) return fail(tool);
+  const cites = portCitations(pr.body);
+  if (cites.length > PORT_CITATION_LIMIT) return fail(`${cites.length} distinct citations in Reference: and Ported from: (D507); the gate resolves at most ${PORT_CITATION_LIMIT}, so cite fewer files`);
+  const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
+  const missing = cites.filter((c) => get(c.key) === "missing");
+  if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const unknown = cites.filter((c) => get(c.key) !== "ok");
+  return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }
 
 // ---- Trains ----
@@ -780,7 +952,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -848,17 +1020,20 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const refNote = referenceProblem(pr, paths);
+  const port = portProblem(pr, paths, portRefs);
+  const refNote = referenceProblem(pr, paths, false);
   if (refNote) notes.push(refNote);
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
+  if (port?.fail) return res(FAILURE, say(port.fail), extra);
   const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
   if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
+  if (port?.pending) return res(PENDING, say(port.pending), extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
