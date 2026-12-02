@@ -31,6 +31,28 @@ export function decide({ label, ownerValue = "owner", capacity = 2, force = "", 
   return free > 0 ? { pool: ownerValue, reason: `${free} of ${capacity} ${label} slot(s) free by job count (no runner token)` } : { pool: "hosted", reason: `${running.length} running + ${queued.length} queued jobs fill ${capacity} ${label} slot(s)` };
 }
 
+// Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
+// Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or every runner
+// offline with a runner token). A running GUI job, or one started inside the window, means the Macs work: the leg waits.
+export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
+  const win = deferMinutes * 60000;
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
+  const busy = mine.filter((j) => j.status === "in_progress" || (j.started_at && now - Date.parse(j.started_at) < win));
+  if (busy.length) return { defer: false, reason: `a ${label} job started within ${deferMinutes} min: the Macs work, the leg waits` };
+  const stale = mine.filter((j) => j.status === "queued" && now - Date.parse(j.created_at) >= win);
+  if (stale.length) return { defer: true, reason: `${stale.length} ${label} job(s) queued for ${deferMinutes}+ min and none started in that time` };
+  const known = (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
+  if (known.length && !known.some((r) => r.status === "online")) return { defer: true, reason: `every ${label} runner is offline and no job started for ${deferMinutes} min` };
+  return { defer: false, reason: "no evidence that the GUI Macs are down: the leg waits" };
+}
+
+// Main's gate must be able to verify a deferral before any run defers (the D488 rollout rule).
+export const OWNER_DEFER_MARKER = 'export const GUI_OWNER_DEFER_MARKER = "D530-v1";';
+export async function mainSupportsDeferral(repo, token) {
+  const blob = await api(`https://api.github.com/repos/${repo}/contents/scripts/merge-gates/rules.mjs?ref=main`, token);
+  return Buffer.from(String(blob?.content ?? ""), "base64").toString("utf8").split("\n").includes(OWNER_DEFER_MARKER);
+}
+
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
 // selection (merge queue, nightly, main) always has; an unreadable manifest or selection counts as needed.
@@ -61,14 +83,15 @@ export async function readJobs(repo, token) {
 async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || 2), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "" };
-  let result;
+  let result, jobs = [], runners = null;
   try {
-    if (opts.force === "hosted" || opts.force === ownerValue) result = decide(opts);
+    const forced = opts.force === "hosted" || opts.force === ownerValue;
+    if (forced && env.EVENT_NAME !== "merge_group") result = decide(opts);
     else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN);
-      let runners = null;
+      jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN);
       if (env.RUNNERS_TOKEN) { try { runners = (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runners?per_page=100`, env.RUNNERS_TOKEN)).runners; } catch (e) { console.log(`runner list unreadable (${e.message}); using job counts`); } }
       result = decide({ ...opts, jobs, runners });
+      if (forced) result = { ...result, pool: opts.force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input", down: false };
     }
   } catch (e) { result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` }; }
   console.log(`pool=${result.pool} (${result.reason})`);
@@ -80,7 +103,16 @@ async function main(env) {
     const needed = ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
     summary.push(needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
-    if (needed && result.pool === "hosted" && result.down) {
+    let deferred = false;
+    if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue) {
+      try {
+        const d = ownerDeferral({ label, deferMinutes: Number(env.DEFER_MINUTES || 30), jobs, runners, ownRunId: opts.ownRunId });
+        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
+        else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
+      } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
+    }
+    out.push(`deferred=${deferred}`);
+    if (needed && result.pool === "hosted" && result.down && !deferred) {
       const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down or saturated: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);
     }

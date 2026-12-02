@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { decide, ownerGuiNeeded } from "../ci-pool/select.mjs";
+import { decide, ownerDeferral, ownerGuiNeeded } from "../ci-pool/select.mjs";
+import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
 
 const L = "modelplan-mac-gui", now = Date.parse("2026-12-02T12:00:00Z");
 const job = (status, minutesAgo = 1, extra = {}) => ({ status, labels: ["self-hosted", L], created_at: new Date(now - minutesAgo * 60000).toISOString(), run_id: 1, ...extra });
@@ -90,4 +91,62 @@ test("mac-compile.yml: plan selects the pool for workflow_run, a dispatch keeps 
   assert.match(plan, /LABEL: modelplan-compile\n/);
   assert.match(plan, /\n      actions: read\n/);
   assert.match(plan, /github\.event_name == 'workflow_run'/);
+});
+
+const started = (minutesAgo, status = "completed") => ({ ...job(status, 90), started_at: new Date(now - minutesAgo * 60000).toISOString() });
+
+test("owner leg deferral: only when no GUI job started for 30 minutes while GUI work waits", () => {
+  const d = (jobs, runners = null) => ownerDeferral({ label: L, now, jobs, runners, ownRunId: 99 });
+  assert.equal(d([job("queued", 31)]).defer, true, "queued 31 min, nothing started");
+  assert.equal(d([job("queued", 29)]).defer, false, "queued 29 min: still waiting");
+  assert.equal(d([job("queued", 40), job("in_progress", 50)]).defer, false, "a GUI job is running: the Macs work");
+  assert.equal(d([job("queued", 40), started(10)]).defer, false, "a GUI job started 10 min ago");
+  assert.equal(d([job("queued", 40), started(45)]).defer, true, "the last start was 45 min ago");
+  assert.equal(d([]).defer, false, "idle and healthy: no deferral, the leg just runs");
+  assert.equal(d([], [runner("offline", false)]).defer, true, "every runner offline (runner token), nothing started");
+  assert.equal(d([started(5)], [runner("offline", false)]).defer, false);
+  assert.equal(d([job("queued", 40, { run_id: 99 })]).defer, false, "this run's own jobs do not count");
+});
+
+test("a deferral is recorded by the job, the gate accepts nothing else", async () => {
+  const R = await import("../merge-gates/rules.mjs");
+  const step = (conclusion) => ({ name: R.GUI_OWNER_DEFER_STEP, conclusion });
+  const queueScope = { name: "queue-scope", conclusion: "success", steps: [] };
+  const hosted = { name: "native-hosted (macos-15) / native-hosted-gui (macos-15)", conclusion: "success" };
+  const deferral = (c = "success", sc = c) => ({ name: R.GUI_OWNER_DEFER_JOB, conclusion: c, steps: [step(sc)] });
+  assert.equal(R.guiLegState([queueScope, hosted, deferral()]).state, R.SUCCESS, "hosted green + recorded deferral");
+  assert.equal(R.guiLegState([queueScope, hosted]).state, R.FAILURE, "no owner leg and no record");
+  assert.equal(R.guiLegState([queueScope, deferral()]).state, R.FAILURE, "the hosted half must still run");
+  assert.equal(R.guiLegState([queueScope, { ...hosted, conclusion: "failure" }, deferral()]).state, R.FAILURE, "a failed hosted half");
+  assert.equal(R.guiLegState([queueScope, hosted, deferral("skipped")]).state, R.FAILURE, "a skipped deferral job is not a record");
+  assert.equal(R.guiLegState([queueScope, hosted, deferral("success", "skipped")]).state, R.FAILURE, "the recording step must have run");
+  assert.equal(R.guiLegState([queueScope, hosted, { ...deferral(), name: "gui-owner-deferral-x" }]).state, R.FAILURE, "only the exact job name");
+  assert.equal(R.coverGuiState([{ name: "gui-scope", conclusion: "success" }, hosted, deferral()]).state, R.PENDING, "a deferred run never covers another group");
+});
+
+test("nightly alert names the PRs deferred since the last green nightly", async () => {
+  const run = (id, pr, min) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: "f".repeat(40), created_at: new Date(now - min * 60000).toISOString() });
+  const deferred = new Set([1, 3]);
+  const list = await collectDeferrals({ runs: [run(1, 11, 60), run(2, 12, 50), run(3, 13, 600)], jobsOf: async (r) => deferred.has(r.id) ? [{ name: "gui-owner-deferral", conclusion: "success" }] : [{ name: "gui-owner-deferral", conclusion: "skipped" }], sinceMs: now - 120 * 60000 });
+  assert.deepEqual(list.map((x) => x.pr), [11], "run 2 was not deferred, run 3 predates the last green nightly");
+  assert.match(alertText(list), /#11 \(ffffffff, run 1\)/);
+  assert.match(alertText([]), /no merge-queue owner GUI leg was deferred/);
+  assert.equal(prOfQueueBranch("gh-readonly-queue/main/pr-77-deadbeef"), 77);
+  assert.equal(prOfQueueBranch("main"), null);
+  assert.equal(lastGreenNightly([{ id: 5, event: "schedule", conclusion: "success", created_at: "2026-12-01T09:23:00Z" }, { id: 6, event: "schedule", conclusion: "failure", created_at: "2026-12-02T09:23:00Z" }, { id: 7, event: "schedule", conclusion: "success", created_at: "2026-12-03T09:23:00Z" }], 7), Date.parse("2026-12-01T09:23:00Z"));
+});
+
+test("desktop.yml: the deferral job, the owner leg guard and the nightly alert", () => {
+  const text = read(".github/workflows/desktop.yml");
+  assert.ok(job_(text, "native-owner-gui").includes("needs.gui-pool.outputs.deferred != 'true'"));
+  const def = job_(text, "gui-owner-deferral");
+  assert.ok(def.includes("github.event_name == 'merge_group' && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred == 'true'"));
+  assert.match(def, /- name: Owner GUI leg deferred to the nightly main GUI run\n/);
+  assert.match(def, /pr=.*head=.*classes=/);
+  const pool = job_(text, "gui-pool");
+  assert.match(pool, /EVENT_NAME: \$\{\{ github\.event_name \}\}/);
+  const alert = job_(text, "gui-deferral-alert");
+  assert.match(alert, /github\.event_name == 'schedule'/);
+  assert.match(alert, /node scripts\/ci-pool\/deferrals\.mjs/);
+  assert.match(read("scripts/merge-gates/rules.mjs"), /^export const GUI_OWNER_DEFER_MARKER = "D530-v1";$/m);
 });

@@ -943,7 +943,9 @@ export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
 export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
-  const leg = guiPoolState(jobs);
+  // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
+  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -969,6 +971,12 @@ export const GUI_COVER_MARKER = "D524-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
+// of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
+export const GUI_OWNER_DEFER_MARKER = "D530-v1";
+export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {

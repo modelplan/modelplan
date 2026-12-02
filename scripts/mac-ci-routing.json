@@ -17,7 +17,7 @@
       "via": "trusted-mac",
       "os": "macos-latest",
       "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts)",
-      "snapshot": "4721ab591fdc58bd"
+      "snapshot": "3e458965e29ebdd6"
     },
     {
       "workflow": "desktop.yml",

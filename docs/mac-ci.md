@@ -162,8 +162,15 @@ PR-triggered run; its 5-minute hosted overflow stays. Non-GUI test legs stay on 
 queueing for a GUI Mac, and modelplan-gates accepts that for a PR GUI run whose recorded plain class list holds no
 `ownerGui` class (rules.mjs `prGuiState`; a hashed record or an unreadable manifest keeps the pair required). The merge
 queue and the nightly select `full`, so they always run it. With `ownerGui` classes in scope and the GUI Macs down
-the leg keeps waiting (no silent skip); the `gui-pool` job summary and a warning annotation say so. Whether such a
-leg may instead be deferred to the post-merge main GUI run is the owner's separate decision.
+the leg keeps waiting (no silent skip); the `gui-pool` job summary and a warning annotation say so. Owner decision 2026-12-02: in the merge queue,
+when the GUI Macs have started no GUI job for 30 minutes (`MAC_CI_OWNER_DEFER_MINUTES`) while GUI work waits (a GUI job
+queued that long, or every runner offline with the runner token), `gui-pool` sets `deferred=true`; `native-owner-gui` is
+not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
+place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
+`rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
+`gui-deferral-alert` names the PRs deferred since the last green nightly (error annotation, summary, an issue). A running or
+recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
+another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
 ## Ordinary owner Macs for headless workflows
 
