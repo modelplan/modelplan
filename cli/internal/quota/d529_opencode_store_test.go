@@ -767,3 +767,103 @@ func TestReview1388ImmediateRestartRemovesAbandonedCopy(t *testing.T) {
 		t.Fatalf("copies left behind: %v", left)
 	}
 }
+
+// macrevb-1388-9 (round 5): a reader killed while it removes its copy (here, right before the database copy is
+// deleted) never leaves a copy that startup keeps. The database and sidecars go first and the owner marker last, so
+// the interrupted directory still has its marker (free, its process is gone) and the database; a directory whose
+// marker is gone is an orphan as well. Immediate startup removes both and keeps a separate live reader's copy.
+func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
+	if os.Getenv("MP1388_KILLED_IN_REMOVAL") == "1" {
+		// The child: reads, then is killed from the removal hook before the database copy is deleted.
+		detect.OpenCodeDBRemoveHook = func(p string) {
+			if filepath.Base(p) == ".owner" {
+				t.Fatal("the owner marker was removed before the database copy")
+			}
+			if filepath.Base(p) == "opencode.db" {
+				pr, _ := os.FindProcess(os.Getpid())
+				_ = pr.Kill()
+				select {}
+			}
+		}
+		_ = openCodeGoStoredKey()
+		t.Fatal("the reader was not killed")
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("OpenCode's store is read on macOS and Linux")
+	}
+	isolateHome(t)
+	store := d529StoreDir(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	w, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"removal-go-key"}', 1)`} {
+		if _, err := w.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	copies := func() []string {
+		m, _ := filepath.Glob(filepath.Join(tmp, "modelplan-opencode-*"))
+		return m
+	}
+	ready, release, got := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	detect.OpenCodeDBCopyHook = func() { close(ready); <-release }
+	defer func() { detect.OpenCodeDBCopyHook = nil }()
+	go func() { got <- openCodeGoStoredKey() }()
+	<-ready
+	live := copies()
+	if len(live) != 1 {
+		t.Fatalf("live reader copies: %v", live)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestReview1388InterruptedRemovalIsFinishedAtNextStart$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "MP1388_KILLED_IN_REMOVAL=1")
+	if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "owner marker was removed") {
+		t.Fatalf("the reader process was not killed during its removal: %v %s", err, out)
+	}
+	var interrupted string
+	for _, c := range copies() {
+		if c != live[0] {
+			interrupted = c
+		}
+	}
+	if interrupted == "" {
+		t.Fatalf("precondition: the interrupted removal left no copy (%v)", copies())
+	}
+	for _, name := range []string{".owner", "opencode.db"} {
+		if _, err := os.Lstat(filepath.Join(interrupted, name)); err != nil {
+			t.Fatalf("interrupted removal: %s missing (%v); the marker must outlive the database copy", name, err)
+		}
+	}
+	// The state a removal in the old order left: marker gone, database kept, just now.
+	markerless := filepath.Join(tmp, "modelplan-opencode-999999-1-x")
+	if err := os.MkdirAll(markerless, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(markerless, "opencode.db"), []byte("removal-go-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	detect.RemoveStaleOpenCodeDBCopies(time.Now()) // immediate restart
+	for _, c := range []string{interrupted, markerless} {
+		if _, err := os.Lstat(c); !os.IsNotExist(err) {
+			t.Fatalf("immediate cleanup retained %s", filepath.Base(c))
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(live[0], "opencode.db")); err != nil {
+		t.Fatalf("startup removed a live reader's copy: %v", err)
+	}
+	close(release)
+	if key := <-got; key != "removal-go-key" {
+		t.Fatalf("live reader key = %q", key)
+	}
+	if left := copies(); len(left) != 0 {
+		t.Fatalf("copies left behind: %v", left)
+	}
+}

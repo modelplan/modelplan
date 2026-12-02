@@ -97,9 +97,8 @@ const openCodeDBCopyAttempts = 3
 // process ends, however it ends, so a free lock means the owner is gone (macrevb-1388-9, round 4).
 const openCodeDBCopyOwnerFile = ".owner"
 
-// openCodeDBCopyUnownedAge: a directory with no owner file (its process ended between creating it and creating the
-// lock, before any credential byte was copied) is removed once it is this old.
-const openCodeDBCopyUnownedAge = time.Minute
+// OpenCodeDBRemoveHook, when set (tests only), runs before each entry of a copy directory is removed.
+var OpenCodeDBRemoveHook func(path string)
 
 // openCodeDBCopyStart identifies this process run in the names of its copy directories, with its pid.
 var openCodeDBCopyStart = time.Now().UnixNano()
@@ -128,12 +127,12 @@ func WithOpenCodeDBCopy(path string, read func(*sql.DB) error) (ok bool, err err
 			return false, nil
 		}
 		if !consistent {
-			os.RemoveAll(dir)
+			removeOpenCodeCopyDir(dir)
 			release()
 			continue
 		}
 		ok, err := readOpenCodeDBCopy(filepath.Join(dir, "opencode.db"), read)
-		os.RemoveAll(dir)
+		removeOpenCodeCopyDir(dir)
 		release()
 		return ok, err
 	}
@@ -149,22 +148,29 @@ func copyOpenCodeDB(path string) (dir string, release func(), consistent bool) {
 	if !dbBefore.exists || dbBefore.err || walBefore.err {
 		return "", nil, false
 	}
-	dir, err := os.MkdirTemp("", fmt.Sprintf("%s%d-%d-", openCodeDBCopyPrefix, os.Getpid(), openCodeDBCopyStart))
-	if err != nil {
+	// The owner lock is held before any credential byte is copied. A directory without its marker is an orphan to any
+	// cleanup, so one that removed this directory before the marker existed makes the lock fail: try a new directory.
+	var unlock func()
+	for try := 0; try < openCodeDBCopyAttempts && unlock == nil; try++ {
+		d, err := os.MkdirTemp("", fmt.Sprintf("%s%d-%d-", openCodeDBCopyPrefix, os.Getpid(), openCodeDBCopyStart))
+		if err != nil {
+			return "", nil, false
+		}
+		u, held, err := lockOpenCodeCopyOwner(filepath.Join(d, openCodeDBCopyOwnerFile), true)
+		if err != nil || !held {
+			removeOpenCodeCopyDir(d)
+			continue
+		}
+		dir, unlock = d, u
+	}
+	if unlock == nil {
 		return "", nil, false
 	}
-	release = func() {}
-	fail := func() (string, func(), bool) { os.RemoveAll(dir); release(); return "", nil, false }
+	release = unlock
+	fail := func() (string, func(), bool) { removeOpenCodeCopyDir(dir); release(); return "", nil, false }
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fail()
 	}
-	// The owner lock is held before any credential byte is copied. A cleanup that removed the directory before the lock
-	// was taken makes the copy below fail (the directory is gone), never a copy outside a locked directory.
-	unlock, held, err := lockOpenCodeCopyOwner(filepath.Join(dir, openCodeDBCopyOwnerFile), true)
-	if err != nil || !held {
-		return fail()
-	}
-	release = unlock
 	copyPath := filepath.Join(dir, "opencode.db")
 	copied, err := copyRegular(path, copyPath)
 	if err != nil {
@@ -225,7 +231,8 @@ func (a openCodeFileStat) same(b openCodeFileStat) bool {
 // their age (macrevb-1388-9, round 4): a process that ended between copying and its own cleanup. It runs at startup
 // and before every read. Each copy directory is named modelplan-opencode-<pid>-<start>-* and holds an owner lock for
 // as long as its process is reading; a directory whose lock can be taken has no live owner and is removed while the
-// lock is held, and a live reader's directory (lock held, in this or another process) is never touched. Pid reuse
+// lock is held, a directory without a marker is an orphan and removed, and a live reader's directory (lock held, in
+// this or another process) is never touched. Pid reuse
 // cannot keep an orphan alive: the lock, not the pid, decides. Symbolic links are never followed or removed.
 func RemoveStaleOpenCodeDBCopies(now time.Time) {
 	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), openCodeDBCopyPrefix+"*"))
@@ -236,9 +243,7 @@ func RemoveStaleOpenCodeDBCopies(now time.Time) {
 		}
 		owner := filepath.Join(m, openCodeDBCopyOwnerFile)
 		if ofi, err := os.Lstat(owner); os.IsNotExist(err) {
-			if now.Sub(fi.ModTime()) >= openCodeDBCopyUnownedAge {
-				os.RemoveAll(m) // ended before taking its lock: nothing was copied into it
-			}
+			removeOpenCodeCopyDir(m) // no marker: an orphan (a removal interrupted after its marker), never a fresh copy
 			continue
 		} else if err != nil || !ofi.Mode().IsRegular() {
 			continue
@@ -247,9 +252,33 @@ func RemoveStaleOpenCodeDBCopies(now time.Time) {
 		if err != nil || !gone {
 			continue // a live reader holds it
 		}
-		os.RemoveAll(m)
+		removeOpenCodeCopyDir(m)
 		unlock()
 	}
+}
+
+// removeOpenCodeCopyDir removes a copy directory in an order a kill cannot turn into a retained copy (macrevb-1388-9,
+// round 5): the database copy and its sidecars first, the owner marker last, then the empty directory. Interrupted
+// at any point, the directory still has its marker (free once its process is gone) or has nothing left but the marker
+// or itself, and the next startup or read removes it.
+func removeOpenCodeCopyDir(dir string) {
+	owner := filepath.Join(dir, openCodeDBCopyOwnerFile)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() == openCodeDBCopyOwnerFile {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if OpenCodeDBRemoveHook != nil {
+			OpenCodeDBRemoveHook(p)
+		}
+		os.RemoveAll(p)
+	}
+	if OpenCodeDBRemoveHook != nil {
+		OpenCodeDBRemoveHook(owner)
+	}
+	os.Remove(owner)
+	os.Remove(dir)
 }
 
 // copyRegular copies src (opened read-only, a regular file only) to a new 0600 dst. A missing src is not copied

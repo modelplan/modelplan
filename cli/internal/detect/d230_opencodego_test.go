@@ -196,7 +196,7 @@ func TestD230OpenCodeGoEntryInLiveWALIsFoundOnceCheckpointed(t *testing.T) {
 
 // Startup and every read remove private copies whose owner process is gone, whatever their age (macrevb-1388-9,
 // round 4): only ModelPlan's own prefix, only directories (never a symbolic link), never one whose owner lock is held
-// by a live reader, however old; a directory with no owner file yet is removed only once it is a minute old.
+// by a live reader, however old; a directory without its owner marker is an orphan and removed at any age.
 func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("owner locks are read on macOS and Linux")
@@ -239,12 +239,12 @@ func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	RemoveStaleOpenCodeDBCopies(now)
-	for _, p := range []string{orphanFresh, orphanOld, unownedOld} {
+	for _, p := range []string{orphanFresh, orphanOld, unownedOld, unownedFresh} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s: a copy whose owner is gone was kept", filepath.Base(p))
 		}
 	}
-	for _, p := range []string{unownedFresh, filepath.Join(live, "opencode.db"), other, link, filepath.Join(target, "opencode.db")} {
+	for _, p := range []string{filepath.Join(live, "opencode.db"), other, link, filepath.Join(target, "opencode.db")} {
 		if _, err := os.Lstat(p); err != nil {
 			t.Fatalf("%s was removed: %v", p, err)
 		}
