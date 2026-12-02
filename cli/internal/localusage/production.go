@@ -102,6 +102,31 @@ func HistoryRootLive(multi bool, root string) bool {
 	return detect.LocalRoot(root)
 }
 
+// HistoryRootList splits a compiled history root into its stores. Only Kimi's root is a path list.
+func HistoryRootList(tool, root string) []string {
+	if tool == "kimi" {
+		return filepath.SplitList(root)
+	}
+	return []string{root}
+}
+
+// HistoryDetected is the live check the diagnostics and the reader share: Kimi is detected when
+// any listed store exists; Gemini only when its own sign-in file or chat history exists, because
+// Google Antigravity also creates ~/.gemini (G3-104); every other tool needs its root directory.
+func HistoryDetected(tool, root string) bool {
+	switch tool {
+	case "kimi":
+		return HistoryRootLive(true, root)
+	case "gemini":
+		if detect.LocalRoot(filepath.Join(root, "tmp")) {
+			return true
+		}
+		info, err := os.Lstat(filepath.Join(root, "oauth_creds.json"))
+		return err == nil && info.Mode().IsRegular()
+	}
+	return detect.LocalRoot(root)
+}
+
 // ProductionHistoryAccess resolves consent and a compiled local root. It reads
 // no source content. Read-only callers never create an installation key.
 func ProductionHistoryAccess(home, tool string, createKey bool) (string, HistoryAccess) {
