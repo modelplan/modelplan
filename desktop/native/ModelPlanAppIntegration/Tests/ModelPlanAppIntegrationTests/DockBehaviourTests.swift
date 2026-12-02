@@ -567,7 +567,7 @@ import ModelPlanSettings
         // The catalogue explicitly makes capture hiding unavailable; there is no editable setting to apply.
         XCTAssertThrowsError(try SettingsB21Edit(key: .captureHiding, value: "true"))
         let covered: Set<SettingKey> = [.showDock, .autoHide, .reveal, .magnification, .size, .showPercentages,
-            .percentageMode, .percentagePin, .redBelow, .sliverAlert, .dockDisplay, .dockEdge, .dockPosition,
+            .percentageMode, .percentagePin, .redBelow, .yellowBelow, .sliverAlert, .dockDisplay, .dockEdge, .dockPosition,
             .fullscreen, .captureHiding, .activeDisplay]
         XCTAssertEqual(Set(Settings65Homes.dock.flatMap(\.keys)), covered)
         // G3-68 / D87 (1): subscription order lives in Settings > Subscriptions, not in the Quota Widget pane.

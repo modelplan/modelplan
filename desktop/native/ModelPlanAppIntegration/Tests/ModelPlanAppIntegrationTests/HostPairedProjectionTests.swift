@@ -1204,8 +1204,8 @@ actor EntrySyntheticClient: EngineClient {
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
-        let healthy = try Self.rows(weekly: 75, secondWeekly: 55)
-        let failed = try Self.rows(weekly: 75, secondWeekly: 55, sequence: 8, readerFailed: true)
+        let healthy = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55)
+        let failed = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55, sequence: 8, readerFailed: true)
         let surface = DiagnosticSettingsSurface()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
