@@ -65,20 +65,13 @@ type copilotTokens struct {
 	Read      *int64 `json:"cacheReadTokens"`
 	Write     *int64 `json:"cacheWriteTokens"`
 	Reasoning *int64 `json:"reasoningTokens"`
+	Total     *int64 `json:"totalTokens"`
 }
 
 func (t copilotTokens) counts() HistoryCounts {
-	t.Input, t.Read, t.Write = historyCount(t.Input), historyCount(t.Read), historyCount(t.Write)
-	var total *int64
-	if t.Output = historyCount(t.Output); t.Input != nil && t.Output != nil {
-		n := *t.Input + *t.Output
-		total = &n
-	}
-	if t.Input != nil {
-		n := max(0, *t.Input-copilotNum(t.Read)-copilotNum(t.Write))
-		t.Input = &n
-	}
-	return HistoryCounts{Input: t.Input, Output: t.Output, CacheRead: t.Read, CacheWrite: t.Write, Reasoning: t.Reasoning, Total: total}
+	// This history API exposes the source counters, including overlapping
+	// cache and reasoning fields. The recorded cost already accounts for them.
+	return HistoryCounts{Input: t.Input, Output: t.Output, CacheRead: t.Read, CacheWrite: t.Write, Reasoning: t.Reasoning, Total: t.Total}
 }
 
 func copilotNum(n *int64) int64 {

@@ -29,7 +29,7 @@ func TestCopilotReceiptsAndRecordedCredits(t *testing.T) {
 	}
 	row := got.Rows[0]
 	if row.Model != "gpt-5.4" || row.Day != "2026-10-23" || copilotNum(row.Calls) != 2 ||
-		copilotNum(row.Input) != 3 || copilotNum(row.Total) != 16481 ||
+		copilotNum(row.Input) != 16476 || row.Total != nil ||
 		row.RecordedCostUSD == nil || math.Abs(*row.RecordedCostUSD-0.003712365) > 1e-12 {
 		t.Fatalf("wrong receipt accounting: %+v", row)
 	}
