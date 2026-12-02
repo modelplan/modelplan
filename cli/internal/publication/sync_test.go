@@ -539,10 +539,17 @@ func TestPendingResetShortensCheckInterval(t *testing.T) {
 		want   time.Duration
 	}{
 		{"none", `[]`, MinCheckInterval},
-		{"announced in the future", `[{"status":"announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
-		{"upstream inside its window", `[{"status":"upstream","schedule":{"from":"` + at(-time.Hour) + `","through":"` + at(time.Hour) + `"}}]`, PendingResetCheckInterval},
-		{"single time ahead", `[{"status":"announced","schedule":{"from":"` + at(20*time.Minute) + `"}}]`, PendingResetCheckInterval},
-		{"window ended", `[{"status":"announced","schedule":{"from":"` + at(-2*time.Hour) + `","through":"` + at(-time.Hour) + `"}}]`, MinCheckInterval},
+		{"announced in the future", `[{"status":"upstream-announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"announced inside its window", `[{"status":"upstream-announced","schedule":{"from":"` + at(-time.Hour) + `","through":"` + at(time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"single time ahead", `[{"status":"upstream-announced","schedule":{"from":"` + at(20*time.Minute) + `"}}]`, PendingResetCheckInterval},
+		{"legacy announced status", `[{"status":"announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"window ended, awaiting confirmation", `[{"status":"upstream-announced","schedule":{"from":"` + at(-2*time.Hour) + `","through":"` + at(-time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"window ended a day ago", `[{"status":"upstream-announced","schedule":{"from":"` + at(-26*time.Hour) + `","through":"` + at(-25*time.Hour) + `"}}]`, MinCheckInterval},
+		{"undated, recent", `[{"status":"upstream-announced","publishedAt":"` + at(-time.Hour) + `"}]`, PendingResetCheckInterval},
+		{"undated, two days old", `[{"status":"upstream-announced","publishedAt":"` + at(-49*time.Hour) + `"}]`, MinCheckInterval},
+		{"confirmed by a linked record", `[{"id":"a","status":"upstream-announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}},{"status":"upstream-confirmed","confirms":"a"}]`, MinCheckInterval},
+		{"confirmed", `[{"status":"upstream-confirmed","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
+		{"invented upstream status", `[{"status":"upstream","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
 		{"other status", `[{"status":"done","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
 		{"malformed", `[{"status":"announced","schedule":"x"},7]`, MinCheckInterval},
 	}
