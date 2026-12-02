@@ -34,13 +34,13 @@ const label=page=>page.locator('.ov-top .lbl').first().textContent();
 test('D63 a record shorter than 30 days labels the 30-day total with its start',async({page})=>{
  await open(page,fixture().data);
  await to30(page);
- expect(await label(page)).toBe('since 10-26');await expect(page.locator('.ov-top .ov-total')).toHaveText('1k');
+ expect(await label(page)).toBe('Since 10-26');await expect(page.locator('.ov-top .ov-total')).toHaveText('1k');
 });
 test('D63 imported history that starts earlier moves the start to the earliest day of either source',async({page})=>{
  const {data}=fixture({dailyFrom:localDay(14)});data.history.daily.push({at:localDay(14),source:'codex',origin:'import',observedOutputTokens:500});
  await open(page,data);
  await to30(page);
- expect(await label(page)).toBe('since 10-21');
+ expect(await label(page)).toBe('Since 10-21');
 });
 test('D63 the Chinese label says where the record starts',async({page})=>{
  await open(page,fixture().data,'zh-CN');

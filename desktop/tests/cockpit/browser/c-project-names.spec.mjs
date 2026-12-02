@@ -100,7 +100,9 @@ test('macrevb-1303-3 Breakdown and tape: turning project names off removes deliv
  await expect(page.locator('.mfd-page .wd.wu').first()).toContainText('Project name hidden');
  expect(await everything(page)).not.toMatch(USAGE_NAMES);
  await page.locator('.mfd-ok [data-opt="where"] [data-choice="time"]').click();
- await expect(page.locator('.mfd-page .wd.wu').first()).toContainText('Codex · Project name hidden');
+ const session=page.locator('.mfd-page .wu-s').first();
+ await expect(session.locator('.wu-l1')).toHaveText(/^Codex · \d{2}:\d{2}$/);
+ await expect(session.locator('.wu-meta')).toContainText('Project name hidden');
  expect(await everything(page)).not.toMatch(USAGE_NAMES);
  await expect(page.locator('.mfd-page .wu-t').first()).toHaveText('6k');
 });
