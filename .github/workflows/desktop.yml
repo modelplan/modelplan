@@ -579,8 +579,8 @@ jobs:
         if: ${{ steps.defer.outputs.own == 'false' }}
         run: echo "a later group's verified GUI leg covers this group commit; see the defer step"
 
-  # Owner 2026-12-02: the GUI leg uses both pools at once. This picks owner-mac (native) when a self-hosted GUI runner
-  # is online and idle, else hosted (native-hosted + native-owner-gui), instead of every run queueing for the owner Macs.
+  # Owner 2026-12-02: the GUI leg uses both pools at once. This picks owner-mac (native) when an owner GUI Mac
+  # runner is online and idle, else hosted (native-hosted + native-owner-gui), instead of every run queueing for the owner Macs.
   # MAC_CI_GUI_POOL or a gui_pool dispatch input (hosted / owner-mac) forces a pool. Without the optional
   # MAC_CI_RUNNERS_TOKEN secret (Actions runners read) idleness is read from the jobs of queued and running runs; a
   # GUI job queued over N minutes (MAC_CI_POOL_FALLBACK_MINUTES, default 15) sends later runs hosted. A job already
