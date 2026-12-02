@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -109,7 +110,10 @@ func TestOffLockedAndPrivate(t *testing.T) {
 	}
 	t.Setenv("MODELPLAN_HISTORY", "")
 	// Another process holds the ledger: skip, and the next reading counts the same rise.
-	unlock, _ := lockNamed(cache, "cycles.lock")
+	unlock, err := consent.TryReaderCacheLock(cache, "cycles")
+	if err != nil {
+		t.Fatal(err)
+	}
 	Observe(cache, reading("claude-code", "claude-opus-5-5", "high", "", 20, now, reset), now)
 	unlock()
 	if len(Load(cache).Cycles) != 0 {
