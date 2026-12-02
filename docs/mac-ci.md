@@ -427,3 +427,18 @@ Hosted fallback is selected
 before a job is queued: changing a variable does not retarget an existing queued
 job, and offline self-hosted jobs do not automatically migrate to hosted runners.
 Recover only the affected jobs after confirming ownership and delivery state.
+
+## Merge gate runner (owner, 2026-12-02)
+
+The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
+`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the required `modelplan-gates` status never waits on
+GitHub-hosted capacity. Its org runner group admits only
+`modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. Every trigger of the workflow
+(`issue_comment`, `workflow_run`, `workflow_dispatch`) runs the default branch's definition; the route also tests
+`github.ref == 'refs/heads/main'`, so a dispatch from another ref stays on `ubuntu-latest` instead of waiting for a runner
+the group refuses. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
+`actions/setup-node` (Node 24, arm64) only, and it holds no secret beyond the job token in memory.
+
+Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
+runners at once (delete the variable, or set anything else, to go back). `scripts/workflow-policy.mjs`
+(`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
