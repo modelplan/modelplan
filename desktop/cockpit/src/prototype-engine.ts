@@ -29,7 +29,7 @@ const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;'
 // b8-owner-1: a catalogue row without a vendor key (Antigravity) is named by its tool ID, as the widget's mark is.
 const logos:Readonly<Record<string,string>>={openai:'openai-white.svg',claude:'claude-rounded.svg',cursor:'cursor.svg',copilot:'copilot.svg',kimi:'kimi-white.svg',glm:'zai-white.svg',opencode:'opencode.svg',antigravity:'antigravity.png'};
 // D417 / b8-owner-1: limit keys the engine names by what they are (ZCode's MCP allowance, Antigravity's groups).
-const namedLimitKeys=new Set(['mcp','claude_gpt','gemini_argon']);
+const namedLimitKeys=new Set(['mcp','claude_gpt','gemini_argon','kiro_credits','kiro_agentic_requests']);
 const finite=(v:number|null)=>v!==null&&Number.isFinite(v)?v:null;
 const role=(w:WireWindow)=>w.role==='session'&&w.durationSeconds===18000?'5h':w.role==='weekly'&&w.durationSeconds===604800?'week':w.role==='daily'?'day':w.role==='monthly'?'month':'other';
 const general=(w:WireWindow)=>!w.modelScope&&w.poolKey==='main'&&(w.role==='session'?(w.limitKey==='main'||w.limitKey==='five_hour'):w.role==='weekly'?(w.limitKey==='main'||w.limitKey==='weekly'):false);
