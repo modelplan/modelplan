@@ -1,0 +1,1 @@
+The cockpit's engine flames keep a lively, irregular motion while it attaches to or detaches from the menu bar: the frame sequence is no longer a short fixed loop, and the flame length, width and brightness vary unevenly.

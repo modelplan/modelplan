@@ -54,7 +54,7 @@ const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateStrin
 // 10月22日 / Oct 22
 export const md = (ms, ui) => new Intl.DateTimeFormat(loc(ui), ui.lang === 'en' ? {month: 'short', day: 'numeric'} : {month: 'long', day: 'numeric'}).format(ms);
 export const mon = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {month: 'short'}).format(ms);
-const wd = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {weekday: 'short'}).format(ms);
+export const wd = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {weekday: 'short'}).format(ms);
 // An absolute time: 17:23 today, 周六 17:30 within a week, 11月3日 later.
 export function when(ms, ui) {
   if (ms == null) return '';

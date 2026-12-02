@@ -33,7 +33,7 @@ function fixture(imported=true){
 }
 test('HIST-IMP-05 imported days move the start of the totals row and leave no origin marker on the overview',async({page})=>{
  await open(page,fixture());
- await expect(page.locator('.ov-top .lbl').first()).toHaveText('since 10-23');
+ await expect(page.locator('.ov-top .lbl').first()).toHaveText('Since 10-23');
  await expect(page.locator('.ov-top .ov-total')).toHaveText('4k');
  await expect(page.locator('.pg-overview [data-imported], .pg-overview .ov-from, .pg-overview .hm.imp')).toHaveCount(0);
  await open(page,fixture(),'zh-CN');
@@ -42,6 +42,6 @@ test('HIST-IMP-05 imported days move the start of the totals row and leave no or
 
 test('HIST-IMP-05 without imported data the totals row starts at the first live day',async({page})=>{
  await open(page,fixture(false));
- await expect(page.locator('.ov-top .lbl').first()).toHaveText('since 10-31');
+ await expect(page.locator('.ov-top .lbl').first()).toHaveText('Since 10-31');
  await expect(page.locator('.ov-top .ov-total')).toHaveText('2k');
 });

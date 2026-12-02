@@ -135,7 +135,7 @@ for(const via of ['page','alerts'])test(`macrevb-1290-1 news off the shown page 
  await open(page,seventh(),'zh-CN',{news:[]});
  await expect(page.locator('.eng-pgn')).toHaveText('1/2');
  await expect(page.locator('.ek-news,.qrv-plus,[data-news]')).toHaveCount(0);
- await expect(page.locator('.pg-overview .mfd-alerts li.al-more')).toHaveCount(1);
+ await expect(page.locator('.pg-overview .mfd-alerts .ov-more')).toHaveCount(1);
  expect(await looks(page)).toEqual([]);
  const at=NOW+7*MIN;await page.clock.setFixedTime(new Date(at));
  if(via==='page'){await page.locator('.eng-pk[data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek-news.solid')).toHaveCount(1);}

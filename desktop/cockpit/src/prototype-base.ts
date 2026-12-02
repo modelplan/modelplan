@@ -23,13 +23,13 @@ export type BaseLight={key:string;col:string;x:number;w:number;cw:number;colour:
 
 // Glow sheet length: 30 t/s or less -> 12, 120 t/s or more -> 24, no rate -> the middle (study flameLen).
 // D454/D468 per-nozzle flame dynamics, deterministic per nozzle index (bells then empty sockets), spread wide enough to read at a glance:
-// flip 9-11 fps (4-step loop), each nozzle starting at its own point of the loop (0, 1/3, 2/3, 1/2 for the first four), length breath +-3.5% over 1.1-1.9 s
-// (the +-3.5% lives in bells.css), brightness floor 88-95% per nozzle (--fmin, up to 100%), flicker 0.9-1.3 s.
+// flip 9-11 holds a second (12-hold uneven loop, b8-owner-42), each nozzle starting at its own point of the loop (0, 1/3, 2/3, 1/2 for the first four), length breath +-10% and a 1-2 deg sway over 1.7-2.5 s (1.7/1.9/2.1/2.3 s for the first four)
+// (the amplitude lives in bells.css), brightness floor 78-90% per nozzle (--fmin, up to 100%), flicker 0.9-1.3 s.
 const FLAME_PHASE=[0,1/3,2/3,1/2];
 export function flameDynamics(j:number):[string,string][] {
- const fp=4/(9+(j*7%11)*.2),phase=(FLAME_PHASE[j%4]+Math.floor(j/4)*.07)%1;
- return [['--fp',fp.toFixed(3)+'s'],['--fb',(1.1+(j*13%9)*.1).toFixed(2)+'s'],['--fbo',(-(j*37%5)*.31).toFixed(2)+'s'],
-  ['--fl',(.9+(j*29%5)*.1).toFixed(2)+'s'],['--flo',(-(j*53%7)*.17).toFixed(2)+'s'],['--fo',(-phase*fp).toFixed(3)+'s'],['--fmin',['.88','.91','.93','.95'][j*3%4]]];
+ const fp=12/(9+(j*7%11)*.2),phase=(FLAME_PHASE[j%4]+Math.floor(j/4)*.07)%1;
+ return [['--fp',fp.toFixed(3)+'s'],['--fb',(1.7+(j%4)*.2+(Math.floor(j/4)%3)*.07).toFixed(2)+'s'],['--fbo',(-(j*37%5)*.31).toFixed(2)+'s'],
+  ['--fl',(.9+(j*29%5)*.1).toFixed(2)+'s'],['--flo',(-(j*53%7)*.17).toFixed(2)+'s'],['--fo',(-phase*fp).toFixed(3)+'s'],['--sw',['1','-1','.8','-.7'][j%4]],['--fa',['1','.7','1.2','.85'][j%4]],['--fmin',['.78','.82','.86','.9'][j*3%4]]];
 }
 export function flameLength(rate:number|null):number {
  if(rate===null)return (FLAME_MIN+FLAME_MAX)/2;

@@ -112,9 +112,9 @@
 .dk-fad .cd-try{flex:none;margin-top:5px;overflow:hidden;font:600 11px/14px var(--f-lcd);letter-spacing:-.05em;white-space:nowrap;color:var(--trial)}
 .dk-fad .cd-foot{flex:none;margin-top:auto;display:flex;flex-direction:column;gap:1px;min-width:0}
 .dk-fad .cd-rb{display:flex;align-items:baseline;overflow:hidden;font:600 11px/12px var(--f-lcd);letter-spacing:-.03em;white-space:nowrap;color:var(--trial)}
-.dk-fad .cd-rb.long{font-size:10px}.dk-fad .cd-rb.long small{font-size:6px}
+.dk-fad .cd-rb.long{font-size:10px}.dk-fad .cd-rb.long small{font-size:10px}
 .dk-fad .cd-rb.row{gap:4px}.dk-fad .cd-rb.row>span{display:inline-flex;align-items:baseline}
-.dk-fad .cd-rb small{font-size:7px;font-weight:400;opacity:.65;margin-left:.3px;letter-spacing:0}
+.dk-fad .cd-rb small{font-size:10px;font-weight:400;opacity:.65;margin-left:.3px;letter-spacing:0}
 .dk-fad .cd-rb .cd-usd{font-style:normal;font-weight:400;opacity:.65;margin-right:1px}
 .dk-fad .cd-rb .cd-arw{flex:none;align-self:center;width:5px;height:8px;margin-right:1px;overflow:visible}
 .dk-fad .cd-rb .cd-arw path{fill:none;stroke:currentColor;stroke-width:1.2}

@@ -26,15 +26,20 @@ func sourceScope(source string) string {
 
 func currentEpoch(a consent.Admission, source string) *GrantEpoch {
 	scope := sourceScope(source)
-	state := a.State()
+	if scope == "" {
+		return nil
+	}
+	// ScopeGrant reads the admission in place: this runs once per ledger row in every view, and
+	// copying the whole consent state for it dominated the views after a history import.
+	allowed, storeEpoch, revoked, at := a.ScopeGrant(scope)
 	tool, _, _ := strings.Cut(scope, ".")
-	if scope == "" || state.StoreEpoch == "" || !state.AllowsScope(scope, a.Mode()) || a.CleanupPending(scope) || a.CleanupPending(tool) {
+	if storeEpoch == "" || !allowed || a.CleanupPending(scope) || a.CleanupPending(tool) {
 		return nil
 	}
-	if state.Revoked[scope] > 0 && state.Scopes[scope].At.IsZero() {
+	if revoked > 0 && at.IsZero() {
 		return nil
 	}
-	return &GrantEpoch{StoreEpoch: state.StoreEpoch, RevokedGeneration: state.Revoked[scope]}
+	return &GrantEpoch{StoreEpoch: storeEpoch, RevokedGeneration: revoked}
 }
 
 // grantStart keeps a newly authorized scan from reclassifying observations

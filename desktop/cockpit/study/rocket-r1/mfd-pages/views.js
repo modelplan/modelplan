@@ -127,7 +127,7 @@ function barsSvg(m, s, cols, W, ui) {
     // ★ (standard speed; the recommendation never includes fast): the gold line through the bar and a small ★ above it
     const xr = vr != null ? X(vr) : null;
     // "Max" above the ability bar's end names the reference both bars are measured against (b7-owner-10)
-    if (i === 0 && (xr == null || (E - xr > 30 && !over))) b += label(E, top + 6, t('mfd.pctMax'), 'pc-max', 'end');
+    if (i === 0 && (xr == null || (E - xr > 30 && !over))) b += label(E, top + 5, t('mfd.pctMax'), 'pc-max', 'end');
     if (xr != null) {
       // ★ placement is switchable (ui.starMode): a = above the tube on the tick, b = tick through the tube and ★ below it, c = ★ centred on the tube at the tick
       const sy0 = starMode === 'a' ? top + 6.5 : y0 - 2, tick = (a, z) => box(xr - 1.5, a, 3, z - a, 'pc-halo') + box(xr - .5, a, 1, z - a - .5, 'pc-rec', ` data-role="rec" data-v="${vr}"`);
@@ -179,8 +179,8 @@ function lineSvg(m, s, cols, {w: W, h: H}, ui) {
   g += efforts.map((l, i) => l === s.trial ? '' : band(i, 'pc-band pc-band-hover')).join('');
   // Gridlines at every step; a tick label only where it keeps 10 px from the labels already placed (0 first, then 100 %,
   // then the fast top, then 50 %), so a short chart never stacks them.
-  const tickYs = [], tickY = v => Math.max(8, Math.min(H - 1, Y(v) + 3));
-  for (const v of [0, 1, ...(span > 1 ? [span] : []), .5]) if (tickYs.every(y => Math.abs(y - tickY(v)) >= 10)) tickYs.push(tickY(v));
+  const tickYs = [], tickY = v => Math.max(8, Math.min(H - 3, Y(v) + 3));
+  for (const v of [0, 1, ...(span > 1 ? [span] : []), .5]) if (tickYs.every(y => Math.abs(y - tickY(v)) >= 8)) tickYs.push(tickY(v));
   for (const v of span > 1 ? [span, 1, .5, 0] : [1, .5, 0]) { const y = Y(v); g += `<line class="pc-grid${v === 1 ? ' unit' : ''}" x1="${L}" x2="${n1(E)}" y1="${n1(y)}" y2="${n1(y)}"/>` + (tickYs.includes(tickY(v)) ? label(L - 5, tickY(v), v ? pctText(v) : '0', 'pc-tick-l', 'end') : ''); }
   const upBoxes = [];
   const dot = (cls, x, y, r, extra = '') => `<circle class="${cls}" cx="${n1(x)}" cy="${n1(y)}" r="${r}"${extra}/>`;
@@ -294,7 +294,8 @@ export function compareKeys(d, ui, args, {back = ''} = {}) {
   const fast = s?.tier
     ? `<button class="ok soft vk-fast" data-mfd="fast" data-mat="part" aria-pressed="${s.trialFast}" aria-label="${esc(t('mfd.kFastAria', {on: t(s.trialFast ? 'mfd.fastOn' : 'mfd.fastOff')}))}"><span class="ok-l"><i class="vk-g" aria-hidden="true">${bolt()}</i><span class="vk-n">${t('mfd.kFast')}</span><b class="${s.trialFast ? '' : 'on'}">${t('mfd.fastOff')}</b><i class="ok-sep" aria-hidden="true"></i><b class="${s.trialFast ? 'on' : ''}">${t('mfd.fastOn')}</b></span></button>`
     : `<span class="ok soft off vk-fast" data-mat="part" aria-hidden="true"></span>`;
-  return `<div class="mfd-ok mfd-vk" role="toolbar" aria-label="${esc(t('mfd.vkAria'))}"><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span>${fast}</div>`;
+  // D536: three caps like every page (no back key on the strip, D405): empty, empty, fast on the right.
+  return `<div class="mfd-ok mfd-vk" role="toolbar" aria-label="${esc(t('mfd.vkAria'))}"><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span>${fast}</div>`;
 }
 const cmpClick = (act, val, ui, d, args) => {
   if (act === 'try') return {trial: {...args, trial: val}};
