@@ -575,9 +575,11 @@ final class ShellLayoutTests: XCTestCase {
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: notch, shutterClosed: false, size: .percent100))
         XCTAssertEqual(fit.shoulder.x, notch.midX, accuracy: 0.5, "the left shoulder sits under the rack hanging there")
         XCTAssertGreaterThan(fit.frame.minX, 851 - CockpitShellLayout.shoulderX - 1, "not at the top-right corner (G3-46)")
-        // The rack hangs from the anchor: its frame starts at the notch edge, from the menu bar's edge down.
-        let rack = CockpitLaunchRack.frame(icon: notch)
-        XCTAssertEqual(rack.minX, 851); XCTAssertEqual(rack.maxY, usable.maxY)
+        // The rack hangs from the anchor: with the edge width it starts at the notch edge; the bare call is the fixed
+        // visible width (D538) centred on the anchor. Both hang from the menu bar's edge down.
+        let bare = CockpitLaunchRack.frame(icon: notch)
+        XCTAssertEqual(bare.midX, notch.midX, accuracy: 0.5)
+        XCTAssertEqual(bare.maxY, usable.maxY); XCTAssertEqual(rack.maxY, usable.maxY)
     }
     /// Owner question 11-22 (menubar-right-edge-check): a status item at the far right of a 13-inch MacBook Air menu bar
     /// (1470 x 956 pt, 37 pt notched menu bar, 70 pt Dock, Auto = 85 % capped to 82.5 % by the whole flame, D454). NSPopover-style: the rack stays under the icon,
