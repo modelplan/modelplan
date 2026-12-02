@@ -108,6 +108,11 @@ type historyState struct {
 // Version 3 retains legacy recorded totals, including across migrated copies.
 const kimiDecoderVersion = 3
 
+// Version 2 already stored one row per file and relied on read-time pairing, so
+// a cache-only read of a version 2 snapshot must pair too; the version 3 replay
+// only adds retained totals.
+const kimiPairedReadVersion = 2
+
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 const grokDecoderVersion = 2
@@ -274,7 +279,7 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
 	entries := s.Entries
-	if tool == "kimi" && s.KimiDecoder >= kimiDecoderVersion {
+	if tool == "kimi" && s.KimiDecoder >= kimiPairedReadVersion {
 		entries = kimiUnpairedEntries(entries, cutoff, now)
 	}
 	for _, entry := range entries {

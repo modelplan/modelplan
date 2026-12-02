@@ -393,3 +393,28 @@ func TestKimiProductionProfileSurvivesStoreChanges(t *testing.T) {
 		})
 	}
 }
+
+// macrev2-1425-1: an existing version-2 cache already pairs migrated copies at
+// read time, so a cache-only read before any replay counts the turn once.
+func TestReview1425CacheOnlyV2CountsMigratedTurnOnce(t *testing.T) {
+	a := historyTestAccess(t)
+	code, legacy, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	root := strings.Join([]string{code, legacy}, string(os.PathListSeparator))
+	at := testNow.Add(-2 * time.Hour)
+	fixtureFile(t, filepath.Join(code, kimiCodeWire), kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1))
+	fixtureFile(t, filepath.Join(legacy, "grp/ses/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+	if r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow); kimiInputTotal(r) != 10 {
+		t.Fatalf("seed pair: %+v", r)
+	}
+	s := historyReadState(cache, "kimi", a)
+	s.KimiDecoder = 2
+	if !historySave(historyPath(cache, "kimi", a), s) {
+		t.Fatal("write version-two cache")
+	}
+	if got := kimiInputTotal(ReadHistoryCache(cache, "kimi", a, testNow)); got != 10 {
+		t.Fatalf("cache-only V2: input=%d want 10", got)
+	}
+	if got := kimiInputTotal(RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(time.Hour))); got != 10 {
+		t.Fatalf("after replay: input=%d want 10", got)
+	}
+}
