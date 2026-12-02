@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -66,6 +67,10 @@ type Cursor struct {
 	// Total: Codex's cumulative token usage at Offset, so a cumulative-only usage record read in a
 	// later run still has the baseline its request's delta is taken from.
 	Total *cxUsage `json:"total,omitempty"`
+	// Days: the local days this log's timing turns were counted on. DaysKnown is false for a cursor
+	// written before the list existed; accounting then falls back to the day-level overlap rule.
+	Days      []string `json:"days,omitempty"`
+	DaysKnown bool     `json:"daysKnown,omitempty"`
 }
 
 // CountedRequest: a Claude Code request already counted, by a keyed hash of its id and the file
@@ -367,6 +372,15 @@ func scanLog(files map[string]Cursor, path, source string, p parser, now time.Ti
 		}
 	}
 	next := Cursor{Offset: commit, Seen: day(now), Source: source}
+	if base.DaysKnown || start == 0 {
+		next.DaysKnown = true
+		next.Days = append(next.Days, base.Days...)
+		for _, t := range done {
+			if d := day(t.at); !t.at.IsZero() && !slices.Contains(next.Days, d) {
+				next.Days = append(next.Days, d)
+			}
+		}
+	}
 	if carries {
 		cr.carry(&next, commit)
 	}
