@@ -23,7 +23,7 @@ func g1CodexConsent(t *testing.T, allow bool) {
 		},
 		Cleanup: func(string, bool) error { return nil },
 	}
-	g := consent.Grant{RequestID: "g1", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion}
+	g := consent.Grant{RequestID: map[bool]string{true: "g1-allow", false: "g1-deny"}[allow], ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion}
 	if allow {
 		g.Allow = []string{consent.ScopeCodexLocalHistory}
 	} else {
@@ -83,5 +83,29 @@ func TestCodexBackgroundThreadHonoursConsent(t *testing.T) {
 				t.Fatalf("allowed lookup did not read the rollout: %+v", d)
 			}
 		})
+	}
+}
+
+// macrevb-1408-2: a refusal that commits between discovery and the open wins: the rollout is
+// not opened and the thread is not classified as background.
+func TestCodexBackgroundThreadRefusalDuringDiscovery(t *testing.T) {
+	const thread = "019a0000-0000-7000-8000-00000000b02c"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "")
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	g1CodexConsent(t, true)
+	g1SubagentRollout(t, codexHome, thread)
+	var opensAfterDeny int64
+	var mark idlework.Counts
+	codexBackgroundBeforeOpen = func() {
+		g1CodexConsent(t, false)
+		mark = idlework.Snapshot()
+	}
+	t.Cleanup(func() { codexBackgroundBeforeOpen = nil })
+	got := CodexBackgroundThread(codexHome, thread)
+	opensAfterDeny = idlework.Snapshot().Since(mark).Opens
+	if got || opensAfterDeny != 0 {
+		t.Fatalf("after committed denial: background=%v rollout opens=%d", got, opensAfterDeny)
 	}
 }

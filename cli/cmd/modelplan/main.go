@@ -1161,7 +1161,9 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 		model = "" // as on a prompt: the status line's reading for this session
 	} else {
 		// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
-		if quota.CodexBackgroundThread(paths.CodexHome, session) {
+		// Only that log tells a subagent from the user's own thread, so with Codex local history
+		// refused (or readers off) the hook says nothing at all (audit G1.4, macrevb-1408-3).
+		if !quota.CodexHistoryAdmitted() || quota.CodexBackgroundThread(paths.CodexHome, session) {
 			return 0
 		}
 		paths.CodexThread = session

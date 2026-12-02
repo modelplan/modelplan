@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 func TestDoctorShapesRefusesUnknownToolAndNonEmptyOut(t *testing.T) {
@@ -391,5 +393,73 @@ func TestDoctorShapesOpenCodeHistoryYesCaptures(t *testing.T) {
 		if f := opencodeDBEntry(t, out); f["skipped"] != nil || f["records"] != float64(1) {
 			t.Fatalf("%+v: manifest entry %v", c, f)
 		}
+	}
+}
+
+// shapesDenyCodexHistory records a refusal of codex.local_history in the test home's store.
+func shapesDenyCodexHistory(t *testing.T) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := consent.GrantHooks{
+		Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+			return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+		},
+		Cleanup: func(string, bool) error { return nil },
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "deny", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexLocalHistory}}, hooks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func shapesCodexSession(t *testing.T, home string) {
+	t.Helper()
+	day := filepath.Join(home, ".codex", "sessions", "2026", "11", "30")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"2026-11-30T11:00:00Z","type":"session_meta","payload":{"id":"t","source":"cli"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(day, "rollout-2026-11-30T11-00-00-019a0000-0000-7000-8000-000000001408.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// macrevb-1408-1: with Codex local history refused, doctor shapes samples Codex sessions only
+// after an explicit yes; no answer or a no writes no sample. Without a refusal they are sampled
+// unprompted, as the app reads them (D27, D240).
+func TestDoctorShapesCodexHistoryRefusalAsksFirst(t *testing.T) {
+	for _, c := range []struct {
+		name, in      string
+		deny, capture bool
+	}{
+		{"refused-empty", "", true, false},
+		{"refused-decline", "n\n", true, false},
+		{"refused-yes", "y\n", true, true},
+		{"not-refused", "", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := shapesPromptHome(t)
+			shapesCodexSession(t, home)
+			if c.deny {
+				shapesDenyCodexHistory(t)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			var o, e bytes.Buffer
+			if rc := doctorShapes(strings.NewReader(c.in), &o, &e, "codex", out, false); rc != 0 {
+				t.Fatal(rc, e.String())
+			}
+			_, err := os.Stat(filepath.Join(out, "codex", "sessions-1.shape.jsonl"))
+			if got := err == nil; got != c.capture {
+				t.Fatalf("sample written=%v, want %v: %s", got, c.capture, shapesManifest(t, out))
+			}
+			if asked := strings.Contains(o.String(), "[codex] sessions"); asked != c.deny {
+				t.Fatalf("prompted=%v, want %v: %s", asked, c.deny, o.String())
+			}
+			if !c.capture && !strings.Contains(shapesManifest(t, out), `"skipped": "skipped by user"`) {
+				t.Fatalf("manifest: %s", shapesManifest(t, out))
+			}
+		})
 	}
 }

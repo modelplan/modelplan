@@ -1189,12 +1189,31 @@ func CodexBackgroundThread(home, thread string) bool {
 	if home == "" || clip(thread) == "" || thread != clip(thread) {
 		return false
 	}
-	if !codexHistoryAdmitted(consent.Capture()) {
+	if !CodexHistoryAdmitted() {
 		return false
 	}
 	p := findThread(filepath.Join(home, "sessions"), thread)
-	return p != "" && len(ConfinedRollouts(home, []string{p})) == 1 && background(ThreadOrigin(p), "")
+	if p == "" || len(ConfinedRollouts(home, []string{p})) != 1 {
+		return false
+	}
+	if codexBackgroundBeforeOpen != nil {
+		codexBackgroundBeforeOpen()
+	}
+	// A refusal that committed during discovery wins: consent is read again right before the
+	// open, and once more after it, so a classification made across a refusal is discarded.
+	if !CodexHistoryAdmitted() {
+		return false
+	}
+	bg := background(ThreadOrigin(p), "")
+	return bg && CodexHistoryAdmitted()
 }
+
+// codexBackgroundBeforeOpen: test seam between discovery and the rollout open; nil in production.
+var codexBackgroundBeforeOpen func()
+
+// CodexHistoryAdmitted: the current consent lets Codex local history be read (readers on,
+// codex Local allowed; a recorded refusal wins).
+func CodexHistoryAdmitted() bool { return codexHistoryAdmitted(consent.Capture()) }
 
 // codexHistoryAdmitted: the admission lets Codex local history be read (readers on, codex Local
 // allowed, a recorded refusal wins).

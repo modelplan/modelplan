@@ -56,6 +56,9 @@ type Env struct {
 	ModelIDs map[string]bool
 	// Confirm asks before a Source with Confirm set is read; nil or false skips it unread.
 	Confirm func(tool string, s Source) bool
+	// HistoryRefused reports that the app would not read the tool's local history now (refused,
+	// not granted, or readers off); its file sources then need a Confirm yes like any gated one.
+	HistoryRefused func(tool string) bool
 }
 
 func (e Env) env(k string) string {
