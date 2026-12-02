@@ -228,6 +228,13 @@ func (c *Client) checkInterval(st store.State, now time.Time) time.Duration {
 	return base
 }
 
+// ResetPending reports whether the cached publication named by st holds a reset announcement that
+// is still pending (see pendingReset). The app's own sync scheduler uses it to apply
+// PendingResetCheckInterval, the same rule interactive commands follow (D530).
+func ResetPending(s *store.Store, st store.State, now time.Time) bool {
+	return (&Client{Store: s}).resetPending(st, now)
+}
+
 // resetPending reads the verified cached client component; any problem means "not pending".
 func (c *Client) resetPending(st store.State, now time.Time) bool {
 	if st.ComponentHash == "" {
@@ -284,25 +291,67 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-// pendingReset reports whether any announced or upstream reset has an effective time still ahead,
-// or a window that has not ended. A malformed entry is ignored.
+// Reset records on the wire carry the producer's statuses: "upstream-announced" until AIhot
+// confirms, then "upstream-confirmed" (b8-owner-62: an earlier version matched only the
+// invented "announced"/"upstream", so no real announcement ever shortened the interval).
+const (
+	statusAnnounced = "upstream-announced"
+	statusConfirmed = "upstream-confirmed"
+	// awaitingConfirmation keeps an announcement pending after its window ends, until the
+	// confirmation arrives; the same 24 h the reset projector keeps it "awaiting confirmation".
+	awaitingConfirmation = 24 * time.Hour
+	// undatedPending bounds an announcement without a schedule (the projector's 48 h).
+	undatedPending = 48 * time.Hour
+)
+
+// pendingReset reports whether a published announcement is still waiting for its reset or its
+// confirmation: an "upstream-announced" record (or the legacy "announced") not confirmed by
+// another record, until 24 h after its window ends, or 48 h after publication when it has no
+// schedule. A malformed entry is ignored.
 func pendingReset(resets []json.RawMessage, now time.Time) bool {
+	type record struct {
+		ID          string    `json:"id"`
+		Status      string    `json:"status"`
+		Confirms    string    `json:"confirms"`
+		PublishedAt time.Time `json:"publishedAt"`
+		Schedule    *struct {
+			From    time.Time `json:"from"`
+			Through time.Time `json:"through"`
+		} `json:"schedule"`
+	}
+	var announced []record
+	confirmed := map[string]bool{}
 	for _, raw := range resets {
-		var r struct {
-			Status   string `json:"status"`
-			Schedule *struct {
-				From    time.Time `json:"from"`
-				Through time.Time `json:"through"`
-			} `json:"schedule"`
-		}
-		if json.Unmarshal(raw, &r) != nil || (r.Status != "announced" && r.Status != "upstream") || r.Schedule == nil {
+		var r record
+		if json.Unmarshal(raw, &r) != nil {
 			continue
 		}
-		end := r.Schedule.Through
-		if end.IsZero() {
-			end = r.Schedule.From
+		switch r.Status {
+		case statusConfirmed:
+			if r.Confirms != "" {
+				confirmed[r.Confirms] = true
+			}
+		case statusAnnounced, "announced":
+			announced = append(announced, r)
 		}
-		if !end.IsZero() && !now.After(end) {
+	}
+	for _, r := range announced {
+		if (r.ID != "" && confirmed[r.ID]) || (!r.PublishedAt.IsZero() && r.PublishedAt.After(now)) {
+			continue
+		}
+		var until time.Time
+		if r.Schedule != nil {
+			end := r.Schedule.Through
+			if end.IsZero() {
+				end = r.Schedule.From
+			}
+			if !end.IsZero() {
+				until = end.Add(awaitingConfirmation)
+			}
+		} else if !r.PublishedAt.IsZero() {
+			until = r.PublishedAt.Add(undatedPending)
+		}
+		if !until.IsZero() && !now.After(until) {
 			return true
 		}
 	}
