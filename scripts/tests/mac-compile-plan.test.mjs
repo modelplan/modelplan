@@ -188,7 +188,7 @@ test("D480: the hosted pool never runs SettingsB5GridTests; the owner pool still
 
 test("D480: the workflow passes --hosted to the plan only when the pool is hosted", () => {
   const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  assert.match(yml, /POOL: \$\{\{ steps\.pr\.outputs\.pool \}\}/);
+  assert.match(yml, /POOL: \$\{\{ steps\.pick\.outputs\.pool \|\| steps\.pr\.outputs\.pool \}\}/);
   assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
   assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
   assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);

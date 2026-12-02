@@ -23,6 +23,11 @@ type observeIndex struct {
 	memo      *observeMemo
 }
 
+// idleLogs: the logs of sessions that went quiet within a day, which the live pass seeds once (speed.IdleLogsIn).
+func (x observeIndex) idleLogs(claude, codex string, now time.Time) []speed.LiveLog {
+	return speed.IdleLogsIn(x.inventory, x.fence, x.ticket, claude, codex, now)
+}
+
 func (x observeIndex) activeLogs(claude, codex string, now time.Time) []speed.LiveLog {
 	if x.inventory == nil {
 		return speed.ActiveLogs(claude, codex, now)
