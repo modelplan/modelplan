@@ -79,11 +79,11 @@ type RetryFile struct {
 	Spans []Span `json:"spans"`
 }
 
-// RetryKey is the ledger's identity of an unreadable log.
 // importSources: the sources the history importer reads. ZCode's history is its database
 // (zcode.go); the others are log files.
 var importSources = []string{"claude-code", "codex", "zcode"}
 
+// RetryKey is the ledger's identity of an unreadable log.
 func RetryKey(path string) string {
 	h := sha256.Sum256([]byte(path))
 	return hex.EncodeToString(h[:16])
