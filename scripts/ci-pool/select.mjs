@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 
 // -> { pool, reason }. jobs: Actions jobs of queued/in-progress runs ({status, labels, created_at, run_id}); runners:
 // null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
-export function decide({ label, ownerValue = "owner", capacity = 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
+function pick({ label, ownerValue = "owner", capacity = 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
   const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
   const queued = mine.filter((j) => j.status === "queued");
@@ -29,6 +29,19 @@ export function decide({ label, ownerValue = "owner", capacity = 2, force = "", 
   }
   const free = capacity - running.length - queued.length;
   return free > 0 ? { pool: ownerValue, reason: `${free} of ${capacity} ${label} slot(s) free by job count (no runner token)` } : { pool: "hosted", reason: `${running.length} running + ${queued.length} queued jobs fill ${capacity} ${label} slot(s)` };
+}
+
+// Hosted macOS GUI jobs (native-hosted-gui) of other runs that are running or queued: hosted Macs are shared with every
+// other job of the repository, so the GUI legs never take more than hostedCap of them at once.
+export const hostedGuiActive = (jobs, ownRunId = "") => jobs.filter((j) => /native-hosted-gui/.test(j.name ?? "") && (j.status === "queued" || j.status === "in_progress") && String(j.run_id) !== String(ownRunId)).length;
+
+export function decide(o) {
+  const r = pick(o);
+  const { hostedCap = 2, jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
+  if (r.pool !== "hosted" || force === "hosted") return r;
+  const active = hostedGuiActive(jobs, ownRunId);
+  if (active >= hostedCap) return { pool: ownerValue, capped: true, reason: `${active} hosted GUI job(s) already running or queued (cap ${hostedCap}); preferring the owner pool and waiting there (${r.reason})` };
+  return r;
 }
 
 // Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
@@ -82,7 +95,7 @@ export async function readJobs(repo, token) {
 
 async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || 2), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "" };
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || 2), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2) };
   let result, jobs = [], runners = null;
   try {
     const forced = opts.force === "hosted" || opts.force === ownerValue;

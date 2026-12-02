@@ -618,6 +618,7 @@ jobs:
           FORCE: ${{ inputs.gui_pool || vars.MAC_CI_GUI_POOL }}
           GUI_CLASSES: ${{ needs.gui-scope.outputs.classes }}
           EVENT_NAME: ${{ github.event_name }}
+          HOSTED_CAP: ${{ vars.MAC_CI_HOSTED_GUI_CAP || '2' }}
           DEFER_MINUTES: ${{ vars.MAC_CI_OWNER_DEFER_MINUTES || '30' }}
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs

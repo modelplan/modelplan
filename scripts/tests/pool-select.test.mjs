@@ -150,3 +150,19 @@ test("desktop.yml: the deferral job, the owner leg guard and the nightly alert",
   assert.match(alert, /node scripts\/ci-pool\/deferrals\.mjs/);
   assert.match(read("scripts/merge-gates/rules.mjs"), /^export const GUI_OWNER_DEFER_MARKER = "D530-v1";$/m);
 });
+
+test("hosted GUI legs are capped at 2 concurrent: above the cap the owner pool is preferred", () => {
+  const hosted = (status, run_id) => ({ status, labels: ["macos-15"], name: "native-hosted (macos-15) / native-hosted-gui (macos-15)", created_at: new Date(now).toISOString(), run_id });
+  const full = [job("in_progress"), job("in_progress")];
+  assert.equal(decide({ ...base, jobs: full }).pool, "hosted", "owner full, no hosted GUI job: hosted");
+  assert.equal(decide({ ...base, jobs: [...full, hosted("in_progress", 5)] }).pool, "hosted", "one hosted job: below the cap");
+  const capped = decide({ ...base, jobs: [...full, hosted("in_progress", 5), hosted("queued", 6)] });
+  assert.equal(capped.pool, "owner-mac", "two hosted GUI jobs: wait for the owner pool");
+  assert.equal(capped.capped, true);
+  assert.equal(decide({ ...base, jobs: [...full, hosted("in_progress", 5), hosted("in_progress", 99)] }).pool, "hosted", "this run's own hosted job does not count");
+  assert.equal(decide({ ...base, jobs: [...full, hosted("completed", 5), hosted("completed", 6)] }).pool, "hosted", "finished jobs do not count");
+  assert.equal(decide({ ...base, hostedCap: 3, jobs: [...full, hosted("in_progress", 5), hosted("queued", 6)] }).pool, "hosted", "the cap is configurable");
+  assert.equal(decide({ ...base, force: "hosted", jobs: [hosted("in_progress", 5), hosted("queued", 6)] }).pool, "hosted", "a forced pool is not capped");
+  assert.equal(decide({ ...base, jobs: [] }).pool, "owner-mac");
+  assert.match(read(".github/workflows/desktop.yml"), /HOSTED_CAP: \$\{\{ vars\.MAC_CI_HOSTED_GUI_CAP \|\| '2' \}\}/);
+});
