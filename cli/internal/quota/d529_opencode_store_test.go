@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -674,5 +676,94 @@ func TestReview1388WriterCloseCannotReturnSupersededCredential(t *testing.T) {
 	}
 	if calls != 3 {
 		t.Fatalf("copies taken = %d, want 3", calls)
+	}
+}
+
+// macrevb-1388-9 (round 4): a reader killed after it copied the database leaves a credential-bearing copy; the next
+// startup, immediately and whatever the copy's age, removes it because its owner process is gone, and never touches
+// the copy a live reader (here, this process, blocked mid-read) is using.
+func TestReview1388ImmediateRestartRemovesAbandonedCopy(t *testing.T) {
+	if os.Getenv("MP1388_KILLED_READER") == "1" {
+		// The child: killed by its own copy hook, after the database is copied and before any cleanup runs.
+		detect.OpenCodeDBCopyHook = func() {
+			p, _ := os.FindProcess(os.Getpid())
+			_ = p.Kill()
+			select {}
+		}
+		_ = openCodeGoStoredKey()
+		t.Fatal("the reader was not killed")
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("OpenCode's store is read on macOS and Linux")
+	}
+	isolateHome(t)
+	store := d529StoreDir(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	w, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`,
+		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"restart-go-key"}', 1)`} {
+		if _, err := w.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	copies := func() []string {
+		m, _ := filepath.Glob(filepath.Join(tmp, "modelplan-opencode-*"))
+		return m
+	}
+
+	// A live reader, blocked after its copy.
+	ready, release, got := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	detect.OpenCodeDBCopyHook = func() { close(ready); <-release }
+	defer func() { detect.OpenCodeDBCopyHook = nil }()
+	go func() { got <- openCodeGoStoredKey() }()
+	<-ready
+	live := copies()
+	if len(live) != 1 {
+		t.Fatalf("live reader copies: %v", live)
+	}
+	if !strings.Contains(filepath.Base(live[0]), "-"+strconv.Itoa(os.Getpid())+"-") {
+		t.Fatalf("the copy directory does not carry its owner's pid: %s", live[0])
+	}
+
+	// A second reader process, killed after its copy.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestReview1388ImmediateRestartRemovesAbandonedCopy$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "MP1388_KILLED_READER=1")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("the reader process was not killed: %s", out)
+	}
+	var orphan string
+	for _, c := range copies() {
+		if c != live[0] {
+			orphan = c
+		}
+	}
+	if orphan == "" {
+		t.Fatalf("precondition: the killed reader left no copy (%v)", copies())
+	}
+	if b, err := os.ReadFile(filepath.Join(orphan, "opencode.db")); err != nil || !strings.Contains(string(b), "restart-go-key") {
+		t.Fatalf("precondition: the abandoned copy holds no credential (%v)", err)
+	}
+
+	// Restart immediately: the orphan goes, the live reader's copy stays.
+	detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatal("the first startup kept a recent orphaned snapshot")
+	}
+	if _, err := os.Lstat(filepath.Join(live[0], "opencode.db")); err != nil {
+		t.Fatalf("startup removed a live reader's copy: %v", err)
+	}
+	close(release)
+	if key := <-got; key != "restart-go-key" {
+		t.Fatalf("live reader key = %q", key)
+	}
+	if left := copies(); len(left) != 0 {
+		t.Fatalf("copies left behind: %v", left)
 	}
 }

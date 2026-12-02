@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -193,13 +194,17 @@ func TestD230OpenCodeGoEntryInLiveWALIsFoundOnceCheckpointed(t *testing.T) {
 	}
 }
 
-// Startup removes private copies a process left behind when it exited before its cleanup (macrevb-1388-9): only
-// ModelPlan's own prefix, only directories (never a symbolic link), only once they are older than a live read.
+// Startup and every read remove private copies whose owner process is gone, whatever their age (macrevb-1388-9,
+// round 4): only ModelPlan's own prefix, only directories (never a symbolic link), never one whose owner lock is held
+// by a live reader, however old; a directory with no owner file yet is removed only once it is a minute old.
 func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("owner locks are read on macOS and Linux")
+	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	now := time.Now()
-	mk := func(name string, age time.Duration) string {
+	mk := func(name string, age time.Duration, owner bool) string {
 		p := filepath.Join(tmp, name)
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			t.Fatal(err)
@@ -207,24 +212,39 @@ func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p, "opencode.db"), []byte(d230Secret), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if owner {
+			if err := os.WriteFile(filepath.Join(p, openCodeDBCopyOwnerFile), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	stale := mk(openCodeDBCopyPrefix+"111", time.Hour)
-	fresh := mk(openCodeDBCopyPrefix+"222", time.Second)
-	other := mk("someone-else-333", time.Hour)
-	target := mk("target", time.Hour)
+	orphanFresh := mk(openCodeDBCopyPrefix+"111-1-a", time.Second, true)
+	orphanOld := mk(openCodeDBCopyPrefix+"112-1-b", time.Hour, true)
+	unownedOld := mk(openCodeDBCopyPrefix+"113-1-c", time.Hour, false)
+	unownedFresh := mk(openCodeDBCopyPrefix+"114-1-d", time.Second, false)
+	live := mk(openCodeDBCopyPrefix+"115-1-e", time.Hour, false)
+	unlock, held, err := lockOpenCodeCopyOwner(filepath.Join(live, openCodeDBCopyOwnerFile), true)
+	if err != nil || !held {
+		t.Fatalf("live owner lock: %v %v", held, err)
+	}
+	defer unlock()
+	other := mk("someone-else-333", time.Hour, true)
+	target := mk("target", time.Hour, true)
 	link := filepath.Join(tmp, openCodeDBCopyPrefix+"link")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
 	RemoveStaleOpenCodeDBCopies(now)
-	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
-		t.Fatal("a leftover copy was kept")
+	for _, p := range []string{orphanFresh, orphanOld, unownedOld} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s: a copy whose owner is gone was kept", filepath.Base(p))
+		}
 	}
-	for _, p := range []string{fresh, other, link, filepath.Join(target, "opencode.db")} {
+	for _, p := range []string{unownedFresh, filepath.Join(live, "opencode.db"), other, link, filepath.Join(target, "opencode.db")} {
 		if _, err := os.Lstat(p); err != nil {
 			t.Fatalf("%s was removed: %v", p, err)
 		}
