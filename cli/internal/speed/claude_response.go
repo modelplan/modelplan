@@ -46,12 +46,11 @@ func (c *claudeResponses) request(doc []byte) string {
 	if json.Unmarshal(doc, &line) != nil || line.UUID == "" {
 		return ""
 	}
-	id := usageHash(line.UUID)
-	prior := c.nodes[usageHash(line.Parent)]
+	// Links are scoped by session: a copied transcript may reuse a UUID in another session
+	// (ccusage 45ab8193 response_chain.rs:107).
 	session := usageHash(line.Session)
-	if prior != nil && line.Session != "" && prior.session != session {
-		prior = nil
-	}
+	id := usageHash(session, line.UUID)
+	prior := c.nodes[usageHash(session, line.Parent)]
 	var response *claudeResponse
 	switch {
 	case line.Type == "assistant" && line.RequestID == "" && line.Message.ID != "" && line.Message.Usage != nil:

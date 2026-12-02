@@ -491,6 +491,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				Timestamp time.Time          `json:"timestamp"`
 				RequestID string             `json:"requestId"`
 				SessionID string             `json:"sessionId"`
+				Sidechain bool               `json:"isSidechain"`
 				Message   claudeUsageMessage `json:"message"`
 			} `json:"message"`
 		} `json:"data"`
@@ -524,6 +525,8 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		if nested := e.Data.Message; e.Type == "progress" && nested != nil && len(nested.Message.Usage) > 0 {
 			e.Type, e.Timestamp, e.Message = "assistant", nested.Timestamp, nested.Message
 			e.RequestID = nested.RequestID
+			// The flag lives on the nested assistant record (ccusage 45ab8193 record.rs:187).
+			e.Sidechain = nested.Sidechain
 			if nested.SessionID != "" {
 				e.SessionID = nested.SessionID
 			}

@@ -105,3 +105,68 @@ func TestD507ClaudeCountsWrappedProgressUsage(t *testing.T) {
 		t.Fatalf("wrapped progress usage=%+v", usage.records)
 	}
 }
+
+func claudeWrapped(t *testing.T, lines ...string) ([]PerfRow, map[string][]SessionResponse) {
+	t.Helper()
+	cache := t.TempDir()
+	path := filepath.Join(t.TempDir(), "mixed.jsonl")
+	writeLines(t, path, lines...)
+	usage := newAccountingParser("claude-code", fileKey(path))
+	if _, err := readWhole(func() error { return nil }, path, usage); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Dir(accountingPath(cache)), 0700)
+	l := accountingLedger{Version: 1, Files: map[string]usageFile{"f": {Source: "claude-code", Records: usage.records}}}
+	if err := saveAccounting(cache, l); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, sessions := accountingRowsBySession(cache)
+	return rows, sessions
+}
+
+func claudeTotals(rows []PerfRow, sessions map[string][]SessionResponse) (requests, output, sessionRequests, sessionOutput int64) {
+	for _, r := range rows {
+		requests += int64(r.ObservedRequests)
+		output += int64(r.ObservedOutputTokens)
+	}
+	for _, rs := range sessions {
+		for _, r := range rs {
+			sessionRequests++
+			sessionOutput += r.Output
+		}
+	}
+	return
+}
+
+// macrev2-1427-1: a primary response also wrapped in a sidechain progress envelope counts once.
+func TestReview1427WrappedSidechainCountsOnce(t *testing.T) {
+	utc(t)
+	primary := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"sessionId":"session-a","requestId":"req-a","message":{"id":"msg_1","model":"claude-fixture","usage":{"input_tokens":100,"output_tokens":20}}}`, at(2))
+	wrapped := fmt.Sprintf(`{"type":"progress","sessionId":"session-a","isSidechain":false,"data":{"message":{"type":"assistant","isSidechain":true,"timestamp":%q,"requestId":"req-b","sessionId":"session-a","message":{"id":"msg_1","model":"claude-fixture","usage":{"input_tokens":100,"output_tokens":20}}}}}`, at(2))
+	for name, lines := range map[string][]string{"primary first": {primary, wrapped}, "wrapped first": {wrapped, primary}} {
+		t.Run(name, func(t *testing.T) {
+			r, o, sr, so := claudeTotals(claudeWrapped(t, lines...))
+			if r != 1 || o != 20 || sr != 1 || so != 20 {
+				t.Fatalf("daily %d requests %d output, sessions %d requests %d output", r, o, sr, so)
+			}
+		})
+	}
+}
+
+// macrev2-1427-2: a copied UUID in another session must not split the original chain.
+func TestReview1427CopiedUUIDAcrossSessionsKeepsChains(t *testing.T) {
+	utc(t)
+	block := func(s float64, session, id, parent, message, content, stop string, output int) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"sessionId":%q,"uuid":%q,"parentUuid":%q,"message":{"id":%q,"model":"claude-fixture","stop_reason":%q,"content":%s,"usage":{"input_tokens":200,"output_tokens":%d}}}`, at(s), session, id, parent, message, stop, content, output)
+	}
+	result := fmt.Sprintf(`{"type":"user","timestamp":%q,"sessionId":"session-a","uuid":"result","parentUuid":"copied","message":{"content":[{"type":"tool_result","tool_use_id":"tool-a"}]}}`, at(3))
+	rows, sessions := claudeWrapped(t,
+		block(2, "session-a", "copied", "", "gateway-a", `[{"type":"tool_use","id":"tool-a"}]`, "tool_use", 10),
+		block(2.5, "session-b", "copied", "", "gateway-b", `[{"type":"text","text":"x"}]`, "end_turn", 20),
+		result,
+		block(5, "session-a", "a2", "result", "gateway-a", `[{"type":"text","text":"x"}]`, "end_turn", 30))
+	r, o, sr, so := claudeTotals(rows, sessions)
+	if r != 2 || o != 50 || sr != 2 || so != 50 {
+		t.Fatalf("daily %d requests %d output, sessions %d requests %d output", r, o, sr, so)
+	}
+}
