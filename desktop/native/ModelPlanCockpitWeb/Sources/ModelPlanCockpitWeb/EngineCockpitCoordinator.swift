@@ -61,8 +61,11 @@ import ModelPlanWire
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
+  /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
+  func setEngineBusy(_ busy: Bool)
 }
 public extension CockpitPageSurface {
+  func setEngineBusy(_ busy: Bool) {}
   var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
   var onDataRendered: (() -> Void)? { get { nil } set {} }
@@ -309,6 +312,30 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var readRetry: (() -> Void)?
   private var readRetryAttempt = 0
   private func cancelReadRetry() { readRetry?(); readRetry = nil }
+  /// b8-owner-63 (Pulse UsageStore: a slow pass keeps what is shown and the window opens at once): a read on the
+  /// presented page that has not answered after this long marks the page busy ("reading; your Mac is busy"); the
+  /// answer, a close or a clear ends it. Never an alert by itself.
+  public var busyAfter: Duration = .seconds(3)
+  private var busyTimer: Task<Void, Never>?
+  private func armBusy() {
+    busyTimer?.cancel()
+    guard presented else { return }
+    let wait = busyAfter
+    busyTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: wait)
+      guard !Task.isCancelled, let self, self.presented, self.request != nil || self.readRetry != nil else { return }
+      self.page?.setEngineBusy(true)
+    }
+  }
+  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(false) }
+  /// b8-owner-63: a read that timed out or lost its engine connection says the engine is slow or restarting, not that
+  /// the cockpit is broken. The page keeps waiting (busy) and the read is retried; the console waits its long deadline.
+  static func isTransient(_ error: Error) -> Bool {
+    switch error as? EngineClientError {
+    case .deadlineExceeded?, .interrupted?, .notReady?, .localBusy?: return true
+    default: return false
+    }
+  }
   private func scheduleReadRetry(_ cause: String) {
     guard presented, readRetry == nil else { return }
     let delay = UInt64(min(30_000, 1_000 << min(readRetryAttempt, 5)))
@@ -653,7 +680,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func cancelQuery() {
     lastRenderHold?.task.cancel(); lastRenderHold = nil
-    cancelReadRetry()
+    cancelReadRetry(); endBusy()
     request?.cancel()
     request = nil
     requestToken = nil
@@ -674,6 +701,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestToken = token
     requestTicket = ticket
     trace("query.start")
+    if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
       do { _ = try await client.cockpit(timeout: .seconds(10)) }
       catch EngineClientError.featureDecode(.cockpit) {
@@ -685,6 +713,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           // Recovery step 4: a page with verified data keeps it; the read is retried. Only a page with nothing to show
           // reports the failure (the console's notice grace decides from there).
           if self.presentedPageRendered { self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error)) }
+          else if Self.isTransient(error) {
+            // b8-owner-63: nothing shown yet and the engine is only slow: keep the page open, busy, and ask again.
+            self.page?.setEngineBusy(true)
+            self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error))
+            self.onUnavailable?(.query(CockpitFailureLog.errorName(error)))
+          }
           else { self.onUnavailable?(.query(CockpitFailureLog.errorName(error))) }
         }
       }
@@ -752,6 +786,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.consentGeneration == delivery.floor.generation
       {
         lastReply = (delivery, reply.envelope.data); readRetryAttempt = 0
+        if presented { endBusy() }
         LaunchTimingLog.shared.mark("first-cockpit-reply", detail: "presented=\(presented)")
         trace(presented ? "query.reply" : "warm.reply")
         if !presented { CockpitTimingLog.record("prewarm last-reply buildMs=\(warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)") }
