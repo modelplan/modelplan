@@ -198,7 +198,9 @@ func Tools() []Tool {
 			}
 			return filepath.Join(e.Home, ".local", "share", "opencode")
 		}, Sources: []Source{
-			{Label: "db", Glob: []string{"opencode.db"}, Format: "sqlite", Newest: 1, Tables: []string{"session_message"}, Allow: Allow{
+			// OpenCode V2 history: the app reads it only after the opencode.local_history consent
+			// (DefaultCheck=false), so the capture asks first as well (audit A01).
+			{Label: "db", Confirm: "OpenCode history database (opencode.db): message types, token counts, model ids and times only", Glob: []string{"opencode.db"}, Format: "sqlite", Newest: 1, Tables: []string{"session_message"}, Allow: Allow{
 				"type": Enum, "data": Struct, "time": Struct, "created": Time, "completed": Time, "tokens": Struct,
 				"input": Struct, "output": Struct, "reasoning": Struct, "cache": Struct, "read": Struct, "write": Struct,
 				"model": Struct, "id": Struct, "modelID": Model, "providerID": Ref, "role": Enum, "mode": Enum,

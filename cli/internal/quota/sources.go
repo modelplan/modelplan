@@ -1182,13 +1182,24 @@ func ThreadOrigin(path string) string {
 
 // CodexBackgroundThread: the thread's own log says Codex started it by itself (a subagent, an
 // internal guardian or review), not the user. Only the log's first line is read; a thread whose
-// log is not found is taken as the user's.
+// log is not found is taken as the user's. The log is Codex local history, so it is looked up
+// only while the effective codex Local consent allows it and readers are not off; otherwise
+// nothing under the Codex home is listed or opened and the thread is taken as the user's.
 func CodexBackgroundThread(home, thread string) bool {
 	if home == "" || clip(thread) == "" || thread != clip(thread) {
 		return false
 	}
+	if !codexHistoryAdmitted(consent.Capture()) {
+		return false
+	}
 	p := findThread(filepath.Join(home, "sessions"), thread)
 	return p != "" && len(ConfinedRollouts(home, []string{p})) == 1 && background(ThreadOrigin(p), "")
+}
+
+// codexHistoryAdmitted: the admission lets Codex local history be read (readers on, codex Local
+// allowed, a recorded refusal wins).
+func codexHistoryAdmitted(a consent.Admission) bool {
+	return a.Mode() != consent.Off && a.Allows("codex", consent.Local)
 }
 
 // Background: a thread Codex runs by itself (subagent reviews, internal guardians, auto review),

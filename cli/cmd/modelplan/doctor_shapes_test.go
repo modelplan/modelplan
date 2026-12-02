@@ -4,6 +4,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"database/sql"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -291,6 +293,103 @@ func TestDoctorShapesDescriptorNoRunsNoReader(t *testing.T) {
 		}
 		if m := shapesManifest(t, out); strings.Count(m, `"skipped": "skipped (descriptor declined)"`) != 2 {
 			t.Errorf("answers %q: manifest %s", answers, m)
+		}
+	}
+}
+
+// opencodeShapesHome: an OpenCode V2 history database with one message row, which the app reads
+// only after the opencode history consent.
+func opencodeShapesHome(t *testing.T) {
+	t.Helper()
+	home := shapesPromptHome(t)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	p := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT)`,
+		`INSERT INTO session_message VALUES('msg_canary','ses_canary','assistant',1764000000000,'{"role":"assistant","modelID":"glm-5","tokens":{"input":3,"output":7}}')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func opencodeDBEntry(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var m struct {
+		Tools []struct {
+			Tool  string           `json:"tool"`
+			Files []map[string]any `json:"files"`
+		} `json:"tools"`
+	}
+	raw := shapesManifest(t, out)
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatalf("manifest %v: %s", err, raw)
+	}
+	for _, tool := range m.Tools {
+		for _, f := range tool.Files {
+			if tool.Tool == "opencode" && f["source"] == "db" {
+				return f
+			}
+		}
+	}
+	t.Fatalf("no opencode db entry: %s", raw)
+	return nil
+}
+
+// Audit A01 (G1): OpenCode V2 history is read by the app only after consent, so doctor shapes
+// asks before opening opencode.db; no answer, an empty line or n reads no row and the manifest
+// says "skipped by user".
+func TestDoctorShapesOpenCodeHistoryAsksFirst(t *testing.T) {
+	for _, answer := range []string{"", "\n", "n\n"} {
+		opencodeShapesHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(answer), &o, &e, "opencode", out, false); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		if !strings.Contains(o.String(), "[opencode] db") {
+			t.Fatalf("answer %q: no prompt for the history database: %s", answer, o.String())
+		}
+		if _, err := os.Stat(filepath.Join(out, "opencode", "db-1.shape.json")); err == nil {
+			t.Fatalf("answer %q read the history database", answer)
+		}
+		f := opencodeDBEntry(t, out)
+		if f["skipped"] != "skipped by user" || f["records"] != nil && f["records"] != float64(0) {
+			t.Fatalf("answer %q: manifest entry %v", answer, f)
+		}
+	}
+}
+
+func TestDoctorShapesOpenCodeHistoryYesCaptures(t *testing.T) {
+	for _, c := range []struct {
+		in  string
+		yes bool
+	}{{"y\n", false}, {"", true}} {
+		opencodeShapesHome(t)
+		out := filepath.Join(t.TempDir(), "out")
+		var o, e bytes.Buffer
+		if rc := doctorShapes(strings.NewReader(c.in), &o, &e, "opencode", out, c.yes); rc != 0 {
+			t.Fatal(rc, e.String())
+		}
+		b, err := os.ReadFile(filepath.Join(out, "opencode", "db-1.shape.json"))
+		if err != nil {
+			t.Fatalf("%+v: database not captured: %s", c, shapesManifest(t, out))
+		}
+		if !strings.Contains(string(b), `"modelID": "glm-5"`) || strings.Contains(string(b), "canary") {
+			t.Fatalf("%+v: sample %s", c, b)
+		}
+		if f := opencodeDBEntry(t, out); f["skipped"] != nil || f["records"] != float64(1) {
+			t.Fatalf("%+v: manifest entry %v", c, f)
 		}
 	}
 }

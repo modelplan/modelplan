@@ -1,0 +1,1 @@
+`modelplan doctor shapes` now asks before sampling OpenCode's history database, as the app does, and the subagent-spawn hook no longer looks up a Codex thread's log when Codex history reading is refused or readers are off.
