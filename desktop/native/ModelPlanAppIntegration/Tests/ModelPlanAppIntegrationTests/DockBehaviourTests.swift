@@ -541,7 +541,8 @@ import ModelPlanSettings
         XCTAssertEqual(f.rows().first?.accessibilityValue() as? String, "63%")
         try await editor.commit(.percentagePin("synthetic-local", .week))
         XCTAssertEqual(f.rows().first?.accessibilityValue() as? String, "28%")
-        try await editor.commit(.redBelow(10))
+        try await editor.commit(.redBelow(10)); try await editor.commit(.yellowBelow(60))
+        XCTAssertEqual(f.inputs.suppliedPreferences?.yellowBelow, 60)
         XCTAssertEqual(f.inputs.suppliedRows.first?.status, .normal)
         // Supplier-owned choices must reach the appearance transaction; visual effects remain item 7.
         try await editor.commit(.magnification(.strong)); try await editor.commit(.sliverAlert(false))
