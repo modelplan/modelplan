@@ -92,13 +92,21 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
-	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
+	var finishOnce sync.Once
+	finish := func() { finishOnce.Do(func() { _ = in.Close(); _ = toolcli.Finish(cmd) }) }
+	defer finish()
+	// A24: a CLI that rejects --agent-engine exits at once with a usage error. Its stderr is complete only after the
+	// process is reaped, and the exit can surface as a failed write or as end of output, so both look after reaping.
+	rejected := func() bool { finish(); return stderr.rejectedEngineFlag() }
 	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
 	send := func(v any) error {
 		b, _ := json.Marshal(v)
 		if _, err := in.Write(append(b, '\n')); err != nil {
 			if ctx.Err() != nil {
 				return codeError("timeout", "timed out")
+			}
+			if rejected() {
+				return codeError("option_rejected", kiroEngineRejected)
 			}
 			return codeError("closed", "kiro-cli closed")
 		}
@@ -134,8 +142,8 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if malformed {
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
-		if stderr.rejectedEngineFlag() {
-			return nil, codeError("rpc_error", kiroEngineRejected)
+		if rejected() {
+			return nil, codeError("option_rejected", kiroEngineRejected)
 		}
 		return nil, codeError("closed", "kiro-cli closed")
 	}
@@ -372,7 +380,9 @@ func kiroMessageCode(message string) string {
 	case "Kiro CLI is too old for its usage call; update it":
 		return "schema_changed"
 	case kiroEngineRejected:
-		return "rpc_error"
+		// A24: its own code, so the cause (an option this kiro-cli does not accept) survives the common refresh,
+		// which keeps only the code; rpc_error would read as a transient background-service error.
+		return "option_rejected"
 	default:
 		return "other"
 	}

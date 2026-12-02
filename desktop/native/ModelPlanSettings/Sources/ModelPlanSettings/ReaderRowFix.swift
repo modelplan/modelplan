@@ -56,6 +56,10 @@ extension ReaderCauseTable {
             case "not_signed_in", "login_expired", "unsupported_login":
                 return .init(reason: .init("Not signed in to kiro-cli", "尚未登录 Kiro 命令行工具"),
                              action: .init("Sign in to kiro-cli", "登录 Kiro 命令行工具"), target: .explain)
+            case "option_rejected":
+                // A24: this kiro-cli rejected an option the reader passes; the install page has the current kiro-cli.
+                return .init(reason: .init("This kiro-cli does not accept an option ModelPlan uses", "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"),
+                             action: .init("Update kiro-cli", "更新 Kiro 命令行工具"), target: .installTool)
             default: break
             }
         }
@@ -119,6 +123,22 @@ extension ReaderCauseTable {
         case "file_missing", "file_unreadable":
             return .init(reason: .init("The local sign-in data could not be read", "无法读取本地登录数据"),
                          action: .init("Open the tool and check its sign-in", "打开工具并检查登录状态"), target: .openTool)
+        case "unsupported_login" where ["copilot", "cursor"].contains((tool ?? "").lowercased()):
+            // G8: Copilot and Cursor report a signed-out tool as unsupported_login.
+            return rowFix(code: "not_signed_in", tool: tool, toolName: toolName, keyEntryAvailable: keyEntryAvailable)
+        case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
+            // G8 (owner 50): the running app's local service could not be verified; restarting the app recovers it.
+            return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
+                         action: .init("Restart Antigravity", "重启 Antigravity"), target: .openTool)
+        case "unsupported_client":
+            // G8 (owner 50): signing in again cannot help; the provider's replacement is read on its own row.
+            let gemini = (tool ?? "").lowercased() == "gemini"
+            return .init(reason: gemini ? .init("Google ended Gemini CLI for personal, AI Pro and Ultra accounts", "Google 已停止个人、AI Pro 和 Ultra 账户使用 Gemini CLI")
+                                        : .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
+                         action: gemini ? .init("Use Antigravity", "改用 Antigravity") : .init("Use the replacement tool", "改用替代工具"), target: .explain)
+        case "option_rejected":
+            return .init(reason: .init("The installed tool does not accept an option ModelPlan uses", "已安装的工具不接受 ModelPlan 使用的选项"),
+                         action: .init("Update the tool", "更新该工具"), target: .explain)
         case "unsupported_login", "team_unsupported", "codex_custom_provider":
             return .init(reason: .init("This sign-in type is not supported for reading", "暂不支持读取此登录类型"),
                          action: .init("Use a supported sign-in", "改用受支持的登录方式"), target: .explain)

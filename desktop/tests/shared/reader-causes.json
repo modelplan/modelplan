@@ -1,0 +1,252 @@
+{
+  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out.",
+  "signInReason": "causeSignIn",
+  "recoveryTargets": {
+    "signIn": [
+      "openTool",
+      "explain"
+    ],
+    "restartTool": [
+      "openTool"
+    ],
+    "switchTool": [
+      "explain"
+    ],
+    "updateTool": [
+      "installTool"
+    ],
+    "supportedSignIn": [
+      "explain"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Gemini CLI consumer tier ended: the migration hint (owner 50)",
+      "tool": "gemini",
+      "toolName": "Gemini CLI",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "unsupported_client"
+      },
+      "rowCode": "unsupported_client",
+      "reason": "causeMigrate",
+      "cause": {
+        "en": "use Antigravity",
+        "zh": "请改用 Antigravity"
+      },
+      "settings": {
+        "reason": {
+          "en": "Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
+          "zh": "Google 已停止个人、AI Pro 和 Ultra 账户使用 Gemini CLI"
+        },
+        "action": {
+          "en": "Use Antigravity",
+          "zh": "改用 Antigravity"
+        },
+        "target": "explain"
+      },
+      "card": {
+        "action": {
+          "en": "Use Antigravity instead; it is read on its own row",
+          "zh": "请改用 Antigravity，它会在自己的一行里读取"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "switchTool",
+        "tool": "antigravity",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "Antigravity local service not verified is not a sign-in (owner 50)",
+      "tool": "antigravity",
+      "toolName": "Antigravity",
+      "provider": {
+        "status": "error",
+        "errorCode": "unsupported_login"
+      },
+      "rowCode": "unsupported_login",
+      "reason": "causeRestart",
+      "cause": {
+        "en": "restart needed",
+        "zh": "需要重启"
+      },
+      "settings": {
+        "reason": {
+          "en": "Antigravity's local service could not be verified",
+          "zh": "无法确认 Antigravity 的本地服务"
+        },
+        "action": {
+          "en": "Restart Antigravity",
+          "zh": "重启 Antigravity"
+        },
+        "target": "openTool"
+      },
+      "card": {
+        "action": {
+          "en": "Restart Antigravity, then refresh",
+          "zh": "重启 Antigravity 后刷新"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "restartTool",
+        "tool": "antigravity",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "Kiro rejected the engine flag: incompatible option, not a retry (A24)",
+      "tool": "kiro",
+      "toolName": "Kiro",
+      "provider": {
+        "status": "error",
+        "errorCode": "option_rejected"
+      },
+      "rowCode": "option_rejected",
+      "reason": "causeIncompatible",
+      "cause": {
+        "en": "incompatible version",
+        "zh": "版本不兼容"
+      },
+      "settings": {
+        "reason": {
+          "en": "This kiro-cli does not accept an option ModelPlan uses",
+          "zh": "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"
+        },
+        "action": {
+          "en": "Update kiro-cli",
+          "zh": "更新 Kiro 命令行工具"
+        },
+        "target": "installTool"
+      },
+      "card": {
+        "action": {
+          "en": "Update kiro-cli, then refresh",
+          "zh": "更新 Kiro 命令行工具后刷新"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "updateTool",
+        "tool": "kiro",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "Signed out: the only sign-in reason",
+      "tool": "claude",
+      "toolName": "Claude Code",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "not_signed_in"
+      },
+      "rowCode": "not_signed_in",
+      "reason": "causeSignIn",
+      "cause": {
+        "en": "not signed in",
+        "zh": "未登录"
+      },
+      "settings": {
+        "reason": {
+          "en": "Not signed in",
+          "zh": "未登录"
+        },
+        "action": {
+          "en": "Open Claude Code",
+          "zh": "打开 Claude Code"
+        },
+        "target": "openTool"
+      },
+      "card": {
+        "action": {
+          "en": "Open Claude Code and sign in",
+          "zh": "打开 Claude Code 并登录"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "signIn",
+        "tool": "claude",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "A sign-in type the reader does not support is not signed out",
+      "tool": "claude",
+      "toolName": "Claude Code",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "unsupported_login"
+      },
+      "rowCode": "unsupported_login",
+      "reason": "causeUnsupported",
+      "cause": {
+        "en": "sign-in type not supported",
+        "zh": "不支持此登录方式"
+      },
+      "settings": {
+        "reason": {
+          "en": "This sign-in type is not supported for reading",
+          "zh": "暂不支持读取此登录类型"
+        },
+        "action": {
+          "en": "Use a supported sign-in",
+          "zh": "改用受支持的登录方式"
+        },
+        "target": "explain"
+      },
+      "card": {
+        "action": {
+          "en": "Use a supported sign-in, then refresh",
+          "zh": "改用受支持的登录方式后刷新"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "supportedSignIn",
+        "tool": "claude",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "Copilot reports its signed-out state as unsupported_login: still a sign-in",
+      "tool": "copilot",
+      "toolName": "Copilot",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "unsupported_login"
+      },
+      "rowCode": "unsupported_login",
+      "reason": "causeSignIn",
+      "cause": {
+        "en": "not signed in",
+        "zh": "未登录"
+      },
+      "settings": {
+        "reason": {
+          "en": "Not signed in",
+          "zh": "未登录"
+        },
+        "action": {
+          "en": "Open Copilot",
+          "zh": "打开 Copilot"
+        },
+        "target": "openTool"
+      },
+      "card": {
+        "action": {
+          "en": "Open Copilot and sign in",
+          "zh": "打开 Copilot 并登录"
+        },
+        "target": "guidance"
+      },
+      "recovery": {
+        "kind": "signIn",
+        "tool": "copilot",
+        "rowCode": "ok"
+      }
+    }
+  ]
+}

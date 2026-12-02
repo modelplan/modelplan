@@ -494,8 +494,16 @@
    "zh": "未登录"
   },
   "unsupported_login": {
-   "en": "not signed in",
-   "zh": "未登录"
+   "en": "sign-in type not supported",
+   "zh": "不支持此登录方式"
+  },
+  "unsupported_client": {
+   "en": "no longer supported",
+   "zh": "已停止支持"
+  },
+  "option_rejected": {
+   "en": "incompatible version",
+   "zh": "版本不兼容"
   },
   "key_missing": {
    "en": "key missing",

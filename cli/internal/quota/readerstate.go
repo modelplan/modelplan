@@ -313,7 +313,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 // signInFailure: failures a new sign-in can fix.
 func signInFailure(code string) bool {
 	switch code {
-	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "not_signed_in", "http_401", "http_403":
+	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "unsupported_client", "not_signed_in", "http_401", "http_403":
 		return true
 	}
 	return false

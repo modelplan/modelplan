@@ -446,7 +446,7 @@
       ],
       "openDeviations": [
         {
-          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is Other limit",
+          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is labelled by its reviewed model slug (A22), not Other limit",
           "where": "cli/internal/quota/antigravity.go:475",
           "decide": "D99 review against Token Monitor collapsePools (two rows labelled Other limit remain after #1348 and #1352)"
         },

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"net"
@@ -555,6 +556,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			reported = append(reported, slug)
 		}
 	}
+	names := map[string]bool{}
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
 		if id == "" || seen[id] || m.Quota == nil {
@@ -570,7 +572,19 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			continue
 		}
 		used := 100 * (1 - *remaining)
-		e.Windows = append(e.Windows, Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		w := Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+		// A22: each per-model quota names its model on the row, as Antigravity and CodexBar list one quota per model,
+		// so two models are two labels, never two "Other limit" rows. The name comes from the reviewed slug (a
+		// gemini-/claude-/gpt- name or a reviewed enum), never from the picker text itself.
+		slug := antigravityLabelSlug(m.Label)
+		if slug == "" {
+			slug = antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]
+		}
+		if slug != "" {
+			w.ModelIDs, w.ScopeKnown = rows.SanitizeModelIDs([]string{slug}), true
+			w.ScopeName = antigravityScopeName(slug, names)
+		}
+		e.Windows = append(e.Windows, w)
 	}
 	if len(e.Windows) > 0 {
 		e.Status = "ok"
@@ -647,6 +661,38 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 // antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
 // (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
 // name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
+// antigravityScopeName is the short label (at most six characters, rows.SafeScopeName) for a model slug: the model's
+// own word after the vendor and version ("claude-opus-5-5" Opus, "gemini-3.1-pro" Pro, "gpt-oss-120b-medium" GPT).
+// A name already used in this reading takes a digit ("Flash", "Flash2"), so every quota keeps its own label.
+func antigravityScopeName(slug string, used map[string]bool) string {
+	parts := strings.Split(slug, "-")
+	word := ""
+	if parts[0] == "gpt" {
+		word = "GPT"
+	} else {
+		for _, p := range parts[1:] {
+			if p != "" && strings.Trim(p, "0123456789.") != "" {
+				word = strings.ToUpper(p[:1]) + p[1:]
+				break
+			}
+		}
+	}
+	if word == "" {
+		word = strings.ToUpper(parts[0][:1]) + parts[0][1:]
+	}
+	name := rows.SafeScopeName(word)
+	for n := 2; used[name] && n < 100; n++ {
+		base := []rune(rows.SafeScopeName(word))
+		suffix := strconv.Itoa(n)
+		if len(base) > 6-len(suffix) {
+			base = base[:6-len(suffix)]
+		}
+		name = string(base) + suffix
+	}
+	used[name] = true
+	return name
+}
+
 func antigravityLabelSlug(label string) string {
 	base := strings.ToLower(strings.TrimSpace(label))
 	if i := strings.Index(base, "("); i >= 0 {

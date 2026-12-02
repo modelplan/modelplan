@@ -507,6 +507,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `codexCustomProvider`
     case `teamUnsupported`
     case `noPlan`
+    case `unsupportedClient`
+    case `optionRejected`
     case `other`
     case `readersOff`
     case `noConsent`
@@ -568,6 +570,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "codex_custom_provider": self = .`codexCustomProvider`
         case "team_unsupported": self = .`teamUnsupported`
         case "no_plan": self = .`noPlan`
+        case "unsupported_client": self = .`unsupportedClient`
+        case "option_rejected": self = .`optionRejected`
         case "other": self = .`other`
         case "readers_off": self = .`readersOff`
         case "no_consent": self = .`noConsent`
@@ -631,6 +635,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`codexCustomProvider`: return "codex_custom_provider"
         case .`teamUnsupported`: return "team_unsupported"
         case .`noPlan`: return "no_plan"
+        case .`unsupportedClient`: return "unsupported_client"
+        case .`optionRejected`: return "option_rejected"
         case .`other`: return "other"
         case .`readersOff`: return "readers_off"
         case .`noConsent`: return "no_consent"

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+import XCTest
+@testable import ModelPlanSettings
+
+/// G8 (owner b8-owner-50, b8-owner-58): one provider result gives one reason on every surface. The shared fixture
+/// `desktop/tests/shared/reader-causes.json` is also asserted by the cockpit (`g8-reader-causes.test.mjs`, the overview and
+/// alert list) and by the producer (`g8_reader_causes_test.go`, provider result to row code). Here: the widget footer and
+/// menu line (`AlertSentence`), the widget card (`ReaderCauseTable.entry`, as EngineDockContentProvider shows it) and the
+/// Settings row (`ReaderCauseTable.rowEntry`).
+final class G8ReaderCauseFixtureTests: XCTestCase {
+    private struct Both: Decodable { let en: String; let zh: String }
+    private struct Settings: Decodable { let reason: Both; let action: Both; let target: String }
+    private struct Card: Decodable { let action: Both; let target: String }
+    private struct Recovery: Decodable { let kind: String; let tool: String; let rowCode: String }
+    private struct Case: Decodable {
+        let name: String, tool: String, toolName: String, rowCode: String, reason: String
+        let cause: Both, settings: Settings, card: Card, recovery: Recovery
+    }
+    private struct Fixture: Decodable { let signInReason: String; let recoveryTargets: [String: [String]]; let cases: [Case] }
+
+    private func fixture() throws -> Fixture {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/shared/reader-causes.json").standardizedFileURL
+        return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+    }
+    private func text(_ b: Both) -> SettingsText { .init(b.en, b.zh) }
+
+    func testG8SameReasonOnWidgetMenuCardAndSettings() throws {
+        let f = try fixture()
+        XCTAssertGreaterThanOrEqual(f.cases.count, 4)
+        let signIn = try XCTUnwrap(AlertSentence.cause("not_signed_in"))
+        for c in f.cases {
+            // Widget footer and menu line: the same reason key and words as the cockpit.
+            XCTAssertTrue(AlertSentence.isUnreadable(c.rowCode), c.name)
+            XCTAssertEqual(AlertSentence.causeKey(c.rowCode, tool: c.tool), c.reason, c.name)
+            XCTAssertEqual(AlertSentence.cause(c.rowCode, tool: c.tool), text(c.cause), c.name)
+            let line = AlertSentence.unreadable(subscription: .init(c.toolName, c.toolName), cause: c.rowCode, tool: c.tool)
+            XCTAssertEqual(line.text, SettingsText("\(c.toolName) no reading · \(c.cause.en)", "\(c.toolName) 读不到 · \(c.cause.zh)"), c.name)
+            // Only a signed-out code says "not signed in" (owner 50).
+            if c.reason == f.signInReason { XCTAssertEqual(text(c.cause), signIn, c.name) } else { XCTAssertNotEqual(text(c.cause), signIn, c.name) }
+            // Widget card (EngineDockContentProvider.causeLine) and Settings row: one reason sentence.
+            let card = try XCTUnwrap(ReaderCauseTable.entry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
+            XCTAssertEqual(card.reason, text(c.settings.reason), c.name)
+            XCTAssertEqual(card.action, text(c.card.action), c.name)
+            XCTAssertEqual(card.target.rawValue, c.card.target, c.name)
+            let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
+            XCTAssertEqual(row.reason, text(c.settings.reason), c.name)
+            XCTAssertEqual(row.action, text(c.settings.action), c.name)
+            XCTAssertEqual(row.target.rawValue, c.settings.target, c.name)
+            XCTAssertFalse(row.isInformational, c.name)
+            // The suggested action recovers: its target is one that leads to the fixture's next state, which reads.
+            XCTAssertTrue(f.recoveryTargets[c.recovery.kind]?.contains(row.target.rawValue) ?? false, c.name)
+            XCTAssertFalse(AlertSentence.isUnreadable(c.recovery.rowCode), c.name)
+            XCTAssertNil(ReaderCauseTable.rowEntry(code: c.recovery.rowCode, tool: c.recovery.tool), c.name)
+        }
+    }
+
+    /// G8 acceptance 2 on the native side: the Gemini line names the replacement, never 未登录.
+    func testGeminiConsumerTierShowsTheMigrationHint() {
+        let line = AlertSentence.unreadable(subscription: .init("Gemini CLI", "Gemini CLI"), cause: "unsupported_client", tool: "gemini")
+        XCTAssertEqual(line.text.chinese, "Gemini CLI 读不到 · 请改用 Antigravity")
+        XCTAssertFalse(line.text.chinese.contains("未登录"))
+    }
+}
