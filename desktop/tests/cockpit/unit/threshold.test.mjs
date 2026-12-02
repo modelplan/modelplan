@@ -14,6 +14,17 @@ test('cockpit query threshold follows the generated committed-setting choices', 
   }
 });
 
+// The historical title retains D22 coverage. The forecast-only cases here are above both fixed thresholds.
+test('D22 used display keeps severity based on remaining quota; D474 decision 2 amber is forecast-only', async () => {
+ const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
+ for (const [remaining,runOutMin,level] of [[40,null,'low'],[60,null,'ok'],[60,30,'mid'],[60,130,'ok']]) {
+  const a={state:'ok',forecast:runOutMin!==null,windows:[{kind:'5h',remaining,resetIn:120,trend:runOutMin===null?null:-1,runOutMin}]};
+  const left=positional(a,{redAt:40,pctMode:'left'},false).first;
+  const used=positional(a,{redAt:40,pctMode:'used'},false).first;
+  assert.equal(left.level,level);assert.equal(used.level,level);assert.equal(used.value,100-remaining);
+ }
+});
+
 test('D539 uses both thresholds and the forecast, including the early weekly owner case', async () => {
  const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
  const resetIn=6*1440+16*60;
