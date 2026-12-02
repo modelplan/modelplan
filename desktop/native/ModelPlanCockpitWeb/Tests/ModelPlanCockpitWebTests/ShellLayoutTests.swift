@@ -87,8 +87,8 @@ final class ShellLayoutTests: XCTestCase {
     func testD444VeryShortDisplayOpensClosedAtTheFloor() throws {
         let value = try fit(450)
         XCTAssertTrue(value.forcedClosed); XCTAssertTrue(value.shutterClosed); XCTAssertEqual(value.profile, .full)
-        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 509)
-        XCTAssertEqual(value.frame.height, 509 - 114, "the open canvas minus the porthole band")
+        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 517) // (905 + baseReserve 128) * 0.5
+        XCTAssertEqual(value.frame.height, 517 - 114, "the open canvas minus the porthole band")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "inside the room under the 10 pt gap")
         XCTAssertEqual(value.frame.maxY, 490)
         assertHoldsThePage(value, "very short")
