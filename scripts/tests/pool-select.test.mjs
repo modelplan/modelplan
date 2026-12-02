@@ -219,7 +219,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");
-  let completedJobsRead = false, includeCompleted = true;
+  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0;
   stub.mock.mockImplementation(async (url) => {
     const parsed = new URL(url);
     let body;
@@ -229,12 +229,24 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
       completedJobsRead = true;
       body = { jobs: [job("completed", 90, { run_id: 2, started_at: new Date(timestamp - 5 * 60000).toISOString() })] };
     } else if (parsed.searchParams.get("status") === "queued") body = { workflow_runs: [{ id: 1 }] };
-    else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") body = { workflow_runs: includeCompleted ? [{ id: 2, updated_at: new Date(timestamp).toISOString() }] : [] };
+    else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") {
+      const [from, to] = parsed.searchParams.get("created").split("..").map(Date.parse);
+      if (to - from > 30 * 86400000) {
+        rangeSplits++;
+        body = { total_count: 1158, workflow_runs: [] };
+      } else {
+        // This run was created before the split and finished inside the outage window.
+        const created = timestamp - 20 * 86400000;
+        body = { workflow_runs: includeCompleted && created >= from && created <= to
+          ? [{ id: 2, updated_at: new Date(timestamp).toISOString() }] : [] };
+      }
+    }
     else body = { workflow_runs: [] };
     return { ok: true, json: async () => body };
   });
   await main(env);
   assert.equal(completedJobsRead, true);
+  assert.equal(rangeSplits, 1);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");
   includeCompleted = false;

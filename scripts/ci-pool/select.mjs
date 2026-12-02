@@ -85,16 +85,33 @@ async function api(path, token) {
   return r.json();
 }
 
+class SearchLimit extends Error {}
+
 async function readAll(url, key, token) {
   const records = [];
   for (let page = 1; page <= 10; page++) {
     const data = await api(`${url}&per_page=100&page=${page}`, token);
     if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
     records.push(...data[key]);
-    if (records.length >= 1000) break; // filtered Actions searches can silently cap at 1,000
+    // Filtered Actions searches cap results at 1,000 even when total_count is greater.
+    if (data.total_count >= 1000 || records.length >= 1000) throw new SearchLimit(`incomplete ${key} evidence (search limit)`);
     if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
   }
   throw new Error(`incomplete ${key} evidence`);
+}
+
+async function completedRuns(list, event, fromSecond, toSecond, token) {
+  const from = new Date(fromSecond * 1000).toISOString();
+  const to = new Date(toSecond * 1000).toISOString();
+  try {
+    return await readAll(`${list}?status=completed&event=${event}&created=${encodeURIComponent(from + ".." + to)}`, "workflow_runs", token);
+  } catch (error) {
+    if (!(error instanceof SearchLimit) || fromSecond >= toSecond) throw error;
+    const middle = Math.floor((fromSecond + toSecond) / 2);
+    const newer = await completedRuns(list, event, middle + 1, toSecond, token);
+    const older = await completedRuns(list, event, fromSecond, middle, token);
+    return [...newer, ...older];
+  }
 }
 
 export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
@@ -108,9 +125,10 @@ export async function readJobs(repo, token, { workflow, completedSince = null } 
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
     // Actions workflow lifetime, then check updated_at before loading jobs.
-    const earliest = new Date(completedSince - 35 * 86400000).toISOString();
+    const earliest = Math.floor(completedSince / 1000) - 35 * 86400;
+    const latest = Math.ceil(Date.now() / 1000);
     for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
-      const completed = await readAll(`${base}/workflows/desktop.yml/runs?status=completed&event=${event}&created=${encodeURIComponent(">=" + earliest)}`, "workflow_runs", token);
+      const completed = await completedRuns(list, event, earliest, latest, token);
       for (const run of completed) {
         const updated = Date.parse(run.updated_at);
         if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
