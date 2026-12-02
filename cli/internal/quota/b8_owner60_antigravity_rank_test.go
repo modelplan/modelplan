@@ -98,3 +98,28 @@ func TestAntigravityProcessKindFollowsTokenMonitor(t *testing.T) {
 		}
 	}
 }
+
+// ghsol-1386-8: a listening-but-hung Antigravity.app server must not use up the refresh budget the IDE server needs.
+func TestAntigravityHungAppServerLeavesBudgetForIDE(t *testing.T) {
+	isolateHome(t)
+	release := make(chan struct{})
+	hung, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	ide, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(antigravityFixture)) })
+	t.Cleanup(func() { close(release) })
+	raw := []byte(fmt.Sprintf("200 %d language_server language_server --app_data_dir antigravity --csrf_token tok-a --extension_server_port %d\n300 %d language_server language_server --app_data_dir antigravity-ide --csrf_token tok-b --extension_server_port %d\n", os.Getuid(), hung.Port, os.Getuid(), ide.Port))
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return raw, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	start := time.Now()
+	e := fetchAntigravity(ctx, nil, "", "", now)
+	if e.Status != "ok" || len(e.Windows) != 2 || time.Since(start) > 3*time.Second {
+		t.Fatalf("%v %+v", time.Since(start), e)
+	}
+}

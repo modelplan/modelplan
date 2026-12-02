@@ -213,7 +213,16 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 				continue
 			}
 			sort.SliceStable(group, func(i, j int) bool { return group[i].PID < group[j].PID })
-			sctx, cancel := context.WithCancel(ctx)
+			// Token Monitor@0bb85fd4 probe.js bounds each stage with halfDeadlineMs() (half of the probe budget that is
+			// left), so a listening-but-hung kind cannot use up the budget a responding later kind needs.
+			budget := nativeTimeout
+			if dl, ok := ctx.Deadline(); ok {
+				budget = time.Until(dl)
+			}
+			if budget <= 0 {
+				break
+			}
+			sctx, cancel := context.WithTimeout(ctx, budget/2)
 			results := make([]codexbarEntry, len(group))
 			done := make(chan int, len(group))
 			for i, s := range group {
