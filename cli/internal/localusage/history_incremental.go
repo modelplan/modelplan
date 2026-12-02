@@ -101,6 +101,7 @@ type historyState struct {
 	GrokDecoder int `json:"grokDecoder,omitempty"`
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
 	KimiDecoder int `json:"kimiDecoder,omitempty"`
+	AmpDecoder  int `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 }
 
 // Version 2 stores each wire file's turns independently and pairs copies at read time.
@@ -690,6 +691,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.GrokDecoder = grokDecoderVersion
+	}
+	if tool == "amp" && s.AmpDecoder == 0 {
+		// Refresh reachable snapshots once. Whole-file replacement preserves
+		// retained entries while their source cannot be reread.
+		for k, c := range s.Files {
+			c.Retry = true
+			s.Files[k] = c
+		}
+		s.AmpDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
