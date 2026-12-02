@@ -8,11 +8,11 @@ import ModelPlanSettings
 /// Quota only: a reserve item expiring soon never raises it (§4.1 reserve-line scope). The same alert rule as the widget
 /// card footer (`DockCardAlertRule`: red at or under the red line or used up; amber only for a run-out before the reset).
 enum MenuAlertLine {
-    static func text(_ content: DockContent, redBelow: Double, now: Date, language: SettingsLanguage) -> String? {
+    static func text(_ content: DockContent, redBelow: Double, yellowBelow: Double = Double(QuotaColour.defaultYellow), now: Date, language: SettingsLanguage) -> String? {
         var worst: (alert: DockCardAlert, name: String)?
         for input in content.snapshot.inputs {
             let runOuts = content.snapshot.presentationRows[input.id]?.runOutTimes ?? [:]
-            guard let alert = DockCardAlertRule.alert(input: input, runOutTimes: runOuts, redBelow: redBelow, now: now) else { continue }
+            guard let alert = DockCardAlertRule.alert(input: input, runOutTimes: runOuts, redBelow: redBelow, yellowBelow: yellowBelow, now: now) else { continue }
             if let current = worst?.alert,
                current.severity != alert.severity ? current.severity > alert.severity : current.remaining <= alert.remaining { continue }
             worst = (alert, input.duplicateDisplayName)

@@ -47,7 +47,7 @@ final class B20ConsumerRegressionTests: XCTestCase {
         for (remaining, expectedText, expectedStatus) in [
             (19.0, "81%", DockQuotaStatus.critical),
             (20.0, "80%", .critical),
-            (21.0, "79%", .normal), // D474 decision 2: above the red line with no estimate, no amber
+            (21.0, "79%", .warning), // D539: above red and at or below yellow
         ] {
             let reading = try DockInstrumentProjection.evaluate(
                 restored.applying(to: input(remaining: remaining)), now: now,
@@ -67,9 +67,9 @@ final class B20ConsumerRegressionTests: XCTestCase {
         disconnected.windows.removeAll { $0.id == "weekly" }
 
         for (source, expectedID, expectedText, expectedStatus) in [
-            (connected, "weekly", "40%", DockQuotaStatus.normal),
+            (connected, "weekly", "40%", DockQuotaStatus.warning),
             (disconnected, "short", "91%", .critical),
-            (connected, "weekly", "40%", .normal),
+            (connected, "weekly", "40%", .warning),
         ] {
             let reading = try DockInstrumentProjection.evaluate(preferences.applying(to: source), now: now)
             XCTAssertEqual(reading.selectedWindowID, expectedID)

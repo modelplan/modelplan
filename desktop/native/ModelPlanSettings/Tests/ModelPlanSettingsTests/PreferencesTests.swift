@@ -149,4 +149,22 @@ final class PreferencesTests: XCTestCase {
         p = .init(); p.subscriptionSettings["a"] = .init(alias: String(repeating: "a", count: 129)); XCTAssertThrowsError(try p.validate())
         p.subscriptionSettings["a"] = .init(alias: "a\nb"); XCTAssertThrowsError(try p.validate())
     }
+    func testD539WarningThresholdPersistsAndStaysAboveCritical() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("settings.json")
+        let store = try SettingsStore(url: url)
+        try await store.update { $0.redBelow = 30; $0.yellowBelow = 40 }
+        let reopened = try SettingsStore(url: url)
+        let before = await reopened.snapshot()
+        XCTAssertEqual(before.preferences.effectiveYellowBelow, 40)
+        do {
+            try await reopened.update { $0.redBelow = 40 }
+            XCTFail("warning must be higher than critical")
+        } catch {
+            XCTAssertEqual(error as? SettingsError, .invalidPreference)
+        }
+    }
+
 }

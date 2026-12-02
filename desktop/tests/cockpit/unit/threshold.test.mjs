@@ -14,22 +14,18 @@ test('cockpit query threshold follows the generated committed-setting choices', 
   }
 });
 
-test('D22 used display keeps severity based on remaining quota; D474 decision 2 amber is forecast-only', async () => {
+test('D539 uses both thresholds and the forecast, including the early weekly owner case', async () => {
  const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
- // D474 decision 2 (C9): red at or under "turn red below"; amber only when the estimate runs out before the reset;
- // there is no 50 % rule, so a plain 41-51 % reading is ok.
- const plain={trend:null,runOutMin:null,resetIn:120};
- const before={trend:-1,runOutMin:60,resetIn:120};
- const after={trend:-1,runOutMin:180,resetIn:120};
- for(const [remaining,shape,forecast,level] of [
-  [40,plain,false,'low'],[41,plain,false,'ok'],[50,plain,false,'ok'],[51,plain,false,'ok'],[null,plain,false,'none'],
-  [41,before,true,'mid'],[50,before,true,'mid'],[80,before,true,'mid'],[40,before,true,'low'],
-  [50,after,true,'ok'],[50,before,false,'ok'],
- ]){
-  const a={state:'ok',forecast,windows:[{kind:'5h',remaining,...shape}]};
-  const left=positional(a,{redAt:40,pctMode:'left'},false).first;
-  const used=positional(a,{redAt:40,pctMode:'used'},false).first;
-  const label=`${remaining}% ${JSON.stringify(shape)} forecast=${forecast}`;
+ const resetIn=6*1440+16*60;
+ for(const [remaining,runOutMin,state,yellowAt,level] of [
+  [26,null,'ok',50,'mid'],[60,120,'ok',50,'mid'],[24,120,'ok',50,'low'],
+  [60,resetIn+1,'ok',50,'ok'],[45,null,'ok',40,'ok'],[45,null,'ok',50,'mid'],
+  [24,120,'stale',50,'none'],[26,120,'error-lastgood',50,'none'],[null,null,'ok',50,'none'],
+ ]) {
+  const a={state,forecast:runOutMin!==null,windows:[{kind:'week',remaining,resetIn,trend:runOutMin===null?null:-1,runOutMin}]};
+  const left=positional(a,{redAt:25,yellowAt,pctMode:'left'},false).second;
+  const used=positional(a,{redAt:25,yellowAt,pctMode:'used'},false).second;
+  const label=`${remaining}% / ${runOutMin} / ${state} / ${yellowAt}`;
   assert.equal(left.level,level,label);assert.equal(used.level,level,label);assert.equal(used.value,remaining===null?null:100-remaining);
  }
 });

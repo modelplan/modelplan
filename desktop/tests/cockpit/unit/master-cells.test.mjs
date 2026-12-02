@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D474 (master spec round 5) for the band cells, #1290: one time format (§2.1), one width threshold (§6.1), the amber
-// rule of decision 2 (C9), two lines per cell (§3.2, decision 1, C26), the lapse rule (§3.4) and the C33 names.
+// rule of D539, two lines per cell (§3.2, decision 1, C26), the lapse rule (§3.4) and the C33 names.
 // Pure study model/view; synthetic data only. The built page is checked by browser/master-cells.spec.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,11 +35,11 @@ test('§6.1 one threshold: measured column width 140 pt; unmeasured: up to 3 col
  assert.equal(model([account('a',[win('5h',50,60)])],'en',{colWidth:120}).cls,'narrow');
 });
 
-test('decision 2 (C9): amber only when the estimate runs out before the reset; red at the line, used up or drawing',()=>{
- assert.equal(levelOf(45),'ok','no 50 % rule');assert.equal(levelOf(45,25,{runOutBefore:true}),'mid');
+test('D539: amber from the threshold or an early run-out, red at the line, used up or drawing',()=>{
+ assert.equal(levelOf(45),'mid','the fixed warning threshold applies');assert.equal(levelOf(45,25,{runOutBefore:true}),'mid');
  assert.equal(levelOf(25),'low');assert.equal(levelOf(0),'low');assert.equal(levelOf(60,25,{drawing:true}),'low');
  assert.equal(levelOf(null),'none');
- const m=model([account('a',[win('5h',60,240,{trend:-1,runOutMin:120}),win('week',40,3000,{trend:-1,runOutMin:4000})],{forecast:{runOutMin:120}})],'zh-CN');
+ const m=model([account('a',[win('5h',60,240,{trend:-1,runOutMin:120}),win('week',60,3000,{trend:-1,runOutMin:4000})],{forecast:{runOutMin:120}})],'zh-CN');
  assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
 });
 
