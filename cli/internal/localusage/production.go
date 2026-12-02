@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -44,7 +45,7 @@ func productionHistoryRoot(home, tool string) string {
 	case "droid":
 		return filepath.Join(home, ".factory", "sessions")
 	case "kimi":
-		return filepath.Join(home, ".kimi", "sessions")
+		return kimiHistoryRoot(home)
 	case "copilot":
 		return filepath.Join(home, ".copilot", "session-state")
 	case "grok":
@@ -59,6 +60,46 @@ func productionHistoryRoot(home, tool string) string {
 		return GeminiHome(home)
 	}
 	return ""
+}
+
+// kimiHistoryRoot names every Kimi session store that exists, joined as a path
+// list: the legacy Kimi CLI (~/.kimi) and Kimi Code (~/.kimi-code), or the
+// KIMI_DATA_DIR list that replaces both (ccusage rust/adapters/kimi paths.rs:44-60).
+// With nothing on disk it returns the first candidate so detection stays honest.
+func kimiHistoryRoot(home string) string {
+	var bases []string
+	for _, p := range filepath.SplitList(os.Getenv("KIMI_DATA_DIR")) {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			bases = append(bases, p)
+		}
+	}
+	if len(bases) == 0 {
+		bases = []string{filepath.Join(home, ".kimi"), filepath.Join(home, ".kimi-code")}
+	}
+	var live []string
+	for _, b := range bases {
+		if root := filepath.Join(b, "sessions"); detect.LocalRoot(root) {
+			live = append(live, root)
+		}
+	}
+	if len(live) == 0 {
+		return filepath.Join(bases[0], "sessions")
+	}
+	return strings.Join(live, string(os.PathListSeparator))
+}
+
+// HistoryRootLive reports whether a history root exists. Only Kimi's root is a
+// path list; it is live when any listed store is.
+func HistoryRootLive(multi bool, root string) bool {
+	if multi {
+		for _, r := range filepath.SplitList(root) {
+			if detect.LocalRoot(r) {
+				return true
+			}
+		}
+		return false
+	}
+	return detect.LocalRoot(root)
 }
 
 // ProductionHistoryAccess resolves consent and a compiled local root. It reads
@@ -90,7 +131,7 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		mode = consent.Off
 	}
 	root := productionHistoryRoot(home, tool)
-	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
 		return root, a
 	}
 	if (err != nil || setting.Key == "") && createKey {
@@ -168,7 +209,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 func ProductionHistoryDue(home, cache string, now time.Time) bool {
 	for _, tool := range HistoryProviders() {
 		root, a := ProductionHistoryAccess(home, tool, false)
-		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
 			continue
 		}
 		if len(a.Key) != 32 {

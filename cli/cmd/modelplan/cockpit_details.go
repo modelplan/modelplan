@@ -25,8 +25,8 @@ import (
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
-func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (wire.CockpitDetails, error) {
-	result := wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
+func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (result wire.CockpitDetails, readErr error) {
+	result = wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
 	current := consent.Capture()
 	f := current.Fence()
 	if f.StoreEpoch != admission.Stamp.Epoch || f.Generation != admission.Stamp.Generation {
@@ -189,10 +189,8 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if len(result.Alerts) > 128 {
 		result.Alerts = result.Alerts[:128]
 	}
-	if s.cache == "" || speed.Off() {
-		if speed.Off() {
-			result.SessionCoverage = "recording-off"
-		}
+	if speed.Off() {
+		result.SessionCoverage = "recording-off"
 		return result, ctx.Err()
 	}
 	allowed := map[string]bool{}
@@ -205,6 +203,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		any = any || allowed[scope]
 	}
 	if !any {
+		return result, ctx.Err()
+	}
+	defer func() {
+		if readErr == nil {
+			applyCockpitActivity(&result, view, allowed, sourceScope, now)
+		}
+	}()
+	if s.cache == "" {
 		return result, ctx.Err()
 	}
 	ledger, ok := speed.LoadPerf(s.cache)

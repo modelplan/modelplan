@@ -53,6 +53,11 @@ func geminiServer(t *testing.T, mode *string, paths *[]string) {
 			w.WriteHeader(401)
 			return
 		}
+		if *mode == "consumer-shutdown" {
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":{"code":403,"status":"PERMISSION_DENIED","message":"UNSUPPORTED_CLIENT"}}`))
+			return
+		}
 		if *mode == "limited" {
 			w.Header().Set("Retry-After", "7200")
 			w.WriteHeader(429)
@@ -197,6 +202,32 @@ func TestGeminiFailuresRetainCaptureAndBackoff(t *testing.T) {
 				t.Fatal("Retry-After ignored")
 			}
 		})
+	}
+}
+
+func TestGeminiConsumerTierShutdownNamesAntigravity(t *testing.T) {
+	p := geminiTestPaths(t)
+	mode := "consumer-shutdown"
+	paths := []string{}
+	geminiServer(t, &mode, &paths)
+	if err := RefreshNative(context.Background(), p, geminiNow); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := loadReaderState(p.Cache, "gemini")
+	e := s.Entries[0]
+	if e.Status != "unavailable" || e.ErrorCode != "unsupported_login" || e.Notice != geminiConsumerTierNotice || strings.Contains(e.Notice, "Open Gemini CLI") {
+		t.Fatalf("shutdown not named: %+v", e)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("a refresh cannot help, but made %v", paths)
+	}
+}
+
+func TestGeminiConsumerTierSignal(t *testing.T) {
+	for body, want := range map[string]bool{"UNSUPPORTED_CLIENT": true, "IneligibleTierError: x": true, "no longer supported by Gemini Code Assist": true, "please migrate to Antigravity from Gemini": true, "permission denied": false, "": false} {
+		if geminiConsumerTierSignal([]byte(body)) != want {
+			t.Fatalf("%q", body)
+		}
 	}
 }
 
