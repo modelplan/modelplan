@@ -56,6 +56,9 @@ type Env struct {
 	ModelIDs map[string]bool
 	// Confirm asks before a Source with Confirm set is read; nil or false skips it unread.
 	Confirm func(tool string, s Source) bool
+	// HistoryRefused reports that the app would not read the tool's local history now (refused,
+	// not granted, or readers off); its file sources then need a Confirm yes like any gated one.
+	HistoryRefused func(tool string) bool
 }
 
 func (e Env) env(k string) string {
@@ -198,7 +201,9 @@ func Tools() []Tool {
 			}
 			return filepath.Join(e.Home, ".local", "share", "opencode")
 		}, Sources: []Source{
-			{Label: "db", Glob: []string{"opencode.db"}, Format: "sqlite", Newest: 1, Tables: []string{"session_message"}, Allow: Allow{
+			// OpenCode V2 history: the app reads it only after the opencode.local_history consent
+			// (DefaultCheck=false), so the capture asks first as well (audit A01).
+			{Label: "db", Confirm: "OpenCode history database (opencode.db): message types, token counts, model ids and times only", Glob: []string{"opencode.db"}, Format: "sqlite", Newest: 1, Tables: []string{"session_message"}, Allow: Allow{
 				"type": Enum, "data": Struct, "time": Struct, "created": Time, "completed": Time, "tokens": Struct,
 				"input": Struct, "output": Struct, "reasoning": Struct, "cache": Struct, "read": Struct, "write": Struct,
 				"model": Struct, "id": Struct, "modelID": Model, "providerID": Ref, "role": Enum, "mode": Enum,
