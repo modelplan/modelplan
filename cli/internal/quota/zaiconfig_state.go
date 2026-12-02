@@ -310,6 +310,9 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	if e.zcodeGeneration != "" {
 		access.LoginGeneration = e.zcodeGeneration
 		s.LoginGeneration = e.zcodeGeneration
+		// macrevb-1413-6: the read settled the generation it was admitted under (an unresolved sealed
+		// store now names its account); the attempt counts for that generation, so no extra read follows.
+		s.AttemptGeneration = e.zcodeGeneration
 	}
 	if e.Status != "ok" && key != "" && s.Good != nil && s.GoodGeneration != access.LoginGeneration {
 		// b8-owner-61 (2): the provider file moved and this read, though it failed, used its key. The

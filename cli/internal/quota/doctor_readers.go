@@ -333,7 +333,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
 				row.Last = diagnosticAge(e.ObservedAt, now)
 				row.Windows = diagnosticWindows(e.Windows, now)
-				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > nativeKeep || e.ObservedAt.After(now)) {
+				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > readingKeep(p, id) || e.ObservedAt.After(now)) {
 					row.State = "stale"
 				}
 			}
