@@ -49,7 +49,7 @@ test(`pseudo-long English keeps key labels inside their boxes (${tier})`,async({
  // shorter page names there. The shipped en and zh-CN labels are checked unclipped by d466-band-calendar.spec.mjs.
  const pageKey=x=>/div\.mfd-pk:\d+>button\.pk/.test(x.path);
  // E1: the quota-only cell's reason line is one ellipsised line by design; a 40 % longer language truncates it.
- const reason=x=>/div\.qrow:\d+>span\.qq-why:\d+$/.test(x.path);
+ const reason=x=>/button\.qrow:\d+>span\.qq-why:\d+$/.test(x.path);
  expect(fresh.filter(x=>!known.includes(x.path)&&!pageKey(x)&&!reason(x)).map(x=>[x.view,x.path,x.text]),'a key label no longer fits the pseudo-long locale').toEqual([]);
  expect(known.filter(path=>!fresh.some(x=>x.path===path)),'a known gap is fixed: remove it from the list').toEqual([]);
 });

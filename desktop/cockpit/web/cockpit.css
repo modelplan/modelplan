@@ -343,7 +343,9 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .ck-eng .qtxt.dim{color:var(--lcd-muted)}
 .ck-eng .ec[data-state="error"] .qnum{color:var(--lcd-muted);opacity:.7}
 .ck-eng .qq{font:400 10px/1 var(--f-lcd);color:var(--lcd-muted)}
-/* E1: the quota-only cell gives its reason on a second line and one action at the right (a click opens 订阅). */
+/* E1: the quota-only cell gives its reason on a second line and opens 订阅 as one button. */
+.ck-eng button.qrow-t{background:none;border:0;text-align:start}
+.ck-eng button.qrow-t:focus-visible{outline-offset:-2px}
 .ck-eng .qrow-t:has(.qq-why){flex-wrap:wrap;align-content:center;row-gap:1px}
 .ck-eng .qq-why{order:3;flex:1 0 100%;font:400 10px/12px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ck-eng .qq-go{margin-left:auto;font:500 10px/1 var(--f-lcd);color:var(--lcd-ink-2);white-space:nowrap}
