@@ -303,7 +303,7 @@ function drawGrid(c:PluginDrawContext,state:unknown,range:ResourceRange):void {
   const doc=c.area.ownerDocument,T=c.tokens,W=Math.max(1,c.width),H=Math.max(1,c.height),f=(n:number)=>n.toFixed(1),id=`rg${++gridIds}-`;
   const node=(tag:string,attrs:Record<string,string|number>,parent?:Element)=>{const e=doc.createElementNS(SVG,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));parent?.append(e);return e;};
   const w=(key:string,vars?:Readonly<Record<string,string|number>>)=>c.words(key,vars).full;
-  const MUTED='#87939e',DETAIL='#6f7a85',TICK='#5d6873',INK='#e9edf0',GLASS='#04070c',font=T.lcdFont;
+  const MUTED='#87939e',DETAIL='#6f7a85',TICK='#87939e',INK='#e9edf0',GLASS='#04070c',font=T.lcdFont;
   const series=resourceSeries(state,range),v=resourceView(last),lv=levelsOf(samples);
   const tone=(l:ResourceLevel)=>l==='low'?T.low:l==='mid'?T.mid:T.ok,figure=(l:ResourceLevel)=>l==='low'?T.low:l==='mid'?T.mid:INK;
   const rangeWord=w(range==='1h'?'plugin.resourcesLast60':'plugin.resourcesLast10');
