@@ -136,11 +136,22 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			continue
 		}
 		paths := newest(root, s.Glob, s.Newest)
+		if s.File != nil {
+			if f := s.File(env); f != "" {
+				paths = nil
+				if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() {
+					paths = []string{f}
+				}
+			}
+		}
 		if s.Format == "presence" {
 			if len(paths) > 0 {
 				m.Files = append(m.Files, ManifestFile{Source: s.Label, Present: true, Kept: []ManifestField{}})
 			}
 			continue
+		}
+		if s.Confirm == "" && env.HistoryRefused != nil && env.HistoryRefused(t.Name) {
+			s.Confirm = RefusedHistoryConfirm
 		}
 		if gateAsked[s.Label] {
 			// already answered as a gate, before anything was opened; not asked again
@@ -154,14 +165,6 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			// nothing of the file is opened: only its existence (already known) is recorded
 			m.Files = append(m.Files, skipped(s))
 			continue
-		}
-		if s.File != nil {
-			if f := s.File(env); f != "" {
-				paths = nil
-				if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() {
-					paths = []string{f}
-				}
-			}
 		}
 		for i, path := range paths {
 			r := NewRedactor(s.Allow, now)
@@ -207,6 +210,10 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	}
 	return m, nil
 }
+
+// RefusedHistoryConfirm: the prompt for a default-read source whose tool's local history
+// reading is refused or off in ModelPlan (macrevb-1408-1).
+const RefusedHistoryConfirm = "ModelPlan's local-history reading for this tool is refused or off; sample these logs anyway (structure only)"
 
 // SkippedByUser marks a source whose prompt was declined (or not answered).
 const SkippedByUser = "skipped by user"

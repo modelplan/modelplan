@@ -19,17 +19,17 @@ import (
 const Reference = "ccusage@58866ba681343634ab6e5add61f18f3b70aa98f7"
 
 // Buckets are ccusage's token buckets. Input excludes cached prompt tokens;
-// cache reads and writes are separate; Reasoning is ccusage's "extra total"
-// (thoughts or reasoning, plus any part of a reported total the other buckets
-// do not explain). Total is always the sum of the five buckets, the same
-// definition as ccusage's and Tokei's "total tokens".
+// cache reads and writes are separate. Unclassified holds the portion of a
+// reported total that a reader cannot assign to a named category. Total
+// includes that portion, which carries no billable token category.
 type Buckets struct {
-	Input      int64 `json:"inputTokens"`
-	CacheRead  int64 `json:"cacheReadTokens"`
-	CacheWrite int64 `json:"cacheWriteTokens"`
-	Output     int64 `json:"outputTokens"`
-	Reasoning  int64 `json:"reasoningTokens"`
-	Total      int64 `json:"totalTokens"`
+	Input        int64 `json:"inputTokens"`
+	CacheRead    int64 `json:"cacheReadTokens"`
+	CacheWrite   int64 `json:"cacheWriteTokens"`
+	Output       int64 `json:"outputTokens"`
+	Reasoning    int64 `json:"reasoningTokens"`
+	Total        int64 `json:"totalTokens"`
+	Unclassified int64 `json:"unclassifiedTokens,omitempty"`
 }
 
 func sat(a, b int64) int64 {
@@ -39,9 +39,9 @@ func sat(a, b int64) int64 {
 	return a + b
 }
 
-// Sum is input + cache read + cache write + output + reasoning, saturating.
+// Sum totals the known buckets and unclassified tokens, saturating.
 func (b Buckets) Sum() int64 {
-	return sat(sat(sat(sat(b.Input, b.CacheRead), b.CacheWrite), b.Output), b.Reasoning)
+	return sat(sat(sat(sat(sat(b.Input, b.CacheRead), b.CacheWrite), b.Output), b.Reasoning), b.Unclassified)
 }
 
 // Add adds x bucket by bucket and keeps Total equal to the sum.
@@ -51,6 +51,7 @@ func (b *Buckets) Add(x Buckets) {
 	b.CacheWrite = sat(b.CacheWrite, x.CacheWrite)
 	b.Output = sat(b.Output, x.Output)
 	b.Reasoning = sat(b.Reasoning, x.Reasoning)
+	b.Unclassified = sat(b.Unclassified, x.Unclassified)
 	b.Total = b.Sum()
 }
 
