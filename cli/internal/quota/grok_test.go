@@ -240,6 +240,26 @@ func TestGrokLegacyCentsAndMissingUnifiedEvidence(t *testing.T) {
 	}
 }
 
+func TestGrokAbsentPercentInRunningPeriodIsZero(t *testing.T) {
+	isolateHome(t)
+	period := func(start, end string) string {
+		return `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"` + start + `","end":"` + end + `"}}}`
+	}
+	var running grokBilling
+	_ = json.Unmarshal([]byte(period("2026-10-26T00:00:00Z", "2026-11-02T00:00:00Z")), &running)
+	a, ok := parseGrokBilling(running, grokNow)
+	if !ok || len(a.Windows) != 1 || a.Windows[0].UsedPercent == nil || *a.Windows[0].UsedPercent != 0 || a.Windows[0].Kind != "weekly" || a.Windows[0].ResetsAt == nil {
+		t.Fatalf("running period without a percentage is not 0%%: %+v", a)
+	}
+	for name, body := range map[string]string{"ended": period("2026-10-12T00:00:00Z", "2026-10-19T00:00:00Z"), "not started": period("2026-11-02T00:00:00Z", "2026-11-09T00:00:00Z"), "no end": `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`} {
+		var bad grokBilling
+		_ = json.Unmarshal([]byte(body), &bad)
+		if a, ok := parseGrokBilling(bad, grokNow); ok && len(a.Windows) > 0 {
+			t.Fatalf("%s period invented a 0%% window", name)
+		}
+	}
+}
+
 func TestGrokJWTExpiryAndSharedBudget(t *testing.T) {
 	p := grokTestPaths(t)
 	mode := "ok"

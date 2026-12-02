@@ -193,10 +193,7 @@ func (k statKey) String() string {
 }
 
 // windowFrom: the first local day of a window of n calendar days including today.
-func windowFrom(now time.Time, n int) string {
-	l := now.Local()
-	return time.Date(l.Year(), l.Month(), l.Day()-(n-1), 12, 0, 0, 0, time.Local).Format("2006-01-02")
-}
+func windowFrom(now time.Time, n int) string { return windowStart(now, n) }
 
 type acc struct {
 	sums             PerfSums
