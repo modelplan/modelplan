@@ -192,14 +192,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24'
-          cache-dependency-path: cli/go.sum
+          cache: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: "third-party notices: shipped coverage, generated notices and Swift manifests"
-        run: python3 scripts/third-party-notices.py --swift-manifests
-      - name: "third-party notices: coverage regressions and missing-entry negative controls"
+      - name: "third-party notices: Swift manifests, shipped coverage and regression tests"
+        shell: bash
         run: |
-          mkdir -p .tmp/notices
-          TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
-          rm -rf .tmp/notices
+          scratch=$(mktemp -d "$RUNNER_TEMP/notices.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp"
+          export XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config"
+          export GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod" GOENV=off GOTOOLCHAIN=local
+          export GIT_CONFIG_NOSYSTEM=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+          mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
+          swift_path=$(xcrun --find swift)
+          export PATH="$(dirname "$swift_path"):$PATH"
+          python3 scripts/third-party-notices.py --swift-manifests
+          python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v

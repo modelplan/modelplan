@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = 'desktop/third-party/notices.json'
@@ -89,21 +90,23 @@ def swift_inventory(root, files):
 def check_swift_manifests(root, files, pins):
     """Host Swift evaluates manifests so computed/conditional URLs cannot evade CI."""
     sources = {v['source'].rstrip('/').removesuffix('.git').lower() for v in pins.values()}
-    for path in [p for p in files if Path(p).name == 'Package.swift']:
-        scratch = root / '.tmp/notices/swift-manifests' / hashlib.sha256(path.encode()).hexdigest()[:12]
-        package = json.loads(subprocess.check_output(['swift', 'package', '--package-path', str((root / path).parent),
-            '--scratch-path', str(scratch), '--cache-path', str(root / '.tmp/notices/swift-cache'),
-            'dump-package'], text=True))
-        for dependency in package.get('dependencies', []):
-            if 'fileSystem' in dependency:
-                continue
-            require('sourceControl' in dependency, 'unreviewed Swift dependency kind: ' + path)
-            for source in dependency['sourceControl']:
-                location = source['location']['remote'][0]['urlString']
-                require(location.rstrip('/').removesuffix('.git').lower() in sources,
-                        'Swift manifest dependency missing lock: ' + location)
-        for target in package.get('targets', []):
-            require(target.get('type') != 'binary', 'Swift binary target needs an explicit shipped-artifact notice review: ' + path)
+    with tempfile.TemporaryDirectory(prefix='notices-swift-') as directory:
+        work = Path(directory)
+        manifests = [p for p in files if Path(p).name == 'Package.swift']
+        for index, path in enumerate(manifests):
+            package = json.loads(subprocess.check_output(['swift', 'package', '--package-path', str((root / path).parent),
+                '--scratch-path', str(work / f'build-{index}'), '--cache-path', str(work / 'cache'),
+                'dump-package'], text=True))
+            for dependency in package.get('dependencies', []):
+                if 'fileSystem' in dependency:
+                    continue
+                require('sourceControl' in dependency, 'unreviewed Swift dependency kind: ' + path)
+                for source in dependency['sourceControl']:
+                    location = source['location']['remote'][0]['urlString']
+                    require(location.rstrip('/').removesuffix('.git').lower() in sources,
+                            'Swift manifest dependency missing lock: ' + location)
+            for target in package.get('targets', []):
+                require(target.get('type') != 'binary', 'Swift binary target needs an explicit shipped-artifact notice review: ' + path)
 
 
 def coverage(entries, inventory, kind):
