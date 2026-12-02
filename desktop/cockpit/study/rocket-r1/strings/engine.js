@@ -95,6 +95,10 @@ register('eng', {
   loadingShort: ['lcd', '读取中', '…'],
   ageCompact: ['lcd', '{t} 前', '{t} ago'],
   quotaOnly: ['lcd', '仅额度', 'Quota only'],
+  // E1 (Fable 12-01, STANDARD 4.15): the quota-only cell says why in one line and offers one action (the click opens 订阅).
+  quotaOnlyWhy: ['lcd', '不提供用量记录', 'No usage history'],
+  quotaOnlyAria: ['aria', '只有额度：这个工具不提供用量记录', 'Quota only: this tool keeps no usage history'],
+  quotaOnlyGo: ['lcd', '看订阅 ›', 'Details ›'],
   // G3-156 / CKP-ENG-53: the range row follows the header range; history is read but nothing is recorded in the range
   noUsage: ['lcd', '{r}没有用量', 'No usage {r}'],
   rangeToday: ['silk', '今天', 'Today'], range7d: ['silk', '7天', '7d'], range30d: ['silk', '30天', '30d'],

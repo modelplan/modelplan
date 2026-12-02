@@ -100,7 +100,7 @@ body.study-hidden *,body.study-hidden *::before,body.study-hidden *::after{trans
 .ck-field{position:absolute;inset:0}
 .ck-field .field-still{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .r1-field.p2-field{position:absolute;inset:0;overflow:hidden}
-.p2-field .wb-plates .plate{font-size:9px;padding:5px 7px}.p2-field .wb-plates .plate b{font-size:9px}.p2-field .wb-plates .lg img{width:12px;height:12px}
+.p2-field .wb-plates .plate{font-size:10px;padding:5px 7px}.p2-field .wb-plates .plate b{font-size:10px}.p2-field .wb-plates .lg img{width:12px;height:12px}
 
 .ov-porthole .wb-plates .plate{position:absolute;display:inline-flex;align-items:center;gap:5px;transform:translate(-50%,-50%);padding:5px 8px;border:1px solid #d0d8d938;border-radius:4px;background:#05090ad9;color:var(--lcd-ink);font:500 10px/1.3 var(--f-lcd);white-space:nowrap;pointer-events:auto;cursor:pointer}
 .ov-porthole .wb-plates .plate b{font-size:10px;font-weight:600}
@@ -130,7 +130,7 @@ body.study-hidden *,body.study-hidden *::before,body.study-hidden *::after{trans
 .ov{position:fixed;z-index:30;display:grid;grid-template-rows:auto 1fr auto;border-radius:22px;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#13202d,#06090d 78%);box-shadow:0 40px 90px #000e,inset 0 0 0 1px #ffffff1c,inset 0 0 0 7px #16181bcc,inset 0 0 0 8px #9c968d33}
 .ov[hidden]{display:none}
 .ov header{display:flex;gap:10px;align-items:center;padding:12px 16px;background:linear-gradient(180deg,#16181bf0,#16181b00)}.ov header small{color:#8b919a;font-size:11px}.ov .sp{flex:1}
-.ov kbd{font:9px var(--mono);color:#8b919a;margin-left:4px}
+.ov kbd{font:10px var(--mono);color:#8b919a;margin-left:4px}
 .ov-body{position:relative;margin:0 14px;border-radius:14px;overflow:hidden;-webkit-mask-image:radial-gradient(ellipse at center,#000 72%,transparent 100%);mask-image:radial-gradient(ellipse at center,#000 72%,transparent 100%)}
 .ov footer{padding:8px 16px 12px;font-size:11px;color:#9aa1a9}
 
