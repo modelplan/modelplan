@@ -13,6 +13,7 @@
 import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
+import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
@@ -591,8 +592,10 @@ export function parseReference(body) {
 }
 
 // null when the PR is out of scope or declares an allowed reference; else why it falls short.
-export function referenceProblem(pr, paths) {
-  const groups = referenceGroups(paths);
+// gated: true checks only the port-gated groups, false only the advisory ones, null all (macrev2-1410-2: a mixed PR keeps the
+// widget and shell groups advisory).
+export function referenceProblem(pr, paths, gated = null) {
+  const groups = referenceGroups(paths).filter((g) => gated === null || Boolean(g.portGate) === gated);
   if (!groups.length) return null;
   const names = groups.map((g) => g.name).join(" + ");
   const { declared, refs, none, malformed } = parseReference(pr.body);
@@ -617,7 +620,7 @@ const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
 const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
-const REASON_MARK = /\b(?:because|reason:)|\s[—–-]\s/i;
+const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
 
 // The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
 // blank line, a heading or another "Name:" line. HTML comments (the PR template's) are ignored. null: no such line.
@@ -665,7 +668,22 @@ export function parseDeviations(body) {
 }
 
 // The distinct citations a body names (valid lines only), for the caller to resolve.
-export const portCitations = (body) => [...new Map(parsePorted(body).entries.map((e) => [e.key, e])).values()];
+// Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
+export function portCitations(body) {
+  const out = new Map();
+  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  const ref = parseReference(body);
+  for (const r of ref.refs) {
+    const repo = repoOf(r.app);
+    if (!repo) continue;
+    for (const raw of r.paths) {
+      const path = raw.replace(/:\d+(?:-\d+)?$/, "");
+      const key = `${r.app}@${r.ref} ${path}`;
+      if (!out.has(key)) out.set(key, { app: r.app, repo, sha: r.ref, path, key });
+    }
+  }
+  return [...out.values()];
+}
 export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGate);
 
 // ---- Per-tool reference (D507, owner 2026-12-02) ----
@@ -692,32 +710,36 @@ export function parseToolDecl(body) {
   return { declared };
 }
 
-// Why the changed paths fall short of the per-tool rule, or null.
+// Why the changed paths fall short of the per-tool rule, or null. Evidence is per changed file: a Ported from line must name the
+// file as its destination (our path) and cite the primary of the file's part (macrev2-1410-8). A path that is neither mapped to a
+// tool nor shared is a new adapter and fails whatever Tool: line the body has (macrev2-1410-7); Tool: only binds a shared file.
 export function toolProblem(pr, paths) {
   const scoped = [...new Set(paths)].filter((p) => TOOL_SCOPE.some((re) => re.test(p)) && !TOOL_EXEMPT.test(p));
   if (!scoped.length) return null;
   const { declared } = parseToolDecl(pr.body);
+  const unknownDecl = declared.filter((d) => !d.entry);
   const named = declared.filter((d) => d.entry).map((d) => d.entry);
-  const cited = new Set(portCitations(pr.body).map((c) => c.app));
+  const entries = parsePorted(pr.body).entries;
   const deviations = parseDeviations(pr.body);
   const notes = [];
   for (const p of scoped) {
     const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
     const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
-    if (shared && !named.length) continue;
-    if (!own.length && !shared && !named.length) {
-      if (declared.length) return `${NEW_ADAPTER}; 'Tool: ${declared.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
-      return `${NEW_ADAPTER}: ${p}`;
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (shared && !named.length) {
+      if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
+      continue;
     }
     const cands = own.length ? own : named;
-    if (cands.some((c) => cited.has(c.primary.app))) continue;
+    const here = entries.filter((e) => e.ours === p);
     const label = cands.map((c) => `${c.tool}/${c.aspect}`).join(" or ");
     const primary = [...new Set(cands.map((c) => c.primary.app))].join(" or ");
-    const second = cands.some((c) => c.secondary && cited.has(c.secondary.app));
+    if (here.some((e) => cands.some((c) => c.primary.app === e.app))) continue;
+    const second = here.some((e) => cands.some((c) => c.secondary?.app === e.app));
     const why = deviations.items.some((d) => cands.some((c) => d.toLowerCase().includes(c.primary.app.toLowerCase())));
     if (second && why) continue;
     notes.push(second ? `${p} (${label}) cites only the secondary: add a Deviations line naming ${primary} and why`
-      : `${p} (${label}) must port from ${cands.map((c) => `${c.primary.app} ${c.primary.file}`).join(" or ")} in Ported from:`);
+      : `${p} (${label}) needs a Ported from line with it as destination, citing ${cands.map((c) => `${c.primary.app} ${c.primary.file}`).join(" or ")}`);
   }
   return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
 }
@@ -735,7 +757,7 @@ export function portProblem(pr, paths, refs = null) {
     const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
     return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
   }
-  const app = referenceProblem(pr, paths);
+  const app = referenceProblem(pr, paths, true);
   if (app) return fail(app);
   const ported = parsePorted(pr.body);
   if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
@@ -745,8 +767,9 @@ export function portProblem(pr, paths, refs = null) {
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
   const tool = toolProblem(pr, paths);
   if (tool) return fail(tool);
-  const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const cites = portCitations(pr.body);
+  if (cites.length > PORT_CITATION_LIMIT) return fail(`${cites.length} distinct citations in Reference: and Ported from: (D507); the gate resolves at most ${PORT_CITATION_LIMIT}, so cite fewer files`);
+  const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const missing = cites.filter((c) => get(c.key) === "missing");
   if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
   const unknown = cites.filter((c) => get(c.key) !== "ok");
@@ -998,7 +1021,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
   const port = portProblem(pr, paths, portRefs);
-  const refNote = portTouch(paths) ? null : referenceProblem(pr, paths);
+  const refNote = referenceProblem(pr, paths, false);
   if (refNote) notes.push(refNote);
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");

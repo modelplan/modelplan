@@ -35,7 +35,7 @@ const pr = (over = {}) => ({
 const compileOk = { context: "mac-compile", state: "success" };
 // D507: a PR touching a reader area needs a port declaration; tests about something else get a passing one unless they declare
 // their own Reference: line or pass rawPort.
-const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none";
+const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false, portRefs = null, rawPort = false } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
@@ -1154,7 +1154,7 @@ test("an action_required run never ran: it is skipped when picking the latest ru
 });
 
 test("D239/D507: reader, detection and metric PRs name the reference app they follow, or none with a reason and the label", () => {
-  const ok = (body, files, extra = {}) => evalPr({ p: pr({ body, ...extra }), files, rawPort: true, portRefs: PORTED_REFS, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const ok = (body, files, extra = {}) => evalPr({ p: pr({ body, ...extra }), files, rawPort: true, portRefs: new Proxy({}, { get: () => "ok" }), comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   // Scope: the reader packages and the reader-cause copy table; everything else is untouched by the rule.
   for (const p of ["cli/internal/quota/claude.go", "cli/internal/detect/catalogue.go", "cli/internal/localusage/codex.go",
     "cli/internal/speed/summary.go", "cli/internal/consent/consent.go", "cli/internal/quota/claude_test.go",
@@ -1194,7 +1194,7 @@ test("D239/D507: reader, detection and metric PRs name the reference app they fo
     const parsed = R.parseReference(`Intro\n${line}\nReference: nonsense`);
     assert.equal(parsed.malformed, null, line);
     assert.deepEqual(parsed.refs.map((r) => [r.app, r.ref]), refs, line);
-    const body = `Scenarios: none\n${line}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none`;
+    const body = `Scenarios: none\n${line}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none`;
     const r = ok(body, reader, parsed.none ? { labels: [{ name: R.PORT_NONE_LABEL }] } : {});
     assert.equal(r.state, R.SUCCESS, `${line}: ${r.why}`);
     assert.doesNotMatch(r.why, /Reference/, line);
@@ -1229,56 +1229,71 @@ test("D239/D507: reader, detection and metric PRs name the reference app they fo
   assert.equal(R.parseReference("References: #12").declared, false, "a References line is not the declaration");
 });
 
-test("D507 per tool: a mapped path needs its primary in Ported from, the secondary needs a deviation, a new adapter fails", () => {
-  const ok = (body, paths, labels = []) => evalPr({ p: pr({ body, labels }), files: paths.map((p) => file(p)), rawPort: true, portRefs: new Proxy({}, { get: () => "ok" }), comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
-  const body = (app, deviations = "none", ref = app) => `Scenarios: none\nReference: ${ref}@0827f30 a/b.swift\nPorted from:\n- ${app}@0827f30 a/b.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: ${deviations}`;
-  const kimi = ["cli/internal/quota/kimi.go"];
+test("D507 per tool: a mapped file needs its primary cited with the file as destination, the secondary needs a deviation, a new adapter fails", () => {
+  const all = new Proxy({}, { get: () => "ok" });
+  const ok = (body, paths, labels = []) => evalPr({ p: pr({ body, labels }), files: paths.map((p) => file(p)), rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const KIMI = "cli/internal/quota/kimi.go";
+  const body = (app, deviations = "none", dests = [KIMI]) => `Scenarios: none\nReference: ${app}@0827f30 a/b.swift\nPorted from:\n${dests.map((d) => `- ${app}@0827f30 a/b.swift:f -> ${d}:g`).join("\n")}\nDeviations: ${deviations}`;
+  const kimi = [KIMI];
   // the primary (kimi quota: CodexBar) passes
   assert.equal(ok(body("CodexBar"), kimi).state, R.SUCCESS);
   // another panel app is not the primary: fails and names the primary
   const wrong = ok(body("ccusage"), kimi);
   assert.equal(wrong.state, R.FAILURE);
-  assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) must port from CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
+  assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) needs a Ported from line with it as destination, citing CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
   // codex quota: Pulse is primary, TokenMonitor the secondary; the secondary needs a deviation naming the primary
   const codex = ["cli/internal/quota/codexaccount.go"];
-  assert.equal(ok(body("Pulse"), codex).state, R.SUCCESS);
-  const second = ok(body("TokenMonitor"), codex);
+  assert.equal(ok(body("Pulse", "none", codex), codex).state, R.SUCCESS);
+  const second = ok(body("TokenMonitor", "none", codex), codex);
   assert.equal(second.state, R.FAILURE);
   assert.match(second.why, /cites only the secondary: add a Deviations line naming Pulse and why/);
-  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates"), codex).state, R.SUCCESS);
-  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move"), codex).state, R.FAILURE, "the deviation must name the primary");
+  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates", codex), codex).state, R.SUCCESS);
+  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
   // Tokei is never a primary or secondary for code
   assert.equal(ok(body("Tokei"), kimi).state, R.FAILURE);
   // the vendor client is the primary for ZCode reset cards
-  assert.equal(ok(body("ZCode"), ["cli/internal/quota/zcode_reset.go"]).state, R.SUCCESS);
-  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/zcode_reset.go"]).state, R.FAILURE);
+  const reset = ["cli/internal/quota/zcode_reset.go"];
+  assert.equal(ok(body("ZCode", "none", reset), reset).state, R.SUCCESS);
+  assert.equal(ok(body("CodexBar", "none", reset), reset).state, R.FAILURE);
   // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
-  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/claude_credential_agent.go"]).state, R.SUCCESS);
-  // every changed path is checked
-  assert.equal(ok(body("CodexBar"), [...kimi, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE);
+  const agent = ["cli/internal/quota/claude_credential_agent.go"];
+  assert.equal(ok(body("CodexBar", "none", agent), agent).state, R.SUCCESS);
+  // 1410-8: evidence is per changed file: a citation naming another destination does not cover the file
+  const other = ok(body("CodexBar"), [KIMI, "cli/internal/quota/minimax.go"]);
+  assert.equal(other.state, R.FAILURE);
+  assert.match(other.why, /minimax\.go .* needs a Ported from line with it as destination/);
+  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/minimax.go"]), [KIMI, "cli/internal/quota/minimax.go"]).state, R.SUCCESS);
+  assert.equal(ok(body("CodexBar", "none", ["cli/internal/quota/unrelated.go"]), kimi).state, R.FAILURE, "the primary cited for an unrelated destination fails");
+  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/codexaccount.go"]), [KIMI, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE, "codex quota needs Pulse for its own file");
   // an unknown tool (a new adapter) fails with the fixed message, even with a valid port block
-  const fresh = ok(body("CodexBar"), ["cli/internal/quota/newtool.go"]);
+  const fresh = ok(body("CodexBar", "none", ["cli/internal/quota/newtool.go"]), ["cli/internal/quota/newtool.go"]);
   assert.equal(fresh.state, R.FAILURE);
   assert.match(fresh.why, /new adapter: add the tool's entry to reference-map\.json tools first \(see integration-standard\.md section 3a\): cli\/internal\/quota\/newtool\.go/);
   assert.match(ok(body("CodexBar"), ["cli/internal/localusage/newtool_history.go"]).why, /new adapter: add the tool's entry/);
-  // shared, test and Markdown files need no tool entry; a Tool: line attributes a shared file to one tool
-  assert.equal(ok(body("CodexBar"), ["cli/internal/quota/quota.go", "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
-  assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, ["cli/internal/quota/quota.go"]).state, R.SUCCESS);
-  assert.equal(ok(`${body("Pulse")}\nTool: kimi/quota`, ["cli/internal/quota/quota.go"]).state, R.FAILURE, "the declared tool's primary is required");
-  assert.match(ok(`${body("CodexBar")}\nTool: newtool/quota`, ["cli/internal/quota/newtool.go"]).why, /new adapter: add the tool's entry.*names no entry/);
-  assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, ["cli/internal/quota/newtool.go"]).state, R.SUCCESS, "a declared existing tool attributes an unmapped file");
+  // 1410-7: a Tool: line never turns an unclassified path into a known one
+  const newPath = ["cli/internal/quota/newtool.go"];
+  const declared = ok(`${body("CodexBar", "none", newPath)}\nTool: kimi/quota`, newPath);
+  assert.equal(declared.state, R.FAILURE);
+  assert.match(declared.why, /new adapter: add the tool's entry/);
+  assert.match(ok(`${body("CodexBar", "none", newPath)}\nTool: newtool/quota`, newPath).why, /new adapter: add the tool's entry/);
+  // shared, test and Markdown files need no tool entry; a Tool: line binds a shared file to one tool and needs its destination line
+  const shared = ["cli/internal/quota/quota.go"];
+  assert.equal(ok(body("CodexBar"), [...shared, "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
+  assert.equal(ok(`${body("CodexBar", "none", shared)}\nTool: kimi/quota`, shared).state, R.SUCCESS);
+  assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota`, shared).state, R.FAILURE, "the declared tool's primary is required");
+  assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, shared).state, R.FAILURE, "and the shared file needs its own destination line");
+  assert.match(ok(`${body("CodexBar", "none", shared)}\nTool: newtool/quota`, shared).why, /new adapter: add the tool's entry.*names no entry/);
   // a Reference: none PR with the label still skips the per-tool rule (coordinator decision)
-  assert.equal(ok("Scenarios: none\nReference: none (no reference covers this tool at all)", ["cli/internal/quota/newtool.go"], [{ name: R.PORT_NONE_LABEL }]).state, R.SUCCESS);
-  // the map itself: every tool aspect names a primary the reference list knows, no Tokei, and every mapped file of today is covered
+  assert.equal(ok("Scenarios: none\nReference: none (no reference covers this tool at all)", newPath, [{ name: R.PORT_NONE_LABEL }]).state, R.SUCCESS);
+  // the map itself: every tool aspect names a primary the reference list knows, no Tokei, and every Go file of today is mapped or shared
   const map = JSON.parse(readFileSync(join(root, "scripts/merge-gates/reference-map.json"), "utf8"));
-  for (const t of map.tools) for (const [name, a] of Object.entries(t.aspects)) {
-    assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${t.tool}/${name} primary`);
-    if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${t.tool}/${name} secondary`);
+  for (const tl of map.tools) for (const [name, a] of Object.entries(tl.aspects)) {
+    assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${tl.tool}/${name} primary`);
+    if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${tl.tool}/${name} secondary`);
   }
   const tracked = execFileSync("git", ["ls-files", "cli/internal/quota", "cli/internal/detect", "cli/internal/localusage", "cli/internal/speed"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   for (const p of tracked.filter((f) => /\.go$/.test(f) && !/_test\.go$/.test(f))) {
-    const r = ok(body("CodexBar"), [p]);
-    assert.doesNotMatch(r.why, /new adapter/, `${p} is mapped to no tool and not shared: add it to reference-map.json`);
+    assert.doesNotMatch(ok(body("CodexBar"), [p]).why, /new adapter/, `${p} is mapped to no tool and not shared: add it to reference-map.json`);
   }
 });
 
@@ -1286,27 +1301,27 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   const reader = [file("cli/internal/quota/kimi.go")];
   const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   const REF = "Reference: CodexBar@0827f30 Sources/a.swift";
-  const PORT = "Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g";
+  const PORT = "Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g";
   // all present: passes
   assert.equal(ok(`${REF}\n${PORT}\nDeviations: none`).state, R.SUCCESS);
-  assert.equal(ok(`${REF}\n**Ported from:**\n* CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\n\n**Deviations:**\n- no token refresh because we never renew credentials`).state, R.SUCCESS);
+  assert.equal(ok(`${REF}\n**Ported from:**\n* CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\n\n**Deviations:**\n- no token refresh because we never renew credentials`).state, R.SUCCESS);
   // 1. missing or empty Ported from / Deviations fail with a clear message
   const miss = (body, re) => { const r = ok(body); assert.equal(r.state, R.FAILURE, body); assert.match(r.why, re, body); };
   miss(`${REF}\nDeviations: none`, /no Ported from: block \(D507\)/);
   miss(`${REF}\nPorted from:\n\nDeviations: none`, /Ported from: block is empty/);
   miss(`${REF}\nPorted from:\nDeviations: none`, /Ported from: block is empty/);
   miss(`${REF}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift\nDeviations: none`, /Ported from: block has a malformed line/);
-  miss(`${REF}\nPorted from:\n- Tokscale@0827f30 a.ts:f -> cli/internal/quota/a.go:g\nDeviations: none`, /malformed line/);
-  miss(`${REF}\nPorted from:\n- CodexBar@main Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none`, /malformed line/);
+  miss(`${REF}\nPorted from:\n- Tokscale@0827f30 a.ts:f -> cli/internal/quota/kimi.go:g\nDeviations: none`, /malformed line/);
+  miss(`${REF}\nPorted from:\n- CodexBar@main Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none`, /malformed line/);
   miss(`${REF}\n${PORT}`, /no Deviations: block \(D507\)/);
   miss(`${REF}\n${PORT}\nDeviations:`, /Deviations: block is empty/);
   miss(`${REF}\n${PORT}\nDeviations:\n- we poll every 5s`, /Deviations: block needs a reason/);
   miss(`${REF}\n${PORT}\nDeviations:\n- none, but also a thing`, /Deviations: block needs a reason/);
   // the PR template's comments are not a declaration
-  miss(`${REF}\n<!-- Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g -->\nDeviations: none`, /no Ported from: block/);
+  miss(`${REF}\n<!-- Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g -->\nDeviations: none`, /no Ported from: block/);
   // blocks stop at the next field
   const parsed = R.parsePorted(`${PORT}\nDeviations: none\nScenarios: none`);
-  assert.deepEqual(parsed.entries.map((e) => [e.app, e.repo, e.sha, e.path, e.fn, e.ours, e.oursFn]), [["CodexBar", "steipete/CodexBar", "0827f30", "Sources/a.swift", "f", "cli/internal/quota/a.go", "g"]]);
+  assert.deepEqual(parsed.entries.map((e) => [e.app, e.repo, e.sha, e.path, e.fn, e.ours, e.oursFn]), [["CodexBar", "steipete/CodexBar", "0827f30", "Sources/a.swift", "f", "cli/internal/quota/kimi.go", "g"]]);
   assert.equal(R.parseDeviations("Deviations: none").none, true);
   assert.equal(R.parseDeviations("Deviations: None.").none, true);
   // 2. citations: a missing file fails, an unreadable lookup waits, no lookup waits
@@ -1356,6 +1371,55 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   await resolveCitations(cite, get);
   assert.equal(seen.length, n, "ok and missing are cached");
   clearPortCache();
+});
+
+test("D507 round 2: mixed paths keep the advisory advisory; Reference paths resolve; over 40 citations fail at once; empty reasons fail", () => {
+  const good = new Proxy({}, { get: () => "ok" });
+  const run = (body, paths, refs = good) => evalPr({ p: pr({ body }), files: paths.map((p) => file(p)), rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const KIMI = "cli/internal/quota/kimi.go";
+  const full = (extra = "", ref = "CodexBar@0827f30 Sources/a.swift") => `Scenarios: none\nReference: ${ref}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> ${KIMI}:g\nDeviations: none${extra}`;
+  // 1410-2: valid reader evidence plus a widget file without the widget's reference: passes, the advisory stays a note
+  const widget = "desktop/native/ModelPlanDock/Native/DockCardView.swift";
+  const mixed = run(full(), [KIMI, widget]);
+  assert.equal(mixed.state, R.SUCCESS);
+  assert.match(mixed.why, /info: .*widget PR must follow one of Pulse/);
+  assert.equal(run("Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nDeviations: none", [KIMI, widget]).state, R.FAILURE, "invalid reader evidence still fails");
+  // 1410-3: the Reference line's own paths resolve, independent of Ported from
+  const refs = { "CodexBar@0827f30 Sources/a.swift": "ok", "CodexBar@0827f30 Sources/other.swift": "missing" };
+  const indep = full("", "CodexBar@0827f30 Sources/a.swift, Sources/other.swift:12-30");
+  assert.equal(run(indep, [KIMI], refs).state, R.FAILURE);
+  assert.match(run(indep, [KIMI], refs).why, /cited reference not found: CodexBar@0827f30 Sources\/other\.swift/);
+  assert.equal(run(indep, [KIMI], { ...refs, "CodexBar@0827f30 Sources/other.swift": "error" }).state, R.PENDING);
+  assert.equal(run(indep, [KIMI], { ...refs, "CodexBar@0827f30 Sources/other.swift": "ok" }).state, R.SUCCESS);
+  // 1410-4: 41 distinct citations fail immediately with a clear message; 40 resolve
+  const many = (n) => Array.from({ length: n }, (_, i) => `Sources/f${i}.swift`).join(", ");
+  const over = run(full("", `CodexBar@0827f30 ${many(41)}`), [KIMI]);
+  assert.equal(over.state, R.FAILURE);
+  assert.match(over.why, /42 distinct citations .* at most 40/);
+  assert.equal(run(full("", `CodexBar@0827f30 ${many(39)}`), [KIMI]).state, R.SUCCESS);
+  // the resolver resolves every citation up to the limit and none above it
+  const cites = (n) => R.portCitations(`Reference: CodexBar@0827f30 ${many(n)}`);
+  return Promise.all([import("../merge-gates/port-refs.mjs")]).then(async ([{ resolveCitations, clearPortCache, PORT_CITATION_LIMIT }]) => {
+    assert.equal(PORT_CITATION_LIMIT, 40);
+    clearPortCache();
+    const seen = [];
+    const get = async (u) => { seen.push(u); return {}; };
+    assert.equal((await resolveCitations(cites(40), get)).size, 40);
+    assert.equal(seen.length, 40);
+    seen.length = 0;
+    assert.equal((await resolveCitations(cites(41), get)).size, 0);
+    assert.equal(seen.length, 0, "above the limit nothing is queried; the gate has already failed");
+    // 1410-5: an explanation marker needs an explanation, for every separator
+    for (const bad of ["- no refresh because", "- no refresh because  ", "- no refresh reason:", "- no refresh reason: .", "- no refresh - ", "- no refresh — ", "- no refresh because -"]) {
+      const r = run(`Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> ${KIMI}:g\nDeviations:\n${bad}`, [KIMI]);
+      assert.equal(r.state, R.FAILURE, bad);
+      assert.match(r.why, /Deviations: block needs a reason/, bad);
+    }
+    for (const okReason of ["- no refresh because we never renew", "- no refresh reason: privacy", "- no refresh - privacy rule", "- no refresh — privacy rule", "- no refresh – privacy rule"]) {
+      assert.equal(run(`Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> ${KIMI}:g\nDeviations:\n${okReason}`, [KIMI]).state, R.SUCCESS, okReason);
+    }
+    assert.equal(R.parseDeviations("Deviations: none").none, true);
+  });
 });
 
 test("D239: widget, menu-bar and native-shell PRs name an allowed reference (reference-map.json)", () => {
@@ -1441,7 +1505,7 @@ test("D239: check-reference.mjs runs the gate rule on a local diff", async () =>
   execFileSync("mkdir", ["-p", join(dir, "cli/internal/quota")]);
   writeFileSync(join(dir, "cli/internal/quota/kimi.go"), "x"); git("add", "."); git("commit", "-qm", "reader");
   const reader = (body, ...more) => { const f = join(dir, "body.txt"); writeFileSync(f, body); return spawnSync(process.execPath, [script, "--diff", "HEAD~1", "--body", f, ...more], { cwd: dir, encoding: "utf8" }); };
-  const PORT = "Reference: CodexBar@0827f30 a/b.swift\nPorted from:\n- CodexBar@0827f30 a/b.swift:f -> cli/internal/quota/claude.go:g\nDeviations: none";
+  const PORT = "Reference: CodexBar@0827f30 a/b.swift\nPorted from:\n- CodexBar@0827f30 a/b.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
   assert.equal(reader(PORT).status, 0);
   assert.match(reader(PORT).stdout, /citations not resolved/);
   const noPort = reader("Reference: CodexBar@0827f30 a/b.swift");
