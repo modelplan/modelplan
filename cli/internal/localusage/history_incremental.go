@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -96,7 +97,12 @@ type historyState struct {
 	// GrokDecoder: the Grok usage.json rules the stored rows were decoded with (0 before
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
+	// KimiDecoder: 0 for caches keyed by legacy session/message id; those are rebuilt once.
+	KimiDecoder int `json:"kimiDecoder,omitempty"`
 }
+
+// kimiDecoderVersion 1: requests are keyed by second and counts under one "kimi" session.
+const kimiDecoderVersion = 1
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
@@ -326,7 +332,60 @@ func historyOpen(path string) (*os.File, os.FileInfo, error) {
 
 // Enumerate bounded known record paths only. No browser/config/auth/history
 // directories are searched; symlink components and subagent trees are rejected.
+// historyRoots splits a multi-store root. Only Kimi has two stores; every other
+// tool has exactly one root and no prefix on its relative paths.
+func historyRoots(tool, root string) []string {
+	if tool == "kimi" {
+		if roots := filepath.SplitList(root); len(roots) > 1 {
+			return roots
+		}
+	}
+	return []string{root}
+}
+
+// historySourcePath resolves a discovered relative path; with several roots the
+// first element is the index of the root it was found under.
+func historySourcePath(tool, root, rel string) string {
+	roots := historyRoots(tool, root)
+	if len(roots) == 1 {
+		return filepath.Join(root, rel)
+	}
+	idx, rest, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	if i, err := strconv.Atoi(idx); err == nil && i >= 0 && i < len(roots) {
+		return filepath.Join(roots[i], rest)
+	}
+	return filepath.Join(root, "invalid", rel)
+}
+
 func historyDiscover(root, tool string) ([]string, bool, error) {
+	roots := historyRoots(tool, root)
+	if len(roots) == 1 {
+		return historyDiscoverOne(root, tool)
+	}
+	var all []string
+	limited, readable := false, 0
+	var firstErr error
+	for i, r := range roots {
+		files, lim, err := historyDiscoverOne(r, tool)
+		if err != nil {
+			firstErr = err
+			limited = true
+		} else {
+			readable++
+		}
+		limited = limited || lim
+		for _, f := range files {
+			all = append(all, strconv.Itoa(i)+"/"+filepath.ToSlash(f))
+		}
+	}
+	sort.Strings(all)
+	if readable == 0 {
+		return nil, limited, firstErr
+	}
+	return all, limited, nil
+}
+
+func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 	if err := safePath(root, true); err != nil {
 		return nil, false, err
 	}
@@ -485,6 +544,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.ProjectionOrder = projectionOrder
 		projection.start(s.Projection)
 	}
+	if tool == "kimi" && s.KimiDecoder < kimiDecoderVersion {
+		// Old entries use another key, so a rescan would add beside them. Rebuild from the files once.
+		s.Files, s.Entries, s.KimiDecoder = map[string]historyCursor{}, map[string]historyStored{}, kimiDecoderVersion
+	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
 		// whole-JSON file replaces all of that file's rows, so this corrects each file once; a
@@ -593,7 +656,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if cursor.Offset < 0 || cursor.PrefixLength < 0 || cursor.PrefixLength > 1024 {
 			cursor = historyCursor{}
 		}
-		f, info, err := historyOpenSource(filepath.Join(root, rel))
+		f, info, err := historyOpenSource(historySourcePath(tool, root, rel))
 		if err != nil {
 			if projection != nil && !modified[rel].IsZero() {
 				// Its prior frontier stays; only what it may hide is unknown.
@@ -682,6 +745,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			if !isJSONL {
 				cursor.Decode = historyDecodeState{}
 			}
+			if tool == "kimi" && historyKimiCode(rel) {
+				cursor.Decode.Protocol = "kimi-code"
+			}
 			rows, err := decodeHistory(tool, data, isJSONL, &cursor.Decode)
 			if err != nil {
 				markFile("partial")
@@ -730,6 +796,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				capturedScope := ""
 				if tool == "grok" {
 					capturedScope = "root"
+				}
+				if old, seen := s.Entries[id]; seen && tool == "kimi" && row.Model == "" {
+					// The same request in both stores: Kimi Code names the model, the legacy copy does not.
+					row.Model = old.Model
 				}
 				s.Entries[id] = historyStored{CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, HistoryCounts: c}
 			}
