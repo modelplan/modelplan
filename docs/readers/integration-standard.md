@@ -106,8 +106,18 @@ Reader, detection and metric work follows one of these apps. The per-tool winner
 1. Pick the panel app whose route for this tool wins, at a pinned commit or tag. Our privacy rules (section 2) beat parity whenever the panel disagrees with them.
 2. Choose the mode: **PORT** copies code under MIT or Apache-2.0, keeps the licence header, cites the upstream commit in the file header and records it in `docs/borrowed/` and `desktop/third-party/NOTICES.md`. **MATCH** writes our own code for the same behaviour and cites the source in a comment. **PATTERN** borrows an interface idea only.
 3. Copy no user-facing strings verbatim; match the meaning.
-4. Name the reference in the PR. The merge gate notes (advisory, D243; never a failure) any PR that touches a mapped area without a body line
+4. Name the reference in the PR. For the reader group (`cli/internal/{quota,detect,localusage,speed,consent}` and the reader-cause tables) the merge gate enforces it (D507, 2026-12-02: port the reference, do not invent); the other areas stay advisory (D243: noted in the status description, never a failure). A PR that touches a mapped area needs a body line
    `Reference: <app>@<commit-or-tag> <path>[; <app>@<commit-or-tag> <path>]` naming an app allowed for that area, or `Reference: none (<reason>)` with a reason of at least 20 characters. The areas and their allowed apps live in one file, `scripts/merge-gates/reference-map.json`: reader, detection and metric code (CodexBar, Pulse, TokenMonitor, ccusage, Tokei), widget and Dock interaction (Pulse; the widget copies Pulse first), and the menu bar and native shell (CodexBar, Stats, Maccy, Pulse). Adding an area is one entry in that file.
+
+   **Reader PRs (portGate) also need two blocks.** A `Ported from:` block, one line per ported behaviour, and a `Deviations:` block:
+
+   ```
+   Ported from:
+   - CodexBar@0827f30 Sources/CodexBarCore/Providers/Claude/ClaudeUsageFetcher.swift:fetch -> cli/internal/quota/claude.go:readClaude
+   Deviations: none
+   ```
+
+   Each deviation is one line with its reason (`... because ...`, `... - ...` or `reason: ...`), or write `Deviations: none`. The gate fails a PR with a missing or empty block or a malformed line. It also checks that every cited `<app>@<sha> <path>` exists in the app's repository (resolved through `reference-map.json`) at that sha, using the GitHub contents API; a missing file fails, and an unreachable API leaves the check pending, never passing. `Reference: none (<reason>)` in a reader PR passes only when the coordinator has applied the `reference-none-ok` label; the reason text alone is not enough. Check locally with `node scripts/merge-gates/check-reference.mjs --diff origin/main --body <file> --online`.
 5. Reviewers check that the change matches the cited reference's behaviour; a deviation needs a reason in the PR.
 
 ### Wider list

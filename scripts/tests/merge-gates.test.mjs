@@ -33,8 +33,14 @@ const pr = (over = {}) => ({
 });
 // D374: a native head also needs the mac-compile success status; the default statuses carry it so unrelated tests stay green.
 const compileOk = { context: "mac-compile", state: "success" };
-const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests });
+// D507: a PR touching a reader area needs a port declaration; tests about something else get a passing one unless they declare
+// their own Reference: line or pass rawPort.
+const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none";
+const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
+const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false, portRefs = null, rawPort = false } = {}) => {
+  if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs });
+};
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV, DESIGN and non-GPT verdict blocks are
 // advisory. They never change the PR state; the status description names them after "info:". advisory() reads the
@@ -1147,8 +1153,8 @@ test("an action_required run never ran: it is skipped when picking the latest ru
   assert.equal(R.ciState([run(".github/workflows/ci.yml", "success", 3), run(".github/workflows/ci.yml", "action_required", 9)]).state, R.SUCCESS);
 });
 
-test("D239: reader, detection and metric PRs name the reference app they follow, or none with a reason (advisory, D243)", () => {
-  const ok = (body, files) => evalPr({ p: pr({ body }), files, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+test("D239/D507: reader, detection and metric PRs name the reference app they follow, or none with a reason and the label", () => {
+  const ok = (body, files, extra = {}) => evalPr({ p: pr({ body, ...extra }), files, rawPort: true, portRefs: PORTED_REFS, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   // Scope: the reader packages and the reader-cause copy table; everything else is untouched by the rule.
   for (const p of ["cli/internal/quota/claude.go", "cli/internal/detect/catalogue.go", "cli/internal/localusage/codex.go",
     "cli/internal/speed/summary.go", "cli/internal/consent/consent.go", "cli/internal/quota/claude_test.go",
@@ -1159,17 +1165,18 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
     assert.equal(R.referenceTouch([p]), false, p);
 
   const reader = [file("cli/internal/quota/claude.go")];
-  // D243 step 3: a missing or malformed line is reported in the description, never a FAILURE.
+  // D507: the reader group is enforced, a missing or malformed line fails (the widget and shell groups stay advisory below).
   const missing = ok("Scenarios: none", reader);
-  assert.equal(missing.state, R.SUCCESS);
-  assert.match(missing.why, /info: .*reader PR: no Reference: line \(D239\)$/);
-  const draft = evalPr({ p: pr({ draft: true, body: "Scenarios: none" }), files: reader });
+  assert.equal(missing.state, R.FAILURE);
+  assert.match(missing.why, /reader PR: no Reference: line \(D239\)/);
+  const draft = evalPr({ p: pr({ draft: true, body: "Scenarios: none" }), files: reader, rawPort: true });
   assert.equal(draft.state, R.PENDING, "a draft only waits");
-  assert.match(draft.why, /^draft; info: .*no Reference: line/, "and sees the note at once");
+  assert.match(draft.why, /^draft/);
+  assert.doesNotMatch(draft.why, /Reference/);
   // A renamed-away reader file counts too.
   const renamed = ok("Scenarios: none", [file("cli/internal/old/a.go", { previous_filename: "cli/internal/detect/a.go" })]);
-  assert.equal(renamed.state, R.SUCCESS);
-  assert.match(renamed.why, /info: .*no Reference: line/);
+  assert.equal(renamed.state, R.FAILURE);
+  assert.match(renamed.why, /no Reference: line/);
   // Out of scope: no line needed.
   assert.equal(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).state, R.SUCCESS);
   assert.doesNotMatch(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).why, /Reference/);
@@ -1187,7 +1194,8 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
     const parsed = R.parseReference(`Intro\n${line}\nReference: nonsense`);
     assert.equal(parsed.malformed, null, line);
     assert.deepEqual(parsed.refs.map((r) => [r.app, r.ref]), refs, line);
-    const r = ok(`Scenarios: none\n${line}`, reader);
+    const body = `Scenarios: none\n${line}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none`;
+    const r = ok(body, reader, parsed.none ? { labels: [{ name: R.PORT_NONE_LABEL }] } : {});
     assert.equal(r.state, R.SUCCESS, `${line}: ${r.why}`);
     assert.doesNotMatch(r.why, /Reference/, line);
   }
@@ -1206,9 +1214,9 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
     "Reference: CodexBar@0827f30 Sources/a.swift; Pulse",
     "References: CodexBar@0827f30 Sources/a.swift",
   ]) {
-    const r = ok(`Scenarios: none\n${line}`, reader);
-    assert.equal(r.state, R.SUCCESS, line);
-    assert.match(r.why, /info: .*(Reference: line (malformed|none needs)|no Reference: line)/, line);
+    const r = ok(`Scenarios: none\n${line}`, reader, { labels: [{ name: R.PORT_NONE_LABEL }] });
+    assert.equal(r.state, R.FAILURE, line);
+    assert.match(r.why, /(Reference: line (malformed|none needs)|no Reference: line)/, line);
   }
   // none needs a reason of 20+ characters.
   for (const line of ["Reference: none (process)", "Reference: none (too short)"]) {
@@ -1219,6 +1227,82 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
   assert.equal(R.parseReference("Reference: none (exactly twenty chars)").malformed, null);
   assert.equal(R.parseReference("no line").declared, false);
   assert.equal(R.parseReference("References: #12").declared, false, "a References line is not the declaration");
+});
+
+test("D507: reader PRs need Ported from and Deviations blocks, existing citations, and the label for none", async () => {
+  const reader = [file("cli/internal/localusage/codex.go")];
+  const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const REF = "Reference: CodexBar@0827f30 Sources/a.swift";
+  const PORT = "Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g";
+  // all present: passes
+  assert.equal(ok(`${REF}\n${PORT}\nDeviations: none`).state, R.SUCCESS);
+  assert.equal(ok(`${REF}\n**Ported from:**\n* CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g\n\n**Deviations:**\n- no token refresh because we never renew credentials`).state, R.SUCCESS);
+  // 1. missing or empty Ported from / Deviations fail with a clear message
+  const miss = (body, re) => { const r = ok(body); assert.equal(r.state, R.FAILURE, body); assert.match(r.why, re, body); };
+  miss(`${REF}\nDeviations: none`, /no Ported from: block \(D507\)/);
+  miss(`${REF}\nPorted from:\n\nDeviations: none`, /Ported from: block is empty/);
+  miss(`${REF}\nPorted from:\nDeviations: none`, /Ported from: block is empty/);
+  miss(`${REF}\nPorted from:\n- CodexBar@0827f30 Sources/a.swift\nDeviations: none`, /Ported from: block has a malformed line/);
+  miss(`${REF}\nPorted from:\n- Tokscale@0827f30 a.ts:f -> cli/internal/quota/a.go:g\nDeviations: none`, /malformed line/);
+  miss(`${REF}\nPorted from:\n- CodexBar@main Sources/a.swift:f -> cli/internal/quota/a.go:g\nDeviations: none`, /malformed line/);
+  miss(`${REF}\n${PORT}`, /no Deviations: block \(D507\)/);
+  miss(`${REF}\n${PORT}\nDeviations:`, /Deviations: block is empty/);
+  miss(`${REF}\n${PORT}\nDeviations:\n- we poll every 5s`, /Deviations: block needs a reason/);
+  miss(`${REF}\n${PORT}\nDeviations:\n- none, but also a thing`, /Deviations: block needs a reason/);
+  // the PR template's comments are not a declaration
+  miss(`${REF}\n<!-- Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/a.go:g -->\nDeviations: none`, /no Ported from: block/);
+  // blocks stop at the next field
+  const parsed = R.parsePorted(`${PORT}\nDeviations: none\nScenarios: none`);
+  assert.deepEqual(parsed.entries.map((e) => [e.app, e.repo, e.sha, e.path, e.fn, e.ours, e.oursFn]), [["CodexBar", "steipete/CodexBar", "0827f30", "Sources/a.swift", "f", "cli/internal/quota/a.go", "g"]]);
+  assert.equal(R.parseDeviations("Deviations: none").none, true);
+  assert.equal(R.parseDeviations("Deviations: None.").none, true);
+  // 2. citations: a missing file fails, an unreadable lookup waits, no lookup waits
+  const missing = ok(`${REF}\n${PORT}\nDeviations: none`, { refs: { "CodexBar@0827f30 Sources/a.swift": "missing" } });
+  assert.equal(missing.state, R.FAILURE);
+  assert.match(missing.why, /cited reference not found: CodexBar@0827f30 Sources\/a\.swift/);
+  for (const refs of [{ "CodexBar@0827f30 Sources/a.swift": "error" }, {}, null]) {
+    const r = ok(`${REF}\n${PORT}\nDeviations: none`, { refs });
+    assert.equal(r.state, R.PENDING, JSON.stringify(refs));
+    assert.match(r.why, /citations not verified yet/);
+  }
+  assert.equal(ok(`${REF}\n${PORT}\nDeviations: none`, { refs: new Map([["CodexBar@0827f30 Sources/a.swift", "ok"]]) }).state, R.SUCCESS, "a Map works too");
+  // a failure outranks an unreadable lookup elsewhere; a Sol block still blocks first
+  assert.equal(ok(`${REF}\nDeviations: none`, { refs: null }).state, R.FAILURE);
+  // 3. none passes only with the label
+  const none = `Reference: none (no equivalent in any reference app)`;
+  const bare = ok(none);
+  assert.equal(bare.state, R.FAILURE);
+  assert.match(bare.why, /needs the reference-none-ok label \(D507\)/);
+  assert.equal(ok(none, { labels: [{ name: "reference-none-ok" }] }).state, R.SUCCESS);
+  assert.equal(ok(none, { labels: [{ name: "priority:P1" }] }).state, R.FAILURE, "another label does not do it");
+  assert.equal(ok("Reference: none (short)", { labels: [{ name: "reference-none-ok" }] }).state, R.FAILURE, "the label does not excuse a malformed line");
+  // wrong app still fails
+  assert.match(ok(`Reference: Stats@v2.11.0 a/b.swift\n${PORT}\nDeviations: none`).why, /reader PR must follow/);
+  // out-of-scope paths are untouched, and the other groups stay advisory
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("cli/internal/rows/rows.go")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS);
+  const widget = evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("desktop/native/ModelPlanDock/Native/DockCardView.swift")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  assert.equal(widget.state, R.SUCCESS);
+  assert.match(widget.why, /info: .*widget PR: no Reference: line/);
+
+  // port-refs.mjs: contents API at the sha, errors are not cached, results are
+  const { resolveCitations, clearPortCache } = await import("../merge-gates/port-refs.mjs");
+  clearPortCache();
+  const cite = R.portCitations(`${PORT}\n- Pulse@v1.12.4 Sources/Pulse/Kiro.swift:run -> cli/internal/quota/kiro.go:read`);
+  assert.deepEqual(cite.map((c) => c.repo), ["steipete/CodexBar", "qunqin24/Pulse"]);
+  const seen = [];
+  let down = true;
+  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return {}; } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const first = await resolveCitations(cite, get);
+  assert.equal(first.get("CodexBar@0827f30 Sources/a.swift"), "missing");
+  assert.equal(first.get("Pulse@v1.12.4 Sources/Pulse/Kiro.swift"), "error", "a 5xx is unreadable, not missing");
+  assert.ok(seen.includes("https://api.github.com/repos/steipete/CodexBar/contents/Sources/a.swift?ref=0827f30"), seen.join());
+  down = false;
+  const again = await resolveCitations(cite, get);
+  assert.equal(again.get("Pulse@v1.12.4 Sources/Pulse/Kiro.swift"), "ok", "an error is retried");
+  const n = seen.length;
+  await resolveCitations(cite, get);
+  assert.equal(seen.length, n, "ok and missing are cached");
+  clearPortCache();
 });
 
 test("D239: widget, menu-bar and native-shell PRs name an allowed reference (reference-map.json)", () => {
@@ -1300,6 +1384,18 @@ test("D239: check-reference.mjs runs the gate rule on a local diff", async () =>
   assert.equal(bad.status, 1); assert.match(bad.stderr, /at least 20 characters/);
   assert.equal(run("nothing").status, 1);
   assert.equal(run("Reference: CodexBar@0827f30 a/b.swift").status, 1);
+  // D507: a reader diff also needs the port blocks, and none needs the label
+  execFileSync("mkdir", ["-p", join(dir, "cli/internal/quota")]);
+  writeFileSync(join(dir, "cli/internal/quota/claude.go"), "x"); git("add", "."); git("commit", "-qm", "reader");
+  const reader = (body, ...more) => { const f = join(dir, "body.txt"); writeFileSync(f, body); return spawnSync(process.execPath, [script, "--diff", "HEAD~1", "--body", f, ...more], { cwd: dir, encoding: "utf8" }); };
+  const PORT = "Reference: CodexBar@0827f30 a/b.swift\nPorted from:\n- CodexBar@0827f30 a/b.swift:f -> cli/internal/quota/claude.go:g\nDeviations: none";
+  assert.equal(reader(PORT).status, 0);
+  assert.match(reader(PORT).stdout, /citations not resolved/);
+  const noPort = reader("Reference: CodexBar@0827f30 a/b.swift");
+  assert.equal(noPort.status, 1); assert.match(noPort.stderr, /no Ported from: block/);
+  const none = reader("Reference: none (no reference app does this)");
+  assert.equal(none.status, 1); assert.match(none.stderr, /reference-none-ok label/);
+  assert.equal(reader("Reference: none (no reference app does this)", "--label", "reference-none-ok").status, 0);
 });
 
 test("merge-group gate waits for the group's GUI job, fails closed, times out", () => {
@@ -1512,7 +1608,7 @@ test("review:gpt: GLM is advisory and a REVIEWER: ghglm assignment pins nothing 
   const labelled = pr({ labels: [{ name: "review:gpt" }] });
   const files = [file("cli/internal/quota/x.go")];   // tier 2
   const glmTiers = [1, 2];
-  const ev = (p, comments) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers });
+  const ev = (p, comments) => R.evaluatePr({ pr: { body: PORTED_BODY, ...p }, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers, portRefs: PORTED_REFS });
   // labelled: GLM block + GPT merge -> merge
   assert.equal(ev(labelled, [comment(v("block", H, "ghglm")), comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
   // labelled: GLM merge only -> pending (does not count for merge, even on a tier GLM may decide)
@@ -1539,7 +1635,7 @@ test("review:gpt: GLM is advisory and a REVIEWER: ghglm assignment pins nothing 
 test("review:gpt / IMPORTANT: a GLM fallback verdict (marked or not) is advisory; only an exact-head Sol merge lands the PR", () => {
   const labelled = pr({ labels: [{ name: "review:gpt" }] });
   const files = [file("cli/internal/keychain/x.go")];   // tier 2 and IMPORTANT (credentials)
-  const ev = (p, comments) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf });   // REVIEW_GLM_TIERS empty
+  const ev = (p, comments) => R.evaluatePr({ pr: { body: PORTED_BODY, ...p }, items: R.feed(comments), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, portRefs: PORTED_REFS });   // REVIEW_GLM_TIERS empty
   const M = R.GPT_FALLBACK_MARKER;
   assert.equal(R.gptFallbackVerdict(R.feed([comment(`x\n${M}\nVERDICT: merge @ ${H} (ghglm)`)]), H), null);
   const marked = (verdict, sha = H) => comment(`GLM review\n\n${M}\n\nVERDICT: ${verdict} @ ${sha} (ghglm)`);
@@ -1551,7 +1647,7 @@ test("review:gpt / IMPORTANT: a GLM fallback verdict (marked or not) is advisory
     assert.equal(ev(p, [marked("merge"), comment(v("block", H, "ghsol"))]).state, R.FAILURE, "a Sol block still blocks");
   }
   assert.equal(R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files, runs: greenCi, statuses: [], verifiedEdge: () => false, conf, glmTiers: [2] }).state, R.PENDING, "D482: REVIEW_GLM_TIERS never widens an IMPORTANT PR");
-  assert.equal(R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: [file("cli/internal/quota/x.go")], runs: greenCi, statuses: [], verifiedEdge: () => false, conf }).state, R.SUCCESS, "D482: a tier-2 NORMAL PR lands on the GLM verdict");
+  assert.equal(R.evaluatePr({ pr: pr({ body: PORTED_BODY }), items: R.feed([comment(v("merge", H, "ghglm"))]), files: [file("cli/internal/quota/x.go")], runs: greenCi, statuses: [], verifiedEdge: () => false, conf, portRefs: PORTED_REFS }).state, R.SUCCESS, "D482: a tier-2 NORMAL PR lands on the GLM verdict");
 });
 
 test("D374: a native head cannot merge without a mac-compile success status at its head", () => {

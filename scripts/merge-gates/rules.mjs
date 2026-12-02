@@ -604,6 +604,99 @@ export function referenceProblem(pr, paths) {
   return bad ? `${bad.name} PR must follow one of ${bad.apps.join(", ")} (D239); got ${[...used].join(", ")}` : null;
 }
 
+// ---- Port gate (D507, owner 2026-12-02: "port the reference, do not invent") ----
+// A group marked "portGate" in reference-map.json (the reader group) is enforced. Besides the Reference: line the body needs
+//   Ported from:
+//   - <app>@<sha> <path>:<function> -> <our path>:<function>      (one line per ported behaviour)
+//   Deviations: none      (or one line per deviation, each with its reason: "... because ...", "... - ...", "reason: ...")
+// Every cited <app>@<sha> <path> must exist in the app's repository at that sha (port-refs.mjs resolves them; evaluate.mjs
+// passes the result as refs). "Reference: none (...)" passes only with the PORT_NONE_LABEL label, applied by the coordinator.
+export const PORT_NONE_LABEL = "reference-none-ok";
+const PORTED_LINE = /^\s*\*{0,2}Ported from(?::\*{0,2}|\*{0,2}:)\s*/i;
+const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
+const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
+const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
+const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+const REASON_MARK = /\b(?:because|reason:)|\s[—–-]\s/i;
+
+// The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
+// blank line, a heading or another "Name:" line. HTML comments (the PR template's) are ignored. null: no such line.
+function blockLines(body, re) {
+  const ls = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, ""));
+  const i = ls.findIndex((l) => re.test(l));
+  if (i < 0) return null;
+  const first = ls[i].replace(re, "").replace(/\*+\s*$/, "").trim();
+  const out = first ? [first] : [];
+  let j = i + 1;
+  if (!first) while (j < ls.length && !ls[j].trim()) j++;
+  for (; j < ls.length && ls[j].trim(); j++) {
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    out.push(ls[j].replace(BULLET, "").trim());
+  }
+  return out;
+}
+
+const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
+
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+export function parsePorted(body) {
+  const block = blockLines(body, PORTED_LINE);
+  if (block === null) return { declared: false, entries: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  const entries = [];
+  for (const l of block) {
+    const m = PORTED_ENTRY.exec(l);
+    const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
+    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
+      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+    entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
+  }
+  return { declared: true, entries, malformed: null };
+}
+
+// {declared, none, items, malformed}
+export function parseDeviations(body) {
+  const block = blockLines(body, DEVIATIONS_LINE);
+  if (block === null) return { declared: false, none: false, items: [], malformed: null };
+  if (!block.length) return { declared: true, none: false, items: [], malformed: "is empty" };
+  if (block.length === 1 && /^none\.?$/i.test(block[0])) return { declared: true, none: true, items: [], malformed: null };
+  const bad = block.find((l) => /^none\b/i.test(l) || !REASON_MARK.test(l));
+  return { declared: true, none: false, items: block, malformed: bad === undefined ? null : `needs a reason on '${bad.slice(0, 60)}' (because ..., - ..., reason: ...) or 'Deviations: none'` };
+}
+
+// The distinct citations a body names (valid lines only), for the caller to resolve.
+export const portCitations = (body) => [...new Map(parsePorted(body).entries.map((e) => [e.key, e])).values()];
+export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGate);
+
+// {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
+// "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
+export function portProblem(pr, paths, refs = null) {
+  if (!portTouch(paths)) return null;
+  const names = referenceGroups(paths).filter((g) => g.portGate).map((g) => g.name).join(" + ");
+  const fail = (why) => ({ fail: why, pending: null });
+  const ref = parseReference(pr.body);
+  if (!ref.declared) return fail(`${names} PR: no Reference: line (D239)`);
+  if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
+  if (ref.none) {
+    const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
+    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+  }
+  const app = referenceProblem(pr, paths);
+  if (app) return fail(app);
+  const ported = parsePorted(pr.body);
+  if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
+  if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const dev = parseDeviations(pr.body);
+  if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
+  if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
+  const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
+  const cites = portCitations(pr.body);
+  const missing = cites.filter((c) => get(c.key) === "missing");
+  if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const unknown = cites.filter((c) => get(c.key) !== "ok");
+  return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
+}
+
 // ---- Trains ----
 // A train lands many PRs under one Scenarios line, and only that line is checked for evidence, so a member's
 // scenario missing from it would land unaccounted for (#650 dropped seven). evaluate.mjs reads members only for
@@ -780,7 +873,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -848,17 +941,20 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const refNote = referenceProblem(pr, paths);
+  const port = portProblem(pr, paths, portRefs);
+  const refNote = portTouch(paths) ? null : referenceProblem(pr, paths);
   if (refNote) notes.push(refNote);
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
+  if (port?.fail) return res(FAILURE, say(port.fail), extra);
   const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
   if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
+  if (port?.pending) return res(PENDING, say(port.pending), extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
