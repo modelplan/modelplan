@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/shapecapture"
@@ -53,6 +54,21 @@ func shapesAsk(in *bufio.Reader, out io.Writer) func(string, shapecapture.Source
 		}
 		return false
 	}
+}
+
+// shapesHistoryTool: the consent tool whose Local scope covers a capture tool's default-read logs.
+var shapesHistoryTool = map[string]string{"codex": "codex", "claude": "claude", "gemini": "gemini", "grok": "grok", "kimi": "kimi", "zcode": "zai"}
+
+// shapesHistoryRefused: the app would not read this tool's local history now (a recorded
+// refusal, an opt-in scope not granted, or readers off), so its logs are sampled only after an
+// explicit yes (macrevb-1408-1).
+func shapesHistoryRefused(tool string) bool {
+	ct, ok := shapesHistoryTool[tool]
+	if !ok {
+		return false
+	}
+	a := consent.Capture()
+	return a.Mode() == consent.Off || !a.Allows(ct, consent.Local)
 }
 
 // shapesLive runs the Antigravity reader once for exactly the approved responses, and only when
@@ -132,6 +148,7 @@ func doctorShapes(stdin io.Reader, stdout, stderr io.Writer, tool, out string, y
 		env.ModelIDs = publishedModelIDs(st)
 	}
 	env.Live = shapesLive(env.CacheDir)
+	env.HistoryRefused = shapesHistoryRefused
 	if yes {
 		env.Confirm = func(string, shapecapture.Source) bool { return true }
 	} else if stdin != nil {

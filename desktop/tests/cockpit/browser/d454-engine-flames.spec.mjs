@@ -133,7 +133,7 @@ test('b7-owner-11i the burn animates on a visible cockpit that is not the key wi
 test('b7-owner-11i full thrust shows one jet per nozzle: the strip is a translated layer clipped to one frame',async({page})=>{
  const host=await open(page);await host.ignite(true);
  const r=await page.evaluate(()=>{const f=document.querySelector('.ck-base .bz-flame'),c=getComputedStyle(f),b=getComputedStyle(f,'::before');
-  return {overflow:c.overflow,size:c.backgroundSize,w:f.getBoundingClientRect().width,bw:parseFloat(b.width),bh:parseFloat(b.height),h:parseFloat(c.height),bsize:b.backgroundSize,img:b.backgroundImage};});
+  return {overflow:c.overflow,size:c.backgroundSize,w:parseFloat(c.width),bw:parseFloat(b.width),bh:parseFloat(b.height),h:parseFloat(c.height),bsize:b.backgroundSize,img:b.backgroundImage};});
  expect(r.overflow).toBe('hidden');expect(r.size).toBe('0px 0px');
  expect(r.bw).toBeCloseTo(3*r.w,0);expect(r.bh).toBeCloseTo(r.h,0);expect(kind(r.img)).toBe('full');
  const seen=new Set();
@@ -141,6 +141,34 @@ test('b7-owner-11i full thrust shows one jet per nozzle: the strip is a translat
  // Every sampled offset is exactly 0, 1 or 2 frame widths to the left (never a fraction in between).
  for(const t of seen){const x=Math.abs(parseFloat(t)||0),frames=t.includes('%')?x/(100/3):x/r.w;expect(Math.abs(frames-Math.round(frames)),t).toBeLessThan(.02);expect(Math.round(frames)).toBeLessThanOrEqual(2);}
  expect(seen.size).toBeGreaterThan(1);
+});
+
+// b8-owner-42 (owner, build 8): "three static images" during attach and detach. The transition runs with the cockpit visible but usually not the key window
+// (a menu-bar click or shortcut), so the burn must run its animations there, and the frame sequence must not be a short fixed loop.
+test('b8-owner-42 during attach/detach (visible, not key) every flame runs its flipbook, breath and flicker, and the flipbook is uneven',async({page})=>{
+ const host=await open(page);
+ await host.shell({attached:false});await host.ignite(true);
+ await host.window({visible:true,occluded:false,key:false});
+ const r=await page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].map(f=>{
+  const as=f.getAnimations({subtree:true}),flip=as.find(a=>a.animationName==='cockpit-flame-flip'),ks=flip?flip.effect.getKeyframes():[];
+  const offs=ks.map(k=>k.computedOffset),gaps=offs.slice(1).map((o,i)=>+(o-offs[i]).toFixed(3));
+  return {playing:as.length>=3&&as.every(a=>a.playState==='running'),names:as.map(a=>a.animationName).sort(),holds:ks.length,distinctGaps:new Set(gaps).size,frames:new Set(ks.map(k=>k.translate)).size};}));
+ expect(r.length).toBeGreaterThanOrEqual(4);
+ for(const n of r){expect(n.playing).toBe(true);expect(n.names).toEqual(['cockpit-flame-breathe','cockpit-flame-flicker','cockpit-flame-flip']);
+  expect(n.holds).toBeGreaterThanOrEqual(12);expect(n.distinctGaps).toBeGreaterThanOrEqual(5);expect(n.frames).toBe(3);}
+});
+
+// b8-owner-42 (coordinator): the four flames are out of phase: at every sampled moment no two nozzles show the same pose.
+test('b8-owner-42 the first four flames are never in lockstep (frame, length, sway and brightness differ at every moment)',async({page})=>{
+ const host=await open(page);await host.ignite(true);
+ for(const t of [0,130,310,520,700,980,1250,1600]){
+  const poses=await page.evaluate(t=>{const fs=[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].slice(0,4);
+   fs.forEach(f=>f.getAnimations({subtree:true}).forEach(a=>{a.pause();a.currentTime=t;}));
+   return fs.map(f=>[getComputedStyle(f,'::before').translate,getComputedStyle(f).scale,getComputedStyle(f).rotate,getComputedStyle(f).opacity].join('|'));},t);
+  expect(poses.length).toBe(4);expect(new Set(poses).size,'t='+t+' '+poses.join(' / ')).toBe(4);
+ }
+ const rot=await page.evaluate(()=>[...document.querySelectorAll('.ck-base :is(.bz,.bz-empty) .bz-flame')].slice(0,4).map(f=>getComputedStyle(f).rotate));
+ for(const r of rot)expect(Math.abs(parseFloat(r))).toBeLessThanOrEqual(2.01);
 });
 
 // macrev2-1292-3: the fade runs once per full->out transition. After it has finished, nothing may bring the flame back.
@@ -224,11 +252,11 @@ test('D454 per-nozzle dynamics: full thrust gives each nozzle its own subtle tim
  for(const x of t){expect(x.names).toBe('cockpit-flame-breathe, cockpit-flame-flicker');expect(x.flip).toBe('cockpit-flame-flip');}
  for(const k of ['dur','delay','fp','fb','fl'])expect(new Set(t.map(x=>x[k])).size,k).toBeGreaterThan(Math.min(t.length,4)-1);
  for(const x of t){
-  const fps=4/parseFloat(x.fp);expect(fps).toBeGreaterThan(8.9);expect(fps).toBeLessThan(11.1);
-  expect(parseFloat(x.fb)).toBeGreaterThanOrEqual(1.1);expect(parseFloat(x.fb)).toBeLessThanOrEqual(1.9);
-  expect(x.props.filter(p=>!['translate','scale','opacity'].includes(p))).toEqual([]);
+  const fps=12/parseFloat(x.fp);expect(fps).toBeGreaterThan(8.9);expect(fps).toBeLessThan(11.1);
+  expect(parseFloat(x.fb)).toBeGreaterThanOrEqual(1.7);expect(parseFloat(x.fb)).toBeLessThanOrEqual(2.45);
+  expect(x.props.filter(p=>!['translate','scale','rotate','opacity'].includes(p))).toEqual([]);
   // Amplitude from the keyframe definitions (not live values, which depend on the animation phase).
-  expect(x.ks.flat()).toEqual(expect.arrayContaining(['1 0.965','1 1.035','1']));
+  expect(x.props).toEqual(expect.arrayContaining(['rotate','scale','opacity','translate']));expect(x.ks.flat().length).toBeGreaterThanOrEqual(20);
  }
  if(process.env.FLAME_FRAMES){const r=await page.evaluate(()=>{const b=document.querySelector('.ck-base').getBoundingClientRect();return {y:b.top};});
   for(let i=0;i<30;i++){await page.evaluate(t=>document.getAnimations().forEach(a=>{a.pause();a.currentTime=t;}),i*100);

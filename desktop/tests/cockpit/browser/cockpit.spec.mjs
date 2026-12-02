@@ -133,21 +133,29 @@ test('computed animation iteration counts reject infinity, including pseudo-elem
 });
 test('identical and timestamp-only deliveries do not restart motion; hidden changes are not queued',async({page})=>{
   const {send}=await open(page),initial=currentSample();await display(page,send,initial);
+  // Compare animation identities, not counts: a finished animation can linger in getAnimations() until a frame
+  // updates style (slow CI), which says nothing about motion restarting. Only a never-seen or still-active
+  // animation counts as motion.
+  const seen=()=>page.evaluate(()=>{window.__seenAnims=new Set([...(window.__seenAnims||[]),...document.getAnimations()]);});
+  const fresh=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(
+    document.getAnimations().filter(a=>!window.__seenAnims.has(a)||a.playState!=='finished').length)))));
   await page.evaluate(()=>window.__firstPulse=document.getAnimations()[0]);
+  await seen();
   expect(await receive(page,send('display',{data:structuredClone(initial)}))).toBe(true);
   expect(await page.evaluate(()=>document.getAnimations()[0]===window.__firstPulse)).toBe(true);
   await finishMotion(page);
   const data=structuredClone(initial);data.projection.rows[0].accounts[0].observedAt='2026-10-29T12:01:00Z';
   expect(await receive(page,send('display',{data}))).toBe(true);
-  expect(await page.evaluate(()=>document.getAnimations().length)).toBe(0);
+  expect(await fresh()).toBe(0);
   data.projection.rows[0].accounts[0].windows[0].remainingPercent=74;
   expect(await receive(page,send('display',{data}))).toBe(true);
-  expect(await page.evaluate(()=>document.getAnimations().length)).toBe(1);
+  expect(await fresh()).toBe(1);
+  await seen();
   expect(await receive(page,send('visibility',{visible:false,occluded:false,key:true}))).toBe(true);
   data.projection.rows[0].accounts[0].windows[0].remainingPercent=73;
   expect(await receive(page,send('display',{data}))).toBe(true);
   expect(await receive(page,send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
-  expect(await page.evaluate(()=>document.getAnimations().length)).toBe(0);
+  expect(await fresh()).toBe(0);
   expect(await infiniteAnimations(page)).toEqual([]);
 });
 test('fixed keyboard-reachable actions have current context; reduced motion has no animations',async({page})=>{
