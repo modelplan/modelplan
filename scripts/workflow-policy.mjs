@@ -37,7 +37,7 @@ export function mergeGatesProblems(text) {
     if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
-    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\bsecrets(?:\.|\s*\[)/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
     return problems;
   }
   const doc = parsed.doc;
@@ -52,7 +52,10 @@ export function mergeGatesProblems(text) {
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
   }
   // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
-  if (strings(doc).some((value) => /\$\{\{[^}]*\bsecrets\b/i.test(value))) problems.push("merge-gates.yml may not use secrets");
+  // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
+  const usesSecrets = strings(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
+  const inherits = jobs.some((job) => job && typeof job === "object" && Object.hasOwn(job, "secrets") && (typeof job.secrets === "string" || job.secrets !== null && typeof job.secrets === "object"));
+  if (usesSecrets || inherits) problems.push("merge-gates.yml may not use secrets");
   return problems;
 }
 
