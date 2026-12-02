@@ -105,8 +105,8 @@ type historyState struct {
 	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
 }
 
-// Version 2 stores each wire file's turns independently and pairs copies at read time.
-const kimiDecoderVersion = 2
+// Version 3 retains legacy recorded totals, including across migrated copies.
+const kimiDecoderVersion = 3
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
@@ -363,7 +363,7 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 				legacy = append(legacy, id)
 				continue
 			}
-			key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+			key := kimiPairSignature(entry.At.Unix(), entry.HistoryCounts)
 			code[key] = append(code[key], id)
 		}
 		result[id] = entry
@@ -374,7 +374,7 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 	sort.Strings(legacy)
 	for _, id := range legacy {
 		entry := entries[id]
-		key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+		key := kimiPairSignature(entry.At.Unix(), entry.HistoryCounts)
 		copies := code[key]
 		if len(copies) == 0 {
 			result[id] = entry
@@ -382,12 +382,29 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 		}
 		copyID := copies[len(copies)-1]
 		code[key] = copies[:len(copies)-1]
-		if copy := result[copyID]; copy.Model == "" && entry.Model != "" {
+		copy := result[copyID]
+		if copy.Model == "" {
 			copy.Model = entry.Model
-			result[copyID] = copy
 		}
+		if copy.Total == nil {
+			copy.Total = entry.Total
+		}
+		result[copyID] = copy
 	}
 	return result
+}
+
+// A legacy remainder can identify a fully classified copy when every input
+// component was recorded. Use it for matching only; it never becomes output.
+func kimiPairSignature(timestamp int64, c HistoryCounts) string {
+	if c.Output == nil && c.Total != nil && c.Input != nil && c.CacheRead != nil && c.CacheWrite != nil {
+		known := *c.Input + *c.CacheRead + *c.CacheWrite
+		if *c.Total >= known {
+			output := *c.Total - known
+			c.Output = &output
+		}
+	}
+	return kimiSignature(timestamp, c)
 }
 
 type kimiReplay struct {
