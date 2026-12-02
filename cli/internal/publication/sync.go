@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,9 +31,20 @@ const (
 	DefaultBase = "https://modelplan.ai"
 	// MinCheckInterval bounds how often interactive commands re-check the pointer.
 	MinCheckInterval = 10 * time.Minute
-	maxCheckJitter   = time.Minute
-	maxObjectBytes   = 250000
+	// PendingResetCheckInterval replaces MinCheckInterval while the current publication holds a
+	// reset announcement that has not finished (D530). It stays above the 30 s pointer TTL.
+	PendingResetCheckInterval = 3 * time.Minute
+	// MinForceInterval is the least time between forced refreshes (Refresh, `modelplan sync`) per machine.
+	MinForceInterval = 30 * time.Second
+	// MaxFailureBackoff caps the delay after consecutive failed syncs; MaxRetryAfter caps a server Retry-After.
+	MaxFailureBackoff = 30 * time.Minute
+	MaxRetryAfter     = time.Hour
+	maxCheckJitter    = time.Minute
+	maxObjectBytes    = 250000
 )
+
+// forceIntervalDefault is what New sets; the package tests turn it off.
+var forceIntervalDefault = MinForceInterval
 
 var (
 	ErrNoData = errors.New("no verified publication in the local cache; run `modelplan sync`")
@@ -53,7 +65,9 @@ type Client struct {
 	// NoCheckDelay suppresses the pre-request delay for explicit user syncs.
 	// The interval still applies unless Sync is forced.
 	NoCheckDelay bool
-	wait         func(context.Context, time.Duration) error
+	// ForceInterval is the least time between forced refreshes on this machine (MinForceInterval by default).
+	ForceInterval time.Duration
+	wait          func(context.Context, time.Duration) error
 }
 
 func New(base string, st *store.Store, version string) (*Client, error) {
@@ -69,13 +83,14 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 		return nil, errors.New("publication base must be https (http only for localhost), without userinfo, query or fragment")
 	}
 	return &Client{
-		Base:      strings.TrimRight(base, "/"),
-		HTTP:      &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("publication redirects refused") }},
-		Store:     st,
-		UserAgent: "modelplan-cli/" + version,
-		Now:       time.Now,
-		Jitter:    func() time.Duration { return time.Duration(rand.Int64N(int64(maxCheckJitter) + 1)) },
-		wait:      waitForCheck,
+		Base:          strings.TrimRight(base, "/"),
+		HTTP:          &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("publication redirects refused") }},
+		Store:         st,
+		UserAgent:     "modelplan-cli/" + version,
+		Now:           time.Now,
+		ForceInterval: forceIntervalDefault,
+		Jitter:        func() time.Duration { return time.Duration(rand.Int64N(int64(maxCheckJitter) + 1)) },
+		wait:          waitForCheck,
 	}, nil
 }
 
@@ -159,7 +174,11 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	if nextCheck.IsZero() { // caches written before interval jitter
 		nextCheck = st.CheckedAt.Add(minCheck())
 	}
-	if !force && st.PublicationID != "" && now.Before(nextCheck) {
+	if force && !cached.LastAttemptAt.IsZero() && cached.Base == c.Base && now.Sub(cached.LastAttemptAt) < c.ForceInterval && !now.Before(cached.LastAttemptAt) {
+		// a forced refresh runs at most once per MinForceInterval per machine
+		return Result{PublicationID: st.PublicationID, Skipped: true}, nil
+	}
+	if !force && (st.PublicationID != "" || st.Failures > 0) && now.Before(nextCheck) {
 		return Result{PublicationID: st.PublicationID, Skipped: true}, nil
 	}
 	if !force && !c.NoCheckDelay && st.PublicationID != "" && !st.CheckedAt.IsZero() {
@@ -179,15 +198,164 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 			st.LastAttemptAt = now
 		}
 		st.LastError = err.Error()
+		if cached.Base == c.Base || cached.PublicationID == "" {
+			st.Failures++
+			st.NextCheckAt = now.Add(c.failureWait(st, err, now))
+		}
 	} else {
 		st.LastError = ""
+		st.Failures = 0
 		st.CheckedAt = now
-		st.NextCheckAt = now.Add(minCheck() + c.Jitter())
+		st.NextCheckAt = now.Add(c.checkInterval(st, now) + c.Jitter())
 	}
 	if serr := c.Store.SaveState(st); err == nil {
 		err = serr
 	}
 	return res, err
+}
+
+// checkInterval is the pointer check interval after a successful sync: PendingResetCheckInterval
+// while the current publication has a pending reset announcement, otherwise the ordinary interval.
+// A test cadence override always wins, and the result is never below the pointer TTL.
+func (c *Client) checkInterval(st store.State, now time.Time) time.Duration {
+	base := minCheck()
+	if minCheckOverride > 0 || base <= PendingResetCheckInterval {
+		return base
+	}
+	if c.resetPending(st, now) {
+		return PendingResetCheckInterval
+	}
+	return base
+}
+
+// ResetPending reports whether the cached publication named by st holds a reset announcement that
+// is still pending (see pendingReset). The app's own sync scheduler uses it to apply
+// PendingResetCheckInterval, the same rule interactive commands follow (D530).
+func ResetPending(s *store.Store, st store.State, now time.Time) bool {
+	return (&Client{Store: s}).resetPending(st, now)
+}
+
+// resetPending reads the verified cached client component; any problem means "not pending".
+func (c *Client) resetPending(st store.State, now time.Time) bool {
+	if st.ComponentHash == "" {
+		return false
+	}
+	b, err := c.Store.Object(st.ComponentHash)
+	if err != nil {
+		return false
+	}
+	var o struct {
+		Data struct {
+			Resets []json.RawMessage `json:"resets"`
+		} `json:"data"`
+	}
+	return json.Unmarshal(b, &o) == nil && pendingReset(o.Data.Resets, now)
+}
+
+// failureWait is the delay before the next unforced check after n consecutive failures:
+// min(MaxFailureBackoff, 1 min * 2^n) plus jitter, raised to a server Retry-After and to the
+// pending-reset interval (a pending reset never shortens a backoff).
+func (c *Client) failureWait(st store.State, err error, now time.Time) time.Duration {
+	wait, n := MaxFailureBackoff, st.Failures
+	if n < 6 {
+		wait = min(MaxFailureBackoff, time.Minute<<n)
+	}
+	wait += c.Jitter()
+	var se *statusError
+	if errors.As(err, &se) && se.RetryAfter > 0 {
+		wait = max(wait, min(se.RetryAfter, MaxRetryAfter))
+	}
+	if c.resetPending(st, now) {
+		wait = max(wait, PendingResetCheckInterval)
+	}
+	return wait
+}
+
+// statusError is a non-200 response; RetryAfter is set for 429 and 503 when the server sent it.
+type statusError struct {
+	Path       string
+	Code       int
+	RetryAfter time.Duration
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.Path, e.Code) }
+
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
+// Reset records on the wire carry the producer's statuses: "upstream-announced" until AIhot
+// confirms, then "upstream-confirmed" (b8-owner-62: an earlier version matched only the
+// invented "announced"/"upstream", so no real announcement ever shortened the interval).
+const (
+	statusAnnounced = "upstream-announced"
+	statusConfirmed = "upstream-confirmed"
+	// awaitingConfirmation keeps an announcement pending after its window ends, until the
+	// confirmation arrives; the same 24 h the reset projector keeps it "awaiting confirmation".
+	awaitingConfirmation = 24 * time.Hour
+	// undatedPending bounds an announcement without a schedule (the projector's 48 h).
+	undatedPending = 48 * time.Hour
+)
+
+// pendingReset reports whether a published announcement is still waiting for its reset or its
+// confirmation: an "upstream-announced" record (or the legacy "announced") not confirmed by
+// another record, until 24 h after its window ends, or 48 h after publication when it has no
+// schedule. A malformed entry is ignored.
+func pendingReset(resets []json.RawMessage, now time.Time) bool {
+	type record struct {
+		ID          string    `json:"id"`
+		Status      string    `json:"status"`
+		Confirms    string    `json:"confirms"`
+		PublishedAt time.Time `json:"publishedAt"`
+		Schedule    *struct {
+			From    time.Time `json:"from"`
+			Through time.Time `json:"through"`
+		} `json:"schedule"`
+	}
+	var announced []record
+	confirmed := map[string]bool{}
+	for _, raw := range resets {
+		var r record
+		if json.Unmarshal(raw, &r) != nil {
+			continue
+		}
+		switch r.Status {
+		case statusConfirmed:
+			if r.Confirms != "" {
+				confirmed[r.Confirms] = true
+			}
+		case statusAnnounced, "announced":
+			announced = append(announced, r)
+		}
+	}
+	for _, r := range announced {
+		if (r.ID != "" && confirmed[r.ID]) || (!r.PublishedAt.IsZero() && r.PublishedAt.After(now)) {
+			continue
+		}
+		var until time.Time
+		if r.Schedule != nil {
+			end := r.Schedule.Through
+			if end.IsZero() {
+				end = r.Schedule.From
+			}
+			if !end.IsZero() {
+				until = end.Add(awaitingConfirmation)
+			}
+		} else if !r.PublishedAt.IsZero() {
+			until = r.PublishedAt.Add(undatedPending)
+		}
+		if !until.IsZero() && !now.After(until) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reserve the existing HTTP timeout for each possible request (pointer, manifest,
@@ -370,7 +538,11 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 		return nil, etag, resp.StatusCode, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", resp.StatusCode, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		se := &statusError{Path: path, Code: resp.StatusCode}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			se.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), c.Now())
+		}
+		return nil, "", resp.StatusCode, se
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, budget+1))
 	if err != nil {

@@ -58,6 +58,22 @@ func (a *appPublication) resetNoticeDue(s store.State, now time.Time) bool {
 	return now.Sub(s.CheckedAt) > a.resetAfter && now.Sub(s.LastAttemptAt) > a.every()
 }
 
+// pendingResetAt is when a pending reset announcement makes the next pointer check due (D530, b8-owner-62): 3 minutes
+// after the last check, or the cache's own next check when that is later (a failure backoff, or another client's
+// check), so the Sync this triggers is never skipped. It applies whether or not a subscription is tracked: reset
+// notices are projected onto the tool row, and a 304 every three minutes lasts only while the announcement is
+// pending. ok is false when nothing is pending, or in a test-cadence build (its own cadence rules there).
+func (a *appPublication) pendingResetAt(s store.State, now time.Time) (time.Time, bool) {
+	if a.testCadence > 0 || s.CheckedAt.IsZero() || !publication.ResetPending(a.st, s, now) {
+		return time.Time{}, false
+	}
+	at := s.CheckedAt.Add(publication.PendingResetCheckInterval)
+	if s.NextCheckAt.After(at) {
+		at = s.NextCheckAt
+	}
+	return at, true
+}
+
 // every is the wake-up and the minimum gap between two attempts (ten minutes unless a test build says otherwise).
 func (a *appPublication) every() time.Duration {
 	if a.testCadence > 0 {
@@ -83,6 +99,12 @@ func (a *appPublication) untilDue(s store.State, now time.Time) time.Duration {
 		}
 	}
 	consider(s.CheckedAt.Add(staleAfter))
+	if at, ok := a.pendingResetAt(s, now); ok {
+		// Not held to the ten-minute gap: the pending interval is the whole point (D530).
+		if w := at.Sub(now) + time.Second; w < wake {
+			wake = w
+		}
+	}
 	if a.subscribed != nil && a.subscribed() {
 		if a.resetAfter <= 0 {
 			a.resetAfter = a.drawResetAfter()
@@ -209,7 +231,9 @@ func (a *appPublication) run(ctx context.Context) {
 func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration {
 	d, s, _ := publication.Load(a.st)
 	retryDue := !a.retryAt.IsZero() && !a.now().Before(a.retryAt) && a.subscribed != nil && a.subscribed()
-	if d != nil && !retryDue && !publicationSyncDue(d, s, a.now()) && !a.resetNoticeDue(s, a.now()) {
+	pendingAt, pending := a.pendingResetAt(s, a.now())
+	pendingDue := pending && !a.now().Before(pendingAt)
+	if d != nil && !retryDue && !pendingDue && !publicationSyncDue(d, s, a.now()) && !a.resetNoticeDue(s, a.now()) {
 		// Not due: sleep to the real deadline (not a fixed ten minutes, which would stretch 15-30 min to 39). A failed
 		// check's backoff count is kept until a check succeeds.
 		return a.untilDue(s, a.now())

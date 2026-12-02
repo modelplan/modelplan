@@ -142,6 +142,9 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			}
 			continue
 		}
+		if s.Confirm == "" && env.HistoryRefused != nil && env.HistoryRefused(t.Name) {
+			s.Confirm = RefusedHistoryConfirm
+		}
 		if gateAsked[s.Label] {
 			// already answered as a gate, before anything was opened; not asked again
 			if !gateYes[s.Label] {
@@ -207,6 +210,10 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 	}
 	return m, nil
 }
+
+// RefusedHistoryConfirm: the prompt for a default-read source whose tool's local history
+// reading is refused or off in ModelPlan (macrevb-1408-1).
+const RefusedHistoryConfirm = "ModelPlan's local-history reading for this tool is refused or off; sample these logs anyway (structure only)"
 
 // SkippedByUser marks a source whose prompt was declined (or not answered).
 const SkippedByUser = "skipped by user"

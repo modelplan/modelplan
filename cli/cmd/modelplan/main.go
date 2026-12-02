@@ -153,7 +153,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.json, "json", false, "machine-readable output")
 	fs.BoolVar(&c.offline, "offline", false, "never touch the network")
 	fs.BoolVar(&c.noColor, "no-color", false, "disable ANSI colour")
-	fs.StringVar(&c.lang, "lang", env("MODELPLAN_LANG", "zh"), "zh or en")
+	fs.StringVar(&c.lang, "lang", defaultLang(), "zh or en")
 	fs.StringVar(&c.base, "base", env("MODELPLAN_BASE", publication.DefaultBase), "publication base URL")
 	return fs
 }
@@ -1161,7 +1161,10 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 		model = "" // as on a prompt: the status line's reading for this session
 	} else {
 		// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
-		if quota.CodexBackgroundThread(paths.CodexHome, session) {
+		// Only that log tells a subagent from the user's own thread, so with Codex local history
+		// refused (or readers off), up front or found mid-lookup, the hook says nothing at all
+		// (audit G1.4, macrevb-1408-3).
+		if quota.ClassifyCodexThread(paths.CodexHome, session) != quota.CodexThreadUser {
 			return 0
 		}
 		paths.CodexThread = session

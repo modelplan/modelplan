@@ -179,6 +179,35 @@ const (
 	owedImportPause = 20 * time.Millisecond
 )
 
+// An automatic import (the first run after Done, an owed retry) is a low-priority background read:
+// after each log it rests autoImportRest times as long as that log took, so it uses about a
+// seventh of one core however large the history is (first-run-cpu-throttle: the owner's rule is a
+// 10 s mean under 35 % on an M1 Air). An import the user starts in Settings runs at full speed.
+const (
+	autoImportRest    = 6
+	autoImportRestMax = 2 * time.Second
+)
+
+// pacedImport wraps an import's progress callback, which the importer calls from its own
+// goroutine before each log, with the rest that paces the reads. A cancel ends a rest at once.
+func pacedImport(ctx context.Context, progress func(done, total int), rest int, most time.Duration) func(done, total int) {
+	var last time.Time
+	return func(done, total int) {
+		if progress != nil {
+			progress(done, total)
+		}
+		if !last.IsZero() {
+			timer := time.NewTimer(min(time.Since(last)*time.Duration(rest), most))
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		last = time.Now()
+	}
+}
+
 // NextOwedAt: when the next owed retry is due (the running engine wakes for it).
 func (e importEngine) NextOwedAt(now time.Time) (time.Time, bool) {
 	return speed.NextOwedAt(e.st.Dir, consent.Capture(), now)
@@ -193,6 +222,9 @@ func (e importEngine) Owed() bool { return len(owedHistoryTools(e.st.Dir)) > 0 }
 
 func (e importEngine) run(ctx context.Context, opts speed.ImportOptions, progress func(done, total int)) ([]wire.HistoryImportSource, error) {
 	opts.Progress = progress
+	if opts.Auto {
+		opts.Progress = pacedImport(ctx, progress, autoImportRest, autoImportRestMax)
+	}
 	res, err := speed.Import(ctx, e.st.Dir, opts)
 	if err == nil && res.Cancelled {
 		err = context.Canceled // nothing was written
