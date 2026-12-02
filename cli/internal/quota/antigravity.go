@@ -550,6 +550,9 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		reported = append(reported, m.Model.Model)
 		if slug := antigravityLabelSlug(m.Label); slug != "" {
 			reported = append(reported, slug)
+			if variant := antigravityEffortVariant(m.Label, slug); variant != "" {
+				reported = append(reported, variant)
+			}
 		}
 		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
 			reported = append(reported, slug)
@@ -662,6 +665,28 @@ func antigravityLabelSlug(label string) string {
 	return slug
 }
 
+// antigravityEffortVariant names the effort variant of a Gemini Flash label, "Gemini 3.8 Flash (High)" ->
+// gemini-3.8-flash-high, as ccusage's gemini_flash_effort_variant does. Only Flash labels carry an effort level in
+// their parenthesis (a Pro "(Thinking)" is a mode, not a variant), and only a known level is kept.
+func antigravityEffortVariant(label, slug string) string {
+	if !strings.HasPrefix(slug, "gemini-") || !strings.HasSuffix(slug, "-flash") {
+		return ""
+	}
+	open := strings.Index(label, "(")
+	if open < 0 || !strings.HasSuffix(strings.TrimSpace(label), ")") {
+		return ""
+	}
+	level := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label[open+1:]), ")")))
+	switch level {
+	case "high", "medium", "low", "minimal":
+	case "extra low", "extra-low":
+		level = "extra-low"
+	default:
+		return ""
+	}
+	return slug + "-" + level
+}
+
 // antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
 // ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
 // table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
@@ -678,4 +703,12 @@ var antigravityEnumSlugs = map[string]string{
 	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
 	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
 	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
+	// Aliases the app logs in place of an enum (ccusage normalize_antigravity_model).
+	"gemini-pro-default": "gemini-3.1-pro", "gemini-pro-agent": "gemini-3.1-pro",
+	"gemini-3-flash-agent": "gemini-3.5-flash-high", "gemini-3-flash-agent-a": "gemini-3.5-flash-high", "gemini-3-flash-agent-b": "gemini-3.5-flash-high",
+	"gemini-3-flash-a": "gemini-3.5-flash-high", "gemini-3-flash-b": "gemini-3.5-flash-high",
+	"gemini-3-flash-c": "gemini-3-flash-preview", "gemini-3-flash": "gemini-3-flash-preview",
+	"gemini-3.5-flash-low": "gemini-3.5-flash-medium",
+	"gemini-3.1-pro-high":  "gemini-3.1-pro", "gemini-3.1-pro-low": "gemini-3.1-pro",
+	"gemini-3-pro-high": "gemini-3-pro", "gemini-3-pro-low": "gemini-3-pro",
 }
