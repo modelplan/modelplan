@@ -28,10 +28,13 @@ const (
 	ScopeZaiAccountUsageSavedLogin    = "zai.account_usage.saved_login"
 	ScopeOpenCodeGoLocalHistory       = "opencodego.local_history"
 	ScopeOpenCodeGoAccountUsageAPIKey = "opencodego.account_usage.api_key"
-	ScopeMiniMaxAccountUsageAPIKey    = "minimax.account_usage.api_key"
-	ScopeAmpLocalHistory              = "amp.local_history"
-	ScopeDroidLocalHistory            = "droid.local_history"
-	ScopeQwenLocalHistory             = "qwen.local_history"
+	// D529 (owner 2026-12-01): the OpenCode Go key OpenCode saved in its own credential store, read
+	// after its own opt-in, used in memory for the quota request only. Never inherited from the key scope.
+	ScopeOpenCodeGoAccountUsageOpenCodeStore = "opencodego.account_usage.opencode_store"
+	ScopeMiniMaxAccountUsageAPIKey           = "minimax.account_usage.api_key"
+	ScopeAmpLocalHistory                     = "amp.local_history"
+	ScopeDroidLocalHistory                   = "droid.local_history"
+	ScopeQwenLocalHistory                    = "qwen.local_history"
 )
 
 // ScopeGeminiAccountUsageTokenRefresh (D232) is an opt-in extension of the Gemini saved-login
