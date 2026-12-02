@@ -50,7 +50,7 @@ type PerfLedger struct {
 
 	admission    consent.Admission
 	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
-	codexNames   map[string]string                                      // while observing: Codex thread names read this run
+	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
@@ -320,7 +320,7 @@ func (l *PerfLedger) reattribute(path, source string, fresh parser, now time.Tim
 		}
 		np := t.np
 		if np.Title == "" && source == "codex" && np.Thread != "" {
-			np.Title = l.codexTitle(np.Thread)
+			np.Title = l.codexLabels(np.Thread).name
 		}
 		for _, s := range stale {
 			l.attribute(s, key, source, t.cwd, np, s.GrantEpoch)
@@ -378,16 +378,17 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
-	// The tool's own title is known before the project, so the guard against a label that is the thread's own name
-	// sees it (macrevb-1299-7). It is read for that guard whatever the labels switch says and kept only while
-	// labels are on.
+	// The project label guard uses the tool's actual thread name regardless of display settings.
+	// An opt-in first-message title is for display only.
 	np := t.np
+	title := np.Title
 	if np.Title == "" && source == "codex" && np.Thread != "" {
-		np.Title = l.codexTitle(np.Thread)
+		labels := l.codexLabels(np.Thread)
+		np.Title, title = labels.name, labels.title
 	}
 	l.attribute(s, key, source, t.cwd, np, epoch)
 	if l.titles {
-		if title := cleanTitle(np.Title); title != "" {
+		if title := cleanTitle(title); title != "" {
 			s.Title = title
 		}
 	}
@@ -652,8 +653,7 @@ func (d SessionDay) CompleteTotal() (int64, bool) {
 // maxTitle: the longest session title kept, in characters.
 const maxTitle = 96
 
-// cleanTitle: a tool's session title on one line, bounded. It is the tool's own generated or user-set title,
-// never conversation content.
+// cleanTitle puts an authorized session title on one line and bounds its display length.
 func cleanTitle(t string) string {
 	t = strings.Join(strings.Fields(t), " ")
 	if r := []rune(t); len(r) > maxTitle {

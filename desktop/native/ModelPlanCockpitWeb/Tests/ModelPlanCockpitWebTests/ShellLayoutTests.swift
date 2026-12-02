@@ -288,6 +288,22 @@ final class ShellLayoutTests: XCTestCase {
             }
         }
     }
+    /// b8-owner-44: at 100 % and at an auto-size scale a drag, a replayed origin and the landing clamp all let the hull reach the bottom edge.
+    func testB8Owner44TheHullReachesTheBottomAt100PercentAndAutoScale() throws {
+        let big = CGRect(x: 0, y: 0, width: 2560, height: 1415)
+        let air = CGRect(x: 0, y: 70, width: 1470, height: 849)
+        for usable in [big, air] {
+            let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: usable.midX, y: usable.maxY - 25, width: 28, height: 25), shutterClosed: false, screenWidth: usable.width))
+            let hang = (CockpitShellLayout.baseReserve * value.scale).rounded(.down)
+            XCTAssertEqual(value.hullBottomInset, hang)
+            let moved = value.clamping(origin: .init(x: 100, y: -5000), usable: usable)
+            XCTAssertEqual(moved.minY, usable.minY - hang, accuracy: 1e-9, "scale \(value.scale): dragged to the bottom the whole reserve hangs")
+            let replayed = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: .init(x: 100, y: usable.minY - hang + 3), size: value.frame.size,
+                                                                           screens: [.init(frame: usable, visibleFrame: usable)], bottomOverhang: value.hullBottomInset))
+            XCTAssertEqual(replayed.minY, usable.minY - hang + 3, accuracy: 1e-9, "a remembered origin with the hull on screen is kept")
+            XCTAssertLessThanOrEqual(value.flameOnlyInset, value.hullBottomInset, "the landing's body rule is never looser")
+        }
+    }
     /// D454: only a cockpit the user drags to the screen's bottom edge hangs its flame off the screen: the hull's bottom
     /// reaches the visible frame's bottom, and the flame-only strip under the bell row passes clicks through.
     func testD454DragToTheBottomHangsOnlyTheFlameOffScreen() throws {
@@ -295,8 +311,9 @@ final class ShellLayoutTests: XCTestCase {
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
         let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
-        // D500: the body (root plus the bell row) reaches the visible frame's bottom; only the flame-only strip hangs below.
-        XCTAssertEqual(rootBottom - CockpitShellLayout.bellRow * value.scale, usable.minY, accuracy: 2, "the body's bottom on the visible frame's bottom edge (whole-point rounding)")
+        // b8-owner-44 (G3-159): the hull's bottom reaches the visible frame's bottom; the bell row and the flame hang below it.
+        XCTAssertEqual(rootBottom, usable.minY, accuracy: 2, "the hull's bottom on the visible frame's bottom edge (whole-point rounding)")
+        XCTAssertEqual(moved.minY, usable.minY - (CockpitShellLayout.baseReserve * value.scale).rounded(.down), accuracy: 1e-9, "the whole reserve may hang")
         XCTAssertGreaterThanOrEqual(rootBottom, usable.minY - 1e-9, "the hull itself never goes off screen")
         XCTAssertLessThan(moved.minY, usable.minY, "the flame runs off the bottom")
         XCTAssertEqual(moved.size, value.frame.size)

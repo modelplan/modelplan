@@ -136,6 +136,14 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			continue
 		}
 		paths := newest(root, s.Glob, s.Newest)
+		if s.File != nil {
+			if f := s.File(env); f != "" {
+				paths = nil
+				if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() {
+					paths = []string{f}
+				}
+			}
+		}
 		if s.Format == "presence" {
 			if len(paths) > 0 {
 				m.Files = append(m.Files, ManifestFile{Source: s.Label, Present: true, Kept: []ManifestField{}})
@@ -157,14 +165,6 @@ func Capture(t Tool, env Env, out string, now time.Time) (Manifest, error) {
 			// nothing of the file is opened: only its existence (already known) is recorded
 			m.Files = append(m.Files, skipped(s))
 			continue
-		}
-		if s.File != nil {
-			if f := s.File(env); f != "" {
-				paths = nil
-				if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() {
-					paths = []string{f}
-				}
-			}
 		}
 		for i, path := range paths {
 			r := NewRedactor(s.Allow, now)

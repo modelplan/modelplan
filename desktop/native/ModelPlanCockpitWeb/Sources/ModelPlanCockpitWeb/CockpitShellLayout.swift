@@ -311,12 +311,16 @@ public struct CockpitShellLayout: Equatable, Sendable {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
               tier: .tall, scope: scope, range: range, refreshing: refreshing)
     }
-    /// G3-159, D500 (owner 11-30): the flame-only strip under the body (hull, strip, panels and the bell row), in window points.
-    /// A cockpit is kept on screen by its BODY (`bodyContained`), so only this strip may hang below the visible frame's bottom
-    /// edge; every replay, drag and landing clamp uses it, so a remembered origin whose body is on screen is kept as is
-    /// (D204) and an origin whose body would leave the frame moves by the least that brings it back. Rounded up so the panel,
-    /// placed on whole points, never clamps a body-on-screen frame.
-    public var hullBottomInset: CGFloat { (canvasHeight - Self.fitBody * scale).rounded(.up) }
+    /// G3-159 (owner, build 2) and b8-owner-44: the transparent reserve under the hull (the bell row and the flame), in window
+    /// points. A drag, a replayed origin and the panel's own constraint let the window hang this far below the visible
+    /// frame, so the hull's bottom edge reaches the bottom edge the way it did in build 7. D500 relaxed the SCALE (the fit
+    /// holds the body, `fitBody`) and the detach landing (`flameOnlyInset`); it did not shorten what the user may drag
+    /// past the edge. Rounded down so the panel, placed on whole points, never hangs past the reserve.
+    public var hullBottomInset: CGFloat { (Self.baseReserve * scale).rounded(.down) }
+    /// D500: the flame-only strip under the body (hull, strip, panels and the bell row), in window points. The detach landing
+    /// keeps the body on screen and lets only this strip hang below the visible frame. Rounded up so the placed panel never
+    /// clamps a body-on-screen frame.
+    public var flameOnlyInset: CGFloat { (canvasHeight - Self.fitBody * scale).rounded(.up) }
     /// D454: the window's bottom strip, in points, that is only flame (the reserve below the bell row, rounded down so
     /// it never reaches a bell). Clicks there go to whatever is beneath the cockpit (the controller's pass-through).
     public var passThroughHeight: CGFloat {
