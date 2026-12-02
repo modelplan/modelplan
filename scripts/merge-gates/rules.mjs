@@ -952,7 +952,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false, portRefs = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1060,7 +1060,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
-  const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true })) : null;
+  const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
   if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
@@ -1118,7 +1118,9 @@ export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
 export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
-  const leg = guiPoolState(jobs);
+  // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
+  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -1144,6 +1146,12 @@ export const GUI_COVER_MARKER = "D524-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
+// of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
+export const GUI_OWNER_DEFER_MARKER = "D530-v1";
+export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1189,7 +1197,7 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
 }
 
 // The GUI leg jobs of one desktop run: one pool green (native, or native-hosted + native-owner-gui), none failed.
-export function guiPoolState(jobs) {
+export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   // Only the actual GUI leg jobs count (names from a real merge-group run: the reusable workflow's job named after the
   // task, "<caller> (os) / <task> (os)"). Its other child jobs (probe, sequences, transport, u11-native, ...) are skipped
   // by design and ignored, and so is a whole job skipped before it expanded (its name keeps "${{ matrix.os }}").
@@ -1198,7 +1206,7 @@ export function guiPoolState(jobs) {
   const O = jobs.filter((j) => /^native-owner-gui \([^)$]*\) \/ native-owner-gui \([^)$]*\)$/.test(j.name));
   const leg = [...A, ...H, ...O];
   if (leg.some((j) => j.conclusion !== "success")) return { state: FAILURE, why: `GUI leg ${leg.filter((j) => j.conclusion !== "success").map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
-  if (A.length || (H.length && O.length)) return { state: SUCCESS, why: "GUI leg green" };
+  if (A.length || (H.length && (O.length || ownerSkipped))) return { state: SUCCESS, why: "GUI leg green" };
   return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
@@ -1237,7 +1245,7 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
-export function prGuiState(runs, pr, classes, full = classes) {
+export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
   const r = runs.filter(prGuiRunScope(pr)).sort((a, b) => b.id - a.id)[0];
@@ -1253,7 +1261,10 @@ export function prGuiState(runs, pr, classes, full = classes) {
   if (abs.many) return { state: PENDING, why: `merge main first: ${abs.many} mapped classes do not exist at this head` };
   const gone = bareNames(classes.filter((c) => abs.list.includes(c)));
   if (gone.length) return { state: PENDING, why: `merge main first: class ${short(gone)} does not exist at this head` };
-  const leg = guiPoolState(r.jobs);
+  // Owner 2026-12-02 (gui-pool): a hosted run skips native-owner-gui when its recorded classes include no ownerGui class
+  // of main's native-test-partition.json; unknown ownerGui or a hashed record keeps the pair required.
+  const ownerSkipped = Array.isArray(ownerGui) && !!rec.list && !bareNames(rec.list).some((c) => ownerGui.includes(c));
+  const leg = guiPoolState(r.jobs, { ownerSkipped });
   if (leg.state !== SUCCESS) return { state: FAILURE, why: leg.missing ? `PR GUI run ran no GUI leg, but the map needs classes: ${list}` : `PR GUI run: ${leg.why} (classes: ${list})` };
   if (rec.list) {
     const missing = bareNames(classes.filter((c) => !rec.list.includes(c)));
