@@ -788,15 +788,14 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		quota.Evaluate(&a, now)
 		acct = &a
 	}
-	s, _ := st.State()
-	if !c.offline && time.Since(s.CheckedAt) > staleAfter && time.Since(s.LastAttemptAt) > backgroundEvery {
+	d, s, err := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(d, s, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
 	if in.FastMode != nil && *in.FastMode {
 		tail += " ⚡fast"
 	}
-	d, s, err := publication.Load(st)
 	hint := ""
 	if acct != nil {
 		// Explicit status-line flags also identify the current configuration for
@@ -957,19 +956,19 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	// Without the status line nothing else keeps the publication fresh for Claude Code. With no
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
-	// brief, and a sync that does not finish in time goes on in the background for the next
-	// prompt; otherwise a stale one is refreshed in the background.
-	d, _, _ := publication.Load(st)
-	if s, _ := st.State(); !c.offline && time.Since(s.LastAttemptAt) > backgroundEvery {
+	// brief. Further checks run in the background when due.
+	d, s, _ := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(d, s, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
 			_, _ = client.Sync(ctx, false)
 			cancel()
-			if d, _, _ = publication.Load(st); d == nil {
+			d, s, _ = publication.Load(st)
+			if d == nil && !time.Now().Before(s.NextCheckAt) {
 				_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 			}
-		} else if time.Since(s.CheckedAt) > staleAfter {
+		} else {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1252,7 +1251,7 @@ func filterSource(es []advise.Event, source string) []advise.Event {
 
 // desktopCmd prints the personal snapshot (docs/personal-snapshot.md) for the desktop app: one
 // call gives it the sessions, quota, advice and measured speed. Like the hooks it refreshes the
-// Codex account reading, native readers, CodexBar and a stale publication in the background, records the quota
+// Codex account reading, native readers, CodexBar and the publication in the background when due, records the quota
 // history and Codex speed, and arms switch-back; it marks nothing as told, which the app does
 // for its own notifications.
 func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHistory bool) int {
@@ -1261,7 +1260,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if publicationSyncDue(d, ps, now) {
+		if scheduledPublicationSyncDue(d, ps, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
