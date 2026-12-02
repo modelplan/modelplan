@@ -1,0 +1,1 @@
+ZCode usage history: the days before ModelPlan started recording are now imported from ZCode's own database (model_usage), so the ZCode tab shows tokens and sessions you already have instead of "no usage record yet" (b8-owner-30).
