@@ -1180,36 +1180,67 @@ func ThreadOrigin(path string) string {
 	return originOf(meta.Source)
 }
 
+// CodexThread classifies a Codex thread for the spawn hook from its own log.
+type CodexThread int
+
+const (
+	CodexThreadUser       CodexThread = iota // the user's own thread, or no log found
+	CodexThreadBackground                    // Codex started it by itself (subagent, guardian, review)
+	CodexThreadRefused                       // Codex local history is refused or readers are off, up front or mid-lookup
+)
+
 // CodexBackgroundThread: the thread's own log says Codex started it by itself (a subagent, an
-// internal guardian or review), not the user. Only the log's first line is read; a thread whose
-// log is not found is taken as the user's. The log is Codex local history, so it is looked up
-// only while the effective codex Local consent allows it and readers are not off; otherwise
-// nothing under the Codex home is listed or opened and the thread is taken as the user's.
+// internal guardian or review), not the user. A refusal reads as false; callers that must tell a
+// refusal apart use ClassifyCodexThread.
 func CodexBackgroundThread(home, thread string) bool {
-	if home == "" || clip(thread) == "" || thread != clip(thread) {
-		return false
-	}
+	return ClassifyCodexThread(home, thread) == CodexThreadBackground
+}
+
+// ClassifyCodexThread: only the log's first line is read; a thread whose log is not found is
+// the user's. The log is Codex local history, so it is looked up only while the effective codex
+// Local consent allows it and readers are not off. Consent is read again right before the open
+// and once more after it: a refusal at any point gives CodexThreadRefused, nothing more is
+// opened and no classification made across the refusal is kept.
+func ClassifyCodexThread(home, thread string) CodexThread {
 	if !CodexHistoryAdmitted() {
-		return false
+		return CodexThreadRefused
+	}
+	if home == "" || clip(thread) == "" || thread != clip(thread) {
+		return CodexThreadUser
 	}
 	p := findThread(filepath.Join(home, "sessions"), thread)
 	if p == "" || len(ConfinedRollouts(home, []string{p})) != 1 {
-		return false
+		if !CodexHistoryAdmitted() {
+			return CodexThreadRefused
+		}
+		return CodexThreadUser
 	}
 	if codexBackgroundBeforeOpen != nil {
 		codexBackgroundBeforeOpen()
 	}
-	// A refusal that committed during discovery wins: consent is read again right before the
-	// open, and once more after it, so a classification made across a refusal is discarded.
 	if !CodexHistoryAdmitted() {
-		return false
+		return CodexThreadRefused
 	}
 	bg := background(ThreadOrigin(p), "")
-	return bg && CodexHistoryAdmitted()
+	if !CodexHistoryAdmitted() {
+		return CodexThreadRefused
+	}
+	if bg {
+		return CodexThreadBackground
+	}
+	return CodexThreadUser
 }
 
 // codexBackgroundBeforeOpen: test seam between discovery and the rollout open; nil in production.
 var codexBackgroundBeforeOpen func()
+
+// SetCodexThreadBeforeOpenForTest installs the discovery-to-open seam from another package's
+// tests and returns the restore function. Production code never calls it.
+func SetCodexThreadBeforeOpenForTest(f func()) (restore func()) {
+	old := codexBackgroundBeforeOpen
+	codexBackgroundBeforeOpen = f
+	return func() { codexBackgroundBeforeOpen = old }
+}
 
 // CodexHistoryAdmitted: the current consent lets Codex local history be read (readers on,
 // codex Local allowed; a recorded refusal wins).
