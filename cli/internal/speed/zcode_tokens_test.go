@@ -51,3 +51,23 @@ func TestReadZCodeCountsCompletedOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestD507ZCodeComputedTotalDoesNotBecomeOutput(t *testing.T) {
+	db := sqliteDB(t, filepath.Join(t.TempDir(), "db.sqlite"), `
+		CREATE TABLE model_usage (id TEXT PRIMARY KEY, session_id TEXT, model_id TEXT, status TEXT, started_at INTEGER,
+			completed_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_input_tokens INTEGER,
+			cache_creation_input_tokens INTEGER, computed_total_tokens INTEGER);`)
+	exec(t, db, `INSERT INTO model_usage VALUES ('recorded-output', 's', 'glm-5', 'completed', 1000, 2000, 100, 20, 30, 10, 150),
+		('total-only', 's', 'glm-5', 'completed', 1000, 2000, 0, 0, 0, 0, 123),
+		('short-total', 's', 'glm-5', 'completed', 1000, 2000, 100, 10, 30, 10, 80)`)
+	rows, err := readZCode(db, 0, nil)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("read ZCode usage: %v, %+v", err, rows)
+	}
+	for i, want := range []struct{ out, total int64 }{{20, 150}, {0, 123}, {10, 110}} {
+		r := rows[i]
+		if r.out != want.out || r.TotalTokens == nil || *r.TotalTokens != want.total {
+			t.Fatalf("row %d: %+v, want output %d and total %d", i, r, want.out, want.total)
+		}
+	}
+}

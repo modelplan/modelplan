@@ -35,7 +35,7 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		}
 	}
 	kinds := []string{}
-	for _, name := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"} {
+	for _, name := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "computed_total_tokens"} {
 		expr := "NULL"
 		if hasColumns(db, "model_usage", name) {
 			expr = "mu." + name
@@ -61,11 +61,23 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	for rows.Next() {
 		var r dbRow
 		var id string
-		var input, read, write sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &input, &read, &write) != nil {
+		var input, read, write, reported sql.NullInt64
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &input, &read, &write, &reported) != nil {
 			continue
 		}
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
+		if reported.Valid && reported.Int64 > 0 {
+			// ccusage 941de4c1: a residual in the recorded total never
+			// becomes generated output. Keep all explicitly classified tokens.
+			classified := max(0, r.out)
+			for _, n := range []*int64{r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens} {
+				if n != nil {
+					classified = sat(classified, *n)
+				}
+			}
+			total := max(reported.Int64, classified)
+			r.TotalTokens = &total
+		}
 		r.key = "zcode:" + id
 		out = append(out, r)
 	}
