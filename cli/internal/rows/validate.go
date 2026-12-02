@@ -158,7 +158,7 @@ func Validate(in Input, out Projection) error {
 // latch, which keeps the generic action text.
 func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
-	if !ok || expected.State != state || expected.Text != reason.Text {
+	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {

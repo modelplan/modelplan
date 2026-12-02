@@ -122,7 +122,7 @@ public enum AlertSentence {
 
     /// Failure codes that mean "still reading" or "nothing to read": never an unreadable (grey) alert.
     public static let notUnreadable: Set<String> = ["ok", "estimated", "not_read_yet", "reader_busy", "usage_not_reported",
-        "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending"]
+        "no_plan", "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending"]
     public static func isUnreadable(_ code: String?) -> Bool { guard let code, !code.isEmpty else { return false }; return !notUnreadable.contains(code) }
 
     private static func join(_ parts: [SettingsText?]) -> SettingsText {

@@ -82,6 +82,14 @@ func Describe(code Code) Outcome {
 	return outcomes[CodeOther]
 }
 
+func reasonForTool(tool string, outcome Outcome) Reason {
+	text := outcome.Text
+	if tool == "opencodego" && outcome.Code == CodeNoPlan {
+		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
+	}
+	return Reason{Code: outcome.Code, Text: text}
+}
+
 // SignalChannel separates identical strings with different meanings. In
 // particular credential-store consent_required is not reader consent.
 type SignalChannel string

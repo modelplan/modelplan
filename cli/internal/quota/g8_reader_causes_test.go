@@ -4,6 +4,8 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,5 +144,35 @@ func TestAntigravityScopeNamesAreDistinct(t *testing.T) {
 		if seen["Model"] || seen["Model2"] {
 			t.Fatalf("models without a reviewed enum are named by the row, not the reader: %v", got)
 		}
+	}
+}
+
+func TestOpenCodeGoNoPlanReachesTheRow(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "test-key")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"type":"EntitlementError"}}`))
+	}))
+	defer srv.Close()
+	oldClient := nativeClient
+	nativeClient = readerFixtureClient(t, srv, "opencode.ai")
+	defer func() { nativeClient = oldClient }()
+
+	p := nativePaths(t)
+	productionConsent(t, "opencodego", true)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	row := replayRow(t, Read(p, now), "opencodego", now)
+	if row == nil || row.Reason.Code != rows.CodeNoPlan {
+		t.Fatalf("expected the no-plan row: %+v", row)
+	}
+	if row.Reason.Text.EN != "This key has no OpenCode Go subscription" || row.Reason.Text.ZH != "这个密钥没有开通 OpenCode Go 套餐" || row.NextStep == nil || row.NextStep.Action != rows.ActionNone {
+		t.Fatalf("expected an OpenCode Go subscription reason without a recovery action: %+v", row)
 	}
 }

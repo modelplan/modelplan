@@ -44,7 +44,7 @@ const CAUSES = {
   update_required: 'causeUpdate', schema_changed: 'causeUpdate',
   network: 'causeNetwork', timeout: 'causeNetwork', http_5xx: 'causeNetwork', http_429: 'causeNetwork', http_403: 'causeNetwork',
 };
-const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending']);
+const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'no_plan', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending']);
 // G3-218: Antigravity's reader reads the running app (no install step, no Node.js), so its runtime_missing means the
 // app is not running, and its unsupported_login means the running app's local service could not be verified (G8).
 // G8 (owner 50): Gemini's retired consumer tier names its replacement; Copilot and Cursor report a signed-out tool as

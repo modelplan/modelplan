@@ -609,6 +609,7 @@
   "not_read_yet",
   "reader_busy",
   "usage_not_reported",
+  "no_plan",
   "no_usage_windows",
   "stale_reading",
   "catalogue_off",
