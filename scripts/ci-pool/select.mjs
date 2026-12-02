@@ -5,15 +5,15 @@
 //
 //   node scripts/ci-pool/select.mjs
 //   env: LABEL (runner label of the owner pool), OWNER_VALUE (output value for the owner pool), CAPACITY (runners
-//   with that label, default 2), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
-//   (default 15), GITHUB_TOKEN (actions: read), RUNNERS_TOKEN (optional, Actions runners read: exact idle check),
+//   with that label; default 1 for GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
+//   (default 15), GITHUB_TOKEN (actions: read),
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. Never fails the job: any doubt keeps the owner pool (the previous default).
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 // -> { pool, reason }. jobs: Actions jobs of queued/in-progress runs ({status, labels, created_at, run_id}); runners:
 // null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
-function pick({ label, ownerValue = "owner", capacity = 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
+function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
   const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
   const queued = mine.filter((j) => j.status === "queued");
@@ -32,13 +32,14 @@ function pick({ label, ownerValue = "owner", capacity = 2, force = "", fallbackM
 }
 
 // Hosted macOS GUI jobs (native-hosted-gui) of other runs that are running or queued: hosted Macs are shared with every
-// other job of the repository, so the GUI legs never take more than hostedCap of them at once.
+// other job of the repository. This count steers routing; workflow concurrency enforces the hard ceiling.
 export const hostedGuiActive = (jobs, ownRunId = "") => jobs.filter((j) => /native-hosted-gui/.test(j.name ?? "") && (j.status === "queued" || j.status === "in_progress") && String(j.run_id) !== String(ownRunId)).length;
 
 export function decide(o) {
   const r = pick(o);
-  const { hostedCap = 2, jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
-  if (r.pool !== "hosted" || force === "hosted") return r;
+  const { jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
+  const hostedCap = o.hostedCap === 1 ? 1 : 2;
+  if (o.label !== "modelplan-mac-gui" || r.pool !== "hosted" || force === "hosted") return r;
   const active = hostedGuiActive(jobs, ownRunId);
   if (active >= hostedCap) return { pool: ownerValue, capped: true, reason: `${active} hosted GUI job(s) already running or queued (cap ${hostedCap}); preferring the owner pool and waiting there (${r.reason})` };
   return r;
@@ -84,42 +85,100 @@ async function api(path, token) {
   return r.json();
 }
 
-export async function readJobs(repo, token) {
+async function readAll(url, key, token) {
+  const records = [];
+  for (let page = 1; page <= 10; page++) {
+    const data = await api(`${url}&per_page=100&page=${page}`, token);
+    if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
+    records.push(...data[key]);
+    if (records.length >= 1000) break; // filtered Actions searches can silently cap at 1,000
+    if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
+  }
+  throw new Error(`incomplete ${key} evidence`);
+}
+
+export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
   const base = `https://api.github.com/repos/${repo}/actions`;
-  const runs = [];
-  for (const s of ["queued", "in_progress"]) runs.push(...(await api(`${base}/runs?status=${s}&per_page=50`, token)).workflow_runs);
+  const runs = new Map();
+  const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
+  for (const status of ["queued", "in_progress", "pending", "waiting", "requested"]) {
+    const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
+    for (const run of active) runs.set(run.id, run);
+  }
+  if (completedSince !== null) {
+    // Runs may have queued before the outage window. Bound creation by the
+    // Actions workflow lifetime, then check updated_at before loading jobs.
+    const earliest = new Date(completedSince - 35 * 86400000).toISOString();
+    for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
+      const completed = await readAll(`${base}/workflows/desktop.yml/runs?status=completed&event=${event}&created=${encodeURIComponent(">=" + earliest)}`, "workflow_runs", token);
+      for (const run of completed) {
+        const updated = Date.parse(run.updated_at);
+        if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
+        if (updated >= completedSince) runs.set(run.id, run);
+      }
+    }
+  }
   const jobs = [];
-  for (const r of runs.slice(0, 80)) jobs.push(...(await api(`${base}/runs/${r.id}/jobs?filter=latest&per_page=100`, token)).jobs);
+  for (const run of runs.values()) {
+    const records = await readAll(`${base}/runs/${run.id}/jobs?filter=latest`, "jobs", token);
+    jobs.push(...records);
+  }
   return jobs;
 }
 
-async function main(env) {
+export function hostedSlot(runId, forced, cap = 2) {
+  if (forced) return `forced-${runId}`;
+  const slots = cap === 1 ? 1n : 2n;
+  return String(BigInt(/^\d+$/.test(runId) ? runId : "0") % slots);
+}
+
+export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || 2), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2) };
-  let result, jobs = [], runners = null;
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), now: Date.now() };
+  const forced = opts.force === "hosted" || opts.force === ownerValue;
+  const canUseOwner = label !== "modelplan-mac-gui" ||
+    (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
+  let result;
   try {
-    const forced = opts.force === "hosted" || opts.force === ownerValue;
-    if (forced && env.EVENT_NAME !== "merge_group") result = decide(opts);
+    if (forced) result = decide(opts);
+    else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN);
-      if (env.RUNNERS_TOKEN) { try { runners = (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runners?per_page=100`, env.RUNNERS_TOKEN)).runners; } catch (e) { console.log(`runner list unreadable (${e.message}); using job counts`); } }
-      result = decide({ ...opts, jobs, runners });
-      if (forced) result = { ...result, pool: opts.force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input", down: false };
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+      result = decide({ ...opts, jobs });
     }
-  } catch (e) { result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` }; }
+  } catch (e) {
+    result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
+  }
+  let manifest = null, partitionAligned = true;
+  if (env.GUI_CLASSES !== undefined) {
+    try { manifest = JSON.parse(readFileSync(env.PARTITION_MANIFEST || "desktop/native/tools/ci/native-test-partition.json", "utf8")); } catch { /* unreadable: owner leg needed */ }
+    if (result.pool === "hosted" && env.EVENT_NAME === "workflow_dispatch" && /^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(env.GUI_CLASSES) && !["full", "none"].includes(env.GUI_CLASSES)) {
+      try {
+        const blob = await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/desktop/native/tools/ci/native-test-partition.json?ref=main`, env.GITHUB_TOKEN);
+        const baseline = JSON.parse(Buffer.from(blob.content, "base64").toString("utf8"));
+        partitionAligned = !!manifest?.packages && !!baseline?.packages &&
+          env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
+      } catch { partitionAligned = false; }
+      if (!partitionAligned && canUseOwner && !forced) {
+        result = { pool: ownerValue, reason: "selected GUI partition differs from main or could not be verified" };
+      }
+    }
+  }
   console.log(`pool=${result.pool} (${result.reason})`);
   const out = [`pool=${result.pool}`, `reason=${result.reason}`];
   const summary = [`GUI pool: ${result.pool} (${result.reason})`];
   if (env.GUI_CLASSES !== undefined) {
-    let manifest = null;
-    try { manifest = JSON.parse(readFileSync(env.PARTITION_MANIFEST || "desktop/native/tools/ci/native-test-partition.json", "utf8")); } catch { /* unreadable: owner leg needed */ }
+    out.push(`owner_admitted=${canUseOwner}`, `partition_aligned=${partitionAligned}`);
     const needed = ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
     summary.push(needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
+    out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", opts.hostedCap)}`);
     let deferred = false;
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue) {
       try {
-        const d = ownerDeferral({ label, deferMinutes: Number(env.DEFER_MINUTES || 30), jobs, runners, ownRunId: opts.ownRunId });
+        const deferMinutes = Number(env.DEFER_MINUTES || 30);
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", completedSince: opts.now - deferMinutes * 60000 });
+        const d = ownerDeferral({ label, deferMinutes, jobs, ownRunId: opts.ownRunId, now: opts.now });
         if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }

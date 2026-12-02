@@ -21,8 +21,17 @@ export async function collectDeferrals({ runs, jobsOf, sinceMs = 0 }) {
   return out;
 }
 
-export const lastGreenNightly = (runs, ownRunId) => Math.max(0, ...runs
-  .filter((r) => r.event === "schedule" && r.conclusion === "success" && String(r.id) !== String(ownRunId)).map((r) => Date.parse(r.created_at)));
+export async function lastGreenNightly(runs, ownRunId, jobsOf) {
+  const successful = runs.filter((r) => r.event === "schedule" && r.conclusion === "success" && String(r.id) !== String(ownRunId))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  for (const run of successful) {
+    const jobs = await jobsOf(run);
+    const ownerGuiPassed = jobs.some((job) => job.conclusion === "success" &&
+      (job.labels ?? []).includes("modelplan-mac-gui") && /\/ native(?:-owner-gui)? \(macos-latest\)$/.test(job.name));
+    if (ownerGuiPassed) return Date.parse(run.created_at);
+  }
+  return 0;
+}
 
 export const alertText = (list) => list.length
   ? `Nightly main GUI run failed while owner GUI legs were deferred for ${list.map((d) => `#${d.pr} (${d.sha.slice(0, 8)}, run ${d.run})`).join(", ")}. Fix or revert them.`
@@ -34,8 +43,9 @@ async function main(env) {
   const wf = "/actions/workflows/desktop.yml/runs";
   const nightly = (await get(`${wf}?event=schedule&per_page=50`)).workflow_runs;
   const queue = (await get(`${wf}?event=merge_group&per_page=100`)).workflow_runs;
-  const since = lastGreenNightly(nightly, env.OWN_RUN_ID);
-  const list = await collectDeferrals({ runs: queue, jobsOf: async (r) => (await get(`/actions/runs/${r.id}/jobs?filter=latest&per_page=100`)).jobs, sinceMs: since });
+  const jobsOf = async (run) => (await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs;
+  const since = await lastGreenNightly(nightly, env.OWN_RUN_ID, jobsOf);
+  const list = await collectDeferrals({ runs: queue, jobsOf, sinceMs: since });
   const text = alertText(list);
   console.log(`::error title=Nightly GUI failed::${text}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
