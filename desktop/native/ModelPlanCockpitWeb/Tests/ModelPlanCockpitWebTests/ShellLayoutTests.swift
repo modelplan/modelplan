@@ -549,10 +549,9 @@ final class ShellLayoutTests: XCTestCase {
         // #1207 round 3: the edge anchor is as wide as the clamp-only boom, so the boom drawn there has that one width with
         // the shutter open or closed and its left side stays on the edge.
         XCTAssertEqual(CockpitDockingBoom.edgeAnchorWidth, 42)
-        for closed in [CGFloat(0), 0.5, 1] {
-            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width), notch.width, "closed \(closed): one width")
-            XCTAssertEqual(CockpitLaunchRack.frame(icon: notch, width: notch.width).minX, 851, "the boom's left side on the edge")
-        }
+        let rack = CockpitLaunchRack.frame(icon: notch, width: notch.width)
+        XCTAssertEqual(rack.width, 42)
+        XCTAssertEqual(rack.minX, 851, "the boom's left side on the edge")
         let plain = CockpitShellLayout.menuBarEdgeAnchor(screen: CockpitScreen(frame: frame, visibleFrame: usable))
         XCTAssertEqual(plain.minX, 756 + 100, "no notch: the nominal notch edge right of the menu bar's centre")
         XCTAssertEqual(plain.minY, usable.maxY)
@@ -686,8 +685,8 @@ final class ShellLayoutTests: XCTestCase {
             // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
             // where the frame is below the boom's lowest point the column is drawn whole, hook included.
             let below = icon.minY - open.frame.maxY, boomLine = icon.minY - open.shoulder.y
-            for widest in [CGFloat(24), 46, 62, 96] {
-                let width = CockpitDockingBoom.drawnWidth(widest: widest), panel = CockpitLaunchRack.frame(icon: icon, width: width)
+            for width in [CGFloat(24), CockpitDockingBoom.visibleWidth, 46, 62, 96] {
+                let panel = CockpitLaunchRack.frame(icon: icon, width: width)
                 let pose = CockpitDockingBoom.pose(width: width, line: boomLine, slide: 1, closure: 1, lugShown: true)
                 var whole = 0
                 for column in stride(from: panel.minX + 0.5, to: panel.maxX, by: 1) {
@@ -695,10 +694,10 @@ final class ShellLayoutTests: XCTestCase {
                     guard pageX >= 8 else { continue }
                     let hiddenFrom = below + open.rackMaskDepth(atPageX: pageX, windowHeight: h)
                     let frameEdge = below + CockpitShellLayout.hullEdgeDepth(atPageX: pageX) * s
-                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(widest) pt: never hidden above the frame")
+                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(width) pt: never hidden above the frame")
                     if frameEdge > pose.boom.maxY { XCTAssertGreaterThanOrEqual(hiddenFrom, pose.boom.maxY); whole += 1 }
                 }
-                XCTAssertGreaterThan(whole, 0, "\(label) \(widest) pt: left of the shoulder the hook hangs whole over empty space")
+                XCTAssertGreaterThan(whole, 0, "\(label) \(width) pt: left of the shoulder the hook hangs whole over empty space")
             }
         }
     }
