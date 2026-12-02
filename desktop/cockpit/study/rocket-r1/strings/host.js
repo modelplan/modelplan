@@ -34,6 +34,7 @@ register('host', {
   unknownModel: ['line', '未知模型', 'Unknown model'],
   unlistedModel: ['lcd', '未收录', 'Not listed'],
   noSessions: ['line', '现在没有会话在跑', 'No sessions running now'],
+  noSessionsHint: ['line', '开始会话后会出现在这里', 'Sessions show up here'], // E2: the empty strip says what fills it
   sessionElapsed: ['aria', '已运行 {d}', 'Elapsed {d}'],
   sessionTokens: ['aria', '{n} token', '{n} tokens'],
   workingNow: ['lcd', '正在用', 'working now'],
