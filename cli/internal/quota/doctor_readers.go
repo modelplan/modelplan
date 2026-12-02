@@ -364,7 +364,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		admitted := historyDiagnosticAdmission(root, a)
+		admitted := historyDiagnosticAdmission(id, root, a)
 		r := localusage.ReadHistoryCache(p.Cache, id, a, now)
 		state := diagnosticState(r.Availability)
 		if r.Availability == "ok" && r.Freshness != "fresh" {
@@ -388,7 +388,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	rows = append(rows, importDiagnostics(p, policy, now)...)
 	a := p.ClaudeSessionAccess
 	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: diagnosticConsent(policy, "claude", consent.Local), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
-	if a != nil && historyDiagnosticAdmission(p.ClaudeSessionRoot, *a) {
+	if a != nil && historyDiagnosticAdmission("claude", p.ClaudeSessionRoot, *a) {
 		row.Admitted = "yes"
 		r := localusage.ReadProjectionCache(p.Cache, "claude", *a, now)
 		row.State, row.Last = diagnosticState(r.Availability), diagnosticAge(r.ObservedAt, now)
@@ -419,8 +419,11 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Provider < rows[j].Provider })
 	return rows
 }
-func historyDiagnosticAdmission(root string, a localusage.HistoryAccess) bool {
-	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && detect.LocalRoot(root) && (a.StillValid == nil || a.StillValid())
+
+// historyDiagnosticAdmission applies the production reader's own admission and liveness check;
+// Kimi's root is a path list that is live when any listed store is.
+func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) bool {
+	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryRootLive(tool == "kimi", root) && (a.StillValid == nil || a.StillValid())
 }
 
 // RefreshReaderDiagnostics is an explicit foreground read. Existing provider
@@ -434,7 +437,7 @@ func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error
 			return ctx.Err()
 		}
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		if historyDiagnosticAdmission(root, a) {
+		if historyDiagnosticAdmission(id, root, a) {
 			localusage.RefreshProductionHistory(ctx, home, p.Cache, id, now)
 		}
 	}
