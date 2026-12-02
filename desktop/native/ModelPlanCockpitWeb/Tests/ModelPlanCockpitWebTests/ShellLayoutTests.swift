@@ -17,7 +17,7 @@ final class ShellLayoutTests: XCTestCase {
                 let value = try fit(height, closed: closed), label = "\(Int(height)) closed \(closed)"
                 XCTAssertEqual(value.profile, .full, label)
                 XCTAssertEqual(value.rootHeight, value.shutterClosed ? 691 : 905, label)
-                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
                 XCTAssertEqual(value.shellState(attached: true).tier, .tall, label)
                 XCTAssertEqual(value.shellState(attached: false).tier, .tall, label)
             }
@@ -174,7 +174,7 @@ final class ShellLayoutTests: XCTestCase {
         let layout = try placed(width: 1440, height: 2560, bar: 24)
         XCTAssertEqual(layout.profile, .full)
         XCTAssertEqual(layout.scale, 1, "D500: Auto fills the room up to 100 %")
-        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1017))
+        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1033))
     }
 
     /// The window server places borderless panels on whole points: the layout frame is already whole, so the
@@ -209,7 +209,7 @@ final class ShellLayoutTests: XCTestCase {
     }
     /// G3-39: the menu bar is excluded from `usable` once, and a step is taken when its root really fits.
     func testG3_39ProfileFollowsTheRealFitOnLaptopScreens() throws {
-        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1017 + 10. D51: scaled full.
+        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1033 + 10. D51: scaled full.
         XCTAssertEqual(try placed(width: 1440, height: 900, bar: 24).profile, .full)
         // The same Air at "More Space".
         XCTAssertEqual(try placed(width: 1680, height: 1050, bar: 24).profile, .full)
@@ -244,7 +244,7 @@ final class ShellLayoutTests: XCTestCase {
             assertHoldsThePage(value, label)
             XCTAssertEqual(value.frame.maxY, height - bar - 10, accuracy: 1e-9, label)
             XCTAssertGreaterThanOrEqual(bodyBottom(value), dock - 1e-9, label)
-            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
         }
     }
     /// D454 (owner, 2026-11-26): the reserve holds the WHOLE flame and the fit counts it. Attached on a MacBook Air at its
@@ -254,8 +254,11 @@ final class ShellLayoutTests: XCTestCase {
     /// Expected scales (D454 -> D500): 1470x956 85 -> 95.6 % (Dock: 82.5 -> 88.2 %), 1440x900 85 -> 91.1 % (Dock: 78.3 ->
     /// 83.7 %), 1280x832 77.2 -> 82.5 % (Dock: 70.3 -> 75.2 %).
     func testD454AttachedAirsShowTheHullAndTheWholeFlame() throws {
-        // The tallest flame box under the root: the full-thrust sprite under the widest bell (bells.css).
-        let flameTip: CGFloat = 4.515 + 101 * 0.95 * 176 / 160
+        // Bound the animated full-thrust box below the widest bell, including the sway of its lower corner.
+        let width: CGFloat = 101 * 0.95
+        let height = width * 176 / 160 * 1.12
+        let sway = width * 1.02 / 2 * sin(CGFloat(1.9) * .pi / 180)
+        let flameTip = 4.515 + height + sway
         XCTAssertLessThanOrEqual(flameTip, CockpitShellLayout.baseReserve - 1.5, "the reserve holds the flame with a margin")
         let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
             // width, height, menu bar, Dock, scale.
@@ -432,7 +435,7 @@ final class ShellLayoutTests: XCTestCase {
                 assertHoldsThePage(value, label)
             }
         }
-        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1017)
+        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1033)
         XCTAssertEqual(CockpitShellLayout.fitBody, 951)
     }
     /// b8-owner-13 follow-up: the size really drawn for a chosen size (what Settings shows beside the choice) and the diagnostics
@@ -481,7 +484,7 @@ final class ShellLayoutTests: XCTestCase {
         let value = try fit(450, width: 400)
         XCTAssertTrue(value.shutterClosed); XCTAssertTrue(value.forcedClosed)
         XCTAssertEqual(value.rootHeight, 691); XCTAssertEqual(value.scale, 0.5)
-        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1017, accuracy: 0.002, "uniform, up to the whole-point rounding")
+        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1033, accuracy: 0.002, "uniform, up to the whole-point rounding")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "the closed window fits the room")
         assertHoldsThePage(value, "short and narrow")
         XCTAssertGreaterThanOrEqual(value.frame.minY, 50)
