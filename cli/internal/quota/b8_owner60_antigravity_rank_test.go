@@ -86,3 +86,15 @@ func TestAntigravitySummaryIsDeterministicAndWeeklyIsWeekly(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityProcessKindFollowsTokenMonitor(t *testing.T) {
+	for line, want := range map[string]string{
+		"1 u language_server language_server --app_data_dir antigravity-ide --csrf_token x":                   "ide",
+		"1 u /Applications/Antigravity IDE.app/Contents/x/language_server --app_data_dir antigravity":         "ide",
+		"1 u /Applications/Antigravity.app/Contents/Resources/bin/language_server --app_data_dir antigravity": "app",
+	} {
+		if got := antigravityProcessKind(line); got != want {
+			t.Errorf("%q: %s, want %s", line, got, want)
+		}
+	}
+}

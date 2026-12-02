@@ -35,6 +35,8 @@ type AntigravityServer struct {
 	TLS  bool
 	// Hub: Antigravity 2.34 hub mode; Port and CSRF come from its descriptor file, not argv.
 	Hub bool
+	// Kind is Token Monitor's process kind ("app", "cli" or "ide"); empty means "app".
+	Kind string
 }
 type antigravityServerKey struct{}
 
@@ -93,7 +95,7 @@ func antigravityServers(raw []byte) []AntigravityServer {
 			continue
 		}
 		if antigravityFlag(f, "--csrf_token") == "" && strings.Contains(line, "--read_host_bridge_token_from_stdin") {
-			out = append(out, AntigravityServer{PID: pid, Hub: true})
+			out = append(out, AntigravityServer{PID: pid, Hub: true, Kind: antigravityProcessKind(line)})
 			continue
 		}
 		port, err := strconv.Atoi(antigravityFlag(f, "--extension_server_port"))
@@ -106,7 +108,7 @@ func antigravityServers(raw []byte) []AntigravityServer {
 			antigravityDebug(line, "no usable csrf_token")
 			continue
 		}
-		out = append(out, AntigravityServer{PID: pid, Port: port, CSRF: token})
+		out = append(out, AntigravityServer{PID: pid, Port: port, CSRF: token, Kind: antigravityProcessKind(line)})
 	}
 	return out
 }
@@ -175,9 +177,6 @@ func antigravityCSRF(s string) bool {
 	return true
 }
 
-// antigravityRankGrace bounds how long a better-ranked candidate is awaited once another has answered.
-var antigravityRankGrace = 750 * time.Millisecond
-
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
@@ -196,87 +195,70 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		// Antigravity.app, the IDE and Gemini.app's background agent can run together and only one
-		// answers (Token Monitor probe.js tries every process; Pulse 5fccaa8): try each, first reading wins.
-		// When none answers, the most specific failure is kept over a plain unsupported_login.
-		// macrevb-1386-2: the candidates run at once inside the caller's deadline, so a stalled listener cannot use up the
-		// budget a responding one needs. Each is still verified on its own; the first reading cancels the rest.
-		// b8-owner-60: the first reading used to win, so the Hub (Antigravity.app, RetrieveUserQuotaSummary: the
-		// account's weekly pool) and an IDE server (GetUserStatus: one unknown-kind pool per model) took turns by
-		// whichever answered first, and the weekly 100% flipped between the weekly row, the extra row and nothing.
-		// The candidates are ranked (Hub first, then by pid) and the best-ranked reading wins; a better-ranked
-		// candidate that has not answered within antigravityRankGrace of the first reading is not waited for.
-		sort.SliceStable(servers, func(i, j int) bool {
-			if servers[i].Hub != servers[j].Hub {
-				return servers[i].Hub
-			}
-			return servers[i].PID < servers[j].PID
-		})
-		sctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		results := make([]codexbarEntry, len(servers))
-		finished := make([]bool, len(servers))
-		type answer struct {
-			i int
-			e codexbarEntry
-		}
-		done := make(chan answer, len(servers))
-		for i, s := range servers {
-			go func(i int, s AntigravityServer) {
-				done <- answer{i, fetchAntigravityServer(sctx, c, s, now)}
-			}(i, s)
-		}
-		pick := func() int {
-			for i := range results {
-				if finished[i] && results[i].Status == "ok" {
-					return i
+		// Ported from Token Monitor@0bb85fd4 src/shared/providers/antigravity/probe.js: probe() walks
+		// PROCESS_KIND_ORDER, and within a kind groupedQuotaFromCandidates runs the same-kind processes at once
+		// (firstSnapshotOrAll: the first reading ends the kind); only when every process of a kind fails does the next
+		// kind start. Source priority is semantic and independent of ps order, so one account no longer flips between
+		// the Hub's weekly pool and an IDE server's per-model pools by arrival time (b8-owner-60).
+		best := codexbarEntry{}
+		haveBest := false
+		for _, kind := range antigravityKindOrder {
+			var group []AntigravityServer
+			for _, s := range servers {
+				if k := s.Kind; k == kind || k == "" && kind == "app" {
+					group = append(group, s)
 				}
 			}
-			return -1
-		}
-		outstanding := len(servers)
-		var grace <-chan time.Time
-		for outstanding > 0 {
-			select {
-			case a := <-done:
-				i := a.i
-				results[i], finished[i] = a.e, true
-				outstanding--
-				if results[i].Status == "ok" && grace == nil {
-					timer := time.NewTimer(antigravityRankGrace)
-					defer timer.Stop()
-					grace = timer.C
-				}
-			case <-grace:
-				outstanding = 0
+			if len(group) == 0 {
+				continue
 			}
-			// A reading is final once every better-ranked candidate has finished.
-			if w := pick(); w >= 0 {
-				final := true
-				for j := 0; j < w; j++ {
-					final = final && finished[j]
-				}
-				if final {
-					return results[w]
+			sort.SliceStable(group, func(i, j int) bool { return group[i].PID < group[j].PID })
+			sctx, cancel := context.WithCancel(ctx)
+			results := make([]codexbarEntry, len(group))
+			done := make(chan int, len(group))
+			for i, s := range group {
+				go func(i int, s AntigravityServer) {
+					results[i] = fetchAntigravityServer(sctx, c, s, now)
+					done <- i
+				}(i, s)
+			}
+			var won *codexbarEntry
+			for range group {
+				if i := <-done; results[i].Status == "ok" {
+					won = &results[i]
+					break
 				}
 			}
-		}
-		if w := pick(); w >= 0 {
-			return results[w]
-		}
-		for i := range results {
-			if !finished[i] {
-				results[i] = codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("network_error"), ErrorCode: "timeout"}
+			if won != nil {
+				out := *won
+				cancel()
+				return out
 			}
-		}
-		best := results[0]
-		for _, got := range results[1:] {
-			if best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login" {
-				best = got
+			cancel()
+			// Every process of the kind answered or failed: keep the most specific failure over a plain unsupported_login.
+			for _, got := range results {
+				if !haveBest || best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login" {
+					best, haveBest = got, true
+				}
 			}
 		}
 		return best
 	}
+}
+
+// antigravityKindOrder is Token Monitor's PROCESS_KIND_ORDER. "cli" (the agy CLI) is not discovered by this reader.
+var antigravityKindOrder = []string{"app", "cli", "ide"}
+
+// antigravityProcessKind is Token Monitor's isAntigravityIdeCommand: the IDE's own language server is "ide",
+// every other Antigravity language server (Antigravity.app and its Hub) is "app".
+func antigravityProcessKind(line string) string {
+	lower := strings.ToLower(line)
+	for _, marker := range []string{"antigravity ide.app/", "--app_data_dir antigravity-ide", "--app_data_dir=antigravity-ide", "/extensions/antigravity/bin/language_server"} {
+		if strings.Contains(lower, marker) {
+			return "ide"
+		}
+	}
+	return "app"
 }
 
 func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time) codexbarEntry {

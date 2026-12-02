@@ -1,1 +1,1 @@
-Antigravity quota no longer flips between the weekly row, the extra row and nothing: when several language servers answer, the best-ranked reading (Antigravity.app first, then by process id) wins instead of the first to arrive.
+Antigravity quota no longer flips between the weekly row, the extra row and nothing: language servers are tried in Token Monitor's process-kind order (Antigravity.app, then the IDE) instead of taking whichever answers first.
