@@ -14,4 +14,5 @@ export function unreadableCause(code:string,tool?:string|null):Both|null;
 export function isUnreadable(code:string|null|undefined):boolean;
 export function alertSentence(input:AlertSentenceInput):AlertSentence;
 export function openSettingsAction():Both;
+export function adviceAction():Both;
 export function resetsAvailable(n:number|null):Both;
