@@ -1760,8 +1760,19 @@ const gjob = (name, conclusion = "success") => ({ name, conclusion });
 const guiJobs = [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)")];
 // What a green run's gui-scope recorded (the notice evaluate.mjs reads back): by default exactly the ring PR's classes.
 const ringRecord = R.requiredGuiClasses([RING], [guiMap]).join(",");
-const evalGui = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))] } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps });
+const evalGui = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, ownerGui });
+
+test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its recorded classes include no ownerGui class", () => {
+  const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
+  const run = (jobs) => [...greenCi, guiRun("success", 50, "completed", { jobs, guiRecord: ringRecord, guiAbsent: "none" })];
+  assert.equal(evalGui({ runs: run(noOwner), ownerGui: ["SomeOtherOwnerTests"] }).state, R.SUCCESS, "no ownerGui class in the record");
+  assert.equal(evalGui({ runs: run(noOwner), ownerGui: null }).state, R.FAILURE, "ownerGui unknown: the pair stays required");
+  const first = ringRecord.split(",")[0].replace(/^.*:/, "");
+  assert.equal(evalGui({ runs: run(noOwner), ownerGui: [first] }).state, R.FAILURE, "an ownerGui class is in the record: the owner leg must have run");
+  assert.equal(R.guiPoolState(noOwner.slice(0, 2), { ownerSkipped: true }).state, R.SUCCESS);
+  assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
+});
 
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
   const waiting = evalGui();

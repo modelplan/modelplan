@@ -147,7 +147,23 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, the whole GUI leg runs on the GUI Mac as before.
+answers there. Unset, `gui-pool` (desktop.yml) picks per run (owner 2026-12-02): the GUI Mac when a runner
+with label `modelplan-mac-gui` is online and idle, else the hosted pair above, so a run no longer queues for one pool
+while the other is free. `MAC_CI_GUI_POOL` / `gui_pool` (`hosted` or `owner-mac`) forces a pool. Idleness comes from
+the optional secret `MAC_CI_RUNNERS_TOKEN` (Actions runners read) when set; otherwise from the jobs of queued and
+running runs (`MAC_CI_GUI_CAPACITY`, default 2, and a GUI job queued over `MAC_CI_POOL_FALLBACK_MINUTES`, default 15,
+sends later runs hosted). A job already queued on an owner Mac that then goes offline cannot be moved. The same
+selector (`scripts/ci-pool/select.mjs`, job counts only, no secret) picks the pool of `mac-compile.yml` for a
+PR-triggered run; its 5-minute hosted overflow stays. Non-GUI test legs stay on hosted Macs.
+
+"Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
+`ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
+`ownerGui` list: with none selected (a PR GUI dispatch of other classes) `native-owner-gui` is skipped instead of
+queueing for a GUI Mac, and modelplan-gates accepts that for a PR GUI run whose recorded plain class list holds no
+`ownerGui` class (rules.mjs `prGuiState`; a hashed record or an unreadable manifest keeps the pair required). The merge
+queue and the nightly select `full`, so they always run it. With `ownerGui` classes in scope and the GUI Macs down
+the leg keeps waiting (no silent skip); the `gui-pool` job summary and a warning annotation say so. Whether such a
+leg may instead be deferred to the post-merge main GUI run is the owner's separate decision.
 
 ## Ordinary owner Macs for headless workflows
 
