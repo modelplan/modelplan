@@ -60,6 +60,8 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
       pass=$(grep -cE "^Test Case '.*' passed" "$tlog"); fail=$(grep -cE "^Test Case '.*' failed" "$tlog")
       test="pass $pass / fail $fail"
       [ "$trc" = 0 ] || [ "$fail" != 0 ] || test="$test (swift test exit $trc)"
+      # B20: a filtered or skip row that ran no test at all is not a pass (stale filter, everything skipped).
+      if [ "$trc" = 0 ] && [ "$pass" = 0 ] && [ "$fail" = 0 ]; then trc=1; test="$test (no tests ran)"; fi
     fi
     [ "$trc" = 0 ] || ok=0
     while IFS= read -r name; do

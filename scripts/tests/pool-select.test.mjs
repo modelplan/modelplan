@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+// Dual-pool selector: scripts/ci-pool/select.mjs, and its wiring in desktop.yml and mac-compile.yml.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { decide, hostedSlot, main, ownerDeferral, ownerGuiNeeded } from "../ci-pool/select.mjs";
+import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
+
+const L = "modelplan-mac-gui", now = Date.parse("2026-12-02T12:00:00Z");
+const job = (status, minutesAgo = 1, extra = {}) => ({ status, labels: ["self-hosted", L], created_at: new Date(now - minutesAgo * 60000).toISOString(), run_id: 1, ...extra });
+const base = { label: L, ownerValue: "owner-mac", capacity: 2, fallbackMinutes: 15, now, ownRunId: 99 };
+const runner = (status, busy) => ({ status, busy, labels: [{ name: "self-hosted" }, { name: L }] });
+
+test("a forced pool wins over any load", () => {
+  assert.equal(decide({ ...base, force: "hosted", jobs: [] }).pool, "hosted");
+  assert.equal(decide({ ...base, force: "owner-mac", jobs: [job("in_progress"), job("in_progress")] }).pool, "owner-mac");
+  assert.equal(decide({ ...base, force: "bogus", jobs: [] }).pool, "owner-mac", "an unknown value is not a force");
+});
+
+test("job counts: owner while a slot is free, hosted when full", () => {
+  assert.equal(decide({ ...base, jobs: [] }).pool, "owner-mac");
+  assert.equal(decide({ ...base, jobs: [job("in_progress")] }).pool, "owner-mac");
+  assert.equal(decide({ ...base, jobs: [job("in_progress"), job("in_progress")] }).pool, "hosted");
+  assert.equal(decide({ ...base, jobs: [job("in_progress"), job("queued")] }).pool, "hosted");
+  assert.equal(decide({ ...base, jobs: [job("completed")] }).pool, "owner-mac");
+});
+
+test("jobs of other labels and of this run do not count", () => {
+  const other = { status: "in_progress", labels: ["self-hosted", "modelplan-mac-nongui"], created_at: new Date(now).toISOString(), run_id: 2 };
+  assert.equal(decide({ ...base, jobs: [other, other, other] }).pool, "owner-mac");
+  assert.equal(decide({ ...base, jobs: [job("queued", 1, { run_id: 99 }), job("in_progress", 1, { run_id: 99 })] }).pool, "owner-mac");
+});
+
+test("a job queued longer than the fallback means the pool is saturated or offline: hosted", () => {
+  assert.equal(decide({ ...base, jobs: [job("queued", 16)] }).pool, "hosted");
+  assert.equal(decide({ ...base, jobs: [job("queued", 5)] }).pool, "owner-mac", "a young queued job still leaves a slot");
+  assert.equal(decide({ ...base, fallbackMinutes: 3, jobs: [job("queued", 5)] }).pool, "hosted");
+});
+
+test("runner list: offline and busy runners go hosted, an idle one goes owner", () => {
+  assert.equal(decide({ ...base, runners: [runner("offline", false), runner("offline", false)] }).pool, "hosted");
+  assert.equal(decide({ ...base, runners: [runner("online", true), runner("online", true)] }).pool, "hosted");
+  assert.equal(decide({ ...base, runners: [runner("online", true), runner("online", false)] }).pool, "owner-mac");
+  assert.equal(decide({ ...base, runners: [runner("online", false)], jobs: [job("queued")] }).pool, "hosted", "the idle runner is spoken for by a queued job");
+  assert.equal(decide({ ...base, runners: [{ status: "online", busy: false, labels: [{ name: "other" }] }], jobs: [] }).pool, "owner-mac", "no runner with the label listed: fall back to job counts");
+});
+
+test("native-owner-gui has work only when the selection includes an ownerGui class", () => {
+  const manifest = { packages: { a: { ownerGui: ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"] }, b: {} } };
+  assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, nightly, main: the whole share");
+  assert.equal(ownerGuiNeeded("none", manifest), false);
+  assert.equal(ownerGuiNeeded("SettingsWindowHostTests,S1GalleryTests", manifest), false);
+  assert.equal(ownerGuiNeeded("S1GalleryTests,DockAccessibilityFrameTests", manifest), true);
+  assert.equal(ownerGuiNeeded("full", null), true, "unreadable manifest: needed");
+  assert.equal(ownerGuiNeeded("not a selection", manifest), true, "malformed selection: needed");
+});
+
+test("a pool that looks down is flagged so the summary can warn", () => {
+  assert.equal(decide({ ...base, jobs: [job("queued", 20)] }).down, true);
+  assert.equal(decide({ ...base, runners: [runner("offline", false)] }).down, true);
+  assert.notEqual(decide({ ...base, jobs: [job("in_progress"), job("in_progress")] }).down, true, "saturated, not down");
+});
+
+const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
+const job_ = (text, name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
+
+test("desktop.yml: gui-pool picks the pool, the three GUI jobs follow it, trusted-mac.yml is untouched", () => {
+  const text = read(".github/workflows/desktop.yml");
+  const pool = job_(text, "gui-pool");
+  assert.match(pool, /needs: \[gui-scope, gui-defer\]\n/);
+  assert.match(pool, /runs-on: ubuntu-latest\n/);
+  assert.match(pool, /\n      actions: read\n/);
+  assert.match(pool, /node scripts\/ci-pool\/select\.mjs/);
+  assert.match(pool, /LABEL: modelplan-mac-gui\n/);
+  assert.match(pool, /FORCE: \$\{\{ inputs\.gui_pool \|\| vars\.MAC_CI_GUI_POOL \}\}/);
+  assert.doesNotMatch(pool, /secrets\.|RUNNERS_TOKEN/);
+  assert.match(pool, /MAC_CI_GUI_CAPACITY \|\| '1'/);
+  assert.match(pool, /OWNER_GUI_ELIGIBLE: .*vars\.MAC_CI_GUI == 'enabled'/);
+  assert.match(pool, /OWNER_GUI_RUNNER_MODE: \$\{\{ vars\.MAC_CI_RUNNER_V2 \}\}/);
+  assert.match(pool, /github\.triggering_actor == 'guanbear'/);
+  for (const [name, want] of [["native", "owner-mac"], ["native-hosted", "hosted"], ["native-owner-gui", "hosted"]]) {
+    const body = job_(text, name);
+    assert.match(body, /needs: \[gui-scope, gui-defer, gui-pool\]\n/, name);
+    assert.ok(body.includes(`needs.gui-pool.outputs.pool == '${want}'`), name);
+    assert.doesNotMatch(body, /vars\.MAC_CI_GUI_POOL/, name + ": the variable is read once, by gui-pool");
+  }
+  assert.ok(job_(text, "native-owner-gui").includes("needs.gui-pool.outputs.owner_gui == 'true'"), "no ownerGui class selected: native-owner-gui is skipped, not queued");
+  assert.match(job_(text, "native"), /owner_admitted == 'true'/);
+  assert.match(job_(text, "native-owner-gui"), /owner_admitted == 'true'/);
+  assert.match(job_(text, "gui-owner-unavailable"), /owner_admitted != 'true'/);
+  assert.match(job_(text, "gui-owner-unavailable"), /exit 1/);
+  assert.match(pool, /GUI_CLASSES: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}/);
+});
+
+test("mac-compile.yml: plan selects the pool for workflow_run, a dispatch keeps its explicit pool", () => {
+  const text = read(".github/workflows/mac-compile.yml");
+  const plan = job_(text, "plan");
+  assert.match(plan, /node scripts\/ci-pool\/select\.mjs/);
+  assert.match(plan, /LABEL: modelplan-compile\n/);
+  assert.match(plan, /\n      actions: read\n/);
+  assert.match(plan, /github\.event_name == 'workflow_run'/);
+});
+
+const started = (minutesAgo, status = "completed") => ({ ...job(status, 90), started_at: new Date(now - minutesAgo * 60000).toISOString() });
+
+test("owner leg deferral: only when no GUI job started for 30 minutes while GUI work waits", () => {
+  const d = (jobs, runners = null) => ownerDeferral({ label: L, now, jobs, runners, ownRunId: 99 });
+  assert.equal(d([job("queued", 31)]).defer, true, "queued 31 min, nothing started");
+  assert.equal(d([job("queued", 29)]).defer, false, "queued 29 min: still waiting");
+  assert.equal(d([job("queued", 40), job("in_progress", 50)]).defer, false, "a GUI job is running: the Macs work");
+  assert.equal(d([job("queued", 40), started(10)]).defer, false, "a GUI job started 10 min ago");
+  assert.equal(d([job("queued", 40), started(45)]).defer, true, "the last start was 45 min ago");
+  assert.equal(d([]).defer, false, "idle and healthy: no deferral, the leg just runs");
+  assert.equal(d([], [runner("offline", false)]).defer, true, "every runner offline (runner token), nothing started");
+  assert.equal(d([started(5)], [runner("offline", false)]).defer, false);
+  assert.equal(d([job("queued", 40, { run_id: 99 })]).defer, false, "this run's own jobs do not count");
+});
+
+test("a deferral is recorded by the job, the gate accepts nothing else", async () => {
+  const R = await import("../merge-gates/rules.mjs");
+  const step = (conclusion) => ({ name: R.GUI_OWNER_DEFER_STEP, conclusion });
+  const queueScope = { name: "queue-scope", conclusion: "success", steps: [] };
+  const hosted = { name: "native-hosted (macos-15) / native-hosted-gui (macos-15)", conclusion: "success" };
+  const deferral = (c = "success", sc = c) => ({ name: R.GUI_OWNER_DEFER_JOB, conclusion: c, steps: [step(sc)] });
+  assert.equal(R.guiLegState([queueScope, hosted, deferral()]).state, R.SUCCESS, "hosted green + recorded deferral");
+  assert.equal(R.guiLegState([queueScope, hosted]).state, R.FAILURE, "no owner leg and no record");
+  assert.equal(R.guiLegState([queueScope, deferral()]).state, R.FAILURE, "the hosted half must still run");
+  assert.equal(R.guiLegState([queueScope, { ...hosted, conclusion: "failure" }, deferral()]).state, R.FAILURE, "a failed hosted half");
+  assert.equal(R.guiLegState([queueScope, hosted, deferral("skipped")]).state, R.FAILURE, "a skipped deferral job is not a record");
+  assert.equal(R.guiLegState([queueScope, hosted, deferral("success", "skipped")]).state, R.FAILURE, "the recording step must have run");
+  assert.equal(R.guiLegState([queueScope, hosted, { ...deferral(), name: "gui-owner-deferral-x" }]).state, R.FAILURE, "only the exact job name");
+  assert.equal(R.coverGuiState([{ name: "gui-scope", conclusion: "success" }, hosted, deferral()]).state, R.PENDING, "a deferred run never covers another group");
+});
+
+test("nightly alert names the PRs deferred since the last green nightly", async () => {
+  const run = (id, pr, min) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: "f".repeat(40), created_at: new Date(now - min * 60000).toISOString() });
+  const deferred = new Set([1, 3]);
+  const list = await collectDeferrals({ runs: [run(1, 11, 60), run(2, 12, 50), run(3, 13, 600)], jobsOf: async (r) => deferred.has(r.id) ? [{ name: "gui-owner-deferral", conclusion: "success" }] : [{ name: "gui-owner-deferral", conclusion: "skipped" }], sinceMs: now - 120 * 60000 });
+  assert.deepEqual(list.map((x) => x.pr), [11], "run 2 was not deferred, run 3 predates the last green nightly");
+  assert.match(alertText(list), /#11 \(ffffffff, run 1\)/);
+  assert.match(alertText([]), /no merge-queue owner GUI leg was deferred/);
+  assert.equal(prOfQueueBranch("gh-readonly-queue/main/pr-77-deadbeef"), 77);
+  assert.equal(prOfQueueBranch("main"), null);
+  const nightly = [
+    { id: 5, event: "schedule", conclusion: "success", created_at: "2026-12-01T09:23:00Z" },
+    { id: 6, event: "schedule", conclusion: "success", created_at: "2026-12-02T09:23:00Z" },
+    { id: 7, event: "schedule", conclusion: "failure", created_at: "2026-12-03T09:23:00Z" },
+  ];
+  const owner = { name: "native (macos-latest) / native (macos-latest)", labels: [L] };
+  const jobsOf = async ({ id }) => [{ ...owner, conclusion: id === 5 ? "success" : "skipped" }];
+  const sinceMs = await lastGreenNightly(nightly, 7, jobsOf);
+  assert.equal(sinceMs, Date.parse(nightly[0].created_at));
+  const outstanding = await collectDeferrals({ runs: [run(1, 11, 120)], jobsOf: async () => [{ name: "gui-owner-deferral", conclusion: "success" }], sinceMs });
+  assert.deepEqual(outstanding.map(({ pr }) => pr), [11]);
+
+});
+
+test("desktop.yml: the deferral job, the owner leg guard and the nightly alert", () => {
+  const text = read(".github/workflows/desktop.yml");
+  assert.ok(job_(text, "native-owner-gui").includes("needs.gui-pool.outputs.deferred != 'true'"));
+  const def = job_(text, "gui-owner-deferral");
+  assert.ok(def.includes("github.event_name == 'merge_group' && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred == 'true'"));
+  assert.match(def, /- name: Owner GUI leg deferred to the nightly main GUI run\n/);
+  assert.match(def, /pr=.*head=.*classes=/);
+  const pool = job_(text, "gui-pool");
+  assert.match(pool, /EVENT_NAME: \$\{\{ github\.event_name \}\}/);
+  const alert = job_(text, "gui-deferral-alert");
+  assert.match(alert, /github\.event_name == 'schedule'/);
+  assert.match(alert, /node scripts\/ci-pool\/deferrals\.mjs/);
+  assert.match(read("scripts/merge-gates/rules.mjs"), /^export const GUI_OWNER_DEFER_MARKER = "D530-v1";$/m);
+});
+
+test("hosted GUI legs are capped at 2 concurrent: above the cap the owner pool is preferred", () => {
+  const hosted = (status, run_id) => ({ status, labels: ["macos-15"], name: "native-hosted (macos-15) / native-hosted-gui (macos-15)", created_at: new Date(now).toISOString(), run_id });
+  const full = [job("in_progress"), job("in_progress")];
+  assert.equal(decide({ ...base, jobs: full }).pool, "hosted", "owner full, no hosted GUI job: hosted");
+  assert.equal(decide({ ...base, jobs: [...full, hosted("in_progress", 5)] }).pool, "hosted", "one hosted job: below the cap");
+  const capped = decide({ ...base, jobs: [...full, hosted("in_progress", 5), hosted("queued", 6)] });
+  assert.equal(capped.pool, "owner-mac", "two hosted GUI jobs: wait for the owner pool");
+  assert.equal(capped.capped, true);
+  assert.equal(decide({ ...base, jobs: [...full, hosted("in_progress", 5), hosted("in_progress", 99)] }).pool, "hosted", "this run's own hosted job does not count");
+  assert.equal(decide({ ...base, jobs: [...full, hosted("completed", 5), hosted("completed", 6)] }).pool, "hosted", "finished jobs do not count");
+  assert.equal(decide({ ...base, hostedCap: 3, jobs: [...full, hosted("in_progress", 5), hosted("queued", 6)] }).pool, "owner-mac", "the configured count cannot exceed the two actual concurrency slots");
+  assert.equal(decide({ ...base, force: "hosted", jobs: [hosted("in_progress", 5), hosted("queued", 6)] }).pool, "hosted", "a forced pool is not capped");
+  assert.equal(decide({ ...base, jobs: [] }).pool, "owner-mac");
+  assert.match(read(".github/workflows/desktop.yml"), /HOSTED_CAP: \$\{\{ vars\.MAC_CI_HOSTED_GUI_CAP \|\| '2' \}\}/);
+});
+
+test("automatic GUI concurrency reserves at most two slots even from the same snapshot", () => {
+  const running = [job("in_progress"), { name: "native-hosted-gui", status: "in_progress", run_id: 11 }];
+  const ids = ["11", "12", "13"];
+  assert.equal(decide({ ...base, ownRunId: "12", jobs: running, capacity: 1 }).pool, "hosted");
+  assert.equal(decide({ ...base, ownRunId: "13", jobs: running, capacity: 1 }).pool, "hosted");
+  assert.equal(new Set(ids.map(id => hostedSlot(id, false))).size, 2);
+  assert.equal(hostedSlot("999900000000000003", false, 1), "0");
+  assert.notEqual(hostedSlot("13", true), hostedSlot("13", false));
+  assert.match(job_(read(".github/workflows/desktop.yml"), "native-hosted"), /group: desktop-hosted-gui-\$\{\{ needs\.gui-pool\.outputs\.hosted_slot \}\}\n      queue: max/);
+});
+
+test("default single GUI slot routes busy to hosted and idle to owner, compile ignores GUI load", () => {
+  const options = { ...base, capacity: undefined };
+  assert.equal(decide({ ...options, jobs: [] }).pool, "owner-mac");
+  assert.equal(decide({ ...options, jobs: [job("in_progress")] }).pool, "hosted");
+  const compile = "modelplan-compile", owner = { status: "in_progress", labels: [compile], run_id: 3 };
+  const hosted = { name: "native-hosted-gui", status: "in_progress", run_id: 5 };
+  assert.equal(decide({ label: compile, jobs: [owner, owner, hosted, hosted] }).pool, "hosted");
+});
+
+test("selector keeps forced hosted on discovery failure and vetoes deferral for a recent completed start", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "output");
+  const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
+  const timestamp = Date.now();
+  const stub = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
+  await main(env);
+  assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m);
+  assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
+  fs.writeFileSync(output, "");
+  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0;
+  stub.mock.mockImplementation(async (url) => {
+    const parsed = new URL(url);
+    let body;
+    if (parsed.pathname.endsWith("/rules.mjs")) body = { content: Buffer.from('export const GUI_OWNER_DEFER_MARKER = "D530-v1";').toString("base64") };
+    else if (parsed.pathname.endsWith("/1/jobs")) body = { jobs: [job("queued", 40, { created_at: new Date(timestamp - 40 * 60000).toISOString() })] };
+    else if (parsed.pathname.endsWith("/2/jobs")) {
+      completedJobsRead = true;
+      body = { jobs: [job("completed", 90, { run_id: 2, started_at: new Date(timestamp - 5 * 60000).toISOString() })] };
+    } else if (parsed.searchParams.get("status") === "queued") body = { workflow_runs: [{ id: 1 }] };
+    else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") {
+      const [from, to] = parsed.searchParams.get("created").split("..").map(Date.parse);
+      if (to - from > 30 * 86400000) {
+        rangeSplits++;
+        body = { total_count: 1158, workflow_runs: [] };
+      } else {
+        // This run was created before the split and finished inside the outage window.
+        const created = timestamp - 20 * 86400000;
+        body = { workflow_runs: includeCompleted && created >= from && created <= to
+          ? [{ id: 2, updated_at: new Date(timestamp).toISOString() }] : [] };
+      }
+    }
+    else body = { workflow_runs: [] };
+    return { ok: true, json: async () => body };
+  });
+  await main(env);
+  assert.equal(completedJobsRead, true);
+  assert.equal(rangeSplits, 1);
+  assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
+  fs.writeFileSync(output, "");
+  includeCompleted = false;
+  await main(env);
+  assert.match(fs.readFileSync(output, "utf8"), /^deferred=true$/m);
+});
+
+test("owner classes stay required when the owner GUI runner is inadmissible", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-admission-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "out"), manifest = path.join(dir, "partition.json");
+  fs.writeFileSync(manifest, JSON.stringify({ packages: { gui: { ownerGui: ["OwnerOnlyTests"] } } }));
+  const env = { LABEL: L, OWNER_VALUE: "owner-mac", FORCE: "hosted", EVENT_NAME: "push", GUI_CLASSES: "OwnerOnlyTests", PARTITION_MANIFEST: manifest, GITHUB_OUTPUT: output };
+  for (const [eligible, mode, admitted] of [["true", "self-hosted", true], ["false", "self-hosted", false], ["true", "", false]]) {
+    fs.writeFileSync(output, "");
+    await main({ ...env, OWNER_GUI_ELIGIBLE: eligible, OWNER_GUI_RUNNER_MODE: mode });
+    const result = fs.readFileSync(output, "utf8");
+    assert.match(result, /^pool=hosted$/m);
+    assert.match(result, /^owner_gui=true$/m);
+    assert.match(result, new RegExp(`^owner_admitted=${admitted}$`, "m"));
+    assert.match(result, /^deferred=false$/m);
+  }
+});
+
+test("a targeted partition migration requires the whole owner leg", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-partition-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "out"), manifest = path.join(dir, "partition.json");
+  fs.writeFileSync(manifest, JSON.stringify({ packages: { gui: { ownerGui: [] } } }));
+  const oldPartition = Buffer.from(JSON.stringify({ packages: { gui: { ownerGui: ["MigratingTests"] } } })).toString("base64");
+  t.mock.method(globalThis, "fetch", async (url) => ({ ok: true, json: async () => new URL(url).pathname.endsWith(".json")
+    ? { content: oldPartition }
+    : new URL(url).pathname.endsWith("/jobs")
+      ? { jobs: [job("in_progress")] }
+      : { workflow_runs: [{ id: 1 }] } }));
+  const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "MigratingTests", PARTITION_MANIFEST: manifest, EVENT_NAME: "workflow_dispatch", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", OWN_RUN_ID: "99" };
+  await main(env);
+  assert.match(fs.readFileSync(output, "utf8"), /^pool=owner-mac$/m);
+  fs.writeFileSync(output, "");
+  await main({ ...env, FORCE: "hosted" });
+  const forced = fs.readFileSync(output, "utf8");
+  assert.match(forced, /^pool=hosted$/m);
+  assert.match(forced, /^partition_aligned=false$/m);
+  const desktop = read(".github/workflows/desktop.yml");
+  assert.match(job_(desktop, "native-hosted"), /partition_aligned == 'true'/);
+  assert.match(job_(desktop, "gui-owner-unavailable"), /partition_aligned != 'true'/);
+});

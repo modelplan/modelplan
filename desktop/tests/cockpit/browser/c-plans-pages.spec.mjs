@@ -200,10 +200,10 @@ for(const [kind,wide] of [
  expect(await page.locator('.mfd-page svg.fc .fc-inspect').evaluateAll(c=>c.map(x=>x.dataset.tip))).toContainEqual(expect.stringContaining(wide));
 });
 
-test('CKP-MFD-67 the Breakdown page has one key, Projects | Sessions; project rows carry their share as a bar',async({page})=>{
+test('CKP-MFD-67 the Breakdown page has Projects | Sessions and (D536) the range key in the middle; project rows carry their share as a bar',async({page})=>{
  await open(page,withHistory());await page.locator('[data-mfd="page:where"]').click();
  expect(await page.locator('.ok[data-opt="where"] b').allTextContents()).toEqual(['Projects','Sessions']);
- await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);await expect(page.locator('.mfd-ok .ok:not(.off)')).toHaveCount(1);
+ await expect(page.locator('.mfd-ok > *').nth(1)).toHaveAttribute('data-opt','range');await expect(page.locator('.mfd-ok .ok:not(.off)')).toHaveCount(2);
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 2 projects');
  expect(await page.locator('.mfd-page .wd').evaluateAll(r=>r.map(x=>x.dataset.p+'%'))).toEqual(['90%','10%']);
  await expect(page.locator('.mfd-page .wd .wd-s').first()).toHaveText('90%');

@@ -25,6 +25,7 @@ type historyDatum struct {
 	At          time.Time
 	Counts      HistoryCounts
 	Unallocated string
+	KimiCode    bool
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
@@ -64,6 +65,26 @@ func (c *HistoryCounts) add(x HistoryCounts) {
 	sum(&c.Reasoning, x.Reasoning)
 	sum(&c.Total, x.Total)
 }
+func kimiZero(v ...*int64) bool {
+	for _, p := range v {
+		if p != nil && *p != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// The four counts distinguish a missing counter from a reported zero.
+func kimiSignature(timestamp int64, counts HistoryCounts) string {
+	n := func(p *int64) int64 {
+		if p == nil {
+			return -1
+		}
+		return *p
+	}
+	return fmt.Sprintf("%d:%d:%d:%d:%d", timestamp, n(counts.Input), n(counts.Output), n(counts.CacheRead), n(counts.CacheWrite))
+}
+
 func historyStamp(raw json.RawMessage) time.Time {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -93,7 +114,8 @@ func historyAllowed(tool, rel string) bool {
 	case "droid":
 		return len(p) == 2 && strings.HasSuffix(name, ".settings.json")
 	case "kimi":
-		return len(p) == 3 && name == "wire.jsonl"
+		// Legacy Kimi CLI: <group>/<session>/wire.jsonl. Kimi Code: <wd>/<session>/agents/<agent>/wire.jsonl.
+		return name == "wire.jsonl" && (len(p) == 3 || (len(p) == 5 && p[2] == "agents"))
 	case "copilot":
 		return len(p) == 2 && name == "events.jsonl"
 	case "grok":
@@ -106,7 +128,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 2, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -122,10 +144,16 @@ func historyDepth(tool string) int {
 	return -1
 }
 
+// historyKimiCode reports a Kimi Code wire log (<wd>/<session>/agents/<agent>/wire.jsonl), with or without a store index.
+func historyKimiCode(rel string) bool {
+	p := strings.Split(filepath.ToSlash(rel), "/")
+	return len(p) >= 5 && p[len(p)-3] == "agents"
+}
+
 func historySession(tool, rel string) string {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
-	if tool == "copilot" || tool == "kimi" || tool == "grok" {
+	if tool == "copilot" || tool == "grok" {
 		return p[len(p)-2]
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(name, ".settings.json"), filepath.Ext(name))
@@ -224,6 +252,10 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		if json.Unmarshal(b, &header) != nil {
 			return nil, fmt.Errorf("malformed history")
 		}
+		if header.Type == "metadata" && state.Protocol == "kimi-code" {
+			// Kimi Code's metadata line is not versioned like the legacy one; ccusage ignores it.
+			return nil, nil
+		}
 		if header.Type == "metadata" {
 			switch header.Protocol {
 			case "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10":
@@ -234,7 +266,18 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			}
 		}
 		var r struct {
-			At      float64 `json:"timestamp"`
+			At float64 `json:"timestamp"`
+			// Kimi Code usage.record: time is epoch milliseconds, usageScope "turn" is one request
+			// ("session" records are cumulative and would count the same tokens again).
+			Time  float64 `json:"time"`
+			Scope string  `json:"usageScope"`
+			Model string  `json:"model"`
+			Usage *struct {
+				Input  *int64 `json:"inputOther"`
+				Output *int64 `json:"output"`
+				Read   *int64 `json:"inputCacheRead"`
+				Write  *int64 `json:"inputCacheCreation"`
+			} `json:"usage"`
 			Message struct {
 				Type    string `json:"type"`
 				Payload struct {
@@ -250,6 +293,25 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		if json.Unmarshal(b, &r) != nil {
 			return nil, fmt.Errorf("unsupported history")
+		}
+		if header.Type == "usage.record" {
+			if r.Scope != "turn" || r.Usage == nil {
+				return nil, nil
+			}
+			u := r.Usage
+			if kimiZero(u.Input, u.Output, u.Read, u.Write) {
+				return nil, nil
+			}
+			at := time.Time{}
+			if r.Time >= 1e11 && r.Time < 1e14 {
+				at = time.UnixMilli(int64(r.Time)).UTC()
+			}
+			model := r.Model
+			if i := strings.LastIndex(model, "/"); i >= 0 {
+				// "<provider>/<id>": the provider is the user's own endpoint name (Pulse KimiCLIStore.swift:34-39).
+				model = model[i+1:]
+			}
+			return []historyDatum{{KimiCode: true, Model: historyModel(model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
 		}
 		if r.Message.Type != "StatusUpdate" || r.Message.Payload.Usage == nil {
 			return nil, nil

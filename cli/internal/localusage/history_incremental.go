@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,7 @@ type historyStored struct {
 	At            time.Time `json:"at"`
 	Model         string    `json:"model,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
+	KimiCode      bool      `json:"kimiCode,omitempty"`
 	HistoryCounts
 }
 type historyCursor struct {
@@ -78,6 +80,7 @@ type historyCursor struct {
 	Prefix       string             `json:"prefix"`
 	Tail         string             `json:"tail"`
 	Decode       historyDecodeState `json:"decode"`
+	KimiReplay   *kimiReplay        `json:"kimiReplay,omitempty"`
 	// Projection-only bootstrap markers; no transcript data is retained.
 	OmittedPrefix bool `json:"omittedPrefix,omitempty"`
 	Align         bool `json:"align,omitempty"`
@@ -96,7 +99,12 @@ type historyState struct {
 	// GrokDecoder: the Grok usage.json rules the stored rows were decoded with (0 before
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
+	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
+	KimiDecoder int `json:"kimiDecoder,omitempty"`
 }
+
+// Version 2 stores each wire file's turns independently and pairs copies at read time.
+const kimiDecoderVersion = 2
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
@@ -254,11 +262,16 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	historyLoad(gatePath, &gate, 4096)
 	r.NextAttemptAt = gate.Next
 	by := map[string]*HistoryRow{}
-	for _, entry := range s.Entries {
+	cutoff := now.AddDate(0, 0, -35)
+	entries := s.Entries
+	if tool == "kimi" && s.KimiDecoder >= kimiDecoderVersion {
+		entries = kimiUnpairedEntries(entries, cutoff, now)
+	}
+	for _, entry := range entries {
 		if tool == "grok" && !historyGrokScopeEligible(s, entry) {
 			continue
 		}
-		if (!entry.At.IsZero() && (entry.At.After(now) || entry.At.Before(now.AddDate(0, 0, -35)))) || (entry.At.IsZero() && entry.CapturedAt.Before(now.AddDate(0, 0, -35))) {
+		if !historyEntryInWindow(entry, cutoff, now) {
 			continue
 		}
 		day := ""
@@ -304,6 +317,120 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	r.NextStep = historyNext(tool, r.Availability)
 	return r
 }
+
+func historyEntryInWindow(entry historyStored, cutoff, now time.Time) bool {
+	if entry.At.IsZero() {
+		return !entry.CapturedAt.Before(cutoff)
+	}
+	return !entry.At.Before(cutoff) && !entry.At.After(now)
+}
+
+// ccusage@fa4fdc22 rust/adapters/kimi/src/parser.rs scopes identity to the
+// session, message and full timestamp. Use the keyed wire path as our scope and
+// the record offset when the wire format has no message ID.
+func kimiTurnID(row historyDatum, counts HistoryCounts, sequence int64) string {
+	id := row.ID
+	if id == "" {
+		id = fmt.Sprintf("offset:%d", sequence)
+	} else {
+		id = "message:" + id
+	}
+	return fmt.Sprintf("%t:%s:%s:%s", row.KimiCode, kimiSignature(row.At.UnixMilli(), counts), row.Model, id)
+}
+
+// Pulse@8f56b6fc Sources/Pulse/Usage/KimiCLIStore.swift matches migrated
+// copies by second and counts. Pair one legacy turn per Kimi Code turn.
+func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time) map[string]historyStored {
+	result := make(map[string]historyStored, len(entries))
+	code := map[string][]string{}
+	var legacy []string
+	for id, entry := range entries {
+		if !historyEntryInWindow(entry, cutoff, now) {
+			continue
+		}
+		if !entry.At.IsZero() {
+			if !entry.KimiCode {
+				legacy = append(legacy, id)
+				continue
+			}
+			key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+			code[key] = append(code[key], id)
+		}
+		result[id] = entry
+	}
+	for _, ids := range code {
+		sort.Strings(ids)
+	}
+	sort.Strings(legacy)
+	for _, id := range legacy {
+		entry := entries[id]
+		key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+		copies := code[key]
+		if len(copies) == 0 {
+			result[id] = entry
+			continue
+		}
+		copyID := copies[len(copies)-1]
+		code[key] = copies[:len(copies)-1]
+		if copy := result[copyID]; copy.Model == "" && entry.Model != "" {
+			copy.Model = entry.Model
+			result[copyID] = copy
+		}
+	}
+	return result
+}
+
+type kimiReplay struct {
+	Entries map[string]historyStored `json:"entries"`
+}
+
+// Publish a completed replay together with its cursor. Rows whose original
+// records are gone survive under their old keys until normal retention expires.
+func finishKimiReplay(entries, replay map[string]historyStored, previous []string) bool {
+	byTurn := map[string][]string{}
+	sort.Strings(previous)
+	for _, id := range previous {
+		if _, seen := replay[id]; !seen {
+			entry := entries[id]
+			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
+			byTurn[key] = append(byTurn[key], id)
+		}
+	}
+	ids := make([]string, 0, len(replay))
+	for id := range replay {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var replaced []string
+	for _, id := range ids {
+		entry := replay[id]
+		oldID := id
+		if _, seen := entries[id]; !seen {
+			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
+			copies := byTurn[key]
+			if len(copies) == 0 {
+				continue
+			}
+			oldID = copies[len(copies)-1]
+			byTurn[key] = copies[:len(copies)-1]
+		}
+		if entry.Model == "" {
+			entry.Model = entries[oldID].Model
+			replay[id] = entry
+		}
+		replaced = append(replaced, oldID)
+	}
+	if len(entries)-len(replaced)+len(replay) > 20000 {
+		return false
+	}
+	for _, id := range replaced {
+		delete(entries, id)
+	}
+	for id, entry := range replay {
+		entries[id] = entry
+	}
+	return true
+}
 func historyOpen(path string) (*os.File, os.FileInfo, error) {
 	if err := safePath(path, false); err != nil {
 		return nil, nil, err
@@ -326,7 +453,60 @@ func historyOpen(path string) (*os.File, os.FileInfo, error) {
 
 // Enumerate bounded known record paths only. No browser/config/auth/history
 // directories are searched; symlink components and subagent trees are rejected.
+// historyRoots splits a multi-store root. Only Kimi has two stores; every other
+// tool has exactly one root and no prefix on its relative paths.
+func historyRoots(tool, root string) []string {
+	if tool == "kimi" {
+		if roots := filepath.SplitList(root); len(roots) > 1 {
+			return roots
+		}
+	}
+	return []string{root}
+}
+
+// historySourcePath resolves a discovered relative path; with several roots the
+// first element is the index of the root it was found under.
+func historySourcePath(tool, root, rel string) string {
+	roots := historyRoots(tool, root)
+	if len(roots) == 1 {
+		return filepath.Join(root, rel)
+	}
+	idx, rest, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	if i, err := strconv.Atoi(idx); err == nil && i >= 0 && i < len(roots) {
+		return filepath.Join(roots[i], rest)
+	}
+	return filepath.Join(root, "invalid", rel)
+}
+
 func historyDiscover(root, tool string) ([]string, bool, error) {
+	roots := historyRoots(tool, root)
+	if len(roots) == 1 {
+		return historyDiscoverOne(root, tool)
+	}
+	var all []string
+	limited, readable := false, 0
+	var firstErr error
+	for i, r := range roots {
+		files, lim, err := historyDiscoverOne(r, tool)
+		if err != nil {
+			firstErr = err
+			limited = true
+		} else {
+			readable++
+		}
+		limited = limited || lim
+		for _, f := range files {
+			all = append(all, strconv.Itoa(i)+"/"+filepath.ToSlash(f))
+		}
+	}
+	sort.Strings(all)
+	if readable == 0 {
+		return nil, limited, firstErr
+	}
+	return all, limited, nil
+}
+
+func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 	if err := safePath(root, true); err != nil {
 		return nil, false, err
 	}
@@ -485,6 +665,22 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.ProjectionOrder = projectionOrder
 		projection.start(s.Projection)
 	}
+	if tool == "kimi" && s.KimiDecoder < kimiDecoderVersion {
+		if s.KimiDecoder == 1 {
+			for id, entry := range s.Entries {
+				cursor, known := s.Files[entry.File]
+				// Version 1 could keep the Code model on a legacy row. Use
+				// source provenance when it survives; an orphan with a model
+				// is the remaining evidence of a Code copy.
+				entry.KimiCode = cursor.Decode.Protocol == "kimi-code" || (!known && entry.Model != "")
+				s.Entries[id] = entry
+			}
+		}
+		// Rescan reachable files. Each file's old rows remain live until
+		// a complete replay supplies their replacements.
+		clear(s.Files)
+		s.KimiDecoder = kimiDecoderVersion
+	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
 		// whole-JSON file replaces all of that file's rows, so this corrects each file once; a
@@ -509,9 +705,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	s.BytesRead = 0
 	s.ValidationBytes = 0
 	s.Availability = "ok"
+	cutoff := now.AddDate(0, 0, -35)
+	kimiFiles := map[string][]string{}
 	for ref, e := range s.Entries {
-		if (!e.At.IsZero() && e.At.Before(now.AddDate(0, 0, -35))) || (e.At.IsZero() && e.CapturedAt.Before(now.AddDate(0, 0, -35))) {
+		if (!e.At.IsZero() && e.At.Before(cutoff)) || (e.At.IsZero() && e.CapturedAt.Before(cutoff)) {
 			delete(s.Entries, ref)
+		} else if tool == "kimi" {
+			kimiFiles[e.File] = append(kimiFiles[e.File], ref)
 		}
 	}
 	files, limited, err := historyDiscover(root, tool)
@@ -593,7 +793,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if cursor.Offset < 0 || cursor.PrefixLength < 0 || cursor.PrefixLength > 1024 {
 			cursor = historyCursor{}
 		}
-		f, info, err := historyOpenSource(filepath.Join(root, rel))
+		f, info, err := historyOpenSource(historySourcePath(tool, root, rel))
 		if err != nil {
 			if projection != nil && !modified[rel].IsZero() {
 				// Its prior frontier stays; only what it may hide is unknown.
@@ -656,6 +856,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		}
 		if reset != "" {
 			cursor = historyCursor{}
+			if len(kimiFiles[fileKey]) != 0 {
+				cursor.KimiReplay = &kimiReplay{Entries: map[string]historyStored{}}
+			}
 			if projection != nil && info.Size() > projectionBootstrapBytes {
 				cursor.Offset = info.Size() - projectionBootstrapBytes
 				cursor.OmittedPrefix, cursor.Align = true, true
@@ -669,6 +872,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		sourceChanged := false
 		retrySource := false
 		parsedStart := s.BytesRead
+		destination := s.Entries
+		if cursor.KimiReplay != nil {
+			if cursor.KimiReplay.Entries == nil {
+				cursor.KimiReplay.Entries = map[string]historyStored{}
+			}
+			destination = cursor.KimiReplay.Entries
+		}
 		markFile := func(status string) {
 			fileStatus = status
 			if s.Availability == "ok" || status == "not_supported_yet" {
@@ -681,6 +891,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			if !isJSONL {
 				cursor.Decode = historyDecodeState{}
+			}
+			if tool == "kimi" && historyKimiCode(rel) {
+				cursor.Decode.Protocol = "kimi-code"
 			}
 			rows, err := decodeHistory(tool, data, isJSONL, &cursor.Decode)
 			if err != nil {
@@ -710,20 +923,28 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if !c.known() {
 					continue
 				}
-				if row.At.After(now) || (!row.At.IsZero() && row.At.Before(now.AddDate(0, 0, -35))) {
+				if row.At.After(now) || (!row.At.IsZero() && row.At.Before(cutoff)) {
 					continue
 				}
 				if row.At.IsZero() && row.Unallocated == "" {
 					row.Unallocated = "source_timestamp_unavailable"
 				}
-				if row.ID == "" {
-					row.ID = fmt.Sprintf("offset:%d", sequence)
+				var id string
+				if tool == "kimi" {
+					if len(row.ID) > 512 {
+						row.ID = ""
+					}
+					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+kimiTurnID(row, c, sequence))
+				} else {
+					if row.ID == "" {
+						row.ID = fmt.Sprintf("offset:%d", sequence)
+					}
+					if len(row.ID) > 512 {
+						continue
+					}
+					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/"+tool, historySession(tool, rel)+"\x00"+row.ID)
 				}
-				if len(row.ID) > 512 {
-					continue
-				}
-				id := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/"+tool, historySession(tool, rel)+"\x00"+row.ID)
-				if _, exists := s.Entries[id]; !exists && len(s.Entries) >= 20000 {
+				if _, exists := destination[id]; !exists && len(destination) >= 20000 {
 					markFile("partial")
 					return false
 				}
@@ -731,7 +952,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if tool == "grok" {
 					capturedScope = "root"
 				}
-				s.Entries[id] = historyStored{CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, HistoryCounts: c}
+				destination[id] = historyStored{CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, HistoryCounts: c}
 			}
 			return true
 		}
@@ -831,14 +1052,21 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		}
 		cursor.Prefix = validate(0, cursor.PrefixLength)
 		cursor.Tail = validate(max(0, cursor.Offset-1024), min(cursor.Offset, 1024))
-		if projection != nil {
-			// A file that changed during recovery cannot establish a complete
-			// projection. Keep its initial generation so the next read retries.
+		if projection != nil || cursor.KimiReplay != nil {
+			// A changing file cannot establish a complete replay.
 			after, err := f.Stat()
 			afterID, afterChange := historyMetadata(after, a.Key)
 			if err != nil || identity != afterID || change != afterChange {
 				markFile("partial")
 				sourceChanged = true
+			}
+		}
+		if cursor.KimiReplay != nil && fileStatus == "ok" && cursor.Offset == info.Size() {
+			if finishKimiReplay(s.Entries, cursor.KimiReplay.Entries, kimiFiles[fileKey]) {
+				cursor.KimiReplay = nil
+			} else {
+				markFile("partial")
+				retrySource = true
 			}
 		}
 		f.Close()
@@ -891,12 +1119,16 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
 		s.Availability = "not_supported_yet"
 	}
-	for _, e := range s.Entries {
-		if e.Reason != "" || e.Model == "" {
-			if s.Availability == "ok" {
+	if s.Availability == "ok" {
+		entries := s.Entries
+		if tool == "kimi" {
+			entries = kimiUnpairedEntries(entries, cutoff, now)
+		}
+		for _, e := range entries {
+			if e.Reason != "" || e.Model == "" {
 				s.Availability = "partial"
+				break
 			}
-			break
 		}
 	}
 	if s.Availability == "ok" {

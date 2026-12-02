@@ -5,7 +5,7 @@ import {secondaryLink} from './public-helpers.js';
 // (return rule). Pure view (spec 2.6).
 import {t} from '../i18n.js';
 import {fill, esc, approxCost, tokShort} from './fmt.js';
-import {chartModels, currentOf, accountsIn} from './scope.js';
+import {chartModels, currentOf, accountsIn, rangeKey} from './scope.js';
 import {pageRange, rangeWord, pct} from './page-range.js';
 import {frontierSvg} from './frontier.js';
 import {withOlderLabel} from './public-helpers.js';
@@ -104,8 +104,8 @@ function chart(d, ui) {
 export const tune = {
   id: 'tune', title: 'mfd.pTune',
   // 列表 | 图 (the list is the default); the other slots stay in place.
-  optionKeys: ui => [{id: 'models', a: {value: 'list', text: t('mfd.oList'), on: ui.models !== 'chart'}, b: {value: 'chart', text: t('mfd.oChart'), on: ui.models === 'chart'}}, null, null, null],
+  optionKeys: ui => [{id: 'models', a: {value: 'list', text: t('mfd.oList'), on: ui.models !== 'chart'}, b: {value: 'chart', text: t('mfd.oChart'), on: ui.models === 'chart'}}, rangeKey(ui), null, null],
   render: (d, ui) => ui.models === 'chart' ? chart(d, ui) : list(d, ui),
   // A row selects the model, the same as pressing its card (the deck takes {select}).
-  onClick(act, val) { return act === 'model' ? {select: val} : null; },
+  onClick(act, val, ui) { if (act === 'opt' && val === 'range') return {range: ui?.optionChoice}; return act === 'model' ? {select: val} : null; },
 };
