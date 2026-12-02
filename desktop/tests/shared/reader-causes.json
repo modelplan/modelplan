@@ -1,5 +1,5 @@
 {
-  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out.",
+  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page.",
   "signInReason": "causeSignIn",
   "recoveryTargets": {
     "signIn": [
@@ -10,7 +10,7 @@
       "openTool"
     ],
     "switchTool": [
-      "explain"
+      "openTool"
     ],
     "updateTool": [
       "installTool"
@@ -37,13 +37,14 @@
       "settings": {
         "reason": {
           "en": "Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
-          "zh": "Google 已停止个人、AI Pro 和 Ultra 账户使用 Gemini CLI"
+          "zh": "谷歌已停止个人账户和个人付费订阅使用 Gemini CLI"
         },
         "action": {
-          "en": "Use Antigravity",
-          "zh": "改用 Antigravity"
+          "en": "Open Antigravity",
+          "zh": "打开 Antigravity"
         },
-        "target": "explain"
+        "target": "openTool",
+        "app": "antigravity"
       },
       "card": {
         "action": {
@@ -78,15 +79,16 @@
           "zh": "无法确认 Antigravity 的本地服务"
         },
         "action": {
-          "en": "Restart Antigravity",
-          "zh": "重启 Antigravity"
+          "en": "Open Antigravity",
+          "zh": "打开 Antigravity"
         },
-        "target": "openTool"
+        "target": "openTool",
+        "app": "antigravity"
       },
       "card": {
         "action": {
-          "en": "Restart Antigravity, then refresh",
-          "zh": "重启 Antigravity 后刷新"
+          "en": "Quit and reopen Antigravity, then refresh",
+          "zh": "退出并重新打开 Antigravity 后刷新"
         },
         "target": "guidance"
       },
@@ -157,7 +159,8 @@
           "en": "Open Claude Code",
           "zh": "打开 Claude Code"
         },
-        "target": "openTool"
+        "target": "openTool",
+        "app": "claude"
       },
       "card": {
         "action": {
@@ -230,15 +233,15 @@
           "zh": "未登录"
         },
         "action": {
-          "en": "Open Copilot",
-          "zh": "打开 Copilot"
+          "en": "How to sign in",
+          "zh": "查看登录方法"
         },
-        "target": "openTool"
+        "target": "explain"
       },
       "card": {
         "action": {
-          "en": "Open Copilot and sign in",
-          "zh": "打开 Copilot 并登录"
+          "en": "Sign in to Copilot in your editor or terminal",
+          "zh": "在编辑器或终端中登录 Copilot"
         },
         "target": "guidance"
       },

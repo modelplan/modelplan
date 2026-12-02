@@ -188,6 +188,13 @@ func limitKey(raw string) string {
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
 var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
 
+// ScopeLabel is the fixed label a reviewed single-model scope shows (scopeLabels), so a reader can keep its other
+// windows' names distinct from it.
+func ScopeLabel(model string) (string, bool) {
+	label, ok := scopeLabels[model]
+	return label, ok
+}
+
 // namedLimits: a provider's reviewed pool name, its limit key and the short label (at most 6 characters) both
 // surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is
 // the account's main pool and "Other models" stays generic.

@@ -9,7 +9,7 @@ import XCTest
 /// Settings row (`ReaderCauseTable.rowEntry`).
 final class G8ReaderCauseFixtureTests: XCTestCase {
     private struct Both: Decodable { let en: String; let zh: String }
-    private struct Settings: Decodable { let reason: Both; let action: Both; let target: String }
+    private struct Settings: Decodable { let reason: Both; let action: Both; let target: String; let app: String? }
     private struct Card: Decodable { let action: Both; let target: String }
     private struct Recovery: Decodable { let kind: String; let tool: String; let rowCode: String }
     private struct Case: Decodable {
@@ -25,7 +25,7 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
     }
     private func text(_ b: Both) -> SettingsText { .init(b.en, b.zh) }
 
-    func testG8SameReasonOnWidgetMenuCardAndSettings() throws {
+    @MainActor func testG8SameReasonOnWidgetMenuCardAndSettings() throws {
         let f = try fixture()
         XCTAssertGreaterThanOrEqual(f.cases.count, 4)
         let signIn = try XCTUnwrap(AlertSentence.cause("not_signed_in"))
@@ -52,6 +52,21 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
             XCTAssertTrue(f.recoveryTargets[c.recovery.kind]?.contains(row.target.rawValue) ?? false, c.name)
             XCTAssertFalse(AlertSentence.isUnreadable(c.recovery.rowCode), c.name)
             XCTAssertNil(ReaderCauseTable.rowEntry(code: c.recovery.rowCode, tool: c.recovery.tool), c.name)
+            // macrevb-1407-2: the button does what it says. An open-app button opens an app this Mac's launcher knows
+            // (the fixture's `app`); for a migration or restart that app is the tool that then reads (recovery.tool).
+            // A page button opens a page made for this tool, never the generic consent help.
+            switch row.target {
+            case .openTool:
+                let app = row.appTool ?? c.tool
+                XCTAssertEqual(app, c.settings.app, c.name)
+                XCTAssertNotNil(SubscriptionFixLauncher.appName(for: app), c.name)
+                if c.recovery.kind == "switchTool" || c.recovery.kind == "restartTool" { XCTAssertEqual(app, c.recovery.tool, c.name) }
+            case .explain, .installTool, .installNode:
+                let url = try XCTUnwrap(SubscriptionFixLauncher.url(for: row.target, tool: c.tool), c.name)
+                if c.reason == f.signInReason { XCTAssertNotEqual(url, SettingsAbout.consentHelpURL, c.name) }
+            default:
+                XCTFail("\(c.name): unexpected target \(row.target)")
+            }
         }
     }
 

@@ -17,8 +17,11 @@ public struct RowFixEntry: Equatable, Sendable {
     public let target: RowFixTarget
     /// A plain fact with nothing to fix (the card says "No action needed"): no attention flag and no button.
     public let isInformational: Bool
-    public init(reason: SettingsText, action: SettingsText, target: RowFixTarget, isInformational: Bool = false) {
-        self.reason = reason; self.action = action; self.target = target; self.isInformational = isInformational
+    /// G8 (macrevb-1407-2): for `.openTool`, the tool whose app the button opens when it is not the row's own (Gemini's
+    /// replacement is Antigravity). nil opens the row's tool.
+    public let appTool: String?
+    public init(reason: SettingsText, action: SettingsText, target: RowFixTarget, isInformational: Bool = false, appTool: String? = nil) {
+        self.reason = reason; self.action = action; self.target = target; self.isInformational = isInformational; self.appTool = appTool
     }
 }
 
@@ -38,7 +41,7 @@ extension ReaderCauseTable {
         }
         // WP-16 / SET-9-51: the cause sentence is the card's (`entry`); only the action and target are the row's own.
         guard let card else { return fix }
-        return .init(reason: card.reason, action: fix.action, target: fix.target)
+        return .init(reason: card.reason, action: fix.action, target: fix.target, appTool: fix.appTool)
     }
 
     private static func rowFix(code rawCode: String, tool: String?, toolName: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
@@ -123,19 +126,24 @@ extension ReaderCauseTable {
         case "file_missing", "file_unreadable":
             return .init(reason: .init("The local sign-in data could not be read", "无法读取本地登录数据"),
                          action: .init("Open the tool and check its sign-in", "打开工具并检查登录状态"), target: .openTool)
-        case "unsupported_login" where ["copilot", "cursor"].contains((tool ?? "").lowercased()):
-            // G8: Copilot and Cursor report a signed-out tool as unsupported_login.
+        case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
+            // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own to open
+            // (macrevb-1407-2), so the button opens GitHub's Copilot sign-in help (SubscriptionFixLauncher).
+            return .init(reason: .init("Not signed in", "未登录"), action: .init("How to sign in", "查看登录方法"), target: .explain)
+        case "unsupported_login" where (tool ?? "").lowercased() == "cursor":
+            // G8: Cursor reports a signed-out tool as unsupported_login; its button opens Cursor.app.
             return rowFix(code: "not_signed_in", tool: tool, toolName: toolName, keyEntryAvailable: keyEntryAvailable)
         case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
-            // G8 (owner 50): the running app's local service could not be verified; restarting the app recovers it.
+            // G8 (owner 50): the running app's local service could not be verified. The button opens Antigravity
+            // (what it does, macrevb-1407-2); the card's guidance says to quit and reopen it.
             return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
-                         action: .init("Restart Antigravity", "重启 Antigravity"), target: .openTool)
+                         action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool)
+        case "unsupported_client" where (tool ?? "").lowercased() == "gemini":
+            // G8 (owner 50): signing in again cannot help; the button opens Antigravity, which is read on its own row.
+            return .init(reason: geminiRetired, action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, appTool: "antigravity")
         case "unsupported_client":
-            // G8 (owner 50): signing in again cannot help; the provider's replacement is read on its own row.
-            let gemini = (tool ?? "").lowercased() == "gemini"
-            return .init(reason: gemini ? .init("Google ended Gemini CLI for personal, AI Pro and Ultra accounts", "Google 已停止个人、AI Pro 和 Ultra 账户使用 Gemini CLI")
-                                        : .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
-                         action: gemini ? .init("Use Antigravity", "改用 Antigravity") : .init("Use the replacement tool", "改用替代工具"), target: .explain)
+            return .init(reason: .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
+                         action: .init("Use the replacement tool", "改用替代工具"), target: .explain)
         case "option_rejected":
             return .init(reason: .init("The installed tool does not accept an option ModelPlan uses", "已安装的工具不接受 ModelPlan 使用的选项"),
                          action: .init("Update the tool", "更新该工具"), target: .explain)

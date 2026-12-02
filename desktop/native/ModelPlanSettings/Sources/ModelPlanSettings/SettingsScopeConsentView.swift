@@ -964,7 +964,8 @@ import ModelPlanWire
         case .installTool, .installNode, .explain:
             if let url = SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) { NSWorkspace.shared.open(url) }
         case .openTool:
-            if !SubscriptionFixLauncher.openApplication(for: row.tool) {
+            // G8: a fix may open another tool's app (Gemini's migration opens Antigravity).
+            if !SubscriptionFixLauncher.openApplication(for: fix.appTool ?? row.tool) {
                 fixNotices[row.id] = .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。"); render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
@@ -1026,10 +1027,18 @@ public struct SubscriptionRowActions {
             case "codex": return URL(string: "https://developers.openai.com/codex/cli")
             default: return nil
             }
-        case .explain: return tool == "kiro" ? URL(string: "https://kiro.dev/docs/cli/") : SettingsAbout.consentHelpURL
+        case .explain:
+            switch tool {
+            case "kiro": return URL(string: "https://kiro.dev/docs/cli/")
+            // G8 (macrevb-1407-2): Copilot has no app of its own; its sign-in lives in GitHub's Copilot docs.
+            case "copilot": return URL(string: "https://docs.github.com/copilot")
+            default: return SettingsAbout.consentHelpURL
+            }
         default: return nil
         }
     }
+    /// The app `.openTool` opens for a tool; nil when the tool has no app (Copilot), so the fix table never offers it.
+    static func appName(for tool: String) -> String? { appNames[tool] }
     private static let appNames = ["zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "claude": "Claude", "codex": "Codex",
                                    "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini",
                                    "antigravity": "Antigravity"]

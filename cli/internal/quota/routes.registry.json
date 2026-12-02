@@ -459,7 +459,9 @@
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/antigravity.language_server/' -count=1",
         "cases": [
-          "testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json"
+          "testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-a.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-b.json"
         ]
       },
       "reuse": {

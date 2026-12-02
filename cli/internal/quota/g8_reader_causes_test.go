@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,62 +59,82 @@ func TestG8SharedCauseFixtureProducerSide(t *testing.T) {
 // G8 acceptance 3 (A24): a kiro-cli that rejects --agent-engine shows the incompatible-option cause through the common
 // refresh and the row projection, not a generic background-service error that suggests retrying.
 func TestKiroRejectedEngineFlagReachesTheRow(t *testing.T) {
-	isolateHome(t)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "kiro-cli")
-	script := "#!/bin/sh\necho \"error: unexpected argument '--agent-engine' found\" >&2\nexit 2\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("MODELPLAN_KIRO", bin)
-	p := nativePaths(t)
-	productionConsent(t, "kiro", true)
-	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	if err := RefreshNative(context.Background(), p, now); err != nil {
-		t.Fatal(err)
-	}
-	r := Read(p, now)
-	var source *SourceStatus
-	for i := range r.Sources {
-		if r.Sources[i].Source == "native:kiro" {
-			source = &r.Sources[i]
-		}
-	}
-	if source == nil || source.ErrorCode != "option_rejected" {
-		t.Fatalf("kiro source after refresh = %+v", source)
-	}
-	row := replayRow(t, r, "kiro", now)
-	if row == nil {
-		t.Fatal("no kiro row")
-	}
-	code := row.Reason.Code
-	for _, a := range row.Accounts {
-		if a.LastFailure != nil {
-			code = a.LastFailure.Code
-		}
-	}
-	if code != rows.CodeOptionRejected {
-		t.Fatalf("kiro row cause = %s (row reason %+v), want option_rejected", code, row.Reason)
-	}
-	if out := rows.Describe(code); out.Action == rows.ActionRefresh {
-		t.Fatalf("the row still suggests a retry: %+v", out)
+	for name, script := range map[string]string{
+		// The CLI prints the usage error and exits before reading stdin (the write fails, or stdout ends first).
+		"stderr then exit": "#!/bin/sh\necho \"error: unexpected argument '--agent-engine' found\" >&2\nexit 2\n",
+		// macrevb-1407-3: stdout closes first, the rejection reaches stderr a moment later.
+		"stdout closed before stderr": "#!/bin/sh\nexec 1>&-\nsleep 0.2\necho \"error: unexpected argument '--agent-engine' found\" >&2\nexit 2\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "kiro-cli")
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MODELPLAN_KIRO", bin)
+			p := nativePaths(t)
+			productionConsent(t, "kiro", true)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			r := Read(p, now)
+			var source *SourceStatus
+			for i := range r.Sources {
+				if r.Sources[i].Source == "native:kiro" {
+					source = &r.Sources[i]
+				}
+			}
+			if source == nil || source.ErrorCode != "option_rejected" {
+				t.Fatalf("kiro source after refresh = %+v", source)
+			}
+			row := replayRow(t, r, "kiro", now)
+			if row == nil {
+				t.Fatal("no kiro row")
+			}
+			code := row.Reason.Code
+			for _, a := range row.Accounts {
+				if a.LastFailure != nil {
+					code = a.LastFailure.Code
+				}
+			}
+			if code != rows.CodeOptionRejected {
+				t.Fatalf("kiro row cause = %s (row reason %+v), want option_rejected", code, row.Reason)
+			}
+			// The row says to update the tool, never to retry.
+			if out := rows.Describe(code); out.Action == rows.ActionRefresh || !strings.Contains(out.Text.EN, "update the tool") {
+				t.Fatalf("the row does not point to an update: %+v", out)
+			}
+		})
 	}
 }
 
-// A22: each Antigravity model quota keeps its own short label, also when two models share a word.
+// A22, macrevb-1407-4: each Antigravity model quota keeps its own short label in either order, and a reviewed scope's
+// fixed label (gemini-2.5-flash Flash, rows.ScopeLabel) is never taken by another quota.
 func TestAntigravityScopeNamesAreDistinct(t *testing.T) {
-	used := map[string]bool{}
-	var got []string
-	for _, slug := range []string{"gemini-4-hydrogen", "claude-opus-5.5", "gemini-3.8-flash-high", "gemini-3.7-flash-high", "gpt-oss-120b-medium", "gemini-3.1-pro"} {
-		got = append(got, antigravityScopeName(slug, used))
-	}
-	want := []string{"Hydrog", "Opus", "Flash", "Flash2", "GPT", "Pro"}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("names = %v, want %v", got, want)
+	slugs := []string{"gemini-3.8-flash-high", "claude-opus-5-5", "gemini-2.5-flash", "", "gemini-3.7-flash-high", "gpt-oss-120b-medium", ""}
+	want := map[string]string{"gemini-3.8-flash-high": "Flash2", "claude-opus-5-5": "Opus", "gemini-2.5-flash": "Flash", "gpt-oss-120b-medium": "GPT"}
+	for _, order := range [][]string{slugs, {slugs[6], slugs[5], slugs[4], slugs[3], slugs[2], slugs[1], slugs[0]}} {
+		got := antigravityWindowNames(order)
+		seen := map[string]bool{}
+		for i, name := range got {
+			if seen[name] || name == "" {
+				t.Fatalf("order %v: names %v repeat or are empty", order, got)
+			}
+			seen[name] = true
+			if w, ok := want[order[i]]; ok && order[i] != "gemini-3.8-flash-high" && order[i] != "gemini-3.7-flash-high" && name != w {
+				t.Fatalf("order %v: %s named %s, want %s", order, order[i], name, w)
+			}
+			if order[i] == "gemini-2.5-flash" && name != "Flash" {
+				t.Fatalf("the reviewed Flash lost its label: %v", got)
+			}
+		}
+		if !seen["Model"] || !seen["Model2"] {
+			t.Fatalf("models without a reviewed enum: %v", got)
 		}
 	}
 }
