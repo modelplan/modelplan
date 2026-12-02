@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -76,7 +77,11 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	}
 	// Stderr is read only to name a rejected --agent-engine flag; it is bounded and never shown.
 	stderr := &kiroStderr{}
-	cmd.Stderr = stderr
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderrDone := make(chan struct{})
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -91,13 +96,22 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
+	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
+	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
+	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
+	closedError := func() error {
+		select {
+		case <-stderrDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+		if stderr.rejectedEngineFlag() {
+			// A24: its own code, so the cause survives the common refresh (which keeps only the code).
+			return codeError("option_rejected", kiroEngineRejected)
+		}
+		return codeError("closed", "kiro-cli closed")
+	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
-	var finishOnce sync.Once
-	finish := func() { finishOnce.Do(func() { _ = in.Close(); _ = toolcli.Finish(cmd) }) }
-	defer finish()
-	// A24: a CLI that rejects --agent-engine exits at once with a usage error. Its stderr is complete only after the
-	// process is reaped, and the exit can surface as a failed write or as end of output, so both look after reaping.
-	rejected := func() bool { finish(); return stderr.rejectedEngineFlag() }
+	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
 	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
 	send := func(v any) error {
 		b, _ := json.Marshal(v)
@@ -105,10 +119,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 			if ctx.Err() != nil {
 				return codeError("timeout", "timed out")
 			}
-			if rejected() {
-				return codeError("option_rejected", kiroEngineRejected)
-			}
-			return codeError("closed", "kiro-cli closed")
+			return closedError()
 		}
 		return nil
 	}
@@ -142,10 +153,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if malformed {
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
-		if rejected() {
-			return nil, codeError("option_rejected", kiroEngineRejected)
-		}
-		return nil, codeError("closed", "kiro-cli closed")
+		return nil, closedError()
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
 		"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "modelplan", "version": "1"}}}); err != nil {
