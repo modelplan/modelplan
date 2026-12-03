@@ -1101,28 +1101,38 @@ export const QUEUED_WAIT_MS = (Number(process.env.QUEUED_WAIT_MINUTES) > 0 ? Num
 const mins = (ms) => Math.round(ms / 60000);
 // The first timeout rule that fired for the unfinished jobs of one queue commit, or null. Running time is measured from
 // each job's own started_at; a queued job (GitHub sets its started_at to the time it was queued) is only held to the queued cap.
-export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now()) {
+export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now(), jobs = []) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
   const suites = new Map(counted.map((r) => [r.check_suite_id, r]).filter(([id]) => id != null));
-  const seen = new Set();
+  const covered = new Set(); // runs with any per-job evidence: their own jobs decide, never the workflow's age
   const t = (x) => Date.parse(x);
   const fired = [];
+  const judge = (name, status, since) => {
+    if (!Number.isFinite(since)) return; // an unknown job start is never replaced by the workflow's time
+    if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
+    else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  };
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
-    if (!run || c.status === "completed") continue;
-    seen.add(c.check_suite.id);
-    const since = t(c.started_at ?? run.created_at);
-    if (!Number.isFinite(since)) continue;
-    if (c.status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${c.name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
-    else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${c.name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
+    if (!run) continue;
+    covered.add(run);
+    if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
+  }
+  // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
+  // after its upstream finished): it counts too, from its own created_at.
+  const seenJobs = new Set();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
+    if (seenJobs.has(j.id ?? j)) continue;
+    seenJobs.add(j.id ?? j);
+    covered.add(r);
+    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
   }
   for (const r of counted) {
-    if (r.status === "completed" || seen.has(r.check_suite_id)) continue;
-    // no job list for this run: queued runs get the queued cap, started runs the running cap
-    const queued = r.status !== "in_progress";
-    const since = t(queued ? r.created_at : (r.run_started_at ?? r.created_at));
-    const cap = queued ? QUEUED_WAIT_MS : GROUP_WAIT_MS;
-    if (Number.isFinite(since) && now - since > cap) fired.push(`${queued ? "queued" : "running"} cap: run ${r.name} ${queued ? "queued" : "running"} ${mins(now - since)} min (cap ${mins(cap)} min)`);
+    // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
+    // run without job records has no job start to measure, so it is not timed here.
+    if (r.status === "completed" || r.status === "in_progress" || covered.has(r)) continue;
+    const since = t(r.created_at);
+    if (Number.isFinite(since) && now - since > QUEUED_WAIT_MS) fired.push(`queued cap: run ${r.name} queued ${mins(now - since)} min (cap ${mins(QUEUED_WAIT_MS)} min)`);
   }
   return fired.length ? fired.join("; ") : null;
 }
@@ -1321,7 +1331,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
-    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now);
+    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
     // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
