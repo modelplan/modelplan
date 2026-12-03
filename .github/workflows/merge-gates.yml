@@ -7,6 +7,8 @@
 # issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
 # The evaluator checks out the default branch's rules.
 name: merge-gates
+# A runner probe (D547) is named by its nonce so the coordinator finds its own run and never another dispatch; every other run keeps the default name.
+run-name: "${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id) || '' }}"
 on:
   issue_comment:
     types: [created, edited, deleted]
@@ -57,6 +59,10 @@ on:
         description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status, ignores pr and group_sha"
         type: boolean
         default: false
+      probe_id:
+        description: "Nonce that names a runner probe's run (run-name); unused otherwise"
+        type: string
+        default: ""
 permissions:
   contents: read
   statuses: write

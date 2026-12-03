@@ -483,5 +483,5 @@ keeps its original route; start a new evaluation after changing the variable.
 A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
 evaluator's GitHub API path works (reads one commit status with the job token), posts no status and ignores `pr` and
 `group_sha`; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
-group gates carry no such input, so their routing never changes. `scripts/workflow-policy.mjs`
+group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.

@@ -2579,16 +2579,19 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
 // evaluator's API path; nothing else about the routing changes and no status is ever posted.
 test("D547: runner_probe is a boolean dispatch input that only widens the dispatch routing, and the policy accepts exactly that route", async () => {
   const text = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
-  assert.match(text, /\n      runner_probe:\n        description: .*\n        type: boolean\n        default: false\n/);
+  assert.match(text, /\n      runner_probe:\n        description: .*\n        type: boolean\n        default: false\n      probe_id:\n        description: .*\n        type: string\n        default: ""\n/);
+  // the run is named by its nonce for a probe only; every other run falls back to the default name
+  assert.match(text, /\nrun-name: "\$\{\{ inputs\.runner_probe && format\('merge-gates runner probe \{0\}', inputs\.probe_id\) \|\| '' \}\}"\n/);
   assert.deepEqual(workflowProblems(text, ".github/workflows/merge-gates.yml"), []);
   const { MERGE_GATES_EXPR } = await import("../workflow-policy.mjs");
   assert.ok(MERGE_GATES_EXPR.includes("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')"));
   // the probe still needs main's definition: a dispatch from another ref stays hosted
   assert.ok(MERGE_GATES_EXPR.startsWith("${{ github.ref == 'refs/heads/main' && ("));
   assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
-  // the input is used in exactly one place, the route: the job condition and concurrency groups never mention it
+  // the input is used in exactly two places, the run name and the route: the job condition and concurrency groups never mention it
   const body = text.replace(/^\s*#.*$/gm, "");
-  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 1);
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 2);
+  assert.equal(body.split("\n").filter((l) => /inputs\.runner_probe/.test(l) && !/^run-name:|^    runs-on:/.test(l)).length, 0);
   // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
   assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
   assert.ok(workflowProblems(text.replace("github.ref == 'refs/heads/main' && (inputs", "(inputs"), ".github/workflows/merge-gates.yml").length > 0);
@@ -2616,7 +2619,7 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
     child.on("close", (code) => ok({ code, out }));
   });
   try {
-    for (const inputs of [{ runner_probe: true }, { runner_probe: "true" }, { runner_probe: true, pr: "5", group_sha: "b".repeat(40) }]) {
+    for (const inputs of [{ runner_probe: true }, { runner_probe: "true", probe_id: "gp1" }, { runner_probe: true, pr: "5", group_sha: "b".repeat(40) }]) {
       calls.length = 0;
       const r = await probe(inputs);
       assert.equal(r.code, 0, r.out);
