@@ -40,7 +40,7 @@ export type HostMessage = Header & (
   /** D474 decision 3 (#1289): the subscription keys that have had a good reading on this Mac (seen-subscriptions.json). */
   {readonly type:'seen'; readonly ids:readonly string[]} |
   /** b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts; sent even before any subscription exists. */
-  {readonly type:'detected'; readonly tools:readonly DetectedTool[]});
+  {readonly type:'detected'; readonly tools:readonly DetectedTool[]; readonly idle?:boolean});
 /** D466: one announcement's news clock as the host keeps it (`DockNewsClock`, key eventID#status). */
 export interface NewsItem {readonly id:string;readonly status:'announced'|'confirmed';readonly untilUnixMs:string|null}
 export interface CockpitView {
@@ -76,7 +76,8 @@ export interface CockpitView {
   /** D474 decision 3: the host's seen subscriptions; columns appear only for these or a good reading now. */
   seen?(ids:readonly string[]):void;
   /** b8-owner-55: the host's detection list; the empty state names a detected tool and opens its Settings row. */
-  detected?(tools:readonly DetectedTool[]):void;
+  /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
+  detected?(tools:readonly DetectedTool[],idle?:boolean):void;
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -143,7 +144,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     // D474 decision 3: at most 64 member keys, no repeats (tests/shared/seen-subscriptions.json pins the contract).
     case 'seen': if(!keys(['ids'])||!Array.isArray(m.ids)||m.ids.length>64||!m.ids.every(k=>k!=='all'&&validScope(k))||new Set(m.ids).size!==m.ids.length) return no('seen.fields'); break;
     // b8-owner-55: at most 32 tools, unique lowercase ids, short printable names.
-    case 'detected': if(!keys(['tools'])||!validDetection(m.tools)) return no('detected.fields'); break;
+    case 'detected': if(!keys(['tools'],['idle'])||!validDetection(m.tools)||(m.idle!==undefined&&typeof m.idle!=='boolean')) return no('detected.fields'); break;
     default:return no('msg.type');
   }
   return m as unknown as HostMessage;
@@ -327,7 +328,7 @@ export class CockpitBridge {
         this.view.seen?.(m.ids);this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'detected':
         // No receipt: the page only reads it. Only a tool the host named as detected may be asked for by name.
-        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools);this.sequence=BigInt(m.sequence);return true;
+        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true);this.sequence=BigInt(m.sequence);return true;
       default:return this.no('recv.type');
     }
   }

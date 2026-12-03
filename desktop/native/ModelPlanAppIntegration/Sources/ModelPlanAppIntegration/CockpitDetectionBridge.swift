@@ -31,14 +31,18 @@ import ModelPlanSettings
         }
         return result
     }
+    /// No tool reads, so the engine refuses the cockpit query (it needs at least one allowed scope) and no display will come.
+    static func isIdle(settingsTools: [String], isReading: (String) -> Bool) -> Bool { !settingsTools.contains(where: isReading) }
     func refresh() {
         let entries: [(tool: String, detected: Bool)] = controller.settingsTools.map { (tool: $0.tool, detected: $0.detected) }
         guard let tools = Self.tools(settingsTools: entries, hasFacts: controller.facts != nil,
                                      isReading: { [controller] in controller.isToolReading($0) }) else {
             // A consent or store clear dropped the facts: the page forgets the tools it could name until new facts arrive.
             if coordinator?.detectedTools != nil { coordinator?.detectedTools = [] }
+            coordinator?.detectedIdle = false
             return
         }
         coordinator?.detectedTools = tools
+        coordinator?.detectedIdle = Self.isIdle(settingsTools: entries.map(\.tool), isReading: { [controller] in controller.isToolReading($0) })
     }
 }

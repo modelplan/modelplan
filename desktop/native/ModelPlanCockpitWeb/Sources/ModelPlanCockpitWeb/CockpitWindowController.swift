@@ -1702,14 +1702,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// b8-owner-55 (D549): the tools this Mac has (the engine's consent facts), for the empty state. Nil until the app sets it.
   private var detectedWanted: [CockpitDetectedTool]?
   private var detectedSentValue: [CockpitDetectedTool]?
+  private var detectedIdleWanted = false, detectedIdleSent = false
+  public func setDetectedIdle(_ idle: Bool) { detectedIdleWanted = idle; publishDetected() }
   public func setDetected(_ tools: [CockpitDetectedTool]) {
     detectedWanted = Array(tools.prefix(32)); publishDetected()
   }
   private func publishDetected(force: Bool = false) {
     guard let wanted = detectedWanted, (web == nil || web?.superview != nil), bridge.ready, !bridge.blocked, !ending,
-      force || wanted != detectedSentValue,
-      let raw = try? bridge.detected(wanted) else { return }
-    detectedSentValue = wanted
+      force || wanted != detectedSentValue || detectedIdleWanted != detectedIdleSent,
+      let raw = try? bridge.detected(wanted, idle: detectedIdleWanted) else { return }
+    detectedSentValue = wanted; detectedIdleSent = detectedIdleWanted
     send(raw, coalesce: "detected", onRejected: { [weak self] in self?.detectedSentValue = nil; return true },
          onFailed: { [weak self] in self?.detectedSentValue = nil }, dropped: { [weak self] in self?.detectedSentValue = nil })
   }

@@ -324,6 +324,8 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .mfd-page .fr-guide p{margin:0}
 .mfd-page .fr-alerts{flex:none;height:30px;line-height:30px;color:var(--lcd-muted);border-bottom:1px solid var(--lcd-rule)}
 .mfd-page .fr-body,.mfd-page .fr-details{margin:auto 0;display:flex;flex-direction:column;gap:6px;min-height:0}
+/* macrevb-1463-2: the details pane fills the room under the alert slot; the tool list scrolls, the doctor line and its Copy key never clip. */
+.mfd-page .fr-details{margin:0;flex:1 1 0;padding-top:4px}.mfd-page .fr-details>:not(.fr-tools){flex:none}
 .mfd-page .fr-page{justify-content:center}
 .mfd-page .fr-title{font:500 13px/1.3 var(--f-lcd);color:var(--lcd-ink)}
 .mfd-page .fr-text,.mfd-page .fr-support{color:var(--lcd-ink-2)}.mfd-page .fr-support,.mfd-page .fr-h{color:var(--lcd-muted)}
@@ -335,7 +337,7 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .mfd-page :is(.fr-link,.fr-more,.fr-copy):hover{color:var(--lcd-ink)}
 .mfd-page :is(.fr-primary,.fr-link,.fr-more,.fr-copy):focus-visible{outline:2px solid var(--gold-lcd,#f6d38a);outline-offset:2px}
 .mfd-page .fr-foot{flex:none;display:flex;justify-content:space-between;padding-bottom:4px;font-size:10px}
-.mfd-page .fr-tools{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.mfd-page .fr-tools{list-style:none;margin:0;padding:0;display:grid;gap:2px;align-content:start;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .mfd-page .fr-tool{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:8px;color:var(--lcd-muted)}.mfd-page .fr-tool.on{color:var(--lcd-ink)}
 .mfd-page .fr-cmd{display:flex;align-items:center;gap:10px}
 .mfd-page .fr-code{font:500 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--lcd-ink);background:var(--lcd-ghost);border-radius:4px;padding:5px 8px;user-select:all}

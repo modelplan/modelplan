@@ -659,10 +659,13 @@ public final class CockpitBridgeState {
   /// b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts, so the empty cockpit can name a detected
   /// tool. At most 32, unique lowercase ids, short printable names. No receipt: the page only reads it. The ids marked
   /// detected are the only tools an `openSettingsRow` action may name afterwards.
-  public func detected(_ tools: [CockpitDetectedTool]) throws -> String {
+  public func detected(_ tools: [CockpitDetectedTool], idle: Bool = false) throws -> String {
     guard ready, !blocked else { throw CockpitBridgeError.unavailable }
     guard tools.count <= 32, Set(tools.map(\.id)).count == tools.count, tools.allSatisfy(\.isValid) else { throw CockpitBridgeError.invalidMessage }
-    let raw = try envelope("detected", extra: ["tools": tools.map { ["id": $0.id, "name": $0.name, "detected": $0.detected] as [String: Any] }])
+    var extra: [String: Any] = ["tools": tools.map { ["id": $0.id, "name": $0.name, "detected": $0.detected] as [String: Any] }]
+    // macrevb-1463-1: no reading path is allowed, so the engine will not answer; the page shows the guide, not "Reading".
+    if idle { extra["idle"] = true }
+    let raw = try envelope("detected", extra: extra)
     detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
     return raw
   }

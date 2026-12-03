@@ -59,6 +59,8 @@ import ModelPlanWire
   /// b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts (sent on load and on change), so the
   /// empty cockpit can name a detected tool and open its Settings row.
   func setDetected(_ tools: [CockpitDetectedTool])
+  /// macrevb-1463-1: true while no reading path is allowed (the engine refuses the cockpit query); sent with the detection list.
+  func setDetectedIdle(_ idle: Bool)
   /// macrevb-1104-8: a screen request the page holds and has not delivered yet.
   var heldPluginScreen: String? { get }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
@@ -92,6 +94,7 @@ public extension CockpitPageSurface {
   func setNews(_ items: [CockpitNewsItem]) {}
   func setSeen(_ ids: [String]) {}
   func setDetected(_ tools: [CockpitDetectedTool]) {}
+  func setDetectedIdle(_ idle: Bool) {}
   var heldPluginScreen: String? { nil }
 }
 extension CockpitWindowController: CockpitPageSurface {}
@@ -164,6 +167,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Nil (no consent facts yet) sends nothing.
   public var detectedTools: [CockpitDetectedTool]? {
     didSet { if detectedTools != oldValue, let detectedTools { page?.setDetected(detectedTools) } }
+  }
+  /// macrevb-1463-1: no reading path is allowed on this Mac, so the cockpit query is refused and no display will come.
+  public var detectedIdle = false {
+    didSet { if detectedIdle != oldValue { page?.setDetectedIdle(detectedIdle) } }
   }
   /// D466: announcements the open cockpit drew for the first time; the app records them (`recordNewsLook`).
   public var onNewsLook: (([CockpitNewsLookEvent]) -> Void)?
@@ -425,7 +432,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
     if let seenIDs { newPage.setSeen(seenIDs) }
-    if let detectedTools { newPage.setDetected(detectedTools) }
+    if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }

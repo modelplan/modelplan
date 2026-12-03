@@ -203,7 +203,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  }
  const bilingual=(e:HTMLElement,en:string,zh:string)=>{e.dataset.en=en;e.dataset.zh=zh;return e;};
  // b8-owner-55: the host's detection list (`detected`); the empty quota table and the MFD guide name what it found.
- let detection:readonly DetectedTool[]=[];
+ let detection:readonly DetectedTool[]=[],detectionIdle=false;
  // The same destination as the Overview's key, as a text link. With accounts read but none shown here (every subscription
  // unticked for the widget), the link opens Settings › Subscriptions as before (CKP-SHELL-39).
  const emptyLines=()=>{const en=engineEmptyLines((k,v)=>ht('en',k,v),detection),zh=engineEmptyLines((k,v)=>ht('zh-CN',k,v),detection),now=locale==='en'?en:zh;
@@ -398,11 +398,11 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   nextDeadline(){if(!lastData)return null;const own=minDeadline(minDeadline(nextDeadline(lastData,lastRenderedAt),newsClock.nextChange(drawnNews(lastData,lastRenderedAt),lastRenderedAt)),holdEnds()),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
   expire(now){expireHold(now);},
   tick(now){if(expireHold(now))return;refreshDeadlines(now);},
-  clear(){forgetSeenSubscriptions();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();setEmpty('cleared');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
+  clear(){forgetSeenSubscriptions();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();setEmpty('cleared');if(detectionIdle)setEmpty('empty');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
   active(value,now){const was=active;active=value;plugins.setInteractive(value);root.dataset.active=String(value);if(!value)finishShutter();frame.settings.disabled=!value;shellControls();if(!value){deck.cancelPress();stop();caution.classList.remove('flash');help.hide();}else if(!was&&lastData){if(now!==undefined)lastRenderedAt=now;syncCaution(lastData,lastRenderedAt);expireHold(now);}},
   news(items){newsClock.host(items);if(lastData)refreshDeadlines(lastRenderedAt);},
   seen(ids){if(setSeenSubscriptions(ids)&&lastData)renderData(lastData,lastRenderedAt);},
-  detected(tools){detection=tools;deck.detection(tools);const box=root.dataset.engineEmpty==='true'?frame.engine.querySelector<HTMLElement>('.ec-empty-box'):null;if(box){box.dataset.detected=String(foundTools(tools).length);box.replaceChildren(...emptyLines());}},
+  detected(tools,idle=false){detection=tools;detectionIdle=idle;/* macrevb-1463-1: nothing is allowed to be read, so no display will come: with none shown, the guide replaces "Reading" */if(idle&&!lastData&&root.dataset.engineEmpty!=='true')setEmpty('empty');else if(!idle&&!lastData&&root.dataset.engineEmpty==='true')setEmpty('waiting');deck.detection(tools);const box=root.dataset.engineEmpty==='true'?frame.engine.querySelector<HTMLElement>('.ec-empty-box'):null;if(box){box.dataset.detected=String(foundTools(tools).length);box.replaceChildren(...emptyLines());}},
   visible(value){root.dataset.visible=String(value);plugins.setVisible(value);if(value!==pageShown){pageShown=value;painted=false;armWait();}if(present!==value)newsClock.present(value,lastRenderedAt);if(value&&!present)openLook=true;present=value;},
   plugins(raw){return plugins.applyHostState(raw);},
   pluginData(id,data){return plugins.deliver(id,data);},

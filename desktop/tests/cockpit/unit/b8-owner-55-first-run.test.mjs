@@ -17,12 +17,12 @@ const zh=tr('zh-CN'),en=tr('en');
 const codex={id:'codex',name:'Codex',detected:true},claude={id:'claude',name:'Claude Code',detected:false},gemini={id:'gemini',name:'Gemini CLI',detected:false},
  cursor={id:'cursor',name:'Cursor',detected:false},zai={id:'zai',name:'ZCode',detected:true};
 function bridge(){
- const events=[],got=[];let id=100;
- const view={clear(){},render(){},nextDeadline(){return null;},tick(){},configure(){},updateAppearance(){},shell(){},active(){},detected(tools){got.push(tools);}};
+ const events=[],got=[],idle=[];let id=100;
+ const view={clear(){},render(){},nextDeadline(){return null;},tick(){},configure(){},updateAppearance(){},shell(){},active(){},detected(tools,i){got.push(tools);idle.push(i);}};
  const b=new CockpitBridge(pageId,source.origin,v=>events.push(JSON.parse(v)),view,()=>`00000000-0000-4000-8000-${String(++id).padStart(12,'0')}`);
  const send=commands();b.documentHidden(false);b.ready();assert.equal(b.receive(send('load',{appearance,shell}),source),true);
  assert.equal(b.receive(send('visibility',{visible:true,occluded:false,key:true}),source),true);
- return {b,send,got,actions:()=>events.filter(e=>e.type==='action')};
+ return {b,send,got,idle,actions:()=>events.filter(e=>e.type==='action')};
 }
 
 test('detected: a valid list reaches the view; malformed lists are refused',()=>{
@@ -34,6 +34,15 @@ test('detected: a valid list reaches the view; malformed lists are refused',()=>
   assert.equal(f.b.receive(f.send('detected',{tools}),source),false,JSON.stringify(tools).slice(0,60));
  assert.equal(f.b.receive(f.send('detected',{tools:[codex],at:'1'}),source),false,'extra fields are refused');
  assert.equal(validDetection([codex,claude]),true);
+});
+
+test('detected: idle is an optional boolean the view receives (macrevb-1463-1)',()=>{
+ const f=bridge();
+ assert.equal(f.b.receive(f.send('detected',{tools:[claude],idle:true}),source),true);
+ assert.equal(f.idle.at(-1),true);
+ assert.equal(f.b.receive(f.send('detected',{tools:[claude]}),source),true);
+ assert.equal(f.idle.at(-1),false);
+ for(const idle of ['yes',1,null])assert.equal(f.b.receive(f.send('detected',{tools:[claude],idle}),source),false,String(idle));
 });
 
 test('openSettingsRow: only supported, detected or a tool the host named as detected crosses',()=>{
@@ -54,6 +63,14 @@ test('connect target: the supported list, one named tool, or the detected sectio
  assert.deepEqual(connectTarget(en,[codex,zai,claude]),{key:'detected',label:'Connect found tools (2) ›'});
  assert.deepEqual(engineEmptyLines(zh,[]),{title:'还没有订阅',text:'登录一个编程工具后会自动出现。'});
  assert.equal(engineEmptyLines(zh,[codex]).title,'检测到 Codex，还没连接');
+});
+
+test('details: the tool list scrolls on its own, the doctor line and Copy sit outside it (macrevb-1463-2)',()=>{
+ const six=[codex,zai,claude,gemini,cursor,{id:'kiro',name:'Kiro',detected:false}];
+ const html=guidePageHTML('overview',en,six,true);
+ const list=html.indexOf('class="fr-tools"'),end=html.indexOf('</ul>'),cmd=html.indexOf('class="fr-cmd"');
+ assert.ok(list>0&&end>list&&cmd>end,'the command follows the list, outside it');
+ assert.match(html.slice(end),/data-fr-copy/);
 });
 
 test('overview: one primary key, the doctor command only under details; other pages: a sentence and a link',()=>{
