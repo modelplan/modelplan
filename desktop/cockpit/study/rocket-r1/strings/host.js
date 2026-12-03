@@ -93,6 +93,7 @@ register('host', {
   helpNote15: ['prose', '会话记录：运行中的在前，按一行查看详情。', 'Session record: running sessions come first; press a row for details.'],
   helpNote16: ['prose', '喷口光：表示这个订阅正在用，不表示额度告警。', 'Glow: this subscription is working now; it does not mean an alert.'],
   helpNote17: ['prose', '灯 = 有会话在跑', 'Lamp = a session is running'],
+  helpNote18: ['prose', '点点 = 时间进度', 'Dots = time'],
   idleHead: ['line', '现在没有会话在跑 · 最近', 'Nothing running · recent'],
   alStale: ['alert', '{s} · 上次读数', '{s} · Last reading'],
   alStaleAge: ['alert', '{s} · 上次读数 {age}前', '{s} · Last reading {age} ago'],
