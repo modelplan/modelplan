@@ -93,7 +93,7 @@ test('CKP-FAD-52 an unaliased long model name and a long usage line stay within 
  const long=card(page,'Future');
  await expect(long).toHaveCount(1);
  for(const line of await lines(long))expect([...line].length,line).toBeLessThanOrEqual(9);
- expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted · Max');
+ expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted · Price not published · Max');
  for(const ch of await page.locator('.fd-ch:not(.empty)').all())for(const line of await lines(ch))expect([...line].length,line).toBeLessThanOrEqual(9);
 });
 
@@ -298,10 +298,10 @@ test('G3-134 an unlisted model with a readable name gets a card: its name, "Unli
  const card3=card(page,'Sol 6.2');
  await expect(card3).toHaveCount(1);
  await expect(card3.locator('.fd-strip')).toHaveAttribute('data-card','unlisted');
- expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted','Max']);
+ expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted','No price','Max']);
  await expect(card3.locator('.fd-cap')).toBeHidden();
  await expect(card3.locator('.fd-indicator')).toHaveAttribute('data-state','used'); // its session is idle
- expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted · Max');
+ expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted · Price not published · Max');
  // macrevb-1052-5: no lever means no slider: out of the keyboard and accessibility trees, no out-of-range aria-valuenow.
  const slider=card3.locator('.fd-travel');
  await expect(slider).toBeHidden();await expect(slider).toHaveAttribute('tabindex','-1');await expect(slider).not.toHaveAttribute('role','slider');
