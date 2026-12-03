@@ -144,6 +144,143 @@ func TestReview1413KeychainFailureBeforeResolutionKeepsReading(t *testing.T) {
 	})
 }
 
+// macrevb-1413-7 (invariant: a projection only shows readings from the account it is for): after a
+// resolved switch from account A to account B whose quota read fails, B reseals its values before it
+// has a good reading. The unresolved stamp stands for B, the account last resolved, so A's cached
+// reading never returns: not after the reseal, not after a settling read that times out at the
+// Keychain, and not later within A's 24 h keep.
+func TestReview1413OldLoginReappearsAfterNewAccountReseal(t *testing.T) {
+	t.Cleanup(lcRestart)
+	cache, dir, key, fake, fault, read, t0 := review1413KeychainSetup(t)
+	other := "review-1413-other"
+	review1413SignIn(t, dir, key, other)
+	fault(lcHTTP5xx)
+	read(t0.Add(3 * time.Minute))
+	review1413NoReading(t, cache, "resolved switch", t0.Add(4*time.Minute))
+	review1413Reseal(t, dir, key, other)
+	if r := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()).ZCodeLoginRoute; r != "selected_unresolved" {
+		t.Fatalf("fixture: the new account's reseal left route %q, want selected_unresolved", r)
+	}
+	review1413NoReading(t, cache, "new account resealed", t0.Add(5*time.Minute))
+	fake.status = "timeout"
+	read(t0.Add(6 * time.Minute))
+	review1413NoReading(t, cache, "new account resealed, keychain failed", t0.Add(7*time.Minute))
+	review1413NoReading(t, cache, "new account resealed, 90 minutes later", t0.Add(90*time.Minute))
+}
+
+// macrevb-1413-7, general invariant: whatever sequence of sign-ins, reseals and failed reads ZCode
+// goes through, a projection that shows windows shows only the account last resolved, and only when
+// that account's own good reading is on file. Each sequence ends in an unresolved stamp (the only
+// state in which a reading is held); the controls show the same account's reading is still held.
+func TestReview1413ProjectionShowsOnlyItsOwnAccount(t *testing.T) {
+	type step struct {
+		name string
+		do   func(dir string, key []byte, fake *fakeKeychain, fault func(lcFault), read func(time.Time), at time.Time)
+	}
+	signIn := func(user string) step {
+		return step{"sign in " + user, func(dir string, key []byte, _ *fakeKeychain, _ func(lcFault), _ func(time.Time), _ time.Time) {
+			review1413SignIn(t, dir, key, user)
+		}}
+	}
+	reseal := func(user string) step {
+		return step{"reseal " + user, func(dir string, key []byte, _ *fakeKeychain, _ func(lcFault), _ func(time.Time), _ time.Time) {
+			review1413Reseal(t, dir, key, user)
+		}}
+	}
+	// Every read step reaches the Keychain operation (steps are 21 minutes apart, past the read schedule after one failure).
+	reached := func(fake *fakeKeychain, read func(time.Time), at time.Time) {
+		calls := fake.calls.Load()
+		read(at)
+		if fake.calls.Load() == calls {
+			t.Fatal("fixture: the read never reached the Keychain operation")
+		}
+	}
+	failedRead := step{"read, quota request fails", func(_ string, _ []byte, fake *fakeKeychain, fault func(lcFault), read func(time.Time), at time.Time) {
+		fake.status = ""
+		fault(lcHTTP5xx)
+		reached(fake, read, at)
+	}}
+	keychainTimeout := step{"read, keychain times out", func(_ string, _ []byte, fake *fakeKeychain, _ func(lcFault), read func(time.Time), at time.Time) {
+		fake.status = "timeout"
+		reached(fake, read, at)
+	}}
+	cases := []struct {
+		name  string
+		steps []step
+		held  bool // the original account's reading may show at the end
+	}{
+		{"same account reseal (control)", []step{keychainTimeout}, true},
+		{"same account reseal, failed read (control)", []step{failedRead, reseal(zcodeIdentityCanary), keychainTimeout}, true},
+		{"switch, failed read, reseal", []step{signIn("b"), failedRead, reseal("b")}, false},
+		{"switch, failed read, reseal, keychain timeout", []step{signIn("b"), failedRead, reseal("b"), keychainTimeout}, false},
+		{"switch, keychain timeout, reseal, failed read, reseal", []step{signIn("b"), keychainTimeout, reseal("b"), failedRead, reseal("b"), keychainTimeout}, false},
+		{"switch twice, failed reads, reseal", []step{signIn("b"), failedRead, signIn("c"), failedRead, reseal("c")}, false},
+		{"switch and back, failed reads, reseal", []step{signIn("b"), failedRead, signIn(zcodeIdentityCanary), failedRead, reseal(zcodeIdentityCanary)}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Cleanup(lcRestart)
+			cache, dir, key, fake, fault, read, t0 := review1413KeychainSetup(t)
+			at := t0.Add(2 * time.Minute)
+			for _, s := range c.steps {
+				at = at.Add(21 * time.Minute)
+				s.do(dir, key, fake, fault, read, at)
+				review1413OnlyOwnAccount(t, cache, s.name, at.Add(30*time.Second))
+			}
+			if r := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()).ZCodeLoginRoute; r != "selected_unresolved" {
+				t.Fatalf("fixture: the sequence ended on route %q, want selected_unresolved", r)
+			}
+			if c.held {
+				review1413Held(t, cache, "end", at.Add(time.Minute))
+			} else {
+				review1413NoReading(t, cache, "end", at.Add(time.Minute))
+			}
+		})
+	}
+}
+
+// review1413OnlyOwnAccount: a projection that shows ZCode windows shows the good reading filed under
+// the account the sign-in last resolved to.
+func review1413OnlyOwnAccount(t *testing.T, cache, step string, at time.Time) {
+	t.Helper()
+	s := b861Observe(t, cache, step, at)
+	shown := false
+	for _, a := range s.Accounts {
+		shown = shown || a.Windows != 0
+	}
+	if !shown {
+		return
+	}
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	g, ok := p.ReaderAccessGrant("zai")
+	st := loadZaiConfigState(cache)
+	if !ok || st.Good == nil || !zcodeLastResolvedIsGood(cache, g.Generation, st.GoodGeneration) {
+		t.Fatalf("%s: windows shown that are not the last resolved account's reading: %+v", step, s)
+	}
+}
+
+// review1413SignIn replaces the sign-in with another account's profile and key, sealed for the Keychain.
+func review1413SignIn(t *testing.T, dir string, key []byte, user string) {
+	t.Helper()
+	review1284Edit(t, dir, "credentials.json", func(m map[string]any) {
+		for k := range m {
+			delete(m, k)
+		}
+		profile, _ := json.Marshal(map[string]any{"user_id": user})
+		m["oauth:zai:user_info"] = zcodeTestEncryptV2(t, string(profile), key)
+		m["account-provider:coding-plan:account:zai-individual-coding-plan:account:"+user+":api-key"] = zcodeTestEncryptV2(t, "key-of-"+user, key)
+	})
+}
+
+// review1413Reseal seals the same account's profile again (a new nonce): the projection cannot name it.
+func review1413Reseal(t *testing.T, dir string, key []byte, user string) {
+	t.Helper()
+	review1284Edit(t, dir, "credentials.json", func(m map[string]any) {
+		profile, _ := json.Marshal(map[string]any{"user_id": user})
+		m["oauth:zai:user_info"] = zcodeTestEncryptV2(t, string(profile), key)
+	})
+}
+
 // macrevb-1413-1: a moved ZCode route generation is planned at the one-minute floor by the desktop
 // planner (PlanScopeRefresh) and the CLI due check (NativeDue), not behind the old deadlines, and the
 // executor then sends the request. One read per generation: the settled generation is not re-read early.

@@ -265,7 +265,7 @@
         }
       ],
       "replay": {
-        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile' -count=1",
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile|TestReview1413OldLoginReappearsAfterNewAccountReseal|TestReview1413ProjectionShowsOnlyItsOwnAccount' -count=1",
         "cases": [
           "testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"
         ]

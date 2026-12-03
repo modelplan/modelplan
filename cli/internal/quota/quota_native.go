@@ -1189,6 +1189,13 @@ func zcodeHeldReading(p Paths, ctx context.Context, now time.Time, failed codexb
 	if s.Good == nil || s.GoodGeneration == "" || s.Good.ObservedAt.IsZero() || now.Sub(s.Good.ObservedAt) > zcodeKeep || s.Good.ObservedAt.After(now.Add(5*time.Minute)) {
 		return codexbarEntry{}, false
 	}
+	// macrevb-1413-7: an unresolved stamp proves nothing about the account, so the account it stands
+	// for is the one most recently resolved (by a read that opened the store, or by a projection that
+	// could name it). Only that account's own reading is held: after a resolved switch to another
+	// account, a later reseal of the new account never brings back the previous account's reading.
+	if !zcodeLastResolvedIsGood(p.Cache, g.Generation, s.GoodGeneration) {
+		return codexbarEntry{}, false
+	}
 	e := zaiConfigCachedEntryScope(s, now, s.GoodGeneration, zaiConfigScope(ctx))
 	if len(e.Windows) == 0 {
 		return codexbarEntry{}, false
@@ -1202,6 +1209,20 @@ func zcodeHeldReading(p Paths, ctx context.Context, now time.Time, failed codexb
 	}
 	e.Status, e.ErrorCode, e.Error = "error", code, zcodeHeldReadingReason
 	return e, true
+}
+
+// zcodeLastResolvedIsGood: the last account ZCode's sign-in resolved to (zcodeLastStamp, written by
+// every read that opened the store and every projection that named the account), under the current
+// grant's consent prefix, is the account the good reading was filed under. No resolved account on
+// record proves nothing, so nothing is held.
+func zcodeLastResolvedIsGood(cache, generation, goodGeneration string) bool {
+	const marker = ":zcode-login:"
+	i := strings.Index(generation, marker)
+	last := zcodeLastStamp(cache)
+	if i < 0 || last == "" || strings.HasPrefix(last, zcodeUnresolved) {
+		return false
+	}
+	return readerGenerationID(generation[:i+len(marker)]+last) == goodGeneration
 }
 
 // readingKeep is how long a provider's last good reading may be shown, marked stale: 24 hours on
