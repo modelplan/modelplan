@@ -133,6 +133,17 @@ test('D413 the big screen: the four-card grid on the draw hook, redrawn by readi
  await expect(screen).toHaveCount(0);
 });
 
+test('D548 each ring fades along its arc: the head segment is brighter than the start, nothing animates',async({page})=>{
+ const {push}=await open(page);
+ expect(await push([reading(T0,{cpuUser:51,cpuSystem:25}),reading(T0+5000,{cpuUser:51,cpuSystem:25})])).toBe(true);
+ await expect(column(page).locator('[data-arc="cpu"]')).toHaveAttribute('data-value','76');
+ const fade=await page.evaluate(()=>[...document.querySelectorAll('.pl-col[data-plugin="resources"] .pl-radar [data-arc]')].map(a=>{
+  const s=[...a.querySelectorAll('[data-seg]')].map(p=>Number(p.getAttribute('stroke-opacity')));
+  return {id:a.dataset.arc,n:s.length,start:s[0],head:s[s.length-1],anim:a.querySelectorAll('animate,animateTransform').length+document.getAnimations().length};}));
+ for(const a of fade){expect(a.n,a.id).toBeGreaterThan(5);expect(a.head,a.id).toBe(1);expect(a.start,a.id).toBeCloseTo(0.15,2);expect(a.head,a.id).toBeGreaterThan(a.start);}
+ expect(fade.every(a=>a.anim===0)).toBe(true);
+});
+
 test('macrevb-1096-2 turning the plugin off and on (Settings or page Remove/Add) clears readings until a fresh sample',async({page})=>{
  const {push,receive,send}=await open(page);
  expect(await push([reading(T0,{cpuUser:71,cpuSystem:25}),reading(T0+5000,{cpuUser:71,cpuSystem:25})])).toBe(true);
