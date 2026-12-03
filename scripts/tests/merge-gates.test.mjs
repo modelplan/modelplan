@@ -1973,8 +1973,8 @@ const gjob = (name, conclusion = "success") => ({ name, conclusion });
 const guiJobs = [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)")];
 // What a green run's gui-scope recorded (the notice evaluate.mjs reads back): by default exactly the ring PR's classes.
 const ringRecord = R.requiredGuiClasses([RING], [guiMap]).join(",");
-const evalGate = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, ownerGui });
+const evalGate = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null, guiMapError = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, guiMapError, ownerGui });
 
 // D547: the detailed PR GUI run judgement (prGuiState) is informational now; these helpers test it directly.
 const evalGui = ({ files = [file(RING)], runs = greenCi, maps = [guiMap], p = pr(), ownerGui = null } = {}) => {
@@ -1990,6 +1990,25 @@ test("D547: a PR head is never held for a PR GUI run; a failed one is only an in
   const failed = evalGate({ runs: [...greenCi, guiRun("failure")] });
   assert.equal(failed.state, R.SUCCESS);
   assert.match(failed.why, /PR GUI run failure/);
+});
+
+test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never blocks the PR status; group evaluation stays strict", async () => {
+  const bad = [["unreadable", async () => { throw new Error("HTTP 503"); }], ["malformed", async () => GM.parseMap("{not json", "head:map")]];
+  for (const [why, read] of bad) {
+    const { maps, error } = await GM.advisoryMaps(read);
+    assert.deepEqual(maps, [], why);
+    assert.match(error, /GUI map unreadable \(advisory, D547\)/, why);
+    const r = evalGate({ maps, guiMapError: error });
+    assert.equal(r.state, R.SUCCESS, why);
+    assert.match(r.why, /GUI map unreadable/, why);
+  }
+  const ok = await GM.advisoryMaps(async () => [guiMap]);
+  assert.equal(ok.error, null);
+  assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /strictGui \? \{ maps: await guiMaps\(pr, files\), error: null \} : await advisoryMaps\(/);
+  assert.match(src, /await prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
+  assert.match(src, /await prResult\(number\);|await prResult\(number\)/, "the PR-head path is advisory");
 });
 
 test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its recorded classes include no ownerGui class", () => {
