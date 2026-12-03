@@ -62,7 +62,7 @@ public enum DockTodayRow {
     ///   - cost: the estimated-cost text ("≈$10.2"); nil until WP-06 supplies it (the hook stays empty in v1 final until then).
     ///   - running: the localized running phrase ("1 个在跑"); nil or empty when nothing runs.
     public static func make(label: String, cost: String?, tokens: Int64?, running: String?, tokensPerSecond: Double?) -> DockCardRow? {
-        // Master spec §2.1 (D464, D474): total tokens first, ≈$ (or "未计价") after it.
+        // Master spec §2.1 (D464, D474): total tokens first, ≈$ (or "价格未公布") after it.
         let left = [tokens.flatMap { $0 > 0 ? DockWidgetFigures.tokens($0) : nil }, cost]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         var now: [String] = []

@@ -46,8 +46,8 @@ public enum WidgetCardText {
     }
     /// D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast. Line 2, cockpit teal.
     public static let plentyHint = SettingsText("Resets soon · plenty left", "临近重置，余量充足")
-    /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
-    public static let unpriced = SettingsText("unpriced", "未计价")
+    /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0). D541: "价格未公布" / "Price not published".
+    public static let unpriced = SettingsText("Price not published", "价格未公布")
     public static let usedUp = SettingsText("used up", "已用完")
     /// G3-136: why the widget is an empty ring. A tool without permission uses the shared cause table's sentence.
     public static let stillReading = SettingsText("Still reading", "正在读取")
