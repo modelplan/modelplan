@@ -5,7 +5,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {overview,overviewBars,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
+import {overview,overviewBars,alertList,alertSlot} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import {overviewCost} from '../../../cockpit/.tmp/compiled/src/overview-cost.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
@@ -75,19 +75,20 @@ test('WP-12 the hover note lists the day, its total and each subscription; the n
  assert.equal(tips.at(-1),'Nov 4 · ≈$84\nA ≈$20\nB ≈$64');
  assert.equal((svg.match(/ov-last/g)||[]).length,1);
 });
-test('WP-12 axis names the two ends only (7 days), plus the middle at 30 days, 24 hourly bars for Today',()=>{
+test('WP-12 axis labels under the slots (D536): every day at 7 days, every 7th at 30 days',()=>{
  const list=listOf([A,[1,2,3,4,5,6,7]]);
  const d={now,accounts:[A],daily:[],cost:{daily:[],hourly:[]}};
- assert.deepEqual([...overviewBars(d,ui,list).matchAll(/class="ov-ax"[^>]*>([^<]*)</g)].map(m=>m[1]),['−6d','Today']);
+ const axis=svg=>[...svg.matchAll(/class="ov-ax(?: cur)?"[^>]*>([^<]*)</g)].map(m=>m[1]);
+ assert.deepEqual(axis(overviewBars(d,ui,list)),['Thu','Fri','Sat','Sun','Mon','Tue','Today']);
  const month=overviewBars(d,{...ui,days:30},listOf([A,Array.from({length:30},(_,i)=>i+1)]));
- assert.deepEqual([...month.matchAll(/class="ov-ax"[^>]*>([^<]*)</g)].map(m=>m[1]),['−29d','−14d','Today']);
+ assert.deepEqual(axis(month),['10-07','10-14','10-21','10-28','Today']);
  assert.match(month,/data-buckets="30"/);
 });
 test('WP-12 totals row: tokens large (D464), ≈cost small beside it, "per day" on the right, no bars without price data',()=>{
  const withCost={now,accounts:[A],daily:[dailyOf(A,[10,0,0,0,0,0,0])],alerts:[],
   cost:{daily:[{...dailyOf(A,[100,50,50,0,0,0,183]),unpriced:days([0,0,0,0,0,0,167])}],hourly:[]}};
  const html=overview.render(withCost,ui);
- assert.match(html,/class="ov-usd">≈\$383</);assert.doesNotMatch(html,/class="ov-total">≈/);assert.match(html,/class="ov-per">≈\$55\/day</);
+ assert.match(html,/class="ov-usd">≈\$383</);assert.doesNotMatch(html,/class="ov-total">≈/);assert.match(html,/class="ov-per"><i>per day<\/i> <em>≈\$55<\/em>/);
  assert.match(html,/4% of use has no public price/);
  const noPrice=overview.render({...withCost,cost:null},ui);
  assert.doesNotMatch(noPrice,/ov-chart|≈/);assert.match(noPrice,/class="ov-total">10</);
@@ -222,4 +223,32 @@ test('macrevc-1057-8 a lower day with more layers never grows taller than the da
  const tops=[...svg.matchAll(/class="ov-bar"[^>]*d="M[\d.]+,[\d.]+V[\d.]+Q[\d.]+,([\d.]+) /g)].map(m=>Number(m[1]));
  assert.ok(tops.length>=6);
  assert.ok(Math.min(...tops)>=line-0.1,`a bar top ${Math.min(...tops)} is above the line ${line}`);
+});
+
+test('D536 R1 the alert slot is one fixed block: two lines at most, "No alerts" when empty, "+N ▸" ends line 2',()=>{
+ const n=k=>Array.from({length:k},(_,i)=>({level:'red',text:'Alert '+i}));
+ const lines=html=>(html.match(/<li/g)||[]).length;
+ assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No alerts<\/li>/);
+ for(const k of [0,1,2,5]){const html=alertSlot({alerts:n(k)});assert.match(html,/^<ul class="mfd-alerts ov-alerts" data-slot="alerts">/);assert.ok(lines(html)<=2,k+' alerts');}
+ const five=alertSlot({alerts:n(5)});assert.match(five,/<button class="ov-more" data-mfd="alerts">\+3 ▸<\/button><\/li><\/ul>$/);
+ assert.doesNotMatch(alertSlot({alerts:n(2)}),/ov-more/);
+ const short=alertSlot({alerts:n(3)},{short:true});assert.equal(lines(short),1);assert.match(short,/ov-alerts short/);assert.match(short,/\+2 ▸/);
+});
+test('D536 the overview keeps its four regions in every state, whatever the alert count',()=>{
+ const d={now,accounts:[A],daily:[dailyOf(A,[10,0,0,0,0,0,0])],alerts:[],cost:{daily:[{...dailyOf(A,[100,50,50,0,0,0,183])}],hourly:[]}};
+ for(const alerts of [[],[{level:'red',text:'a'}],Array.from({length:4},(_,i)=>({level:'red',text:'a'+i}))]){
+  const html=overview.render({...d,alerts},ui);
+  assert.match(html,/^<ul class="mfd-alerts ov-alerts"/);assert.match(html,/<\/ul><div class="ov-top">/);assert.match(html,/<div class="mfd-fill" data-fill="ov"><svg class="ov-chart"/);
+ }
+ const none=overview.render({now,accounts:[{...A,todayTokens:null}],daily:[],alerts:[],cost:null},{...ui,fill:undefined});
+ assert.match(none,/<div class="ov-ghost"/);assert.match(none,/ov-state/);assert.match(none,/No usage record yet/);
+});
+test('D536 seven bars for 7 days: a day with no session after the record start is a 3 px stub, centred in its slot',()=>{
+ const list=listOf([A,[4,null,null,null,null,null,null]]);
+ const svg=overviewBars({now,accounts:[A],daily:[],recordStart:new Date(2026,9,29).getTime(),cost:{daily:[],hourly:[]}},ui,list);
+ assert.equal((svg.match(/class="ov-bucket/g)||[]).length,7);
+ const pitch=260/7,bw=Math.min(30,Math.round(pitch*.62));
+ const stubs=[...svg.matchAll(/class="ov-stub" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/g)];
+ assert.equal(stubs.length,6);
+ stubs.forEach((m,k)=>{assert.equal(Number(m[2]),bw);assert.ok(Math.abs(Number(m[1])-((k+1)*pitch+(pitch-bw)/2))<1e-6);});
 });

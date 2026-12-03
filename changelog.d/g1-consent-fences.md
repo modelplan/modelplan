@@ -1,0 +1,1 @@
+`modelplan doctor shapes` now asks before sampling OpenCode's history database, and before sampling any tool's logs whose local-history reading is refused or off in ModelPlan. The subagent-spawn hook in Codex stays silent when Codex history reading is refused or readers are off, and never opens a Codex log after a refusal.

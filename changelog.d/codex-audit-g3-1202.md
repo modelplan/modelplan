@@ -1,0 +1,1 @@
+Kimi history upgrades preserve cached usage after a source log rotates. Independent turns with the same timing and token counts are counted separately, and a turn copied to Kimi Code counts once across both stores.

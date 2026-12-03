@@ -386,7 +386,7 @@ test('CKP-MFD-33 fast chart: each pinned point has its own ▲ and exact value, 
 
 // Owner 11-12: a small label tops each highlighted column: Current / Try, one "Current · Try" label when they are the same effort.
 const colLabels=page=>page.locator('.mfd-page svg.cmp-chart').evaluate(svg=>[...svg.querySelectorAll('.pc-col-l')].map(e=>({role:e.dataset.role,text:e.textContent,effort:e.dataset.effort})));
-const collisions=page=>page.locator('.mfd-page svg.cmp-chart').evaluate(svg=>{const tx=[...svg.querySelectorAll('.pc-col-l,.pc-up-l,.pc-tick-l,.pc-legend-l')].map(e=>({t:e.textContent,b:e.getBBox()})),out=[];
+const collisions=page=>page.locator('.mfd-page svg.cmp-chart').evaluate(svg=>{const tx=[...svg.querySelectorAll('.pc-col-l,.pc-up-l,.pc-tick-l,.pc-legend-l')].map(e=>{const b=e.getBBox();return {t:e.textContent,b:{x:b.x,width:b.width,y:b.y+3,height:b.height-6}};}),out=[]; // ink box: a 10 px label's line box is 13 px, its digits 7
  for(let i=0;i<tx.length;i++)for(let j=i+1;j<tx.length;j++){const a=tx[i].b,b=tx[j].b;if(a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height)out.push([tx[i].t,tx[j].t,[a.x,a.y,a.width,a.height].map(v=>v.toFixed(1)).join(),[b.x,b.y,b.width,b.height].map(v=>v.toFixed(1)).join()]);}
  const w=Number(svg.getAttribute('width'));for(const q of tx)if(q.b.x<-.5||q.b.x+q.b.width>w+.5)out.push([q.t,'edge']);return out;});
 for(const [locale,words] of [['en',{c:'Now',t:'Try',b:'Now·Try'}],['zh-CN',{c:'当前',t:'试',b:'当前·试'}]])
