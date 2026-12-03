@@ -778,19 +778,21 @@ export function portProblem(pr, paths, refs = null) {
 
 // ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
 // The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
-// it, so the local check and modelplan-gates cannot disagree. Returns {fail, pending, advisory}: fail (port gate, then D493) and
+// it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
+// gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
 export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
-  const decision = !port?.fail && decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
   const advisory = [];
   const refNote = referenceProblem(pr, paths, false);
   if (refNote) advisory.push(refNote);
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
-  return { fail: port?.fail ?? decision ?? null, pending: port?.pending ?? null, advisory };
+  const fails = [port?.fail, decision].filter(Boolean);
+  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
 }
 
 // ---- Trains ----

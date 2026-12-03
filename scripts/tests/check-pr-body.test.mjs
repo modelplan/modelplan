@@ -68,6 +68,19 @@ for (const [name, body, files, labels, fails, fix] of TABLE) {
   });
 }
 
+test("all body problems are reported in one run, the gate still stops on the first", () => {
+  const files = [{ filename: READER }, addedTest];
+  const body = `${REF}\nDeviations: none\nDecisions: D519`;   // no Ported from:, and D519 has no test
+  const c = checkBody(body, files, { portRefs: OK });
+  assert.equal(c.errors.length, 2, JSON.stringify(c.errors));
+  assert.match(c.errors[0].problem, /no Ported from: block/);
+  assert.match(c.errors[1].problem, /Decisions claims D519/);
+  assert.ok(c.errors.every((e) => e.fix && e.fix !== fixFor("zzz unknown")));
+  const g = gate(body, files);
+  assert.equal(g.state, R.FAILURE);
+  assert.ok(g.why.startsWith(c.errors[0].problem.slice(0, 100)));
+});
+
 test("every problem the rules can print has a specific fix, not the fallback", () => {
   for (const [name, body, files, labels, fails] of TABLE) if (fails) {
     const c = checkBody(body, files, { labels, portRefs: OK });

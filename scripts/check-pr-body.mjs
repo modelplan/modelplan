@@ -66,7 +66,7 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
 export function checkBody(body, files, { labels = [], portRefs = null, decisionTests = true, dataSync = false } = {}) {
   const v = bodyVerdict({ body, labels }, files, { portRefs, decisionTests, dataSync });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
-  return { errors: v.fail ? [item(v.fail)] : [], pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
+  return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
 }
 
 // The gate's D493 rollout answer for the head being checked.
