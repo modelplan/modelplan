@@ -79,17 +79,18 @@ export function ownerGuiNeeded(classes, manifest) {
   return sel.split(",").some((c) => owner.includes(c));
 }
 
-// #1436 / AUD-05: the production selector has no runner list (the Actions token cannot read org runners), so an offline
-// owner pool with no queued job used to look idle. The non-GUI pool is therefore owner-first only with positive evidence
-// that it is alive: a job with its label is running, or ran on a runner (runner_name set, so not a job that never got one)
-// and started within liveMinutes. No evidence means hosted; the owner can seed it with a runner probe dispatch.
-export function ownerAlive({ label, liveMinutes = 180, now = Date.now(), jobs = [], ownRunId = "" }) {
-  const win = liveMinutes * 60000;
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) && j.runner_name);
-  const live = mine.filter((j) => j.status === "in_progress" || (j.started_at && now - Date.parse(j.started_at) < win));
-  return live.length
-    ? { alive: true, reason: `${live.length} ${label} job(s) ran on an owner runner within ${liveMinutes} min` }
-    : { alive: false, reason: `no ${label} job ran on an owner runner in the last ${liveMinutes} min: no evidence the owner pool is online` };
+// #1436 (macrevc-1436-2, AUD-05): the Actions token cannot list org runners and job history cannot tell that a pool has
+// gone offline since its last job. The non-GUI pool is therefore owner-first only on a fresh runner count that the
+// coordinator publishes in the repository variable MAC_NONGUI_POOL_STATE ("<epoch seconds>:<online runner count>", written
+// every few minutes by the same org-token script that lends the GUI Mac). Missing, malformed, stale (older than
+// maxAgeMinutes) or zero means hosted. The count replaces the configured capacity, so job counts then decide what is free.
+export function poolState({ value = "", now = Date.now(), maxAgeMinutes = 10 }) {
+  const m = /^(\d{9,11}):(\d{1,3})$/.exec(String(value).trim());
+  if (!m) return { online: 0, reason: "no MAC_NONGUI_POOL_STATE: the owner pool's runner availability is unknown" };
+  const ageMin = (now - Number(m[1]) * 1000) / 60000;
+  if (ageMin > maxAgeMinutes || ageMin < -2) return { online: 0, reason: `MAC_NONGUI_POOL_STATE is ${Math.round(ageMin)} min old (limit ${maxAgeMinutes}): availability unverified` };
+  const online = Number(m[2]);
+  return online > 0 ? { online, reason: `${online} owner runner(s) online ${Math.max(0, Math.round(ageMin))} min ago` } : { online: 0, reason: "the owner pool has no online runner" };
 }
 
 async function api(path, token) {
@@ -179,10 +180,12 @@ export async function main(env) {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      const liveMinutes = Number(env.LIVE_MINUTES || 180);
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? { completedSince: opts.now - liveMinutes * 60000, lookbackDays: 2 } : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
-      const alive = nonGui ? ownerAlive({ label, liveMinutes, jobs, ownRunId: opts.ownRunId, now: opts.now }) : { alive: true };
-      result = alive.alive ? decide({ ...opts, jobs }) : { pool: "hosted", down: true, reason: alive.reason };
+      const state = nonGui ? poolState({ value: env.POOL_STATE, now: opts.now, maxAgeMinutes: Number(env.STATE_MAX_MINUTES || 10) }) : null;
+      if (state && !state.online) result = { pool: "hosted", down: true, reason: state.reason };
+      else {
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? {} : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+        result = decide({ ...opts, ...(state ? { capacity: Math.min(opts.capacity, state.online) } : {}), jobs });
+      }
     }
   } catch (e) {
     result = nonGui ? { pool: "hosted", reason: `selector error, using hosted: ${String(e.message).slice(0, 160)}` } : { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };

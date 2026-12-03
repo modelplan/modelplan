@@ -12,6 +12,7 @@ const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf
 const L = "modelplan-mac-nongui";
 const jobBody = (text, name) => text.split("\n  " + name + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
 
+const POOL = (minutesAgo, online) => `${Math.floor((Date.now() - minutesAgo * 60000) / 1000)}:${online}`;
 async function pick(t, env, jobs, ok = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-first-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -19,41 +20,39 @@ async function pick(t, env, jobs, ok = true) {
   t.mock.method(globalThis, "fetch", async (url) => {
     if (!ok) return { ok: false, status: 503 };
     const u = new URL(url);
-    if (u.pathname.endsWith("/runs/7/jobs")) return { ok: true, json: async () => ({ jobs: jobs.filter((x) => x.status !== "completed") }) };
-    if (u.pathname.endsWith("/runs/8/jobs")) return { ok: true, json: async () => ({ jobs: jobs.filter((x) => x.status === "completed") }) };
+    if (u.pathname.endsWith("/runs/7/jobs")) return { ok: true, json: async () => ({ jobs }) };
     if (u.searchParams.get("status") === "queued") return { ok: true, json: async () => ({ total_count: 1, workflow_runs: [{ id: 7 }] }) };
-    if (u.searchParams.get("status") === "completed" && u.searchParams.get("event") === "merge_group" && jobs.some((x) => x.status === "completed")) return { ok: true, json: async () => ({ total_count: 1, workflow_runs: [{ id: 8, updated_at: new Date().toISOString() }] }) };
     return { ok: true, json: async () => ({ total_count: 0, workflow_runs: [] }) };
   });
-  await main({ LABEL: L, OWNER_VALUE: "owner", OWNER_ELIGIBLE: "true", OWNER_RUNNER_MODE: "self-hosted", CAPACITY: "2", FALLBACK_MINUTES: "20", OWN_RUN_ID: "99", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic", ...env });
+  await main({ LABEL: L, OWNER_VALUE: "owner", OWNER_ELIGIBLE: "true", OWNER_RUNNER_MODE: "self-hosted", CAPACITY: "2", FALLBACK_MINUTES: "20", POOL_STATE: POOL(1, 2), OWN_RUN_ID: "99", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic", ...env });
   return /^pool=(\w+)$/m.exec(fs.readFileSync(output, "utf8"))[1];
 }
 const j = (status, minutesAgo = 1) => ({ status, labels: ["self-hosted", L], created_at: new Date(Date.now() - minutesAgo * 60000).toISOString(), run_id: 7, runner_name: status === "queued" ? "" : "owner-mac-1" });
-// A finished job that ran on an owner runner, the positive evidence that the pool is online.
-const ran = (minutesAgo) => ({ status: "completed", labels: ["self-hosted", L], created_at: new Date(Date.now() - minutesAgo * 60000).toISOString(), started_at: new Date(Date.now() - minutesAgo * 60000).toISOString(), run_id: 8, runner_name: "owner-mac-1" });
 
-test("non-GUI pool: owner only when eligible, the owner mode is on and a slot is free", async (t) => {
-  const alive = ran(30);
-  assert.equal(await pick(t, {}, [alive]), "owner");
-  assert.equal(await pick(t, { OWNER_ELIGIBLE: "false" }, [alive]), "hosted", "owner gate does not match");
-  assert.equal(await pick(t, { OWNER_RUNNER_MODE: "" }, [alive]), "hosted", "MAC_CI_RUNNER_V2 is not the owner route");
-  assert.equal(await pick(t, { FORCE: "hosted" }, [alive]), "hosted", "MAC_OWN_FIRST=off forces hosted");
-  assert.equal(await pick(t, {}, [alive, j("in_progress"), j("queued")]), "hosted", "both slots are taken");
+test("non-GUI pool: owner only when eligible, the owner mode is on, runners are verified online and a slot is free", async (t) => {
+  assert.equal(await pick(t, {}, []), "owner");
+  assert.equal(await pick(t, { OWNER_ELIGIBLE: "false" }, []), "hosted", "owner gate does not match");
+  assert.equal(await pick(t, { OWNER_RUNNER_MODE: "" }, []), "hosted", "MAC_CI_RUNNER_V2 is not the owner route");
+  assert.equal(await pick(t, { FORCE: "hosted" }, []), "hosted", "MAC_OWN_FIRST=off forces hosted");
+  assert.equal(await pick(t, {}, [j("in_progress"), j("queued")]), "hosted", "both slots are taken");
 });
 
 test("non-GUI pool: a job queued over 20 minutes, or a selector error, means hosted, never a silent owner queue", async (t) => {
-  assert.equal(await pick(t, {}, [ran(30), j("queued", 25)]), "hosted");
-  assert.equal(await pick(t, {}, [ran(30), j("queued", 5)]), "owner", "a recent queue does not trip the fallback while a slot is free");
+  assert.equal(await pick(t, {}, [j("queued", 25)]), "hosted");
+  assert.equal(await pick(t, {}, [j("queued", 5)]), "owner", "a recent queue does not trip the fallback while a slot is free");
   assert.equal(await pick(t, {}, [], false), "hosted");
 });
 
-test("AUD-05: an offline owner pool with no jobs is not idle; the pick needs a job that ran on an owner runner recently", async (t) => {
-  assert.equal(await pick(t, {}, []), "hosted", "no evidence at all");
-  assert.equal(await pick(t, {}, [ran(400)]), "hosted", "the last owner job is older than the 180 minute window");
-  assert.equal(await pick(t, { LIVE_MINUTES: "600" }, [ran(400)]), "owner", "MAC_OWN_FIRST_LIVE_MINUTES widens the window");
-  assert.equal(await pick(t, {}, [j("queued", 2)]), "hosted", "a queued job that no runner took is not evidence");
-  assert.equal(await pick(t, {}, [j("in_progress")]), "owner", "a running owner job is");
-  assert.equal(await pick(t, {}, [{ ...ran(10), runner_name: "" }]), "hosted", "a job that never got a runner is not evidence");
+test("macrevc-1436-2: an owner pool that is unavailable or unverified is hosted, whatever its job history says", async (t) => {
+  const history = [{ status: "completed", labels: ["self-hosted", L], created_at: new Date(Date.now() - 5 * 60000).toISOString(), started_at: new Date(Date.now() - 5 * 60000).toISOString(), run_id: 7, runner_name: "owner-mac-1" }];
+  assert.equal(await pick(t, { POOL_STATE: "" }, history), "hosted", "no published availability");
+  assert.equal(await pick(t, { POOL_STATE: "garbage" }, history), "hosted", "malformed");
+  assert.equal(await pick(t, { POOL_STATE: POOL(1, 0) }, history), "hosted", "the pool reports no online runner (went offline after its last job)");
+  assert.equal(await pick(t, { POOL_STATE: POOL(30, 2) }, history), "hosted", "a count older than 10 minutes is unverified");
+  assert.equal(await pick(t, { POOL_STATE: POOL(30, 2), STATE_MAX_MINUTES: "60" }, history), "owner", "the limit is configurable");
+  assert.equal(await pick(t, { POOL_STATE: POOL(1, 2) }, history), "owner", "a fresh count with an idle slot is owner");
+  assert.equal(await pick(t, { POOL_STATE: POOL(1, 1) }, [j("in_progress")]), "hosted", "the published count replaces the configured capacity");
+  assert.equal(await pick(t, { POOL_STATE: POOL(1, 2) }, [j("queued", 25)]), "hosted", "stale queue control");
 });
 
 test("trusted-mac.yml: merge-queue transport, sequences and native-headless take the non-GUI label behind MAC_OWN_FIRST, owner gate unchanged", () => {
@@ -82,7 +81,9 @@ test("callers: a mac-pool probe feeds os, hosted unless the pool says owner, one
     assert.match(pool, /runs-on: ubuntu-latest\n/);
     assert.match(pool, /LABEL: modelplan-mac-nongui\n/);
     assert.match(pool, /FALLBACK_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_FALLBACK_MINUTES \|\| '20' \}\}/);
-    assert.match(pool, /LIVE_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_LIVE_MINUTES \|\| '180' \}\}/);
+    assert.match(pool, /POOL_STATE: \$\{\{ vars\.MAC_NONGUI_POOL_STATE \}\}/);
+    assert.match(pool, /STATE_MAX_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_STATE_MAX_MINUTES \|\| '10' \}\}/);
+    assert.match(pool, /runs-on: ubuntu-latest\n    # [^\n]*\n    # [^\n]*\n    continue-on-error: true\n/, "macrevc-1436-1: a failed probe must not skip or fail the verification legs");
     assert.match(pool, /FORCE: \$\{\{ vars\.MAC_OWN_FIRST == 'off' && 'hosted' \|\| '' \}\}/);
     assert.match(pool, /OWNER_ELIGIBLE: .*vars\.MAC_OWN_FIRST != 'off' && github\.actor_id == '11829005' && github\.actor == 'guanbear' && github\.triggering_actor == 'guanbear' && github\.event_name == 'merge_group'/);
     assert.doesNotMatch(pool, /secrets\./);

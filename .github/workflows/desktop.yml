@@ -746,6 +746,9 @@ jobs:
     needs: [queue-scope, gui-defer]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' && (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false') }}
     runs-on: ubuntu-latest
+    # macrevc-1436-1: the probe is a routing hint, never a verification dependency. A checkout, setup or script failure here
+    # leaves its output empty (hosted) and must not skip the verification legs or fail the workflow.
+    continue-on-error: true
     timeout-minutes: 5
     permissions:
       contents: read
@@ -769,7 +772,8 @@ jobs:
           OWNER_VALUE: owner
           CAPACITY: ${{ vars.MAC_CI_NONGUI_CAPACITY || '2' }}
           FALLBACK_MINUTES: ${{ vars.MAC_OWN_FIRST_FALLBACK_MINUTES || '20' }}
-          LIVE_MINUTES: ${{ vars.MAC_OWN_FIRST_LIVE_MINUTES || '180' }}
+          POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+          STATE_MAX_MINUTES: ${{ vars.MAC_OWN_FIRST_STATE_MAX_MINUTES || '10' }}
           FORCE: ${{ vars.MAC_OWN_FIRST == 'off' && 'hosted' || '' }}
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs
