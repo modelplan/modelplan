@@ -23,13 +23,13 @@ test('COL-2.1-18 D250: Codex, GLM, Cursor and Claude keys carry the old pastel a
  expect((await keys(page)).slice(0,4).map(k=>k.v)).toEqual(['#6aa8ff','#0096ae','#eef2f6','#ff9a6a']);
 });
 
-test('COL-2.1-18 Alibaba, Claude and Google keys: Google next to Alibaba collides (14.6) so the later one takes its fallback #0b7176',async({page})=>{
- await open(page,['claude','alibaba','google']);
+test('COL-2.1-18 Copilot, Claude and GLM keys: after D545 GLM #0096ae no longer collides with Copilot, so both keep their colour in either order (collision fallback is pinned in the unit test)',async({page})=>{
+ await open(page,['claude','copilot','glm']);
  const list=await keys(page);
- expect(list.slice(0,3).map(k=>k.v)).toEqual(['#ff9a6a','#4ab89a','#0b7176']);
+ expect(list.slice(0,3).map(k=>k.v)).toEqual(['#ff9a6a','#c08cff','#0096ae']);
  for(const k of list.slice(0,3))expect(k.text.length).toBeGreaterThan(0); // colour is never alone
- await open(page,['claude','google','alibaba']);
- const first=await keys(page);expect(first[1].v).toBe('#4eccd3');expect(first[2].v).not.toBe('#4ab89a'); // the later of the two takes its alternate
+ await open(page,['claude','glm','copilot']);
+ const first=await keys(page);expect(first[1].v).toBe('#0096ae');expect(first[2].v).toBe('#c08cff');
 });
 
 test('COL-2.1-18 contrast: on day the identity marks are drawn at 40% of the maker colour (Codex #2a4366; Cursor starts from its grey alt #6f7782, so #2c3034); on night they are the colour',async({page})=>{
