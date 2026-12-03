@@ -174,7 +174,7 @@ type Credits struct {
 	Unit       string    `json:"unit,omitempty"`     // money | credits; absent for legacy readings
 	ObservedAt time.Time `json:"observedAt"`
 	AgeMinutes *int      `json:"ageMinutes,omitempty"`
-	// DeepSeek (D543, ported from Pulse DeepSeekUsageService): the prepaid balance is money and nothing else.
+	// DeepSeek (D543; the fields follow the reply that deepseek.go reads): the prepaid balance is money and nothing else.
 	// Granted and ToppedUp split Balance; Peak is the highest balance seen since it last rose (the ring's
 	// "since top-up" basis, never a guess), PeakSince when that was seen; Exhausted is the vendor's own
 	// is_available=false; Wallets lists every currency the account holds (Balance is the chosen one).
