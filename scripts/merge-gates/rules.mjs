@@ -969,7 +969,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1076,7 +1076,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
-  if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
+  // D547 (owner 2026-12-03): the PR head is never held for a PR GUI run; a failed one that exists is reported as a note only.
+  // macrevb-1451-2: the required text comes first in the status and the info last; the GUI advisory leads the info so the
+  // 140-character cut drops other notes before it.
+  if (gui?.state === FAILURE) notes.unshift(gui.why);
+  if (guiMapError) notes.unshift(guiMapError);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
   // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
@@ -1084,8 +1088,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // already held back by ciState above. A data-sync PR never touches desktop/native.
   if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
-  // D481: after mac-compile, because the coordinator dispatches the PR GUI run only once mac-compile passed.
-  if (gui && gui.state !== SUCCESS) return res(PENDING, say(gui.why), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
@@ -1225,9 +1227,11 @@ export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
-// ---- PR GUI leg (D481, owner 2026-11-27) ----
-// A ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needs a successful PR GUI run
-// at its exact head before this gate passes: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
+// ---- PR GUI leg (D481, owner 2026-11-27; no longer required, D547 2026-12-03) ----
+// D547: native GUI test classes run only in the merge queue (group tail, D488). evaluatePr no longer requires a PR GUI run; a
+// failed one is shown as an info note. The manual run below (label needs-pr-gui) and prGuiState stay for that report.
+// Formerly: a ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needed a successful PR GUI run
+// at its exact head before this gate passed: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
 // sha=<head>, titled "desktop PR GUI #<n> @ <head>" (desktop.yml run-name; the runs API carries no inputs, so the title
 // binds the run to the head, as mac-compile.yml's title does). It runs only the mapped classes, through the pinned
 // trusted-mac.yml (`gui_classes`). PRs with no mapped class are unaffected; the merge queue still runs the whole share.
