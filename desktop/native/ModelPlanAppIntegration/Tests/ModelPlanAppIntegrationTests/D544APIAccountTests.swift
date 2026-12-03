@@ -70,6 +70,20 @@ import ModelPlanEngineStore
         XCTAssertFalse(card.rows.contains { $0.id.hasPrefix("quota:") }, "the card shows the balance row, not a quota row")
     }
 
+    /// D539 (macrev2-1464-1): the balance ring turns yellow at 50% remaining and red at 25% under the default lines,
+    /// and carries no time dots or reset tick in any of the three states.
+    func testBalanceRingFollowsTheDefaultWarningLines() async throws {
+        for (budget, percent, expected) in [(70.0, 51.0, DockQuotaStatus.normal), (80.0, 45.0, .warning), (144.0, 25.0, .critical)] {
+            let (input, _) = try await projected("rows-api-account.json", basis: .budget, budget: budget)
+            XCTAssertEqual(input.windows.first?.remainingPercent, percent, "budget \(budget)")
+            let reading = try DockInstrumentProjection.evaluate(input, now: now)
+            XCTAssertEqual(reading.status, expected, "\(percent)% remaining")
+            XCTAssertEqual(reading.outer?.status, expected)
+            XCTAssertNil(reading.timeLeftFraction, "no time dots")
+            XCTAssertNil(reading.selectedResetAt, "no reset tick")
+        }
+    }
+
     func testBudgetAndBalanceOnlyBases() async throws {
         let budget = try await projected("rows-api-account.json", basis: .budget, budget: 80)
         XCTAssertEqual(budget.input.windows.first?.remainingPercent, 45)

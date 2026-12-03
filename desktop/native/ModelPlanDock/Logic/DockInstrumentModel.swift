@@ -163,7 +163,11 @@ public enum DockInstrumentProjection {
               let r=w.remainingPercent, r.isFinite, (0...100).contains(r) else {return nil}
         return r
     }
-    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = 25) throws -> DockInstrumentReading {
+    /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
+    public static let apiBalanceWindowID = "balance"
+    /// D539: the default yellow line of the balance ring, in percent remaining (the red line is `redBelow`).
+    public static let defaultYellowBelow: Double = 50
+    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = 25, yellowBelow: Double = defaultYellowBelow) throws -> DockInstrumentReading {
         guard !input.id.isEmpty, input.windows.allSatisfy({!$0.id.isEmpty}), Set(input.windows.map(\.id)).count==input.windows.count else {throw DockLogicError.invalidCatalogue}
         guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, (0...100).contains(redBelow) else {throw DockLogicError.invalidTime}
         if let ring = input.pluginRing { return try DockPluginRingProjection.reading(input, ring: ring) }
@@ -179,6 +183,8 @@ public enum DockInstrumentProjection {
         func status(_ r: Double?, _ w: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
             guard let r, !dimmed(w) else{return .unknown}
             if r <= redBelow { return .critical }
+            // D539 (macrev2-1464-1): a balance ring has no forecast to turn it amber, so it follows the percentage lines.
+            if w?.id == apiBalanceWindowID, r <= yellowBelow { return .warning }
             if let w, let out = w.runOutAt, out.timeIntervalSinceReferenceDate.isFinite, out > now,
                w.resetsAt.map({ out < $0 }) ?? true { return .warning }
             return .normal

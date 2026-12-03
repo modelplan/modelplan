@@ -795,7 +795,7 @@ public enum EngineDeadlineFacts {
             input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
             let choice = apiBalanceBasis(member.id)
             if let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
-                var ring = DockQuotaWindowInput(id: "balance", period: .other, label: APIBalanceRing.ringLabel(basis: choice.basis, english: english),
+                var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: choice.basis, english: english),
                     remainingPercent: (fraction * 100).rounded(), resetsAt: nil, durationSeconds: nil)
                 ring.showsCardRow = false
                 input.windows.append(ring)
