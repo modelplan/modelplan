@@ -103,7 +103,7 @@ test("macrevb-1473-2: the settling re-read of a group never reuses a cached PR r
   assert.equal(B.reuse(cache, 7, 1000, load), "approve");
   review = "block";
   assert.equal(B.reuse(cache, 7, 1001, load), "approve", "first-round reuse inside the window");
-  assert.equal(B.reuse(cache, 7, Infinity, load), "block", "fresh read bypasses and refreshes");
+  assert.equal(B.readPr(cache, 7, 1002, true, load), "block", "fresh read bypasses the cache");
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(src, /const fresh = wrote\.has\(groupSha\)/);
   assert.match(src, /wrote\.add\(sha\)/);
@@ -114,4 +114,17 @@ test("macrevb-1473-3: evidence readers do not turn a rate limit into a failed re
   const catches = src.split("\n").filter((l) => /catch \(e\) \{.*unreadable/.test(l));
   assert.ok(catches.length >= 5);
   for (const l of catches) assert.match(l, /e instanceof RateLimitError\) throw e/, l.trim().slice(0, 80));
+});
+
+test("macrevb-1473-2: a settling read never seeds a cache entry a later group can reuse past the TTL", () => {
+  const cache = new Map();
+  let verdict = "approve";
+  const load = () => verdict;
+  B.readPr(cache, 7, 0, false, load);            // first read caches approve
+  verdict = "block";
+  assert.equal(B.readPr(cache, 7, 10, true, load), "block"); // settling read: fresh, entry dropped
+  verdict = "approve-withdrawn";
+  assert.equal(B.readPr(cache, 7, 70_000, false, load), "approve-withdrawn", "a later group past the TTL reads anew");
+  assert.equal(B.readPr(cache, 7, 10, true, load), "approve-withdrawn");
+  assert.equal(cache.has(7), false, "a fresh read leaves nothing behind");
 });

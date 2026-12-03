@@ -59,6 +59,11 @@ export const SWEEP_MIN_REMAINING = 150;
 // A repeated read of one PR inside one evaluator process is reused for this long (a group and the groups stacked on it
 // read the same PRs). Evidence that changes later has its own event.
 export const PR_REUSE_MS = 60_000;
+// A settling (fresh) read bypasses the cache and drops the entry, so it never seeds a reading a later group could reuse.
+export function readPr(cache, key, now, fresh, load, ttl = PR_REUSE_MS) {
+  if (fresh) { cache.delete(key); return load(); }
+  return reuse(cache, key, now, load, ttl);
+}
 export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
   const hit = cache.get(key);
   if (hit && now - hit.at <= ttl) return hit.value;
