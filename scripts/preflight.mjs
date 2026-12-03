@@ -181,6 +181,13 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
   });
 }
 
+// The PR body file to check: PR_BODY_FILE, else .pr-body.md in the worktree root (gitignored), else null.
+export function prBodyFile(root, env = process.env, exists = existsSync) {
+  if (env.PR_BODY_FILE) return resolve(root, env.PR_BODY_FILE);
+  const local = resolve(root, ".pr-body.md");
+  return exists(local) ? local : null;
+}
+
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 // Go directories (relative to cli/) present in the tree, and for each the cli packages it imports.
@@ -256,6 +263,17 @@ async function main() {
   const skipped = [];
   let failed = 0;
   const port = String(await freePort());
+  // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
+  // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
+  const bodyFile = prBodyFile(root);
+  if (!bodyFile) console.log("NOTE  pr body: no PR_BODY_FILE and no .pr-body.md; write the PR body to .pr-body.md and re-run to check it with the gate's rules (node scripts/check-pr-body.mjs --body-file <f>)");
+  else {
+    const args = ["scripts/check-pr-body.mjs", "--body-file", bodyFile, "--base", "origin/main"];
+    const r = await runGrouped("node", args, { cwd: root, env: process.env });
+    const label = `pr body: node ${args.join(" ")}`;
+    if (r.status === 0) { console.log(`PASS  ${label}`); ran.push(label); }
+    else { failed++; console.log(`FAIL  ${label}`); process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`); }
+  }
   await withSnapshotAsync(root, head, async (snap) => {
     // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
     const snapModules = resolve(snap, "desktop/cockpit/node_modules");
