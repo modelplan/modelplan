@@ -17,8 +17,9 @@ import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelop
 import {cautionItems} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText} from './prototype-data-adapter.js';
 import {historyView,resetHistory,usageStats} from './prototype-history.js';
+import {costView,windowTokens} from './prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
-import {cardUsage,currentEffort,CURRENT_WINDOW_MS,type CardUse} from './model-card.js';
+import {cardUsage,cardUsageIn,currentEffort,CURRENT_WINDOW_MS,type CardUse} from './model-card.js';
 import {approxCost} from '../study/rocket-r1/mfd-pages/fmt.js';
 import {scaleView,levelK,bankView,faderModel,lcdView,indicatorView,marksView,stripAria,slotSvg,TIER_Q} from '../study/rocket-r1/fader-view.js';
 import {setLanguage,t,formatCredits} from '../study/rocket-r1/i18n.js';
@@ -162,7 +163,8 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // carry its own `use` on a fader; the normal entry reads the local history ranking. `recorded` = a recorded session of
  // this model in the range (the 7-day ledger), so a model in use without token history reads "no usage record".
  function cardInput(id:string,fixtureUse:unknown):{use:CardUse|null;recorded:boolean}{
-  const u=cardUsage(data?.history,rangeNow()).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
+  // b8-owner-77/78: the share is of the window's whole tokens, the Models page's own denominator (windowTokens), not of the model rows' sum.
+  const range=rangeNow(),u=cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
   const use=u??(tokens!==null&&share!==null&&share<=1?{tokens,share,...(cost!==null?{cost}:{})}:null);
   const span=rangeNow()==='today'?86_400_000:rangeNow()==='7d'?7*86_400_000:30*86_400_000,now=renderedNow||Date.now();
   const recorded=(data?.details?.recentSessions??[]).some(x=>x.model===id&&now-Date.parse(x.lastObservedAt)<=span);
