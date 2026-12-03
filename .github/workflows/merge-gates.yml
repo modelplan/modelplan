@@ -4,7 +4,8 @@
 # plus green CI for a PR head, with GLMREV, DESIGN and scenario evidence reported as advisory (D243), and for a
 # merge-queue group the same for every PR in it plus
 # a clean-merge proof and the group's own CI. Rules: scripts/merge-gates/rules.mjs.
-# Every trigger here runs the default branch's copy of this file and of the rules, never a PR's copy.
+# issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
+# The evaluator checks out the default branch's rules.
 name: merge-gates
 on:
   issue_comment:
@@ -103,11 +104,18 @@ jobs:
     concurrency:
       group: merge-gates-${{ github.event.workflow_run.conclusion == 'cancelled' && format('cancelled-{0}', github.event.workflow_run.head_sha) || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.event.issue.number || inputs.pr || inputs.group_sha || github.run_id }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
+    # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
+    # dispatch from any other ref (not main's definition) stays hosted. See docs/mac-ci.md.
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
+      # No credentials are written to the owner runner's workspace; the repository is public, so the evaluator's git fetches
+      # need none. clean (default true) resets the reused workspace to the checked-out commit.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          persist-credentials: false
+          clean: true
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           filter: blob:none
@@ -115,6 +123,10 @@ jobs:
             scripts/merge-gates
             desktop/native/verification
             desktop/native/tools/ci
+      # The runner image may carry no (or an old) Node; hosted images already have it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
       - run: node scripts/merge-gates/evaluate.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
