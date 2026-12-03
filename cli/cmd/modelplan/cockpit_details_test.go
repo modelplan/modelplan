@@ -374,7 +374,7 @@ func TestCockpitDetailsNamesAnUnlistedModel(t *testing.T) {
 		}
 		switch s.SessionRef {
 		case "1111111111111111":
-			if s.Model != "unknown" || display != "Sol 6.2" {
+			if s.Model != "unknown" || display != "gpt-6.2-sol" {
 				t.Errorf("unlisted readable model: %#v", s)
 			}
 		case "2222222222222222":
