@@ -44,6 +44,13 @@
             }
           ]
         },
+        "kind": {
+          "enum": [
+            "subscription",
+            "api"
+          ],
+          "type": "string"
+        },
         "lastFailure": {
           "anyOf": [
             {
@@ -2851,6 +2858,14 @@
             }
           ]
         },
+        "baseline": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "baselineSince": {
+          "format": "date-time",
+          "type": "string"
+        },
         "currency": {
           "pattern": "^[A-Z]{3}$",
           "type": "string"
@@ -4624,6 +4639,7 @@
             "antigravity.runtime_usage",
             "zai.account_usage.api_key",
             "minimax.account_usage.api_key",
+            "deepseek.account_usage.api_key",
             "opencodego.account_usage.api_key",
             "zai.account_usage.saved_login"
           ],

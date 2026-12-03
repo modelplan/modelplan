@@ -305,6 +305,41 @@
     {
       "authorization": {
         "reason": "not-enabled",
+        "status": "off"
+      },
+      "history": {
+        "reason": "quota-only",
+        "status": "not-applicable"
+      },
+      "id": "native:deepseek",
+      "installed": {
+        "status": "not-applicable"
+      },
+      "kind": "quota",
+      "quota": {
+        "binding": "unknown",
+        "status": "off"
+      },
+      "quotaAccess": {
+        "backend": "off",
+        "endpointNotice": "GET /user/balance on api.deepseek.com is in DeepSeek's published API reference. It reports money only: no allowance, window or reset.",
+        "host": "https://api.deepseek.com",
+        "hosts": [
+          "https://api.deepseek.com"
+        ],
+        "keyEnv": "DEEPSEEK_API_KEY",
+        "keySet": false,
+        "name": "DeepSeek",
+        "origin": "",
+        "provider": "deepseek",
+        "read": "env:DEEPSEEK_API_KEY",
+        "region": "global"
+      },
+      "support": "quota-only"
+    },
+    {
+      "authorization": {
+        "reason": "not-enabled",
         "status": "off",
         "via": "local-usage.json"
       },
@@ -405,7 +440,7 @@
     "from": null,
     "recording": false
   },
-  "dataRevision": "cb1a86d45a9aca6288e6f302f1460614f80bda40d4294737e51f318f9b8fc3ae",
+  "dataRevision": "ee75ac8697769ad59a9ee4026569e582f2f353bf08d519e5f7ef634644e1492c",
   "events": [],
   "generatedAt": "2030-01-02T03:04:05Z",
   "hourly": [],

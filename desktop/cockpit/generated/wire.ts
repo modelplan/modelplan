@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: f2e88015a7e43c2a54e9e046fad91b1d4f7c26009b3381874de6b9bcd4b5b338
+// Schema SHA-256: 903ef2e010550488ffb855cf4d179eedff9c412fdf0fabca77ac08ca01585cef
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -9,6 +9,7 @@ export type WireAccount = {
   readonly "beta": boolean;
   readonly "credits": WireCredits | null;
   readonly "freshUntil": string | null;
+  readonly "kind"?: "subscription" | "api";
   readonly "lastFailure": WireFailure | null;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
@@ -465,6 +466,8 @@ export type WireCockpitUsageWindow = {
 
 export type WireCredits = {
   readonly "balance": number | null;
+  readonly "baseline"?: number;
+  readonly "baselineSince"?: string;
   readonly "currency"?: string;
   readonly "unit": string;
 };
@@ -666,6 +669,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "kind": {
+        "enum": [
+          "subscription",
+          "api"
+        ],
+        "type": "string"
       },
       "lastFailure": {
         "anyOf": [
@@ -3067,6 +3077,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "baseline": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "baselineSince": {
+        "format": "date-time",
+        "type": "string"
       },
       "currency": {
         "pattern": "^[A-Z]{3}$",

@@ -13,10 +13,10 @@ import (
 // cockpitUsage ranks every session and project by total tokens over today, 7 and 30 days (owner decision D470).
 // Only admitted sources count. Labels and titles cross only while project labels are on; the bucket kinds
 // (independent chats, home, none) never carry a label.
-func cockpitUsage(perf speed.PerfView, allowed map[string]bool, labels bool, models []digest.Model, tiers []digest.SpeedTier) *wire.CockpitUsage {
+func cockpitUsage(perf speed.PerfView, allowed map[string]bool, labels bool, models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *wire.CockpitUsage {
 	var pricer speed.Pricer
 	if publishesPrices(models) {
-		pricer = newPublicationPricer(models, tiers)
+		pricer = newPublicationPricer(models, tiers, windows...)
 	}
 	view := perf
 	view.Ledger.Sessions = nil

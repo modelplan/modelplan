@@ -17,7 +17,7 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"]
+    public static let allowedKeys: Set<String> = ["DEEPSEEK_API_KEY", "HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"]
 }
 
 // This support code is emitted with the DTOs; it never stores engine state.
@@ -194,6 +194,7 @@ public enum WireDecoder {
 }
 
 public struct RowsAccount: Codable, Sendable {
+    public let `kind`: RowsAccountKind?
     public let `today`: RowsAccountToday?
     public let `activity`: [RowsAccountActivity]?
     public let `resetCards`: RowsResetCards?
@@ -210,6 +211,7 @@ public struct RowsAccount: Codable, Sendable {
     public let `lastFailure`: RowsFailure?
     public let `windows`: [RowsWindow]
     private enum CodingKeys: String, CodingKey {
+        case `kind`
         case `today`
         case `activity`
         case `resetCards`
@@ -226,7 +228,8 @@ public struct RowsAccount: Codable, Sendable {
         case `lastFailure`
         case `windows`
     }
-    public init(`today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow]) throws {
+    public init(`kind`: RowsAccountKind? = nil, `today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow]) throws {
+        self.`kind` = `kind`
         self.`today` = `today`
         self.`activity` = `activity`
         self.`resetCards` = `resetCards`
@@ -246,6 +249,8 @@ public struct RowsAccount: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`kind`), try c.decodeNil(forKey: .`kind`) { throw WireDecodeError.invalidIdentity }
+        self.`kind` = try? c.decodeIfPresent(RowsAccountKind.self, forKey: .`kind`)
         if c.contains(.`today`), try c.decodeNil(forKey: .`today`) { throw WireDecodeError.invalidIdentity }
         self.`today` = try c.decodeIfPresent(RowsAccountToday.self, forKey: .`today`)
         self.`activity` = try? c.decodeIfPresent([RowsAccountActivity].self, forKey: .`activity`)
@@ -268,6 +273,7 @@ public struct RowsAccount: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`kind`, forKey: .`kind`)
         try c.encodeIfPresent(`today`, forKey: .`today`)
         try c.encodeIfPresent(`activity`, forKey: .`activity`)
         try c.encodeIfPresent(`resetCards`, forKey: .`resetCards`)
@@ -340,6 +346,28 @@ public struct RowsAccountActivity: Codable, Sendable {
     }
 }
 
+public enum RowsAccountKind: Codable, Sendable, Equatable {
+    case `subscription`
+    case `api`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "subscription": self = .`subscription`
+        case "api": self = .`api`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`subscription`: return "subscription"
+        case .`api`: return "api"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct RowsAccountToday: Codable, Sendable {
     public let `observedTotalTokens`: Int64?
     public let `observedOutputTokens`: Int64?
@@ -680,15 +708,21 @@ public struct RowsCredits: Codable, Sendable {
     public let `balance`: Double?
     public let `unit`: String
     public let `currency`: String?
+    public let `baseline`: Double?
+    public let `baselineSince`: WireTimestamp?
     private enum CodingKeys: String, CodingKey {
         case `balance`
         case `unit`
         case `currency`
+        case `baseline`
+        case `baselineSince`
     }
-    public init(`balance`: Double? = nil, `unit`: String, `currency`: String? = nil) throws {
+    public init(`balance`: Double? = nil, `unit`: String, `currency`: String? = nil, `baseline`: Double? = nil, `baselineSince`: WireTimestamp? = nil) throws {
         self.`balance` = `balance`
         self.`unit` = `unit`
         self.`currency` = `currency`
+        self.`baseline` = `baseline`
+        self.`baselineSince` = `baselineSince`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -697,6 +731,10 @@ public struct RowsCredits: Codable, Sendable {
         self.`unit` = try c.decode(String.self, forKey: .`unit`)
         if c.contains(.`currency`), try c.decodeNil(forKey: .`currency`) { throw WireDecodeError.invalidIdentity }
         self.`currency` = try? c.decodeIfPresent(String.self, forKey: .`currency`)
+        if c.contains(.`baseline`), try c.decodeNil(forKey: .`baseline`) { throw WireDecodeError.invalidIdentity }
+        self.`baseline` = try? c.decodeIfPresent(Double.self, forKey: .`baseline`)
+        if c.contains(.`baselineSince`), try c.decodeNil(forKey: .`baselineSince`) { throw WireDecodeError.invalidIdentity }
+        self.`baselineSince` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`baselineSince`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -705,6 +743,8 @@ public struct RowsCredits: Codable, Sendable {
         try c.encode(`balance`, forKey: .`balance`)
         try c.encode(`unit`, forKey: .`unit`)
         try c.encodeIfPresent(`currency`, forKey: .`currency`)
+        try c.encodeIfPresent(`baseline`, forKey: .`baseline`)
+        try c.encodeIfPresent(`baselineSince`, forKey: .`baselineSince`)
     }
     private func validate() throws {
     }
@@ -6363,6 +6403,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
     case `antigravityRuntimeUsage`
     case `zaiAccountUsageApiKey`
     case `minimaxAccountUsageApiKey`
+    case `deepseekAccountUsageApiKey`
     case `opencodegoAccountUsageApiKey`
     case `zaiAccountUsageSavedLogin`
     case unknown(String)
@@ -6380,6 +6421,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case "antigravity.runtime_usage": self = .`antigravityRuntimeUsage`
         case "zai.account_usage.api_key": self = .`zaiAccountUsageApiKey`
         case "minimax.account_usage.api_key": self = .`minimaxAccountUsageApiKey`
+        case "deepseek.account_usage.api_key": self = .`deepseekAccountUsageApiKey`
         case "opencodego.account_usage.api_key": self = .`opencodegoAccountUsageApiKey`
         case "zai.account_usage.saved_login": self = .`zaiAccountUsageSavedLogin`
         default: self = .unknown(rawValue)
@@ -6399,6 +6441,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case .`antigravityRuntimeUsage`: return "antigravity.runtime_usage"
         case .`zaiAccountUsageApiKey`: return "zai.account_usage.api_key"
         case .`minimaxAccountUsageApiKey`: return "minimax.account_usage.api_key"
+        case .`deepseekAccountUsageApiKey`: return "deepseek.account_usage.api_key"
         case .`opencodegoAccountUsageApiKey`: return "opencodego.account_usage.api_key"
         case .`zaiAccountUsageSavedLogin`: return "zai.account_usage.saved_login"
         case .unknown(let value): return value

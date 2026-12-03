@@ -116,6 +116,9 @@ func (s QuotaSource) check() error {
 	if s.Backend == BackendCodexBar && s.Provider == "minimax" {
 		return fmt.Errorf("connections.json: MiniMax uses only the native environment-key reader")
 	}
+	if s.Backend == BackendCodexBar && s.Provider == "deepseek" {
+		return fmt.Errorf("connections.json: DeepSeek uses only the native environment-key reader")
+	}
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
 	}
@@ -252,6 +255,13 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = MiniMaxEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions, refresh or cross-region requests. Only sanitized quota and keyed-hash references are cached."
+			}
+			if x.Provider == "deepseek" {
+				x.Host = DeepSeekHost()
+				x.Hosts = []string{x.Host}
+				x.EndpointNotice = DeepSeekEndpointNotice
+				x.Read = "env:" + x.KeyEnv
+				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.

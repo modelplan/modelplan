@@ -212,6 +212,17 @@ func safeRoute(route Route) Route {
 	}
 }
 
+// AccountKind (D544) says how an account is paid for. Absent (the engine omits it) or "subscription"
+// means a subscription with quota windows (every account before D544); "api" is a prepaid pay-as-you-go API account (DeepSeek, D543):
+// money only, never a quota window, a reset or reset cards. Sent only to clients that declare
+// apiAccountsV1, so an older app keeps reading the account as a plain balance.
+type AccountKind string
+
+const (
+	AccountKindSubscription AccountKind = "subscription"
+	AccountKindAPI          AccountKind = "api"
+)
+
 type WindowSource string
 
 const (

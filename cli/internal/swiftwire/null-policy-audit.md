@@ -132,6 +132,9 @@ containers and failure ID retain their required-key checks.
 | rows.Account.LastFailure | coalesced | Same projection/decoder: absent/null both have no recorded failure. |
 | rows.Plan.Name | coalesced | [catalogue.go:81](../rows/catalogue.go#L81), `planValue`; `RowsPlan` absent/null both have no plan name. |
 | rows.Credits.Balance | coalesced | [values.go:77](../rows/values.go#L77), credit projection; `RowsCredits` absent/null both have unavailable balance, not zero. |
+| rows.Account.Kind | forbidden | [values.go](../rows/values.go), `buildAccounts` (D544): "api" for a pay-as-you-go API account, absent for a subscription ("subscription" is accepted and means the same); sent only with `apiAccountsV1` (wire.project). Never null; an unknown value decodes to `.unknown` and the app treats the account as a subscription. |
+| rows.Credits.Baseline | forbidden | [values.go](../rows/values.go), API money projection (D544): the watched since-top-up peak; absent when unknown or not positive (no denominator, Pulse `DeepSeekBaseline.usedFraction`), never null or zero. |
+| rows.Credits.BaselineSince | forbidden | Same projection: when the baseline peak was seen; absent when unknown, never null. |
 | rows.Credits.Currency | forbidden | [values.go](../rows/values.go), money projection; absent means the reader reported no currency (the app says so), never null. |
 | rows.Row.RefreshNotBefore | coalesced | Omitted when the capability or live grant is absent; null means the budget deadline is unknown. |
 | rows.Account.RefreshNotBefore | coalesced | Omitted when the capability or live grant is absent; null means the member deadline is unknown. |
