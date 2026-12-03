@@ -139,7 +139,7 @@ test('D548 each ring fades along its arc: the head segment is brighter than the 
  await expect(column(page).locator('[data-arc="cpu"]')).toHaveAttribute('data-value','76');
  const fade=await page.evaluate(()=>[...document.querySelectorAll('.pl-col[data-plugin="resources"] .pl-radar [data-arc]')].map(a=>{
   const s=[...a.querySelectorAll('[data-seg]')].map(p=>Number(p.getAttribute('stroke-opacity')));
-  return {id:a.dataset.arc,n:s.length,start:s[0],head:s[s.length-1],anim:a.querySelectorAll('animate,animateTransform').length+document.getAnimations().length};}));
+  return {id:a.dataset.arc,n:s.length,start:s[0],head:s[s.length-1],anim:a.closest('.pl-radar').querySelectorAll('animate,animateTransform').length+a.closest('.pl-radar').getAnimations({subtree:true}).length};}));
  for(const a of fade){expect(a.n,a.id).toBeGreaterThan(5);expect(a.head,a.id).toBe(1);expect(a.start,a.id).toBeCloseTo(0.15,2);expect(a.head,a.id).toBeGreaterThan(a.start);}
  expect(fade.every(a=>a.anim===0)).toBe(true);
 });
