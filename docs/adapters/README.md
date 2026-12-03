@@ -11,7 +11,7 @@ Every tool reader in `cli/internal` is held to one bar. The machine-readable sta
 | L2 | Usage per model: local usage by model and day, model names resolved (no "unknown" where the record names one). |
 | L3 | Sessions, project and speed: per-session and per-project views and output speed from the same local records. |
 
-A level is **met** when the code exists and Go tests cover it, **partial** when it works with a known hole, **missing** when absent and **n/a** when no reference app has the concept (for example quota for Qwen Code). A tool's **current** level is the highest level reached with every applicable level below it met. Each tool has a **target** level.
+A level is **met** when the code exists and Go tests cover it, **partial** when it works with a known hole, **missing** when absent and **n/a** when no reference app has the concept (for example quota for Qwen Code). A tool's **current** level is the highest level reached with every applicable level below it met. Each tool has two targets (D542, 2026-12-03): **v1Target** is what v1 ships with and **postV1Target** is where the tool goes next. v1 focuses on six common tools: Claude Code L3, Codex L3, ZCode L2, Antigravity L2, Kiro L2 and Copilot L2. Every other tool has v1Target equal to its current level, so it is not a v1 gap. A **v1 gap** is a tool whose current level is below its v1Target.
 
 ## Evidence
 

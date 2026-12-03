@@ -53,7 +53,8 @@
   "tools": [
     {
       "tool": "codex",
-      "target": 3,
+      "v1Target": 3,
+      "postV1Target": 3,
       "current": 3,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -109,7 +110,8 @@
     },
     {
       "tool": "claude",
-      "target": 3,
+      "v1Target": 3,
+      "postV1Target": 3,
       "current": 3,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -167,7 +169,8 @@
       "readerIds": [
         "zai"
       ],
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 3,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -224,7 +227,8 @@
     },
     {
       "tool": "kimi",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -273,7 +277,8 @@
     },
     {
       "tool": "minimax",
-      "target": 2,
+      "v1Target": 1,
+      "postV1Target": 2,
       "current": 1,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -315,7 +320,8 @@
     },
     {
       "tool": "antigravity",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 1,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -367,7 +373,8 @@
     },
     {
       "tool": "gemini",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -419,7 +426,8 @@
     },
     {
       "tool": "copilot",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -470,7 +478,8 @@
     },
     {
       "tool": "cursor",
-      "target": 2,
+      "v1Target": 2,
+      "postV1Target": 2,
       "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -516,7 +525,8 @@
     },
     {
       "tool": "kiro",
-      "target": 2,
+      "v1Target": 2,
+      "postV1Target": 2,
       "current": 1,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -561,7 +571,8 @@
       "readerIds": [
         "opencodego"
       ],
-      "target": 3,
+      "v1Target": 3,
+      "postV1Target": 3,
       "current": 3,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -616,7 +627,8 @@
     },
     {
       "tool": "amp",
-      "target": 3,
+      "v1Target": 0,
+      "postV1Target": 3,
       "current": 0,
       "proven": 0,
       "lastUpstreamCheck": "2026-12-02",
@@ -666,7 +678,8 @@
     },
     {
       "tool": "grok",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
@@ -715,7 +728,8 @@
     },
     {
       "tool": "droid",
-      "target": 2,
+      "v1Target": 0,
+      "postV1Target": 2,
       "current": 0,
       "proven": 0,
       "lastUpstreamCheck": "2026-12-02",
@@ -751,7 +765,8 @@
     },
     {
       "tool": "qwen",
-      "target": 3,
+      "v1Target": 2,
+      "postV1Target": 3,
       "current": 2,
       "proven": 0,
       "lastUpstreamCheck": "2026-12-02",

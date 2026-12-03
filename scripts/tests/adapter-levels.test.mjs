@@ -40,12 +40,14 @@ test("every row is well formed", () => {
   for (const row of rows) {
     assert.ok(!seen.has(row.tool), "duplicate row " + row.tool);
     seen.add(row.tool);
-    assert.ok([1, 2, 3].includes(row.target), row.tool + ": target must be 1, 2 or 3");
+    assert.ok([0, 1, 2, 3].includes(row.v1Target), row.tool + ": v1Target must be 0..3");
+    assert.ok([1, 2, 3].includes(row.postV1Target), row.tool + ": postV1Target must be 1, 2 or 3");
+    assert.ok(row.postV1Target >= row.v1Target, row.tool + ": postV1Target cannot be below v1Target");
     assert.match(row.lastUpstreamCheck, /^\d{4}-\d{2}-\d{2}$/, row.tool);
     for (const k of ["L1", "L2", "L3"]) {
       const lv = row.levels[k];
       assert.ok(lv && STATUS.has(lv.status), row.tool + " " + k + ": bad status");
-      if (Number(k[1]) <= row.target && lv.status !== "n/a") {
+      if (Number(k[1]) <= row.postV1Target && lv.status !== "n/a") {
         const ref = row.reference[k];
         assert.ok(ref && ref.app && ref.file, row.tool + " " + k + ": reference app and file required up to the target");
         assert.equal(ref.pin, levels.pins[ref.app], row.tool + " " + k + ": pin of " + ref.app + " differs from the pins table");
@@ -90,7 +92,6 @@ test("current and proven follow from the level statuses", () => {
       current = k;
     }
     assert.equal(row.current, current, row.tool + ": current should be " + current);
-    assert.ok(row.current <= row.target || row.target < 3, row.tool);
     // proven: L2 and L3 also need a recorded real-log run (the proof path).
     let proven = 0;
     for (let k = 1; k <= current; k++) {
