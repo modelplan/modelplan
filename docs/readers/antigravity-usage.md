@@ -1,0 +1,57 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Antigravity local usage reader (opt-in seam)
+
+A Go reader for Antigravity's own conversation databases: per-day, per-model token use and
+per-conversation sessions, like the other local history readers. It is **default off and not
+registered in the production reader inventory**, the same posture as OpenCode V2. The new
+`antigravity.local_history` scope has no default grant and inherits neither the
+`antigravity.runtime_usage` quota grant nor any legacy whole-tool grant. This change adds no CLI command,
+App wire schema, scheduled refresh or catalogue row.
+
+## Input
+
+`AntigravityDatabases(home)` lists `*.db` files below `conversations/` of `~/.gemini/antigravity`,
+`-cli`, `-ide`, `-backup`, `-acp` and `~/.config/antigravity`, never following a symlink and
+opening nothing. `ReadAntigravityUsage` takes the chosen paths and the existing `HistoryAccess`
+consent fence. Each database is opened with SQLite `mode=ro`, `query_only` and `trusted_schema=off`
+under a ten-second overall deadline. Only the native `gen_metadata` table (and optionally `steps`
+and `trajectory_metadata_blob`) is read; a database with `steps` or a trajectory table but no
+`gen_metadata` is reported as an unsupported schema. No Antigravity process, CLI, socket, network
+call, credential or config file is used.
+
+Bounds: 64 databases, 256 MiB per database, 50,000 rows and 4 MiB per blob, 200,000 events,
+35 days of history. An unreadable database is skipped with a fixed reason
+(`schema_changed`, `parse_error`, `file_unreadable`, `limit_exceeded`, `timeout`) and the result is
+`partial`; driver text, paths and blob content never reach the result.
+
+## Method (port of ccusage)
+
+Reference: ccusage `rust/adapters/antigravity` (`loader.rs`, `parser.rs`, `parser/proto.rs`,
+`parser/model.rs`), including the step-index de-duplication of unkeyed mirror usage (ccusage
+`00fead09`) and real model names (ccusage `5e5c475c`). The Go implementation is original; no
+upstream source or data is vendored.
+
+- Generation and step blobs are protobuf; usage carries input, cache creation, cache read, total
+  output, visible output and reasoning tokens. Output is the larger of visible output and total
+  minus reasoning, so the buckets add up.
+- Each usage record has identity keys (response, provider-assigned and message ids, else its step
+  or generation index). Records sharing any key collapse into one, taking the larger of each
+  counter, across all databases (a backup copy of a conversation counts once). A retry that mirrors
+  the primary attempt is dropped; distinct retries stay.
+- Timestamp order: the record's own, then a known one for the same identity, then the
+  trajectory's. A record with none is dropped and the result is `partial`.
+- Model names (D541): the model id table and display names are mapped to provider names
+  (`gemini-3-pro`, `gemini-3.8-flash-high`, ...). A placeholder id stays a placeholder name; free
+  text is sanitised to letters, digits and `._:-`. A usage row never has an empty or `unknown`
+  model.
+
+## Privacy
+
+Rows carry day, model and counts; sessions carry an HMAC-keyed reference (the conversation file
+name is never output), first and last time, last model and counts. Message ids, response ids,
+paths and text are used in memory only. Consent withdrawn during a read drops the whole read.
+
+## Tests
+
+`go test ./internal/localusage -run TestAntigravity` (handwritten protobuf blobs in SQLite files in
+a fake home, shaped like ccusage's fixtures).

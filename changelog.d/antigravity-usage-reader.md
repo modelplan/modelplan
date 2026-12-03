@@ -1,0 +1,1 @@
+The CLI can now read Antigravity conversation databases for per-model token usage and sessions behind a new opt-in `antigravity.local_history` consent scope (default off, not yet wired into the app or refresh). It ports ccusage's decoding, including de-duplication of mirrored usage by step index, and reports provider model names instead of "unknown".

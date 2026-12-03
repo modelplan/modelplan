@@ -132,7 +132,7 @@ var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot":
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
-	if tool == "opencode" {
+	if tool == "opencode" || tool == antigravityTool {
 		return 0
 	}
 	if tool == projectionTool {

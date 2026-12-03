@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: MIT
+package localusage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+// Fixtures are handwritten protobuf blobs in fake homes, shaped like ccusage's Antigravity
+// test data (parser/test_support.rs): no installed tool, real conversation or account.
+
+type agFix struct {
+	modelID                                                        uint64
+	input, totalOut, cacheCreate, cacheRead, reasoning, visibleOut uint64
+	message, response, provider                                    string
+}
+
+func agPutVarint(out []byte, v uint64) []byte {
+	for v >= 0x80 {
+		out = append(out, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(out, byte(v))
+}
+func agPutField(out []byte, n uint64, v uint64) []byte {
+	return agPutVarint(agPutVarint(out, n<<3), v)
+}
+func agPutBytes(out []byte, n uint64, b []byte) []byte {
+	out = agPutVarint(agPutVarint(out, n<<3|2), uint64(len(b)))
+	return append(out, b...)
+}
+func (u agFix) blob() []byte {
+	var o []byte
+	if u.modelID != 0 {
+		o = agPutField(o, 1, u.modelID)
+	}
+	for _, f := range [][2]uint64{{2, u.input}, {3, u.totalOut}, {4, u.cacheCreate}, {5, u.cacheRead}, {9, u.reasoning}, {10, u.visibleOut}} {
+		if f[1] > 0 {
+			o = agPutField(o, f[0], f[1])
+		}
+	}
+	if u.message != "" {
+		o = agPutBytes(o, 7, []byte(u.message))
+	}
+	if u.response != "" {
+		o = agPutBytes(o, 11, []byte(u.response))
+	}
+	if u.provider != "" {
+		o = agPutBytes(o, 12, []byte(u.provider))
+	}
+	return o
+}
+func agTS(sec, nanos uint64) []byte { return agPutField(agPutField(nil, 1, sec), 2, nanos) }
+func agRetry(u agFix) []byte        { return agPutBytes(nil, 2, u.blob()) }
+
+func agGenBlob(model string, usage *agFix, sec uint64, retries []agFix, steps []uint64) []byte {
+	var chat []byte
+	if usage != nil {
+		if usage.modelID != 0 {
+			chat = agPutField(chat, 3, usage.modelID)
+		}
+		chat = agPutBytes(chat, 4, usage.blob())
+	}
+	if sec != 0 {
+		chat = agPutBytes(chat, 9, agPutBytes(nil, 4, agTS(sec, 0)))
+	}
+	for _, r := range retries {
+		chat = agPutBytes(chat, 17, agRetry(r))
+	}
+	if model != "" {
+		chat = agPutBytes(chat, 19, []byte(model))
+	}
+	root := agPutBytes(nil, 1, chat)
+	for _, s := range steps {
+		root = agPutField(root, 2, s)
+	}
+	return root
+}
+
+func agStepBlob(model string, usage *agFix, sec uint64) []byte {
+	var m []byte
+	if sec != 0 {
+		m = agPutBytes(m, 8, agTS(sec, 0))
+	}
+	if usage != nil {
+		m = agPutBytes(m, 9, usage.blob())
+	}
+	if model != "" {
+		m = agPutBytes(m, 24, agPutBytes(nil, 12, []byte(model)))
+	}
+	return m
+}
+
+type agDB struct {
+	gens  map[int64][]byte
+	steps map[int64][]byte
+	traj  [][]byte
+}
+
+func agWriteDB(t *testing.T, path string, d agDB) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	q := []string{"CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB NOT NULL)"}
+	if d.steps != nil {
+		q = append(q, "CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)")
+	}
+	if d.traj != nil {
+		q = append(q, "CREATE TABLE trajectory_metadata_blob (data BLOB NOT NULL)")
+	}
+	for _, s := range q {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, b := range d.gens {
+		if _, err := db.Exec("INSERT INTO gen_metadata VALUES (?, ?)", i, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, b := range d.steps {
+		if _, err := db.Exec("INSERT INTO steps VALUES (?, ?)", i, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range d.traj {
+		if _, err := db.Exec("INSERT INTO trajectory_metadata_blob VALUES (?)", b); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func agAccess(t *testing.T) HistoryAccess {
+	a := historyTestAccess(t)
+	a.CaptureAllowed = func(*consent.CaptureStamp) bool { return true }
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	return a
+}
+
+func agBase() uint64 { return uint64(testNow.Add(-3 * time.Hour).Unix()) }
+
+func agRead(t *testing.T, a HistoryAccess, dbs ...string) AntigravityResult {
+	t.Helper()
+	return ReadAntigravityUsage(context.Background(), dbs, a, testNow)
+}
+
+func agFindRow(r AntigravityResult, model string) *HistoryRow {
+	for i := range r.Rows {
+		if r.Rows[i].Model == model {
+			return &r.Rows[i]
+		}
+	}
+	return nil
+}
+func n64(p *int64) int64 {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+func TestAntigravityLoadsBucketsAndCarriesModelForward(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "session.db")
+	first := agFix{input: 400, totalOut: 200, cacheCreate: 30, cacheRead: 500, reasoning: 50, visibleOut: 150, message: "m1", response: "r1", provider: "p1"}
+	cont := agFix{input: 300, totalOut: 100, reasoning: 25, visibleOut: 75, message: "m2", response: "r2"}
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{
+		2: agGenBlob("", &cont, agBase()+1, nil, nil),
+		1: agGenBlob("Gemini 3 Pro", &first, agBase(), nil, nil),
+	}})
+	r := agRead(t, a, path)
+	if r.Availability != "ok" || r.FilesRead != 1 || len(r.Rows) != 1 || len(r.Sessions) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	row := agFindRow(r, "gemini-3-pro")
+	if row == nil || n64(row.Input) != 700 || n64(row.Output) != 225 || n64(row.CacheWrite) != 30 || n64(row.CacheRead) != 500 || n64(row.Reasoning) != 75 || n64(row.Total) != 700+30+500+300 {
+		t.Fatalf("%+v", r.Rows)
+	}
+	if s := r.Sessions[0]; len(s.SessionRef) != 64 || s.Model != "gemini-3-pro" || !s.FirstAt.Before(s.ObservedAt) || n64(s.Input) != 700 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestAntigravityModelIDIsNotInputAndNamesAreProviderNames(t *testing.T) {
+	a := agAccess(t)
+	home := os.Getenv("HOME")
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "conversations", "ids.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{
+		1: agGenBlob("", &agFix{modelID: 246, input: 4, totalOut: 2, message: "a"}, agBase(), nil, nil),
+		2: agGenBlob("", &agFix{modelID: 1318, input: 5, message: "b"}, agBase()+1, nil, nil),
+		3: agGenBlob("", &agFix{modelID: 77, input: 6, message: "c"}, agBase()+2, nil, nil),
+		4: agGenBlob("Gemini 3.7 Flash (High)", &agFix{input: 7, message: "d"}, agBase()+3, nil, nil),
+		5: agGenBlob("/Users/someone/private path", &agFix{input: 8, message: "e"}, agBase()+4, nil, nil),
+	}})
+	r := agRead(t, a, path)
+	for model, input := range map[string]int64{"gemini-2.5-pro": 4, "gemini-3.8-flash-high": 5, "antigravity-model-77": 6, "gemini-3.7-flash-high": 7} {
+		if row := agFindRow(r, model); row == nil || n64(row.Input) != input {
+			t.Fatalf("%s: %+v", model, r.Rows)
+		}
+	}
+	for _, row := range r.Rows {
+		if row.Model == "" || strings.EqualFold(row.Model, "unknown") || strings.ContainsAny(row.Model, "/ \\") {
+			t.Fatalf("unsafe or unknown model %q", row.Model)
+		}
+	}
+}
+
+func TestAntigravityStepIndexDedupesUnkeyedMirrorUsage(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "mirror.db")
+	// The step row and the generation that lists it as step 7 carry the same unkeyed usage.
+	u := agFix{input: 90, totalOut: 10, visibleOut: 10}
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &u, agBase(), nil, []uint64{7})},
+		steps: map[int64][]byte{7: agStepBlob("Gemini 3 Pro", &u, agBase())},
+	})
+	r := agRead(t, a, path)
+	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 90 || n64(row.Output) != 10 {
+		t.Fatalf("mirror counted twice: %+v", r.Rows)
+	}
+	// Unrelated generations without step indices are separate calls and both count.
+	agWriteDB(t, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "two.db"), agDB{
+		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &u, agBase(), nil, nil), 2: agGenBlob("", &u, agBase()+1, nil, nil)},
+	})
+	r = agRead(t, a, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "two.db"))
+	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 180 {
+		t.Fatalf("distinct calls merged: %+v", r.Rows)
+	}
+}
+
+func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "retry.db")
+	primary := agFix{input: 100, totalOut: 20, visibleOut: 20, response: "resp-a"}
+	distinct := agFix{input: 60, totalOut: 5, visibleOut: 5, response: "resp-b"}
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &primary, agBase(), []agFix{primary, distinct}, nil)}})
+	r := agRead(t, a, path)
+	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 160 || n64(row.Output) != 25 {
+		t.Fatalf("%+v", r.Rows)
+	}
+}
+
+func TestAntigravityDedupesAcrossRootsAndKeepsBetterModel(t *testing.T) {
+	a := agAccess(t)
+	home := os.Getenv("HOME")
+	u := agFix{input: 50, totalOut: 5, visibleOut: 5, response: "shared-response"}
+	live := filepath.Join(home, ".gemini", "antigravity", "conversations", "same.db")
+	backup := filepath.Join(home, ".gemini", "antigravity-backup", "conversations", "same.db")
+	agWriteDB(t, live, agDB{gens: map[int64][]byte{1: agGenBlob("", &u, agBase(), nil, nil)}})
+	agWriteDB(t, backup, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &u, agBase(), nil, nil)}})
+	r := agRead(t, a, AntigravityDatabases(home)...)
+	if r.FilesRead != 2 || len(r.Rows) != 1 || r.Rows[0].Model != "gemini-3-pro" || n64(r.Rows[0].Input) != 50 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAntigravityTimestampFallbackAndDroppedRecords(t *testing.T) {
+	a := agAccess(t)
+	home := os.Getenv("HOME")
+	withTraj := filepath.Join(home, ".gemini", "antigravity", "conversations", "traj.db")
+	agWriteDB(t, withTraj, agDB{
+		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 11, message: "x"}, 0, nil, nil)},
+		traj: [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))},
+	})
+	r := agRead(t, a, withTraj)
+	if r.Availability != "ok" || len(r.Rows) != 1 || n64(r.Rows[0].Input) != 11 {
+		t.Fatalf("%+v", r)
+	}
+	none := filepath.Join(home, ".gemini", "antigravity", "conversations", "none.db")
+	agWriteDB(t, none, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 11, message: "x"}, 0, nil, nil)}})
+	r = agRead(t, a, none)
+	if len(r.Rows) != 0 || r.Availability != "partial" {
+		t.Fatalf("undated usage must not be invented: %+v", r)
+	}
+}
+
+func TestAntigravityWindowExcludesOldAndFuture(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "win.db")
+	old := uint64(testNow.AddDate(0, 0, -40).Unix())
+	future := uint64(testNow.Add(48 * time.Hour).Unix())
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{
+		1: agGenBlob("Gemini 3 Pro", &agFix{input: 1, message: "o"}, old, nil, nil),
+		2: agGenBlob("Gemini 3 Pro", &agFix{input: 2, message: "f"}, future, nil, nil),
+		3: agGenBlob("Gemini 3 Pro", &agFix{input: 4, message: "n"}, agBase(), nil, nil),
+	}})
+	r := agRead(t, a, path)
+	if len(r.Rows) != 1 || n64(r.Rows[0].Input) != 4 {
+		t.Fatalf("%+v", r.Rows)
+	}
+}
+
+func TestAntigravityBadDatabasesAreSkippedWithFixedReasons(t *testing.T) {
+	a := agAccess(t)
+	home := os.Getenv("HOME")
+	good := filepath.Join(home, ".gemini", "antigravity", "conversations", "good.db")
+	agWriteDB(t, good, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 3, message: "g"}, agBase(), nil, nil)}})
+	corrupt := filepath.Join(home, ".gemini", "antigravity", "conversations", "corrupt.db")
+	agWriteDB(t, corrupt, agDB{gens: map[int64][]byte{1: {0xff, 0xff, 0xff}}})
+	notDB := filepath.Join(home, ".gemini", "antigravity", "conversations", "notadb.db")
+	if err := os.WriteFile(notDB, []byte("sensitive-canary not sqlite"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := agRead(t, a, corrupt, good, notDB)
+	if r.Availability != "partial" || r.FilesRead != 1 || r.FilesSkipped != 2 || len(r.Rows) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "canary") || strings.Contains(string(b), home) {
+		t.Fatalf("output leaks: %s", b)
+	}
+	// A newer schema (steps without gen_metadata) is unsupported, not empty.
+	db, _ := sql.Open("sqlite", filepath.Join(home, "newer.db"))
+	db.Exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)")
+	db.Close()
+	r = agRead(t, a, filepath.Join(home, "newer.db"))
+	if r.Availability != "not_supported_yet" || r.Reason != "schema_changed" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAntigravityRequiresConsentAndLeaksNothing(t *testing.T) {
+	a := agAccess(t)
+	home := os.Getenv("HOME")
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "private-session-canary.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 3, message: "message-canary", response: "response-canary"}, agBase(), nil, nil)}})
+	denied := a
+	denied.Allowed = false
+	if r := agRead(t, denied, path); r.Availability != "consent_required" || len(r.Rows) != 0 {
+		t.Fatalf("read without consent: %+v", r)
+	}
+	revoked := a
+	revoked.StillValid = func() bool { return false }
+	if r := agRead(t, revoked, path); r.Availability != "consent_required" || len(r.Rows) != 0 {
+		t.Fatalf("read after revoke: %+v", r)
+	}
+	t.Setenv("MODELPLAN_HISTORY", "off")
+	if r := agRead(t, a, path); r.Availability != "off" || len(r.Rows) != 0 {
+		t.Fatalf("history off ignored: %+v", r)
+	}
+	t.Setenv("MODELPLAN_HISTORY", "")
+	r := agRead(t, a, path)
+	b, _ := json.Marshal(r)
+	for _, canary := range []string{"private-session-canary", "message-canary", "response-canary", home} {
+		if strings.Contains(string(b), canary) {
+			t.Fatalf("output contains %q: %s", canary, b)
+		}
+	}
+	// The keyed reference is isolated per installation key.
+	other := a
+	other.Key = append([]byte{9}, a.Key[1:]...)
+	if r2 := agRead(t, other, path); r2.Sessions[0].SessionRef == r.Sessions[0].SessionRef {
+		t.Fatal("session reference not keyed")
+	}
+}
+
+func TestAntigravityScopeIsOptInAndNotInherited(t *testing.T) {
+	d, ok := consent.Definition(consent.ScopeAntigravityLocalHistory)
+	if !ok || d.DefaultCheck || d.Class != consent.Local || d.Route != "local_log" {
+		t.Fatalf("%+v", d)
+	}
+	s := consent.State{Tools: map[string]consent.Record{}}
+	if s.AllowsScope(d.ID, consent.Automatic) {
+		t.Fatal("new scope inherited a default")
+	}
+	for _, tool := range HistoryProviders() {
+		if tool == antigravityTool {
+			t.Fatal("Antigravity registered in the v1 production inventory")
+		}
+	}
+	if root, access := ProductionHistoryAccess(os.Getenv("HOME"), antigravityTool, true); root != "" || access.Allowed {
+		t.Fatal("production admits Antigravity usage")
+	}
+}
+
+func TestAntigravityDatabasesDiscoveryNeverFollowsSymlinks(t *testing.T) {
+	a := agAccess(t)
+	_ = a
+	home := os.Getenv("HOME")
+	for _, root := range []string{".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide", ".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity"} {
+		agWriteDB(t, filepath.Join(home, filepath.FromSlash(root), "conversations", "s.db"), agDB{gens: map[int64][]byte{}})
+	}
+	outside := t.TempDir()
+	agWriteDB(t, filepath.Join(outside, "x.db"), agDB{gens: map[int64][]byte{}})
+	if err := os.Symlink(filepath.Join(outside, "x.db"), filepath.Join(home, ".gemini", "antigravity", "conversations", "link.db")); err != nil {
+		t.Fatal(err)
+	}
+	if got := AntigravityDatabases(home); len(got) != 6 {
+		t.Fatalf("%v", got)
+	}
+	r := agRead(t, agAccess(t), filepath.Join(home, ".gemini", "antigravity", "conversations", "link.db"))
+	if r.FilesRead != 0 || r.Availability == "ok" {
+		t.Fatalf("symlinked database read: %+v", r)
+	}
+	if r := agRead(t, agAccess(t)); r.Availability != "not_detected" {
+		t.Fatalf("%+v", r)
+	}
+}
