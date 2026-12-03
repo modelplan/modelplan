@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 import ModelPlanDock
 import ModelPlanWire
+import ModelPlanEngineClient
 import ModelPlanEngineStore
 @testable import ModelPlanAppIntegration
 
