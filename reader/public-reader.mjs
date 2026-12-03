@@ -614,7 +614,7 @@ var tokenPrices = {
 };
 var modelPriceSchema = z3.object({
   ...tokenPrices,
-  source: z3.enum(["litellm", "modelsdev"]),
+  source: z3.enum(["litellm", "modelsdev", "official"]),
   asOf: isoDay,
   // Applies per request: a request whose input tokens exceed aboveInputTokens is priced at
   // these rates as a whole. Readers only validate; they never choose the tier.
