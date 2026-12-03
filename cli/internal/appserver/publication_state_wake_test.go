@@ -35,18 +35,20 @@ func TestWatcherWakesPublicationSchedulerOnStateChange(t *testing.T) {
 	if err := os.WriteFile(state, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	poll() // first observation is a baseline, not a change by another client
-	base := poll()
-	if base != 0 {
-		t.Fatalf("an unchanged state file woke the scheduler %d times", base)
+	// The first sample wakes once: a write after the scheduler's read and before this tick must not become the baseline.
+	if got := poll(); got != 1 {
+		t.Fatalf("the first watcher sample woke the scheduler %d times, want 1", got)
+	}
+	if got := poll(); got != 1 {
+		t.Fatalf("an unchanged state file woke the scheduler again: %d", got)
 	}
 	if err := os.WriteFile(state, []byte(`{"base":"https://modelplan.ai","nextCheckAt":"2026-12-03T00:00:00Z"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := poll(); got != 1 {
-		t.Fatalf("a rewritten state.json woke the scheduler %d times, want 1", got)
+	if got := poll(); got != 2 {
+		t.Fatalf("a rewritten state.json woke the scheduler %d times, want 2 in all", got)
 	}
-	if got := poll(); got != 1 {
+	if got := poll(); got != 2 {
 		t.Fatalf("no further change woke it again: %d", got)
 	}
 }

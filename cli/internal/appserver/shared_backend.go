@@ -807,7 +807,9 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
-	if len(w.last) > stateFileStamp && len(current) > stateFileStamp && w.last[stateFileStamp] != current[stateFileStamp] {
+	// The first sample has no earlier stamp to compare: a write between the scheduler's read and this tick would
+	// otherwise be taken as the baseline, so the first sample wakes once.
+	if len(current) > stateFileStamp && (len(w.last) <= stateFileStamp || w.last[stateFileStamp] != current[stateFileStamp]) {
 		if fn := b.publicationChanged.Load(); fn != nil {
 			(*fn)()
 		}
