@@ -18,11 +18,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
@@ -48,19 +48,37 @@ var antigravityRoots = []string{
 	".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity",
 }
 
-// AntigravityDatabases resolves candidate conversation databases below home. It never
-// follows a symlink and opens nothing. Callers must have consent before reading them.
+// agListHook observes every enumeration of an Antigravity conversation store; tests use it to
+// prove nothing is listed before consent. It is nil in production.
+var agListHook func(home string)
+
+const agMaxScan = 20000
+
+// AntigravityDatabases resolves candidate conversation databases below home, newest first by
+// modification time, never following a symlink and opening none. It returns at most
+// agMaxDatabases+1 paths: one more than the read budget tells ReadAntigravityUsage that
+// databases were left out. It lists the store, so call it only after the
+// antigravity.local_history scope is granted.
 func AntigravityDatabases(home string) []string {
-	var out []string
+	if agListHook != nil {
+		agListHook(home)
+	}
+	type candidate struct {
+		path string
+		mod  time.Time
+	}
+	var found []candidate
+	scanned := 0
 	for _, root := range antigravityRoots {
 		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
 		if safePath(dir, true) != nil {
 			continue
 		}
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || len(out) >= agMaxDatabases {
+			if err != nil || scanned >= agMaxScan {
 				return filepath.SkipDir
 			}
+			scanned++
 			if d.Type()&os.ModeSymlink != 0 {
 				if d.IsDir() {
 					return filepath.SkipDir
@@ -68,12 +86,26 @@ func AntigravityDatabases(home string) []string {
 				return nil
 			}
 			if d.Type().IsRegular() && filepath.Ext(p) == ".db" {
-				out = append(out, p)
+				if info, err := d.Info(); err == nil {
+					found = append(found, candidate{p, info.ModTime()})
+				}
 			}
 			return nil
 		})
 	}
-	sort.Strings(out)
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].mod.Equal(found[j].mod) {
+			return found[i].mod.After(found[j].mod)
+		}
+		return found[i].path < found[j].path
+	})
+	if len(found) > agMaxDatabases+1 {
+		found = found[:agMaxDatabases+1]
+	}
+	out := make([]string, len(found))
+	for i, c := range found {
+		out[i] = c.path
+	}
 	return out
 }
 
@@ -548,11 +580,18 @@ var agModelTable = map[string]string{
 	"claude 3.5 sonnet": "claude-3-5-sonnet", "claude 3.5 haiku": "claude-3-5-haiku", "claude 3 opus": "claude-3-opus",
 }
 
-// agNormalizeModel maps a logged model name to the provider's name. It is never empty
-// for a non-blank input: text that is not a plain model id is sanitised, not dropped.
+// agProviderName is the only text form that may become a model label besides the id table:
+// a lower-case provider model identifier (gemini-..., claude-..., gpt-..., gemma-...,
+// gpt-oss-...) or an unresolved placeholder name. Free text, paths, spaces and the word
+// "unknown" never qualify (D541).
+var agProviderName = regexp.MustCompile(`^((gemini|claude|gpt|gemma|llama|mistral|deepseek|qwen|grok|kimi|glm)-[a-z0-9][a-z0-9._-]{0,63}|model_placeholder_m[0-9]{1,6}|antigravity-model-[0-9]{1,6})$`)
+
+// agNormalizeModel maps a logged model name to the provider's name through the id table and
+// display-name table of ccusage, or accepts a provider-name form. Anything else yields "":
+// the caller then falls back to the id's name or the default, never to the raw text.
 func agNormalizeModel(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || len(trimmed) > 128 {
 		return ""
 	}
 	lower := strings.ToLower(trimmed)
@@ -566,35 +605,18 @@ func agNormalizeModel(raw string) string {
 	if m, ok := agModelTable[base]; ok {
 		return m
 	}
-	converted := strings.ReplaceAll(base, " ", "-")
-	if strings.HasPrefix(converted, "gemini-") || strings.HasPrefix(converted, "claude-") || strings.HasPrefix(converted, "gpt-") {
-		return agSanitizeModel(converted)
+	if converted := strings.ReplaceAll(base, " ", "-"); agProviderName.MatchString(converted) && !strings.Contains(converted, "unknown") {
+		return converted
 	}
-	return agSanitizeModel(trimmed)
+	return ""
 }
 
-// agSanitizeModel keeps letters, digits and "._:-"; anything else becomes "-". Local
-// paths or free text in a model field therefore cannot reach output.
-func agSanitizeModel(s string) string {
-	var b strings.Builder
-	lastDash := false
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._:", r) {
-			b.WriteRune(r)
-			lastDash = false
-		} else if !lastDash {
-			b.WriteByte('-')
-			lastDash = true
-		}
+// agSafeModel re-validates a model label read back from the cache.
+func agSafeModel(m string) string {
+	if agProviderName.MatchString(m) && !strings.Contains(m, "unknown") || m == agDefaultModel {
+		return m
 	}
-	out := strings.Trim(b.String(), "-")
-	if len(out) > 96 {
-		out = strings.Trim(out[:96], "-")
-	}
-	if out == "" {
-		return agDefaultModel
-	}
-	return out
+	return agDefaultModel
 }
 
 // 0 default, 1 placeholder, 2 resolved.
@@ -1073,15 +1095,18 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 		return agBlank("not_detected")
 	}
 	r := agBlank("")
-	if len(paths) > agMaxDatabases {
+	limited := len(paths) > agMaxDatabases
+	if limited {
 		paths = paths[:agMaxDatabases]
-		r.Reason = "limit_exceeded"
 	}
 	ctx, cancel := context.WithTimeout(ctx, agDeadline)
 	defer cancel()
 	var events []agEvent
 	dropped := 0
 	reasons := map[string]int{}
+	if limited {
+		reasons["limit_exceeded"]++
+	}
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			reasons["timeout"]++
@@ -1193,16 +1218,6 @@ func agCounts(e agEvent) HistoryCounts {
 	return HistoryCounts{Input: n(e.input), Output: n(e.output), CacheRead: n(e.cacheRead), CacheWrite: n(e.cacheCreate), Reasoning: n(e.reasoning), Total: n(total)}
 }
 
-// antigravityRoot is the production "root" of the Antigravity reader: the home directory
-// when at least one conversation database exists, otherwise the first candidate directory
-// (which does not exist), so detection stays honest. Nothing is opened.
-func antigravityRoot(home string) string {
-	if len(AntigravityDatabases(home)) > 0 {
-		return home
-	}
-	return filepath.Join(home, filepath.FromSlash(antigravityRoots[0]), "conversations")
-}
-
 type agCache struct {
 	SchemaVersion int                   `json:"schemaVersion"`
 	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
@@ -1227,11 +1242,13 @@ func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) Antigrav
 		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
 		for _, row := range s.Rows {
 			if row.Day >= cutoff {
+				row.Model = agSafeModel(row.Model)
 				r.Rows = append(r.Rows, row)
 			}
 		}
 		for _, x := range s.Sessions {
 			if !x.ObservedAt.Before(now.AddDate(0, 0, -35)) {
+				x.Model = agSafeModel(x.Model)
 				r.Sessions = append(r.Sessions, x)
 			}
 		}

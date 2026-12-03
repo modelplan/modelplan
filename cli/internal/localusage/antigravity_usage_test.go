@@ -206,6 +206,7 @@ func TestAntigravityModelIDIsNotInputAndNamesAreProviderNames(t *testing.T) {
 		3: agGenBlob("", &agFix{modelID: 77, input: 6, message: "c"}, agBase()+2, nil, nil),
 		4: agGenBlob("Gemini 3.7 Flash (High)", &agFix{input: 7, message: "d"}, agBase()+3, nil, nil),
 		5: agGenBlob("/Users/someone/private path", &agFix{input: 8, message: "e"}, agBase()+4, nil, nil),
+		6: agGenBlob("unknown", &agFix{input: 9, message: "f"}, agBase()+5, nil, nil),
 	}})
 	r := agRead(t, a, path)
 	for model, input := range map[string]int64{"gemini-2.5-pro": 4, "gemini-3.8-flash-high": 5, "antigravity-model-77": 6, "gemini-3.7-flash-high": 7} {
@@ -489,6 +490,130 @@ func TestAntigravityDatabasesDiscoveryNeverFollowsSymlinks(t *testing.T) {
 		t.Fatalf("symlinked database read: %+v", r)
 	}
 	if r := agRead(t, agAccess(t)); r.Availability != "not_detected" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func agGrant(t *testing.T, allowed bool) {
+	t.Helper()
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: allowed, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// macrevb-1442-1: the conversation store is not listed, opened or read before the scope is granted.
+func TestAntigravityNothingListedBeforeScopeGranted(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "c.db"), agDB{gens: map[int64][]byte{
+		1: agGenBlob("Gemini 3 Pro", &agFix{input: 1, message: "m"}, agBase(), nil, nil)}})
+	listed := 0
+	agListHook = func(string) { listed++ }
+	t.Cleanup(func() { agListHook = nil })
+	touch := func(label string) {
+		t.Helper()
+		ProductionHistory(home, cache, antigravityTool, false, testNow)
+		ProductionHistory(home, cache, antigravityTool, true, testNow)
+		ProductionHistories(home, cache, false, testNow)
+		ProductionHistoriesWithAdmission(home, cache, true, testNow, consent.Capture())
+		ProductionHistoryDue(home, cache, testNow)
+		if _, a := ProductionHistoryAccess(home, antigravityTool, true); a.Allowed {
+			t.Fatalf("%s: admitted", label)
+		}
+		if listed != 0 {
+			t.Fatalf("%s: store listed %d times before consent", label, listed)
+		}
+	}
+	touch("unset")
+	// A quota-only grant of the tool (runtime scope) is not a decision about the local store.
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "antigravity", true, "native:antigravity", "native", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	touch("quota-only")
+	agGrant(t, false)
+	touch("denied")
+	agGrant(t, true)
+	if r := ProductionHistory(home, cache, antigravityTool, false, testNow); r.Availability != "ok" || listed == 0 {
+		t.Fatalf("admitted refresh did not list: %+v listed=%d", r, listed)
+	}
+}
+
+// macrevb-1442-2: free text and "unknown" never become a model label.
+func TestAntigravityModelLabelsAreProviderNamesOnly(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: map[int64][]byte{
+		1: agGenBlob("My Secret Project Notes", &agFix{input: 1, message: "a"}, agBase(), nil, nil),
+		2: agGenBlob("unknown", &agFix{input: 2, message: "b"}, agBase()+1, nil, nil),
+		3: agGenBlob("", &agFix{modelID: 246, input: 4, message: "c"}, agBase()+2, nil, nil),
+		4: agGenBlob("gemini-3.7-pro", &agFix{input: 8, message: "d"}, agBase()+3, nil, nil),
+		5: agGenBlob("", &agFix{modelID: 1999, input: 16, message: "e"}, agBase()+4, nil, nil),
+		6: agGenBlob("Gemini Unknown Edition", &agFix{input: 32, message: "f"}, agBase()+5, nil, nil),
+	}})
+	agGrant(t, true)
+	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	want := map[string]int64{agDefaultModel: 1 + 2 + 32, "gemini-2.5-pro": 4, "gemini-3.7-pro": 8, "model_placeholder_m999": 16}
+	if len(r.Rows) != len(want) {
+		t.Fatalf("%+v", r.Rows)
+	}
+	for _, row := range r.Rows {
+		if n64(row.Input) != want[row.Model] {
+			t.Fatalf("model %q input %d, want %v", row.Model, n64(row.Input), want)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(cache, "observed", "*"))
+	all, _ := json.Marshal(ProductionHistoriesWithAdmission(home, cache, true, testNow, consent.Capture()))
+	text := string(all)
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		text += string(b)
+	}
+	for _, bad := range []string{"Secret", "secret", "Notes", "unknown", "Unknown"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("%q reached the cache or snapshot: %s", bad, text)
+		}
+	}
+	if agNormalizeModel("unknown") != "" || agNormalizeModel("My Secret Project Notes") != "" || agSafeModel("unknown") != agDefaultModel {
+		t.Fatal("normalizer accepted free text")
+	}
+}
+
+// macrevb-1442-3: more than 64 databases keep the newest and say the read was bounded.
+func TestAntigravityDiscoveryKeepsNewestAndReportsLimit(t *testing.T) {
+	a := agAccess(t)
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".gemini", "antigravity", "conversations")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 70; i++ {
+		p := filepath.Join(dir, "a-old-"+strings.Repeat("x", 1)+string(rune('a'+i%26))+string(rune('a'+i/26))+".db")
+		if err := os.WriteFile(p, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := testNow.Add(-time.Duration(100+i) * time.Hour)
+		os.Chtimes(p, old, old)
+	}
+	recent := filepath.Join(dir, "zzz-current.db")
+	agWriteDB(t, recent, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 21, message: "r"}, agBase(), nil, nil)}})
+	os.Chtimes(recent, testNow.Add(-time.Minute), testNow.Add(-time.Minute))
+	paths := AntigravityDatabases(home)
+	if len(paths) != agMaxDatabases+1 || paths[0] != recent {
+		t.Fatalf("%d paths, first %q", len(paths), paths[0])
+	}
+	r := ReadAntigravityUsage(context.Background(), paths, a, testNow)
+	if r.Availability != "partial" || r.Reason != "limit_exceeded" || len(r.Rows) != 1 || n64(r.Rows[0].Input) != 21 {
+		t.Fatalf("%+v", r)
+	}
+	// Exactly the budget is complete.
+	if r := ReadAntigravityUsage(context.Background(), paths[:agMaxDatabases], a, testNow); r.Availability != "ok" || r.Reason != "" {
 		t.Fatalf("%+v", r)
 	}
 }

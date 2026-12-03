@@ -23,6 +23,8 @@ and `trajectory_metadata_blob`) is read; a database with `steps` or a trajectory
 `gen_metadata` is reported as an unsupported schema. No Antigravity process, CLI, socket, network
 call, credential or config file is used.
 
+Nothing under the store is listed or opened until the `antigravity.local_history` scope decision is recorded (a quota-only grant is not that decision). Discovery is newest modification time first; more than 64 databases reads the newest 64 and reports `partial` with `limit_exceeded`.
+
 Bounds: 64 databases, 256 MiB per database, 50,000 rows and 4 MiB per blob, 200,000 events,
 35 days of history. An unreadable database is skipped with a fixed reason
 (`schema_changed`, `parse_error`, `file_unreadable`, `limit_exceeded`, `timeout`) and the result is
@@ -44,10 +46,7 @@ upstream source or data is vendored.
   the primary attempt is dropped; distinct retries stay.
 - Timestamp order: the record's own, then a known one for the same identity, then the
   trajectory's. A record with none is dropped and the result is `partial`.
-- Model names (D541): the model id table and display names are mapped to provider names
-  (`gemini-3-pro`, `gemini-3.8-flash-high`, ...). A placeholder id stays a placeholder name; free
-  text is sanitised to letters, digits and `._:-`. A usage row never has an empty or `unknown`
-  model.
+- Model names (D541): the id table and display names are mapped to provider names (`gemini-3-pro`, `gemini-3.8-flash-high`, ...); a provider-name form (`gemini-...`, `claude-...`, `gpt-...`) or an unresolved placeholder name is kept. Free text, paths and the word `unknown` never become a label: they fall back to the id's name or `gemini-internal-model`. Cached labels are re-validated on read.
 
 ## Privacy
 
