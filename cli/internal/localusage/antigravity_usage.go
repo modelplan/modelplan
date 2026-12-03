@@ -605,10 +605,29 @@ func agNormalizeModel(raw string) string {
 	if m, ok := agModelTable[base]; ok {
 		return m
 	}
-	if converted := strings.ReplaceAll(base, " ", "-"); agProviderName.MatchString(converted) && !strings.Contains(converted, "unknown") {
+	if converted := strings.ReplaceAll(base, " ", "-"); agSpacedNameOK(base) && agProviderName.MatchString(converted) && !strings.Contains(converted, "unknown") {
 		return converted
 	}
 	return ""
+}
+
+// agDisplayWord is the vocabulary of a spaced display name after its family word ("gemini 2.5 flash
+// lite"): version numbers and model-tier words. Any other word is vendor free text and the name is
+// refused, so "gemini some free text" never turns into a provider-shaped label (macrevb-1442-2).
+var agDisplayWord = regexp.MustCompile(`^([0-9]+(\.[0-9]+)*|flash|pro|lite|thinking|preview|high|medium|low|extra|sonnet|opus|haiku|mini|nano|ultra|oss)$`)
+
+// agSpacedNameOK reports whether a name with spaces is made only of display-name words.
+func agSpacedNameOK(name string) bool {
+	words := strings.Fields(name)
+	if len(words) < 2 {
+		return true
+	}
+	for _, w := range words[1:] {
+		if !agDisplayWord.MatchString(w) {
+			return false
+		}
+	}
+	return true
 }
 
 // agSafeModel re-validates a model label read back from the cache.

@@ -585,6 +585,48 @@ func TestAntigravityModelLabelsAreProviderNamesOnly(t *testing.T) {
 	}
 }
 
+// macrevb-1442-2 (round 2): a provider family followed by vendor free text ("Gemini some free text")
+// becomes provider-shaped once spaces turn into hyphens; it must not reach the cache or the projection.
+func TestReview61148PrefixedFreeText(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: map[int64][]byte{
+		1: agGenBlob("Gemini some free text", &agFix{input: 1, message: "a"}, agBase(), nil, nil),
+		2: agGenBlob("Claude Acme Corp Internal", &agFix{input: 2, message: "b"}, agBase()+1, nil, nil),
+		3: agGenBlob("Gemini 3.7 Pro", &agFix{input: 4, message: "c"}, agBase()+2, nil, nil),
+		4: agGenBlob("Gemini 2.5 Flash Lite", &agFix{input: 8, message: "d"}, agBase()+3, nil, nil),
+	}})
+	agGrant(t, true)
+	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	want := map[string]int64{agDefaultModel: 1 + 2, "gemini-3.7-pro": 4, "gemini-2.5-flash-lite": 8}
+	if len(r.Rows) != len(want) {
+		t.Fatalf("%+v", r.Rows)
+	}
+	for _, row := range r.Rows {
+		if n64(row.Input) != want[row.Model] {
+			t.Fatalf("model %q input %d, want %v", row.Model, n64(row.Input), want)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(cache, "observed", "*"))
+	all, _ := json.Marshal(ProductionHistoriesWithAdmission(home, cache, true, testNow, consent.Capture()))
+	text := string(all)
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		text += string(b)
+	}
+	for _, bad := range []string{"free-text", "free text", "some-free", "acme", "Acme", "corp"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("%q reached the cache or snapshot: %s", bad, text)
+		}
+	}
+	for _, raw := range []string{"Gemini some free text", "gemini some free text", "Claude Acme Corp Internal"} {
+		if got := agNormalizeModel(raw); got != "" {
+			t.Fatalf("%q normalised to %q", raw, got)
+		}
+	}
+}
+
 // macrevb-1442-3: more than 64 databases keep the newest and say the read was bounded.
 func TestAntigravityDiscoveryKeepsNewestAndReportsLimit(t *testing.T) {
 	a := agAccess(t)
