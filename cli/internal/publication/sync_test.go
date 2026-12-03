@@ -25,11 +25,12 @@ type fakeServer struct {
 	pointer, manifest []byte
 	objects           map[string][]byte
 	etag              string
+	resets            string // JSON for the client component's resets; empty means []
 	hits              map[string]int
 }
 
 func publish(f *fakeServer, label string, ability float64, corrupt bool) string {
-	client := []byte(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"` + strings.Repeat("a", 64) + `","registry":"` + strings.Repeat("a", 64) + `","rules":"` + strings.Repeat("a", 64) + `","calendar":"` + strings.Repeat("a", 64) + `"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"m1","name":"Claude Opus 9","developerId":"anthropic","recommended":"medium","harnessIds":{"claude-code":["claude-opus-9"],"api":[],"codex":[]},"efforts":[{"effort":"medium","label":"Med","ability":` + jsonNum(ability) + `,"cost":2,"time":null}]}],"lineups":[],"resets":[],"windows":[]}}`)
+	client := []byte(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"` + strings.Repeat("a", 64) + `","registry":"` + strings.Repeat("a", 64) + `","rules":"` + strings.Repeat("a", 64) + `","calendar":"` + strings.Repeat("a", 64) + `"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"m1","name":"Claude Opus 9","developerId":"anthropic","recommended":"medium","harnessIds":{"claude-code":["claude-opus-9"],"api":[],"codex":[]},"efforts":[{"effort":"medium","label":"Med","ability":` + jsonNum(ability) + `,"cost":2,"time":null}]}],"lineups":[],"resets":` + resetsJSON(f) + `,"windows":[]}}`)
 	h := hashOf(client)
 	stored := append([]byte(nil), client...)
 	if corrupt {
@@ -519,5 +520,228 @@ func TestFailedSyncFromAnotherBaseKeepsVerifiedPublication(t *testing.T) {
 	d, state, err := Load(st)
 	if err != nil || d.PublicationID != first || state.Base != c.Base || state.LastError == "" || state.LastAttemptAt.IsZero() {
 		t.Fatalf("cache after the failure: %+v %v", state, err)
+	}
+}
+
+func resetsJSON(f *fakeServer) string {
+	if f.resets == "" {
+		return "[]"
+	}
+	return f.resets
+}
+
+func TestPendingResetShortensCheckInterval(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	cases := []struct {
+		name   string
+		resets string
+		want   time.Duration
+	}{
+		{"none", `[]`, MinCheckInterval},
+		{"announced in the future", `[{"status":"upstream-announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"announced inside its window", `[{"status":"upstream-announced","schedule":{"from":"` + at(-time.Hour) + `","through":"` + at(time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"single time ahead", `[{"status":"upstream-announced","schedule":{"from":"` + at(20*time.Minute) + `"}}]`, PendingResetCheckInterval},
+		{"legacy announced status", `[{"status":"announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"window ended, awaiting confirmation", `[{"status":"upstream-announced","schedule":{"from":"` + at(-2*time.Hour) + `","through":"` + at(-time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"window ended a day ago", `[{"status":"upstream-announced","schedule":{"from":"` + at(-26*time.Hour) + `","through":"` + at(-25*time.Hour) + `"}}]`, MinCheckInterval},
+		{"undated, recent", `[{"status":"upstream-announced","publishedAt":"` + at(-time.Hour) + `"}]`, PendingResetCheckInterval},
+		{"undated, two days old", `[{"status":"upstream-announced","publishedAt":"` + at(-49*time.Hour) + `"}]`, MinCheckInterval},
+		{"confirmed by a linked record", `[{"id":"a","status":"upstream-announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}},{"status":"upstream-confirmed","confirms":"a"}]`, MinCheckInterval},
+		{"confirmed", `[{"status":"upstream-confirmed","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
+		{"invented upstream status", `[{"status":"upstream","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
+		{"other status", `[{"status":"done","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, MinCheckInterval},
+		{"malformed", `[{"status":"announced","schedule":"x"},7]`, MinCheckInterval},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}, resets: tc.resets}
+			publish(f, "pending", 50, false)
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			t.Setenv("MODELPLAN_CACHE", t.TempDir())
+			st, err := store.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := New(srv.URL, st, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			clock := now
+			c.Now = func() time.Time { return clock }
+			c.Jitter = func() time.Duration { return 30 * time.Second }
+			c.wait = func(context.Context, time.Duration) error { return nil }
+			if res, err := c.Sync(context.Background(), false); err != nil || !res.Switched {
+				t.Fatalf("first check: %+v %v", res, err)
+			}
+			state, _ := c.Store.State()
+			if !state.NextCheckAt.Equal(now.Add(tc.want + 30*time.Second)) {
+				t.Fatalf("next check %v, want +%v+jitter", state.NextCheckAt.Sub(now), tc.want)
+			}
+			if tc.want == PendingResetCheckInterval {
+				// not due before the interval, due at it, and the 304 path keeps the short interval
+				clock = state.NextCheckAt.Add(-time.Nanosecond)
+				if res, _ := c.Sync(context.Background(), false); !res.Skipped {
+					t.Fatalf("early check was not skipped: %+v", res)
+				}
+				clock = state.NextCheckAt
+				if res, err := c.Sync(context.Background(), false); err != nil || !res.NotModified {
+					t.Fatalf("due check: %+v %v", res, err)
+				}
+				state, _ = c.Store.State()
+				if !state.NextCheckAt.Equal(clock.Add(PendingResetCheckInterval + 30*time.Second)) {
+					t.Fatalf("rescheduled %v", state.NextCheckAt.Sub(clock))
+				}
+			}
+		})
+	}
+}
+
+func TestPendingResetNeverBelowPointerTTLOrTestCadence(t *testing.T) {
+	if PendingResetCheckInterval < 30*time.Second {
+		t.Fatal("pending-reset interval is below the 30 s pointer TTL")
+	}
+	SetTestMinCheckInterval(time.Second)
+	defer SetTestMinCheckInterval(0)
+	c := &Client{}
+	if got := c.checkInterval(store.State{}, time.Now()); got != time.Second {
+		t.Fatalf("test cadence override lost: %v", got)
+	}
+}
+
+func backoffClient(t *testing.T, h http.Handler) (*Client, *int, *time.Time) {
+	t.Helper()
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; h.ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	c.Now = func() time.Time { return clock }
+	c.Jitter = func() time.Duration { return 10 * time.Second }
+	c.wait = func(context.Context, time.Duration) error { return nil }
+	return c, &hits, &clock
+}
+
+func TestFailureBackoffDoublesCapsAndResets(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publish(f, "backoff", 50, false)
+	down := true
+	c, hits, clock := backoffClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 30 * time.Minute, 30 * time.Minute, 30 * time.Minute}
+	for i, w := range want {
+		if _, err := c.Sync(context.Background(), false); err == nil {
+			t.Fatalf("failure %d: no error", i+1)
+		}
+		state, _ := c.Store.State()
+		if state.Failures != i+1 || !state.NextCheckAt.Equal(clock.Add(w+10*time.Second)) {
+			t.Fatalf("failure %d: failures=%d next=+%v want +%v", i+1, state.Failures, state.NextCheckAt.Sub(*clock), w)
+		}
+		// callers inside the backoff window send no request at all
+		before := *hits
+		*clock = clock.Add(w / 2)
+		if res, err := c.Sync(context.Background(), false); err != nil || !res.Skipped || *hits != before {
+			t.Fatalf("inside backoff: %+v %v hits %d->%d", res, err, before, *hits)
+		}
+		*clock = state.NextCheckAt
+	}
+	down = false
+	if res, err := c.Sync(context.Background(), false); err != nil || !res.Switched {
+		t.Fatalf("recovery: %+v %v", res, err)
+	}
+	state, _ := c.Store.State()
+	if state.Failures != 0 || !state.NextCheckAt.Equal(clock.Add(MinCheckInterval+10*time.Second)) {
+		t.Fatalf("success did not reset: %+v", state)
+	}
+}
+
+func TestRetryAfterIsHonoured(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		c, _, clock := backoffClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "600")
+			w.WriteHeader(code)
+		}))
+		if _, err := c.Sync(context.Background(), false); err == nil {
+			t.Fatal("no error")
+		}
+		state, _ := c.Store.State()
+		if !state.NextCheckAt.Equal(clock.Add(10 * time.Minute)) {
+			t.Fatalf("%d: next check +%v, want +10m", code, state.NextCheckAt.Sub(*clock))
+		}
+	}
+	if got := parseRetryAfter("Tue, 01 Dec 2026 12:05:00 GMT", time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)); got != 5*time.Minute {
+		t.Fatalf("http-date retry-after: %v", got)
+	}
+}
+
+func TestForcedRefreshAtMostOncePer30Seconds(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publish(f, "force", 50, false)
+	c, hits, clock := backoffClient(t, f)
+	c.ForceInterval = MinForceInterval
+	if res, err := c.Sync(context.Background(), true); err != nil || !res.Switched {
+		t.Fatalf("first forced: %+v %v", res, err)
+	}
+	n := *hits
+	*clock = clock.Add(29 * time.Second)
+	if res, err := c.Sync(context.Background(), true); err != nil || !res.Skipped || *hits != n {
+		t.Fatalf("second forced inside 30 s: %+v %v", res, err)
+	}
+	*clock = clock.Add(time.Second)
+	if res, err := c.Sync(context.Background(), true); err != nil || res.Skipped || *hits == n {
+		t.Fatalf("forced after 30 s: %+v %v", res, err)
+	}
+}
+
+func TestPendingResetNeverShortensFailureBackoff(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}, resets: `[{"status":"announced","schedule":{"from":"` + now.Add(time.Hour).Format(time.RFC3339) + `"}}]`}
+	publish(f, "pend-fail", 50, false)
+	down := false
+	c, _, clock := backoffClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	if _, err := c.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := c.Store.State()
+	if !state.NextCheckAt.Equal(clock.Add(PendingResetCheckInterval + 10*time.Second)) {
+		t.Fatalf("pending interval: +%v", state.NextCheckAt.Sub(*clock))
+	}
+	down = true
+	*clock = state.NextCheckAt
+	if _, err := c.Sync(context.Background(), false); err == nil {
+		t.Fatal("no error")
+	}
+	state, _ = c.Store.State()
+	// first failure backs off 2 min + jitter, below the 3 min pending interval: the longer wins
+	if got := state.NextCheckAt.Sub(*clock); got < PendingResetCheckInterval {
+		t.Fatalf("failure backoff %v shorter than the pending interval", got)
+	}
+	for i := 0; i < 3; i++ { // later failures grow past it
+		*clock = state.NextCheckAt
+		c.Sync(context.Background(), false)
+		state, _ = c.Store.State()
+	}
+	if got := state.NextCheckAt.Sub(*clock); got < 16*time.Minute {
+		t.Fatalf("backoff did not keep growing under a pending reset: %v", got)
 	}
 }

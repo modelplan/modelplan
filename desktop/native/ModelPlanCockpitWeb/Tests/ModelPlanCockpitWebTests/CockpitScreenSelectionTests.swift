@@ -38,8 +38,10 @@ import XCTest
     return page
   }
   private func assertInside(_ frame: CGRect, _ usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-    // D500: the flame-only strip under the bell row may hang below the visible frame; the body is inside it.
-    XCTAssertTrue(CockpitShellLayout.bodyContained(frame, in: usable), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
+    // b8-owner-44 (G3-159, D204, D500): a dragged or replayed cockpit may hang the whole reserve under the hull (bell row and
+    // flame) below the visible frame, so the hull reaches the bottom edge; everything else stays inside it.
+    let allowed = CGRect(x: usable.minX, y: usable.minY - CockpitShellLayout.baseReserve, width: usable.width, height: usable.height + CockpitShellLayout.baseReserve)
+    XCTAssertTrue(allowed.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
   }
 
   private func hull(_ windowFrame: CGRect, reserve: CGFloat) -> CGRect {

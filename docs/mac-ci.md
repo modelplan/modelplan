@@ -147,7 +147,30 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, the whole GUI leg runs on the GUI Mac as before.
+answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
+and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
+dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
+slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
+later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
+`MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
+capacity and the existing five-minute hosted overflow. Non-GUI test legs stay on hosted Macs.
+
+"Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
+`ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
+`ownerGui` list: with none selected (a PR GUI dispatch of other classes) `native-owner-gui` is skipped instead of
+queueing for a GUI Mac, and modelplan-gates accepts that for a PR GUI run whose recorded plain class list holds no
+`ownerGui` class (rules.mjs `prGuiState`; a hashed record or an unreadable manifest keeps the pair required). A targeted
+dispatch checks the selected classes against main’s partition. A disagreement requires the whole owner GUI leg. The merge
+queue and the nightly select `full`, so they always run it. With `ownerGui` classes in scope and the GUI Macs down
+the leg keeps waiting while owner admission is enabled. When admission is disabled, a required owner leg produces an explicit failure unless approved deferral applies. Owner decision 2026-12-02: in the merge queue,
+when the GUI Macs have started no GUI job for 30 minutes (`MAC_CI_OWNER_DEFER_MINUTES`) while GUI work waits (a GUI job
+queued that long, with complete recent job evidence), `gui-pool` sets `deferred=true`; `native-owner-gui` is
+not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
+place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
+`rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
+`gui-deferral-alert` names the PRs deferred since the last nightly with a successful owner GUI job (error annotation, summary, an issue). A running or
+recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
+another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
 ## Ordinary owner Macs for headless workflows
 
@@ -221,6 +244,22 @@ scenes for the base and the subject on one runner and diffs them; there are no c
 base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
 pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
 trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
+
+### Every entry's own legs gate the head (gate-hole-1203)
+
+The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
+green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
+below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
+and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
+leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
+visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
+pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+`evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
+under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
+the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
+Invariant: no merge with a failed or cancelled required leg.
 
 ### GUI leg for the group tail only (D488)
 
@@ -358,7 +397,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   `native-headless` skip. `trusted-mac.yml` is unchanged: a branch dispatch by the owner account is already admitted to
   the GUI Macs and is the only run that narrows the share. A PR branch whose `desktop.yml` predates this has no `sha`
   input (the dispatch is rejected): merge `main` into it first.
-- **Gate.** `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
+- **Gate (no longer required, D547).** Owner decision D547 (2026-12-03) dropped the PR-stage GUI run: a PR head is never held for a PR GUI run (no `waiting for PR GUI run`), and native GUI test classes run only in the merge queue, where the group tail's GUI leg stays required and the D488 coverage rules are unchanged. The manual `sha=` dispatch above still works (label `needs-pr-gui`); a failed bound run is shown in the status as an info note only. The rest of this item describes the judgement `prGuiState` still makes for that note. Formerly (D481): `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
   under `main`'s map (plus the head's map when the PR changes it), the newest `desktop` dispatch run titled
   `desktop PR GUI #<n> @ <head>`, at that head on the PR's branch in this repository and dispatched by the owner account,
   must have succeeded with `gui-scope` green, a GUI leg that ran green, and records that cover every class required now.
@@ -427,3 +466,18 @@ Hosted fallback is selected
 before a job is queued: changing a variable does not retarget an existing queued
 job, and offline self-hosted jobs do not automatically migrate to hosted runners.
 Recover only the affected jobs after confirming ownership and delivery state.
+
+## Merge gate runner (owner, 2026-12-02)
+
+The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
+`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the required `modelplan-gates` status never waits on
+GitHub-hosted capacity. Its org runner group admits only
+`modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
+`workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
+from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
+`actions/setup-node` (Node 24, arm64) only, and it holds no secret beyond the job token in memory.
+
+Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
+runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
+keeps its original route; start a new evaluation after changing the variable. `scripts/workflow-policy.mjs`
+(`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
