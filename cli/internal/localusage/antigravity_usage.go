@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"io/fs"
 	"net/url"
 	"os"
@@ -1190,4 +1191,148 @@ func agCounts(e agEvent) HistoryCounts {
 	}
 	total := agSat(agSat(agSat(e.input, e.cacheCreate), e.cacheRead), e.totalOut)
 	return HistoryCounts{Input: n(e.input), Output: n(e.output), CacheRead: n(e.cacheRead), CacheWrite: n(e.cacheCreate), Reasoning: n(e.reasoning), Total: n(total)}
+}
+
+// antigravityRoot is the production "root" of the Antigravity reader: the home directory
+// when at least one conversation database exists, otherwise the first candidate directory
+// (which does not exist), so detection stays honest. Nothing is opened.
+func antigravityRoot(home string) string {
+	if len(AntigravityDatabases(home)) > 0 {
+		return home
+	}
+	return filepath.Join(home, filepath.FromSlash(antigravityRoots[0]), "conversations")
+}
+
+type agCache struct {
+	SchemaVersion int                   `json:"schemaVersion"`
+	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
+	Availability  string                `json:"availability"`
+	Reason        string                `json:"reason,omitempty"`
+	ObservedAt    time.Time             `json:"observedAt,omitempty"`
+	Rows          []HistoryRow          `json:"rows"`
+	Sessions      []AntigravitySession  `json:"sessions"`
+	FilesRead     int                   `json:"filesRead"`
+	FilesSkipped  int                   `json:"filesSkipped"`
+}
+
+// ReadAntigravityCache opens only ModelPlan's sanitised cache: no Antigravity file is
+// touched, no key is created and no gate is advanced.
+func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) AntigravityResult {
+	if blocked := historyAdmission(antigravityTool, a); blocked != "" {
+		return agBlank(blocked)
+	}
+	r := agBlank("stale")
+	var s agCache
+	if cache != "" && historyLoad(historyPath(cache, antigravityTool, a), &s, 8<<20) && s.SchemaVersion == 1 && len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions && historyCaptureAllowed(antigravityTool, a, s.Admission) {
+		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
+		for _, row := range s.Rows {
+			if row.Day >= cutoff {
+				r.Rows = append(r.Rows, row)
+			}
+		}
+		for _, x := range s.Sessions {
+			if !x.ObservedAt.Before(now.AddDate(0, 0, -35)) {
+				r.Sessions = append(r.Sessions, x)
+			}
+		}
+		r.Availability, r.Reason, r.ObservedAt, r.FilesRead, r.FilesSkipped = s.Availability, s.Reason, s.ObservedAt, s.FilesRead, s.FilesSkipped
+		if r.Availability == "" {
+			r.Availability = "stale"
+		}
+	}
+	if r.Rows == nil {
+		r.Rows = []HistoryRow{}
+	}
+	if r.Sessions == nil {
+		r.Sessions = []AntigravitySession{}
+	}
+	if !r.ObservedAt.IsZero() {
+		r.Freshness = "fresh"
+		if now.Sub(r.ObservedAt) > 24*time.Hour || r.Availability != "ok" {
+			r.Freshness = "stale"
+		}
+	}
+	gatePath, _ := historyGatePaths(cache, antigravityTool)
+	var g historyGate
+	if cache != "" {
+		historyLoad(gatePath, &g, 4096)
+	}
+	r.NextAttemptAt = g.Next
+	r.NextStep = historyNext(antigravityTool, r.Availability)
+	return r
+}
+
+// refreshAntigravity is the production read: it shares the five-minute attempt floor and
+// the 10/20/40/60-minute failure backoff of the other history readers, reads the
+// databases below home only after admission, and publishes the sanitised result through
+// the live revocation fence. Local only: no network, process or credential.
+func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess, now time.Time) AntigravityResult {
+	if historyAdmission(antigravityTool, a) != "" || cache == "" || ctx.Err() != nil {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	gatePath, lockPath := historyGatePaths(cache, antigravityTool)
+	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
+		_ = os.Remove(lockPath)
+	}
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	lock.Close()
+	defer os.Remove(lockPath)
+	g := historyGate{SchemaVersion: 1}
+	if _, err := os.Lstat(gatePath); err == nil {
+		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {
+			return ReadAntigravityCache(cache, a, now)
+		}
+	} else if !os.IsNotExist(err) {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	attemptKey := cache + "/" + antigravityTool
+	if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	if now.Before(g.Next) || now.Before(g.At.Add(5*time.Minute)) {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	g.At, g.Next = now.UTC(), now.Add(5*time.Minute).UTC()
+	if !historySave(gatePath, g) {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	historyAttempts.Store(attemptKey, now)
+	res := ReadAntigravityUsage(ctx, AntigravityDatabases(home), a, now)
+	if ctx.Err() != nil || res.Availability == "consent_required" || res.Availability == "off" || res.Availability == "privacy_blocked" || res.Availability == "denied" && res.FilesSkipped == 0 {
+		return ReadAntigravityCache(cache, a, now)
+	}
+	if res.Availability == "ok" || res.Availability == "not_detected" {
+		g.Failures = 0
+	} else {
+		g.Failures = min(g.Failures+1, 4)
+		wait := time.Duration(10*(1<<(g.Failures-1))) * time.Minute
+		if g.Failures == 4 {
+			wait = time.Hour
+		}
+		g.Next = now.Add(wait).UTC()
+	}
+	stamp := a.Admission
+	if stamp == nil {
+		state, _ := consent.Current()
+		stamp = state.CaptureStamp(consent.ScopeAntigravityLocalHistory)
+	}
+	s := agCache{SchemaVersion: 1, Admission: stamp, Availability: res.Availability, Reason: res.Reason, ObservedAt: res.ObservedAt, Rows: res.Rows, Sessions: res.Sessions, FilesRead: res.FilesRead, FilesSkipped: res.FilesSkipped}
+	save := func() error {
+		if !historySave(historyPath(cache, antigravityTool, a), s) || !historySave(gatePath, g) {
+			return errors.New("file_unreadable")
+		}
+		return nil
+	}
+	if a.Publish != nil {
+		_ = a.Publish(save)
+	} else {
+		_ = save()
+	}
+	return ReadAntigravityCache(cache, a, now)
 }

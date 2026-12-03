@@ -58,6 +58,8 @@ func productionHistoryRoot(home, tool string) string {
 		return QwenHome(home)
 	case "gemini":
 		return GeminiHome(home)
+	case antigravityTool:
+		return antigravityRoot(home)
 	}
 	return ""
 }

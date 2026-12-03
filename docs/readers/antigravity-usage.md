@@ -2,11 +2,15 @@
 # Antigravity local usage reader (opt-in seam)
 
 A Go reader for Antigravity's own conversation databases: per-day, per-model token use and
-per-conversation sessions, like the other local history readers. It is **default off and not
-registered in the production reader inventory**, the same posture as OpenCode V2. The new
-`antigravity.local_history` scope has no default grant and inherits neither the
-`antigravity.runtime_usage` quota grant nor any legacy whole-tool grant. This change adds no CLI command,
-App wire schema, scheduled refresh or catalogue row.
+per-conversation sessions, like the other local history readers. The `antigravity.local_history`
+scope is a local-log scope offered on first run and pre-checked like the other local-history scopes
+(D240 rule, D542); nothing is read until the consent decision is recorded, and the
+`antigravity.runtime_usage` quota grant does not stand for it. It is part of the production history
+inventory: the production refresh (shared five-minute floor and 10/20/40/60-minute failure backoff)
+reads the databases and publishes a sanitised cache through the live revocation fence; the app
+snapshot's `localHistory` carries its per-day, per-model rows. Sessions (keyed reference, first and
+last time, model, counts) are kept in the same cache and returned by `ReadAntigravityCache`; the
+snapshot wire format is unchanged. Local only: no network, process or credential.
 
 ## Input
 

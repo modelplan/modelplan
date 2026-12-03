@@ -369,22 +369,103 @@ func TestAntigravityRequiresConsentAndLeaksNothing(t *testing.T) {
 	}
 }
 
-func TestAntigravityScopeIsOptInAndNotInherited(t *testing.T) {
+func TestAntigravityScopeIsOfferedLikeOtherLocalHistoryButNotInherited(t *testing.T) {
 	d, ok := consent.Definition(consent.ScopeAntigravityLocalHistory)
-	if !ok || d.DefaultCheck || d.Class != consent.Local || d.Route != "local_log" {
+	if !ok || !d.DefaultCheck || d.Class != consent.Local || d.Route != "local_log" {
 		t.Fatalf("%+v", d)
 	}
-	s := consent.State{Tools: map[string]consent.Record{}}
+	s := consent.State{Tools: map[string]consent.Record{}, RequireConsent: true}
 	if s.AllowsScope(d.ID, consent.Automatic) {
-		t.Fatal("new scope inherited a default")
+		t.Fatal("scope allowed before the first-run decision")
 	}
+	// The quota route's grant does not stand for the local database.
+	if err := consent.Set(&s, "antigravity", true, "native:antigravity", "native", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if s.AllowsScope(d.ID, consent.Automatic) {
+		t.Fatal("runtime grant enabled local history")
+	}
+	found := false
 	for _, tool := range HistoryProviders() {
-		if tool == antigravityTool {
-			t.Fatal("Antigravity registered in the v1 production inventory")
+		found = found || tool == antigravityTool
+	}
+	if !found {
+		t.Fatal("Antigravity missing from the production history inventory")
+	}
+}
+
+func TestAntigravityProductionConsentOffReadsNothingOnShowsRowsInSnapshot(t *testing.T) {
+	a := agAccess(t)
+	_ = a
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "prod.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{
+		1: agGenBlob("Gemini 3 Pro", &agFix{input: 12, totalOut: 3, visibleOut: 3, message: "m"}, uint64(testNow.Add(-time.Hour).Unix()), nil, nil),
+		2: agGenBlob("", &agFix{modelID: 1318, input: 5, message: "n"}, uint64(testNow.Add(-30*time.Minute).Unix()), nil, nil),
+	}})
+	before := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	if before.Availability != "consent_required" || len(before.Rows) != 0 {
+		t.Fatalf("read without consent: %+v", before)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(cache, "observed")); len(entries) != 0 {
+		t.Fatalf("cache written without consent: %v", entries)
+	}
+	snap := ProductionHistoriesWithAdmission(home, cache, true, testNow, consent.Capture())
+	for _, r := range snap {
+		if r.Tool == antigravityTool && len(r.Rows) != 0 {
+			t.Fatalf("snapshot rows without consent: %+v", r)
 		}
 	}
-	if root, access := ProductionHistoryAccess(os.Getenv("HOME"), antigravityTool, true); root != "" || access.Allowed {
-		t.Fatal("production admits Antigravity usage")
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !ProductionHistoryDue(home, cache, testNow) {
+		t.Fatal("consented Antigravity usage never due")
+	}
+	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	if r.Availability != "ok" || len(r.Rows) != 2 {
+		t.Fatalf("%+v", r)
+	}
+	var names []string
+	for _, row := range r.Rows {
+		names = append(names, row.Model)
+	}
+	if strings.Join(names, ",") != "gemini-3-pro,gemini-3.8-flash-high" && strings.Join(names, ",") != "gemini-3.8-flash-high,gemini-3-pro" {
+		t.Fatalf("D541 names: %v", names)
+	}
+	snap = ProductionHistoriesWithAdmission(home, cache, true, testNow.Add(time.Minute), consent.Capture())
+	got := false
+	for _, h := range snap {
+		if h.Tool == antigravityTool && len(h.Rows) == 2 && h.Availability == "ok" {
+			got = true
+		}
+	}
+	if !got {
+		t.Fatalf("snapshot lacks Antigravity rows: %+v", snap)
+	}
+	_, acc := ProductionHistoryAccess(home, antigravityTool, false)
+	sess := ReadAntigravityCache(cache, acc, testNow.Add(time.Minute)).Sessions
+	if len(sess) != 1 || len(sess[0].SessionRef) != 64 {
+		t.Fatalf("sessions: %+v", sess)
+	}
+	b, _ := json.Marshal(snap)
+	if strings.Contains(string(b), "prod.db") || strings.Contains(string(b), home) {
+		t.Fatal("snapshot leaks a path")
+	}
+	// Revocation removes the cached view.
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after := ProductionHistory(home, cache, antigravityTool, true, testNow.Add(2*time.Minute))
+	if len(after.Rows) != 0 {
+		t.Fatalf("rows survived revocation: %+v", after)
 	}
 }
 

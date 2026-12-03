@@ -65,7 +65,7 @@ func compileDefinitions() []ScopeDefinition {
 			// Same saved-login route, one more pinned request; never pre-selected (D232).
 			d.Class, d.Route, d.Requires = Credential, "saved_login_api", ScopeGeminiAccountUsageSavedLogin
 		}
-		if id == ScopeOpenCodeV2LocalHistory || id == ScopeAntigravityLocalHistory {
+		if id == ScopeOpenCodeV2LocalHistory {
 			d.DefaultCheck = false
 		}
 		// The GLM Coding Plan key a user saved in their own tool (ZCode's provider file)
