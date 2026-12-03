@@ -1297,6 +1297,37 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   }
 });
 
+
+test("D507 original: a Ported from 'original' line exempts that destination file only", () => {
+  const all = new Proxy({}, { get: () => "ok" });
+  const ok = (body, paths) => evalPr({ p: pr({ body }), files: paths.map((p) => file(p)), rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const KIMI = "cli/internal/quota/kimi.go";
+  const LOCK = "cli/internal/quota/zaiconfig_state.go";   // tool-mapped (zai), so it needs a citation unless declared original
+  const PORTED = `- CodexBar@0827f30 a/b.swift:f -> ${KIMI}:g`;
+  const ORIG = `- original -> ${LOCK}: ModelPlan-original retry timing, no reference app has one`;
+  const body = (...lines) => `Scenarios: none\nReference: CodexBar@0827f30 a/b.swift\nPorted from:\n${lines.join("\n")}\nDeviations: none`;
+  // the original file passes with no port citation; the ported file beside it is still checked
+  assert.equal(ok(body(PORTED, ORIG), [KIMI, LOCK]).state, R.SUCCESS);
+  assert.equal(ok(body(ORIG), [LOCK]).state, R.SUCCESS);
+  const unported = ok(body(ORIG), [KIMI, LOCK]);
+  assert.equal(unported.state, R.FAILURE);
+  assert.match(unported.why, /kimi\.go .* needs a Ported from line/);
+  // without the line the original file still fails
+  assert.equal(ok(body(PORTED), [KIMI, LOCK]).state, R.FAILURE);
+  // a short or empty reason is malformed
+  for (const bad of [`- original -> ${LOCK}: too short`, `- original -> ${LOCK}:`, `- original -> ${LOCK}: nineteen chars!!!!`]) {
+    const r = ok(body(PORTED, bad), [KIMI, LOCK]);
+    assert.equal(r.state, R.FAILURE, bad);
+    assert.match(r.why, /Ported from: block has an 'original' line/, bad);
+  }
+  // a path not changed in the diff is rejected
+  const stray = ok(body(PORTED, `- original -> cli/internal/detect/other.go: ModelPlan-original retry timing, no reference app`), [KIMI]);
+  assert.equal(stray.state, R.FAILURE);
+  assert.match(stray.why, /'original' names a path not changed in this PR: cli\/internal\/detect\/other\.go/);
+  const p = R.parsePorted(body(PORTED, ORIG));
+  assert.deepEqual(p.originals.map((o) => o.ours), [LOCK]);
+  assert.equal(p.entries.length, 1);
+});
 test("D507: reader PRs need Ported from and Deviations blocks, existing citations, and the label for none", async () => {
   const reader = [file("cli/internal/quota/kimi.go")];
   const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });

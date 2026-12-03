@@ -620,6 +620,9 @@ const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
 const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+// "original -> <our path>: <reason>" marks one destination file as ModelPlan-original (no reference app to port from); the reason must be 20+ characters.
+const ORIGINAL_ENTRY = /^original\s*->\s*([^\s:]+):\s*(.*)$/i;
+const ORIGINAL_REASON_MIN = 20;
 const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
 
 // The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
@@ -633,7 +636,7 @@ function blockLines(body, re) {
   let j = i + 1;
   if (!first) while (j < ls.length && !ls[j].trim()) j++;
   for (; j < ls.length && ls[j].trim(); j++) {
-    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim()) && !ORIGINAL_ENTRY.test(ls[j].trim())) break;
     out.push(ls[j].replace(BULLET, "").trim());
   }
   return out;
@@ -641,20 +644,29 @@ function blockLines(body, re) {
 
 const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
 
-// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], originals: [{ours, reason}], malformed}
 export function parsePorted(body) {
   const block = blockLines(body, PORTED_LINE);
-  if (block === null) return { declared: false, entries: [], malformed: null };
-  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  if (block === null) return { declared: false, entries: [], originals: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], originals: [], malformed: "is empty" };
   const entries = [];
+  const originals = [];
   for (const l of block) {
+    const o = ORIGINAL_ENTRY.exec(l);
+    if (o) {
+      const reason = o[2].trim();
+      if (!/[./]/.test(o[1]) || reason.length < ORIGINAL_REASON_MIN)
+        return { declared: true, entries: [], originals: [], malformed: `has an 'original' line without a path or with a reason under ${ORIGINAL_REASON_MIN} characters '${l.slice(0, 60)}' (want original -> <our path>: <reason>)` };
+      originals.push({ ours: o[1], reason });
+      continue;
+    }
     const m = PORTED_ENTRY.exec(l);
     const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
     if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
-      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+      return { declared: true, entries: [], originals: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>, or original -> <our path>: <reason>)` };
     entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
   }
-  return { declared: true, entries, malformed: null };
+  return { declared: true, entries, originals, malformed: null };
 }
 
 // {declared, none, items, malformed}
@@ -719,10 +731,12 @@ export function toolProblem(pr, paths) {
   const { declared } = parseToolDecl(pr.body);
   const unknownDecl = declared.filter((d) => !d.entry);
   const named = declared.filter((d) => d.entry).map((d) => d.entry);
-  const entries = parsePorted(pr.body).entries;
+  const { entries, originals } = parsePorted(pr.body);
+  const original = new Set(originals.map((o) => o.ours));
   const deviations = parseDeviations(pr.body);
   const notes = [];
   for (const p of scoped) {
+    if (original.has(p)) continue;   // declared ModelPlan-original for this file only
     const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
     const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
     if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
@@ -762,6 +776,9 @@ export function portProblem(pr, paths, refs = null) {
   const ported = parsePorted(pr.body);
   if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
   if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const changed = new Set(paths);
+  const stray = ported.originals.filter((o) => !changed.has(o.ours));
+  if (stray.length) return fail(`Ported from: 'original' names a path not changed in this PR: ${stray.map((o) => o.ours).join(", ")} (D507)`);
   const dev = parseDeviations(pr.body);
   if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
