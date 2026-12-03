@@ -245,6 +245,22 @@ base is the merge ref's first parent, in the queue `merge_group.base_sha`. `mode
 pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
 trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
 
+### Every entry's own legs gate the head (gate-hole-1203)
+
+The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
+green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
+below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
+and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
+leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
+visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
+pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+`evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
+under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
+the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
+Invariant: no merge with a failed or cancelled required leg.
+
 ### GUI leg for the group tail only (D488)
 
 The queue builds up to four groups at once (HEADGREEN), and each group commit contains every

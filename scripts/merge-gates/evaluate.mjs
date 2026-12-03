@@ -15,7 +15,7 @@ import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, parseMap } from "./gui-map.mjs";
-import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, postSettled, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -246,48 +246,87 @@ async function evaluatePrAndPost(number) {
   await post(result.head, { pr: number, ...result });
 }
 
-async function evaluateGroupAndPost(groupSha) {
-  G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
-  if (!G.ensure(cwd, groupSha)) return post(groupSha, { state: FAILURE, why: "group commit not found" });
-  if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" });
-  const steps = [];
-  let c = groupSha;
-  for (let i = 0; i < 10 && !G.isAncestor(cwd, c, MAIN); i++) {
-    const p = G.parents(cwd, c);
-    if (p.length !== 2) return post(groupSha, { state: FAILURE, why: `${c.slice(0, 8)} is not a merge-queue merge` });
-    let mergeProof = G.verifyCleanMerge(cwd, c);
-    // The queue's merge commits are made and signed by GitHub; anything else is not the queue's merge.
-    const meta = await gh.get(`/commits/${c}`);
-    if (mergeProof.ok && !meta.commit?.verification?.verified) mergeProof = { ok: false, why: "group commit is not GitHub-signed" };
-    const pulls = (await gh.get(`/commits/${p[1]}/pulls`)).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
-    if (pulls.length !== 1) return post(groupSha, { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` });
-    const { result } = await prResult(pulls[0].number);
-    if (result.head !== p[1]) return post(groupSha, { state: FAILURE, why: `#${pulls[0].number} head moved` });
-    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof });
-    c = p[0];
-  }
-  if (!G.isAncestor(cwd, c, MAIN)) return post(groupSha, { state: FAILURE, why: "group does not start on main within 10 PRs" });
+// One merge-queue commit's own CI evidence: its merge_group runs, commit statuses, check runs, desktop jobs and GUI cover.
+async function readQueueCommit(sha) {
   const [queueRuns, combined, queueCheckRuns] = await Promise.all([
-    gh.all(`/actions/runs?head_sha=${groupSha}`, "workflow_runs", 500),
-    gh.get(`/commits/${groupSha}/status`),
-    gh.all(`/commits/${groupSha}/check-runs`, "check_runs", 1000),
+    gh.all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 500),
+    gh.get(`/commits/${sha}/status`),
+    gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
   const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
   const desktopJobs = desktop ? await gh.all(`/actions/runs/${desktop.id}/jobs`, "jobs", 500) : null;
   if (desktop) desktop.jobs = desktopJobs;
   await readJobs(queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop));
-  const guiCover = desktopJobs ? await readGuiCover(groupSha, desktopJobs) : null;
+  const guiCover = desktopJobs ? await readGuiCover(sha, desktopJobs) : null;
+  return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
+}
+
+// Queue commits on gh-readonly-queue/main/* whose history contains `sha` (the groups stacked on it). An unreadable list
+// only skips the re-evaluation of those heads, which a later event of their own still performs.
+async function laterQueueCommits(sha) {
+  try {
+    const refs = await gh.all("/git/matching-refs/heads/gh-readonly-queue/main/");
+    const out = [];
+    for (const r of refs) {
+      const s = r.object?.sha;
+      if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
+    }
+    return out;
+  } catch (e) { log({ group: sha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` }); return []; }
+}
+
+// D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
+// the queue branch name) changes a watched path (macrevb-1320-3). Unknown base or an unreadable diff counts as changed,
+// so the commit then needs a bound report.
+async function readQueueVisual(sha, queueRuns) {
   const visual = await readVisual(queueRuns, queueRunScope(repo));
-  // D489 (macrevb-1320-3): whether the group changes a watched path against its merge_group.base_sha (from the queue
-  // branch name). Unknown base or an unreadable diff counts as changed, so the group then needs a bound report.
   let visualRequired = true;
   const qBase = queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]);
   if (qBase && G.ensure(cwd, qBase)) {
-    visualRequired = visualRequiredFromDiff((args) => G.git(cwd, args, { allowFail: true }), qBase, groupSha);
+    visualRequired = visualRequiredFromDiff((args) => G.git(cwd, args, { allowFail: true }), qBase, sha);
   }
-  log({ group: groupSha, queueBase: qBase, visualRequired });
-  const result = evaluateGroup({ steps, queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId: desktop?.id ?? null, repo, visual, visualRequired });
-  await post(groupSha, { group: steps.map((s) => s.pr), ...result });
+  log({ queueCommit: sha, queueBase: qBase, visualRequired });
+  return { visual, visualRequired };
+}
+
+// macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing.
+async function evaluateGroupAndPost(groupSha) {
+  await postSettled(() => groupResult(groupSha), (r) => post(groupSha, r));
+}
+
+// The group commit's result to post, or null when there is nothing to post.
+async function groupResult(groupSha) {
+  G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
+  if (!G.ensure(cwd, groupSha)) return { state: FAILURE, why: "group commit not found" };
+  if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" }), null;
+  const steps = [];
+  let c = groupSha;
+  for (let i = 0; i < 10 && !G.isAncestor(cwd, c, MAIN); i++) {
+    const p = G.parents(cwd, c);
+    if (p.length !== 2) return { state: FAILURE, why: `${c.slice(0, 8)} is not a merge-queue merge` };
+    let mergeProof = G.verifyCleanMerge(cwd, c);
+    // The queue's merge commits are made and signed by GitHub; anything else is not the queue's merge.
+    const meta = await gh.get(`/commits/${c}`);
+    if (mergeProof.ok && !meta.commit?.verification?.verified) mergeProof = { ok: false, why: "group commit is not GitHub-signed" };
+    const pulls = (await gh.get(`/commits/${p[1]}/pulls`)).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
+    if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
+    const { result } = await prResult(pulls[0].number);
+    if (result.head !== p[1]) return { state: FAILURE, why: `#${pulls[0].number} head moved` };
+    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c });
+    c = p[0];
+  }
+  if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
+  const head = await readQueueCommit(groupSha);
+  const { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId } = head;
+  // HEADGREEN merges the whole group on the head's status alone: every earlier entry's own queue commit is judged here too,
+  // with its own D489 comparison (macrevb-1445-1).
+  const members = await Promise.all(steps.slice(0, -1).map(async (s) => {
+    const own = await readQueueCommit(s.sha);
+    return { pr: s.pr, sha: s.sha, ...own, ...(await readQueueVisual(s.sha, own.queueRuns)) };
+  }));
+  const { visual, visualRequired } = await readQueueVisual(groupSha, queueRuns);
+  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members });
+  return { group: steps.map((s) => s.pr), ...result };
 }
 
 async function fromEvent() {
@@ -307,7 +346,11 @@ async function fromEvent() {
 async function fromRun(wr) {
   if (wr.event === "merge_group") {
     if (!String(wr.head_branch).startsWith("gh-readonly-queue/main/")) return log({ skipped: `queue branch ${wr.head_branch}` });
-    return evaluateGroupAndPost(wr.head_sha);
+    await evaluateGroupAndPost(wr.head_sha);
+    // A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
+    // finishes, the queue commits built on top of it are re-evaluated too; otherwise a head that finished first would stay pending.
+    for (const later of await laterQueueCommits(wr.head_sha)) await evaluateGroupAndPost(later);
+    return;
   }
   // D481: a PR GUI run (desktop dispatch titled "desktop PR GUI #<n> @ <sha>") re-evaluates the PR its title names; the
   // rules re-check that the run is bound to that PR's current head.
