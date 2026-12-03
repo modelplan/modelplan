@@ -1275,24 +1275,39 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
-  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
-  for (const s of steps) {
-    const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
-  }
-  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
-  // PRs still set them aside (hosted legs never start on a pull request).
+// One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+// PRs still set them aside (hosted legs never start on a pull request).
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
   const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
-  if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  return ci;
+}
+
+// members: the queue commits below the group head, one per earlier PR of the group ({ pr, sha, queueRuns, queueStatuses,
+// queueCheckRuns, desktopJobs, guiCover, desktopRunId }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
+// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
+// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
+// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
+  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
+  for (const s of steps) {
+    const n = `#${s.pr}`;
+    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+  }
+  const legs = [
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    ...members.map((m) => ({ name: `group member #${m.pr}`, ...queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now }) })),
+  ];
+  const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
+  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).

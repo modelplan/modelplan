@@ -2483,3 +2483,42 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
   assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
   assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });
+
+test("merge-group gate: HEADGREEN lets the head merge the group, so every earlier entry's own legs must be green too (gate-hole-1203)", () => {
+  const ok = { state: R.SUCCESS, why: "ok" };
+  const step = (pr) => ({ pr, prResult: ok, mergeProof: { ok: true } });
+  const suite = (base) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
+  const headRuns = suite(100), memberRuns = suite(500);
+  const desktopSuite = (base) => base + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
+  const GUI = "native (macos-latest) / native (macos-latest)";
+  const greenGui = [job("gui-scope", "success"), job(GUI, "success")];
+  const chk = (base, name, conclusion, status = "completed") => ({ name, status, conclusion, check_suite: { id: desktopSuite(base) } });
+  const member = (o = {}) => ({ pr: 1394, sha: SHA1, queueRuns: memberRuns, queueCheckRuns: [], desktopJobs: greenGui, ...o });
+  const ev = (members, o = {}) => R.evaluateGroup({ steps: [step(1394), step(1414)], queueRuns: headRuns, queueCheckRuns: [], desktopJobs: greenGui, groupSha: SHA3, members, now: Date.parse("2026-12-02T21:40:00Z"), ...o });
+  assert.equal(ev([member()]).state, R.SUCCESS, "head and member green");
+  assert.equal(ev([]).state, R.SUCCESS, "no members (a group of one)");
+  // The 2026-12-02 case: #1394's own commit had cockpit-spi-tests failed, gui-defer failed and native-headless cancelled while the head was green.
+  for (const [name, c] of [["cockpit-spi-tests", "failure"], ["gui-defer", "failure"], ["native-headless (macos-latest) / native-headless (macos-latest)", "cancelled"], ["app-smoke", "timed_out"]]) {
+    const r = ev([member({ queueCheckRuns: [chk(500, name, c)] })]);
+    assert.equal(r.state, R.FAILURE, `${name} ${c} in an earlier entry blocks the group`);
+    assert.match(r.why, /group member #1394/); assert.match(r.why, new RegExp(name.replace(/[()/]/g, "\\$&")));
+  }
+  assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "failure" } : r) })]).state, R.FAILURE, "a failed workflow run of the earlier entry");
+  assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "cancelled" } : r) })]).state, R.FAILURE, "a cancelled workflow run of the earlier entry");
+  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job(GUI, "failure")] })]).state, R.FAILURE, "the earlier entry's GUI leg failed");
+  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job("gui-defer", "failure")] })]).state, R.FAILURE, "a failed gui-defer never passes");
+  assert.equal(ev([member({ queueRuns: memberRuns.slice(1) })]).state, R.PENDING, "an earlier entry's run has not started");
+  assert.equal(ev([member({ queueCheckRuns: [chk(500, "cockpit-spi-tests", null, "in_progress")] })]).state, R.PENDING, "an earlier entry's job is unfinished");
+  // Failure outranks a pending head or member.
+  assert.equal(ev([member({ queueCheckRuns: [chk(500, "cockpit-spi-tests", "failure")] })], { queueRuns: headRuns.slice(1) }).state, R.FAILURE, "member failure beats a pending head");
+  assert.equal(ev([member({ queueRuns: memberRuns.slice(1) }), member({ pr: 1428, sha: SHA2, queueCheckRuns: [chk(500, "x", "failure")] })]).state, R.FAILURE, "any member failure beats another member pending");
+  // An earlier entry's GUI leg may be deferred only to a verified covering run; the claim alone never passes.
+  const deferred = [job("gui-scope", "success"), job("gui-defer", "success", [{ name: R.GUI_COVERED_STEP, conclusion: "success" }])];
+  assert.equal(ev([member({ desktopJobs: deferred, guiCover: null })]).state, R.FAILURE, "deferral without a recorded covering run");
+  // The head still fails alone as before.
+  assert.equal(ev([member()], { queueCheckRuns: [chk(100, "cockpit-spi-tests", "failure")] }).state, R.FAILURE, "the head's own failure");
+  // An earlier entry that timed out fails the group instead of waiting forever.
+  const late = ev([member({ queueRuns: memberRuns.slice(1) })], { now: Date.parse("2026-12-02T21:33:00Z") + R.GROUP_WAIT_MS + 60000 });
+  assert.equal(late.state, R.FAILURE); assert.match(late.why, /timed out/);
+});
