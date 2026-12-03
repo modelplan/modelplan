@@ -19,7 +19,7 @@ var deepseekNow = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 const deepseekReplyCNY = `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00","granted_balance":"10.00","topped_up_balance":"100.00"}]}`
 const deepseekReplyTwo = `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"},{"currency":"USD","total_balance":"12.50","granted_balance":"2.50","topped_up_balance":"10.00"}]}`
 
-func parseDS(t *testing.T, raw string) codexbarEntry {
+func parseDS(t *testing.T, raw string) (codexbarEntry, *Credits) {
 	t.Helper()
 	var r deepseekReply
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
@@ -29,8 +29,7 @@ func parseDS(t *testing.T, raw string) codexbarEntry {
 }
 
 func TestDeepSeekBalanceGrantedAndToppedUp(t *testing.T) {
-	e := parseDS(t, deepseekReplyCNY)
-	c := e.Credits
+	e, c := parseDS(t, deepseekReplyCNY)
 	if e.Status != "ok" || len(e.Windows) != 0 || c == nil || *c.Balance != 110 || c.Currency != "CNY" || c.Unit != "money" ||
 		*c.Granted != 10 || *c.ToppedUp != 100 || c.Exhausted || len(c.Wallets) != 0 {
 		t.Fatalf("%+v %+v", e, c)
@@ -38,29 +37,29 @@ func TestDeepSeekBalanceGrantedAndToppedUp(t *testing.T) {
 }
 
 func TestDeepSeekChoosesFirstCurrencyWithMoneyAndKeepsAll(t *testing.T) {
-	e := parseDS(t, deepseekReplyTwo)
-	if e.Credits.Currency != "USD" || *e.Credits.Balance != 12.5 || len(e.Credits.Wallets) != 2 {
-		t.Fatalf("%+v", e.Credits)
+	_, c := parseDS(t, deepseekReplyTwo)
+	if c.Currency != "USD" || *c.Balance != 12.5 || len(c.Wallets) != 2 {
+		t.Fatalf("%+v", c)
 	}
 }
 
 func TestDeepSeekUnparseableFigureIsAbsentNotZero(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"balance_infos":[]}`, `{"balance_infos":[{"currency":"CNY"}]}`, `{"balance_infos":[{"currency":"CNY","total_balance":"abc"}]}`,
 		`{"balance_infos":[{"currency":"CNY","total_balance":"-5"}]}`, `{"balance_infos":[{"currency":"","total_balance":"1"}]}`} {
-		if e := parseDS(t, raw); e.Status != "error" || e.Credits != nil || e.ErrorCode != "schema_changed" {
+		if e, c := parseDS(t, raw); e.Status != "error" || c != nil || e.ErrorCode != "schema_changed" {
 			t.Fatal("accepted", raw, e)
 		}
 	}
-	e := parseDS(t, `{"balance_infos":[{"currency":"CNY","total_balance":"5","granted_balance":"x"}]}`)
-	if e.Status != "ok" || e.Credits.Granted != nil || e.Credits.ToppedUp != nil {
-		t.Fatalf("%+v", e.Credits)
+	e, c := parseDS(t, `{"balance_infos":[{"currency":"CNY","total_balance":"5","granted_balance":"x"}]}`)
+	if e.Status != "ok" || c.Granted != nil || c.ToppedUp != nil {
+		t.Fatalf("%+v", c)
 	}
 }
 
 func TestDeepSeekIsAvailableFalseMarksExhausted(t *testing.T) {
-	e := parseDS(t, `{"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0.00"}]}`)
-	if !e.Credits.Exhausted || *e.Credits.Balance != 0 {
-		t.Fatalf("%+v", e.Credits)
+	_, c := parseDS(t, `{"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0.00"}]}`)
+	if !c.Exhausted || *c.Balance != 0 {
+		t.Fatalf("%+v", c)
 	}
 }
 
@@ -114,7 +113,7 @@ func TestFetchDeepSeekSendsBearerKeyToBalanceRoute(t *testing.T) {
 		w.Write([]byte(deepseekReplyCNY))
 	}))
 	defer srv.Close()
-	e := fetchDeepSeek(context.Background(), readerFixtureClient(t, srv, "api.deepseek.com"), "global", secret, deepseekNow)
+	e, _ := fetchDeepSeek(context.Background(), readerFixtureClient(t, srv, "api.deepseek.com"), "global", secret, deepseekNow)
 	if e.Status != "ok" || gotAuth != "Bearer "+secret || gotPath != "/user/balance" {
 		t.Fatalf("%+v %q %q", e, gotAuth, gotPath)
 	}
@@ -124,13 +123,13 @@ func TestFetchDeepSeekSendsBearerKeyToBalanceRoute(t *testing.T) {
 	// Failures carry codes, never the key.
 	for status, code := range map[int]string{401: "http_401", 429: "http_429", 500: "http_5xx"} {
 		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
-		f := fetchDeepSeek(context.Background(), readerFixtureClient(t, bad, "api.deepseek.com"), "global", secret, deepseekNow)
+		f, _ := fetchDeepSeek(context.Background(), readerFixtureClient(t, bad, "api.deepseek.com"), "global", secret, deepseekNow)
 		bad.Close()
 		if f.Status != "error" || f.ErrorCode != code || strings.Contains(f.Error, secret) {
 			t.Fatal(status, f)
 		}
 	}
-	if f := fetchDeepSeek(context.Background(), readerFixtureClient(t, srv, "api.deepseek.com"), "global", "  ", deepseekNow); f.ErrorCode != "no_key" {
+	if f, _ := fetchDeepSeek(context.Background(), readerFixtureClient(t, srv, "api.deepseek.com"), "global", "  ", deepseekNow); f.ErrorCode != "no_key" {
 		t.Fatal(f)
 	}
 }
@@ -142,9 +141,9 @@ func TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows(t *testing.T) 
 	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "deepseek", Backend: BackendNative, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	e := parseDS(t, deepseekReplyCNY)
+	e, c := parseDS(t, deepseekReplyCNY)
 	e.Provider, e.Source = "deepseek", "api"
-	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: deepseekNow, Providers: []codexbarEntry{e}})
+	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: deepseekNow, Providers: []codexbarEntry{e}, Balances: map[string]*Credits{"deepseek": c}})
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		t.Fatal(err)
 	}

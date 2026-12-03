@@ -26,7 +26,11 @@ import (
 // per-account rail UI (build 10).
 
 var deepseekHosts = map[string]string{"global": "https://api.deepseek.com"}
-var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}, KeyEnv: "DEEPSEEK_API_KEY", Fetch: fetchDeepSeek}
+var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}, KeyEnv: "DEEPSEEK_API_KEY", Balance: fetchDeepSeek,
+	Fetch: func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+		e, _ := fetchDeepSeek(ctx, c, region, key, now)
+		return e
+	}}
 
 const deepseekBalancePath = "/user/balance"
 
@@ -70,29 +74,29 @@ type deepseekReply struct {
 	} `json:"balance_infos"`
 }
 
-func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits) {
 	c = accountReadClient(consent.ScopeDeepSeekAccountUsageAPIKey, c)
 	e := codexbarEntry{Status: "error", Plan: "", ObservedAt: now.UTC()}
 	host := deepseekHosts[region]
 	if host == "" {
 		e.Error = "unknown region"
-		return e
+		return e, nil
 	}
 	if key = strings.TrimSpace(key); key == "" {
 		e.Error = "no API key in the environment"
 		e.ErrorCode = "no_key"
-		return e
+		return e, nil
 	}
 	var r deepseekReply
 	if err := getJSON(ctx, c, host+deepseekBalancePath, key, &r); err != nil {
 		e.Error = err.Error()
 		e.ErrorCode = errorCode(err)
-		return e
+		return e, nil
 	}
 	return parseDeepSeek(r, now)
 }
 
-func parseDeepSeek(r deepseekReply, now time.Time) codexbarEntry {
+func parseDeepSeek(r deepseekReply, now time.Time) (codexbarEntry, *Credits) {
 	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
 	wallets := []Wallet{}
 	for _, info := range r.BalanceInfos {
@@ -104,17 +108,17 @@ func parseDeepSeek(r deepseekReply, now time.Time) codexbarEntry {
 	}
 	if len(wallets) == 0 {
 		e.Error = "no balance in the reply"
-		return e
+		return e, nil
 	}
 	chosen := chooseDeepSeekWallet(wallets)
 	bal := chosen.Balance
-	e.Credits = &Credits{Balance: &bal, Currency: chosen.Currency, Unit: "money", Scope: "deepseek-api", ObservedAt: now.UTC(),
+	credits := &Credits{Balance: &bal, Currency: chosen.Currency, Unit: "money", Scope: "deepseek-api", ObservedAt: now.UTC(),
 		Granted: chosen.Granted, ToppedUp: chosen.ToppedUp, Exhausted: r.IsAvailable != nil && !*r.IsAvailable}
 	if len(wallets) > 1 {
-		e.Credits.Wallets = wallets
+		credits.Wallets = wallets
 	}
 	e.Status, e.ErrorCode, e.Error = "ok", "", ""
-	return e
+	return e, credits
 }
 
 // chooseDeepSeekWallet: currencies are never added or compared; the first entry with money in it, else the
