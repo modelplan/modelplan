@@ -926,7 +926,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
   // The shipped comparison function (D508: fail closed), then a call to it.
-  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
+  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\nqueue_paths_changed() { paths_changed "$BASE"; }\nqueue_paths_changed';
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -2220,7 +2220,7 @@ const GUI_JOB = "native (macos-latest) / native (macos-latest)";
 const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
 const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
 const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
-  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
+  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", status: "completed", conclusion: "success", ...over });
 const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
 const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success"), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),

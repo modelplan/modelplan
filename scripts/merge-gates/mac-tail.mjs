@@ -66,7 +66,7 @@ export async function findCover({ gh, repo, sha, runId, workflow, sinceMs, conta
     let jobs;
     try { jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
     catch (e) { log(`jobs of ${r.id}: ${String(e).slice(0, 120)}`); continue; }
-    const s = macCoverRunState(r, jobs);
+    const s = macCoverRunState(r, jobs, workflow);
     if (s.state === SUCCESS) return { run: r, runs };
     log(`run ${r.id} (#${queuePrOf(r.head_branch)}) contains this group: ${s.why}`);
   }

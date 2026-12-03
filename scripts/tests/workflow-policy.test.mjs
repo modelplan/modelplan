@@ -1182,3 +1182,18 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   ];
   for (const [fixture, expected] of cases) assert.ok(workflowProblems(fixture, MERGE_GATES_PATH).some((x) => x.includes(expected)), expected);
 });
+
+test("D547: a trusted-mac caller with the literal ubuntu-latest is Linux-only; an output or expression can never supply the runner (macrev2-1467-5)", async () => {
+  const { draftGuardProblems, runsOnProblems } = await import("../workflow-policy.mjs");
+  const caller = (os) => `name: x\non:\n  pull_request:\n  workflow_dispatch:\njobs:\n  j:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9\n    with:\n      task: t\n      os: ${os}\n`;
+  assert.deepEqual(draftGuardProblems(caller("ubuntu-latest")), [], "literal Linux caller");
+  assert.equal(draftGuardProblems(caller("macos-15")).length, 1, "macOS caller needs the draft guard");
+  assert.equal(draftGuardProblems(caller("${{ matrix.os }}")).length, 1, "a matrix value stays a macOS job");
+  assert.equal(draftGuardProblems(caller("${{ needs.mac-tail.outputs.os }}")).length, 1, "an output stays a macOS job");
+  // A job output can never become the runner label: only literal arrays selected by github.event_name resolve statically.
+  const doc = (os) => ({ jobs: { j: { "runs-on": "${{ matrix.os }}", strategy: { matrix: { os } } } } });
+  assert.deepEqual(runsOnProblems(doc("${{ fromJSON(github.event_name != 'pull_request' && '[\"ubuntu-latest\",\"macos-latest\"]' || '[\"ubuntu-latest\"]') }}"), "x.yml"), [], "literal two-array selector");
+  for (const bad of ["${{ needs.mac-tail.outputs.os }}", "${{ fromJSON(needs.mac-tail.outputs.mac == 'true' && needs.mac-tail.outputs.os || 'ubuntu-latest') }}",
+    "${{ needs.mac-tail.outputs.mac == 'true' && '[\"macos-15\"]' || '[\"ubuntu-latest\"]' }}"])
+    assert.notEqual(runsOnProblems(doc(bad), "x.yml").length, 0, bad);
+});

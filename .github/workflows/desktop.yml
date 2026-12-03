@@ -127,6 +127,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       gui: ${{ steps.scope.outputs.gui }}
       hosted: ${{ steps.scope.outputs.hosted }}
+      headless: ${{ steps.scope.outputs.headless }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,39 +140,50 @@ jobs:
           QUEUE_PATHS: ^(desktop/|codex/ui/|codex/lib/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
         run: |
           set -eu
-          # D547: the paths are judged over the whole group window (the merge base with main up to this commit), not only this
-          # entry's own diff against BASE. The tail then runs the GUI and hosted legs when any earlier entry it contains changes
-          # a desktop path, even if its own PR changes only docs, so a deferred earlier entry is always covered (D488 gui-defer).
-          WINDOW_BASE=$(git merge-base HEAD origin/main) || { echo "::error::no merge base with main"; exit 2; }
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
-          queue_paths_changed() {
-            git diff --no-renames --name-only -z "$BASE" HEAD > /dev/null || { echo "::error::cannot compare the group with its base"; exit 2; }
-            git diff --no-renames --name-only -z "$WINDOW_BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its window base"; exit 2; }
+          paths_changed() {
+            git diff --no-renames --name-only -z "$1" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with $1"; exit 2; }
             rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
+          # This entry's own change (the Linux jobs and the tree-reuse shortcut follow it, as before D547).
+          queue_paths_changed() { paths_changed "$BASE"; }
+          # D547: the macOS legs also follow the whole group window (merge base with main up to this commit). The tail then runs
+          # them when an earlier entry it contains changes a desktop path, even if its own diff does not (a docs-only tail, or one
+          # that restores the file), so a deferred earlier entry is always covered (D488 gui-defer). Linux never reads this.
+          WINDOW_BASE=$(git merge-base HEAD origin/main) || { echo "::error::no merge base with main"; exit 2; }
+          window_paths_changed() { paths_changed "$WINDOW_BASE"; }
+          mac_paths_changed() { queue_paths_changed || window_paths_changed; }
           # D508: the hosted macOS legs (cockpit-spi-tests, app-smoke) never run on a pull request, so the tree-reuse
           # shortcut below does not apply to them: they run whenever the group changes a watched path.
-          if queue_paths_changed; then
+          if mac_paths_changed; then
             echo "hosted=true" >> "$GITHUB_OUTPUT"
           else
             echo "hosted=false" >> "$GITHUB_OUTPUT"
           fi
-          if queue_paths_changed; then
-            echo "gui=true" >> "$GITHUB_OUTPUT"; echo "group changes desktop paths: the full GUI share runs on the group commit"
+          if mac_paths_changed; then
+            echo "gui=true" >> "$GITHUB_OUTPUT"; echo "group window changes desktop paths: the full GUI share runs on the group commit"
           else
             echo "gui=false" >> "$GITHUB_OUTPUT"
           fi
           read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
+          reuse=false
           if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
             && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
+            reuse=true
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
           elif queue_paths_changed; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes desktop paths: running checks on the group commit"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no desktop path"
+          fi
+          # native-headless (a Mac job): this entry's own run, or the window's when an earlier entry changed a desktop path.
+          if [ "$reuse" = false ] && mac_paths_changed; then
+            echo "headless=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "headless=false" >> "$GITHUB_OUTPUT"
           fi
       # The design decision "this group needs no GUI share", made visible to the merge gate (scripts/merge-gates/rules.mjs
       # guiLegState): a skipped GUI job counts as ok only when this step ran and succeeded. Keep the step name.
@@ -747,7 +759,7 @@ jobs:
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
-    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
+    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
     with:
       task: native-headless

@@ -189,7 +189,7 @@ async function readMacCover(sha, run, workflow) {
       if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
       if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
       const jobs = await gh.all(`/actions/runs/${c.id}/jobs?filter=latest`, "jobs", 500);
-      if (macCoverRunState(c, jobs).state !== SUCCESS) continue;
+      if (macCoverRunState(c, jobs, workflow).state !== SUCCESS) continue;
       log({ group: sha, macCover: c.id, workflow });
       return { run: c, jobs, contains: true };
     }

@@ -814,7 +814,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1200,6 +1200,8 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   if (!coverCandidate(r, { repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group desktop run of ${repo}`);
   if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  // macrev2-1467-1: the whole covering run must have succeeded, not only its listed jobs.
+  if (r.status !== "completed" || r.conclusion !== "success") return no(`run ${r.id} is ${r.status === "completed" ? r.conclusion : "not finished"}`);
   const leg = coverGuiState(cover.jobs);
   if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
@@ -1317,11 +1319,30 @@ export function macCoverCandidate(run, { workflow, repo = REPO, runId = null, gr
     && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
     && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
 }
-// The covering run's own state: completed green, its macOS legs actually run (a "covered" or "not needed" run never covers).
-export function macCoverRunState(run, jobs) {
+// macrev2-1467-4: the macOS jobs a run of each MAC_TAIL_WORKFLOWS workflow must have actually run (display names as the jobs API
+// reports them). The defer job's step only records that the legs were selected; a skipped or missing leg is no cover.
+export const MAC_LEG_JOBS = Object.freeze({
+  ...Object.fromEntries(HOSTED_MAC_LEGS.map((l) => [l.workflow, []])),
+  ".github/workflows/u4b-engine-client.yml": [],
+  ".github/workflows/u6-engine-store-core.yml": [],
+});
+for (const l of HOSTED_MAC_LEGS) MAC_LEG_JOBS[l.workflow].push(l.name);
+MAC_LEG_JOBS[".github/workflows/u4b-engine-client.yml"].push(/^transport \/ transport \(macos-15\)$/);
+MAC_LEG_JOBS[".github/workflows/u6-engine-store-core.yml"].push(/^sequences \/ sequences \(macos-15\)$/);
+// The covering run's own state: completed green, its macOS legs actually run and green (a "covered" or "not needed" run never
+// covers, and neither does a marker without the jobs it announced).
+export function macCoverRunState(run, jobs, workflow = String(run?.path ?? "").split("@")[0]) {
   if (!run || run.status !== "completed") return { state: PENDING, why: "covering run has not finished" };
   if (run.conclusion !== "success") return { state: FAILURE, why: `covering run ${run.id} ${run.conclusion}` };
   if (!macRan(jobs)) return { state: FAILURE, why: `covering run ${run.id} did not run its macOS legs` };
+  const legs = MAC_LEG_JOBS[workflow];
+  if (!legs?.length) return { state: FAILURE, why: `no macOS leg is known for ${workflow}` };
+  for (const re of legs) {
+    const J = (jobs ?? []).filter((j) => re.test(j.name));
+    if (!J.length) return { state: FAILURE, why: `covering run ${run.id} has no job matching ${re}` };
+    const bad = J.filter((j) => j.conclusion !== "success");
+    if (bad.length) return { state: FAILURE, why: `covering run ${run.id}: ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  }
   return { state: SUCCESS, why: "covering run green" };
 }
 export function macCoverState(cover, { workflow, groupSha = null, runId = null, repo = REPO } = {}) {
@@ -1330,7 +1351,7 @@ export function macCoverState(cover, { workflow, groupSha = null, runId = null, 
   const r = cover.run;
   if (!macCoverCandidate(r, { workflow, repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group run of ${workflow}`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
-  const s = macCoverRunState(r, cover.jobs);
+  const s = macCoverRunState(r, cover.jobs, workflow);
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }

@@ -323,8 +323,14 @@ hosted macOS slots and nothing merged for two and a half hours. D488's rule for 
   then records the step `macOS legs covered by a later group`. A later entry that fails or leaves the queue stops being waited
   for, so the earlier entry runs its own legs. An entry with nothing of its own and a later entry runs nothing. Leaving the
   queue without a cover fails the job. Push and pull-request runs are unchanged. `desktop.yml`'s `queue-scope` judges
-  `gui`, `hosted` and `run` over the same window, so a docs-only tail still runs the GUI share, `native-headless`,
-  `cockpit-spi-tests` and `app-smoke` that `gui-defer` covered earlier entries with.
+  `gui`, `hosted` and the new `headless` (native-headless) by the entry's own diff OR the window's, so a docs-only tail, or one
+  that restores the file, still runs the GUI share, `native-headless`, `cockpit-spi-tests` and `app-smoke` that `gui-defer` covered
+  earlier entries with. `run`, which the Linux jobs follow, stays the entry's own diff. If every later entry's desktop run has
+  finished without covering an entry (failed, or ran no GUI leg), `gui-defer` and `mac-tail` let that entry run its own legs.
+  Linux never follows the Mac decision: `engine-drive`, `transport` and `sequences` are split into a `-linux` job (own scope
+  only) and a macOS job (`mac-tail` only). A cover must be a finished, successful workflow run (a failed Linux job in it
+  disqualifies it), and `MAC_LEG_JOBS` lists the macOS jobs it must have run green: the `mac-tail / defer` step is only the
+  selection record, so a skipped or missing leg is no cover
 - `modelplan-gates` (`macCoversState`, read by `evaluate.mjs` `readMacCovers`) never takes the step alone: for each deferred
   run of the group and of every member it re-finds the covering run and checks the same four things as for the GUI cover. Until
   main's `rules.mjs` carries `MAC_COVER_MARKER` (`D547-mac-v1`), `mac-tail` answers `mac=true` and nothing defers.
