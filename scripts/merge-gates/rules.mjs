@@ -671,7 +671,10 @@ export function parseDeviations(body) {
 // Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
 export function portCitations(body) {
   const out = new Map();
-  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  for (const e of parsePorted(body).entries) {
+    const prev = out.get(e.key);
+    out.set(e.key, { ...(prev ?? e), fns: [...(prev?.fns ?? []), e.fn] });
+  }
   const ref = parseReference(body);
   for (const r of ref.refs) {
     const repo = repoOf(r.app);
@@ -772,6 +775,8 @@ export function portProblem(pr, paths, refs = null) {
   const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const missing = cites.filter((c) => get(c.key) === "missing");
   if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const nosym = cites.filter((c) => String(get(c.key) ?? "").startsWith("symbol-missing:"));
+  if (nosym.length) return fail(`cited symbol not found: ${nosym.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}: ${String(get(c.key)).slice("symbol-missing:".length)}`).join("; ")} (D507)`);
   const unknown = cites.filter((c) => get(c.key) !== "ok");
   return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }

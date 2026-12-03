@@ -1359,7 +1359,8 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   assert.deepEqual(cite.map((c) => c.repo), ["steipete/CodexBar", "qunqin24/Pulse"]);
   const seen = [];
   let down = true;
-  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return {}; } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return file64("func run() {}"); } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
   const first = await resolveCitations(cite, get);
   assert.equal(first.get("CodexBar@0827f30 Sources/a.swift"), "missing");
   assert.equal(first.get("Pulse@v1.12.4 Sources/Pulse/Kiro.swift"), "error", "a 5xx is unreadable, not missing");
@@ -1371,6 +1372,45 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   await resolveCitations(cite, get);
   assert.equal(seen.length, n, "ok and missing are cached");
   clearPortCache();
+});
+
+test("D507 port gate: a cited symbol must appear in the cited file at the cited sha", async () => {
+  const { resolveCitations, clearPortCache, symbolNames } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const run = async (line, get) => { clearPortCache(); const c = R.portCitations(`Ported from:\n- ${line} -> cli/internal/quota/kimi.go:g`); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", get), "ok", "found");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota()", get), "ok", "call parens stripped");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:guessedName", get), "symbol-missing:guessedName", "a guessed name");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetch", get), "symbol-missing:fetch", "whole word only");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:Reader.parseReset", get), "ok", "method form checks the last segment");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota,nope", get), "symbol-missing:nope", "several names, one absent");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota/parseReset", get), "ok", "several names");
+  // two lines naming one file merge their names
+  clearPortCache();
+  const two = R.portCitations("Ported from:\n- CodexBar@0827f30 Sources/a.swift:fetchQuota -> cli/internal/quota/kimi.go:g\n- CodexBar@0827f30 Sources/a.swift:missingOne -> cli/internal/quota/kimi.go:h");
+  assert.equal(two.length, 1);
+  assert.equal((await resolveCitations(two, get)).get(two[0].key), "symbol-missing:missingOne");
+  // Reference: paths and a Ported line without a symbol keep today's behaviour (no content needed)
+  clearPortCache();
+  const plain = R.portCitations("Reference: CodexBar@0827f30 Sources/a.swift");
+  assert.equal((await resolveCitations(plain, async () => ({}))).get(plain[0].key), "ok");
+  // API failure and unreadable content are never a pass
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => { throw new Error("GET: HTTP 503 x"); }), "error");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => ({})), "error", "no content, no blob sha");
+  // a file too large for the contents API is read through its blob
+  const seen = [];
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async (u) => { seen.push(u); return u.includes("/git/blobs/") ? file64(SRC) : { sha: "abc", encoding: "none", content: "" }; }), "ok");
+  assert.ok(seen.some((u) => u.endsWith("/git/blobs/abc")));
+  assert.deepEqual(symbolNames("A::b(x,y), c.d"), ["b", "d"]);
+  clearPortCache();
+  // the gate fails with the symbol named, and stays pending on an unreadable file
+  const body = "Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:guess -> cli/internal/quota/kimi.go:g\nDeviations: none";
+  const p = (refs) => R.portProblem({ body, labels: [] }, ["cli/internal/quota/kimi.go"], refs);
+  assert.match(p({ "CodexBar@0827f30 Sources/a.swift": "symbol-missing:guess" }).fail, /cited symbol not found: CodexBar@0827f30 Sources\/a\.swift: guess/);
+  assert.ok(p({ "CodexBar@0827f30 Sources/a.swift": "error" }).pending);
+  assert.equal(p({ "CodexBar@0827f30 Sources/a.swift": "ok" }), null);
 });
 
 test("D507 round 2: mixed paths keep the advisory advisory; Reference paths resolve; over 40 citations fail at once; empty reasons fail", () => {
