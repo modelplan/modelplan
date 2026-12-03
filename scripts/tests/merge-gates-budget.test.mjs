@@ -18,9 +18,11 @@ test("rate-limit answers are told apart from other 403s", () => {
 
 test("reset seconds come from Retry-After first, then x-ratelimit-reset; short waits only", () => {
   assert.equal(B.resetSeconds(H({ "retry-after": "12" })), 12);
-  assert.equal(B.resetSeconds(H({ "x-ratelimit-reset": "1100" }), 1_000_000), 100);
-  assert.equal(B.resetSeconds(H({ "x-ratelimit-reset": "900" }), 1_000_000), 0);
+  assert.equal(B.resetSeconds(H({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1100" }), 1_000_000), 100);
+  assert.equal(B.resetSeconds(H({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "900" }), 1_000_000), 0);
   assert.equal(B.resetSeconds(H({})), null);
+  // macrevb-1473-3: a secondary 403 with primary quota left must not be retried early on the primary reset header.
+  assert.equal(B.resetSeconds(H({ "x-ratelimit-remaining": "900", "x-ratelimit-reset": "1100" }), 1_000_000), null);
   assert.equal(B.shouldWait(10), true);
   assert.equal(B.shouldWait(B.MAX_WAIT_SECONDS + 1), false);
   assert.equal(B.shouldWait(null), false);
@@ -77,4 +79,39 @@ test("workflow runs a scheduled sweep (its own run_id group, so it never cancels
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
   assert.match(y, /github\.event_name == 'schedule'\) \|\| |github\.event_name == 'schedule' \}\}/);
+});
+
+test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {
+  const refs = ["a", "b", "c", "d"].map((sha) => ({ object: { sha } }));
+  const seen = new Set();
+  for (let tick = 0; tick < 2; tick++) for (const s of B.sweepTargets(refs, () => "pending", 3, tick)) seen.add(s);
+  assert.deepEqual([...seen].sort(), ["a", "b", "c", "d"]);
+  assert.equal(B.sweepTargets(refs, () => "pending", 3, 7).length, 3);
+});
+
+test("macrevb-1473-1: event evaluations reserve more than the sweep needs", () => {
+  assert.ok(B.EVENT_RESERVE > B.SWEEP_MIN_REMAINING);
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.match(src, /await admit\(\);/);
+  assert.match(src, /request budget unreadable/);
+});
+
+test("macrevb-1473-2: the settling re-read of a group never reuses a cached PR reading", () => {
+  const cache = new Map();
+  let review = "approve";
+  const load = () => review;
+  assert.equal(B.reuse(cache, 7, 1000, load), "approve");
+  review = "block";
+  assert.equal(B.reuse(cache, 7, 1001, load), "approve", "first-round reuse inside the window");
+  assert.equal(B.reuse(cache, 7, Infinity, load), "block", "fresh read bypasses and refreshes");
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.match(src, /const fresh = wrote\.has\(groupSha\)/);
+  assert.match(src, /wrote\.add\(sha\)/);
+});
+
+test("macrevb-1473-3: evidence readers do not turn a rate limit into a failed read", () => {
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  const catches = src.split("\n").filter((l) => /catch \(e\) \{.*unreadable/.test(l));
+  assert.ok(catches.length >= 5);
+  for (const l of catches) assert.match(l, /e instanceof RateLimitError\) throw e/, l.trim().slice(0, 80));
 });

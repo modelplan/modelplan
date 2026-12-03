@@ -19,6 +19,7 @@ export function isRateLimit(status, headers, text = "") {
 export function resetSeconds(headers, nowMs = Date.now()) {
   const after = Number(headers.get?.("retry-after"));
   if (Number.isFinite(after) && headers.get("retry-after") != null) return Math.max(0, after);
+  if (headers.get?.("x-ratelimit-remaining") !== "0") return null; // a secondary throttle without Retry-After: the primary reset says nothing
   const reset = Number(headers.get?.("x-ratelimit-reset"));
   if (Number.isFinite(reset) && headers.get("x-ratelimit-reset") != null) return Math.max(0, reset - nowMs / 1000);
   return null;
@@ -34,7 +35,7 @@ export const isImmutable = (path) => IMMUTABLE_GET.test(path);
 
 // Which merge-queue heads the scheduled sweep re-evaluates: those whose modelplan-gates status is missing or pending.
 // refs: [{object:{sha}}]; statusOf(sha): the head's context state or undefined. At most `max` per sweep, oldest listed first.
-export function sweepTargets(refs, statusOf, max = 3) {
+export function sweepTargets(refs, statusOf, max = 3, tick = 0) {
   const seen = new Set();
   const out = [];
   for (const r of refs) {
@@ -44,8 +45,13 @@ export function sweepTargets(refs, statusOf, max = 3) {
     const state = statusOf(sha);
     if (state === undefined || state === "pending") out.push(sha);
   }
-  return out.slice(0, max);
+  // Rotate the start by the tick so heads past the cap are visited within ceil(n / max) sweeps, not starved by a pending prefix.
+  const k = out.length ? tick % out.length : 0;
+  return [...out.slice(k), ...out.slice(0, k)].slice(0, max);
 }
+export const SWEEP_TICK_MS = 600_000;
+// Ordinary evaluations stop below this many remaining requests, so a sweep (needs SWEEP_MIN_REMAINING) always has room.
+export const EVENT_RESERVE = 200;
 
 // A sweep with less than this many requests left would only add to the starvation; it skips and the next one retries.
 export const SWEEP_MIN_REMAINING = 150;

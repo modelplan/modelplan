@@ -10,7 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync } from "node:fs";
 import { client } from "./github.mjs";
-import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, reuse, sweepTargets } from "./budget.mjs";
+import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, reuse, sweepTargets } from "./budget.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
@@ -38,9 +38,11 @@ function log(obj) {
 
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
+const wrote = new Set();
 async function post(sha, result) {
   log({ sha, ...result, dryRun });
   if (dryRun) return;
+  wrote.add(sha);
   await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: description(result.why), target_url: runUrl });
 }
 
@@ -108,7 +110,7 @@ async function readDataSync(pr) {
 async function readJobs(runs) {
   await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
     try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
-    catch (e) { log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
+    catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
   }));
 }
 
@@ -148,7 +150,7 @@ async function readPrGuiJobs(pr, runs) {
     r.guiRecord = one(RECORD_TITLE);
     r.guiAbsent = one(ABSENT_TITLE);
     log({ run: r.id, guiRecord: String(r.guiRecord).slice(0, 200), guiAbsent: String(r.guiAbsent).slice(0, 200) });
-  } catch (e) { log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
+  } catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
 }
 
 // D488: a group whose gui-defer job says a later group's GUI leg covers it names that run in a notice annotation
@@ -165,7 +167,7 @@ async function readGuiCover(groupSha, jobs) {
     const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
     log({ group: groupSha, guiCover: record.runId, coverSha: run.head_sha, contains });
     return { record, run, jobs: runJobs, contains };
-  } catch (e) { log({ group: groupSha, guiCover: `unreadable: ${String(e).slice(0, 120)}` }); return null; }
+  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: groupSha, guiCover: `unreadable: ${String(e).slice(0, 120)}` }); return null; }
 }
 
 // D489: the visual job of the latest green U11 cockpit run in scope and its annotations (visual.mjs reads the records).
@@ -184,11 +186,11 @@ async function readVisual(runs, scope, pr = null) {
       try {
         const parents = pr.merge_commit_sha ? ((await gh.get(`/commits/${pr.merge_commit_sha}`)).parents ?? []).map((x) => x.sha) : [];
         out.expectedBase = parents.length === 2 && parents[1] === pr.head.sha ? parents[0] : null;
-      } catch (e) { log({ run: run.id, visualBase: `unreadable: ${String(e).slice(0, 120)}` }); }
+      } catch (e) { if (e instanceof RateLimitError) throw e; log({ run: run.id, visualBase: `unreadable: ${String(e).slice(0, 120)}` }); }
       log({ run: run.id, mergeRef: pr.merge_commit_sha, expectedBase: out.expectedBase ?? null });
     }
     return out;
-  } catch (e) {
+  } catch (e) { if (e instanceof RateLimitError) throw e;
     log({ run: run.id, visual: `unreadable: ${String(e).slice(0, 120)}` });
     return { run, job: { conclusion: "success" }, annotations: undefined };
   }
@@ -208,7 +210,7 @@ function decisionTestsApply(headSha) {
     const apply = !!decisionTestsSince && G.ensure(cwd, headSha) && G.isAncestor(cwd, decisionTestsSince, headSha);
     log({ decisionTests: apply, since: decisionTestsSince });
     return apply;
-  } catch (e) {
+  } catch (e) { if (e instanceof RateLimitError) throw e;
     log({ decisionTests: `rollout unreadable: ${String(e?.message || e).split("\n")[0]}` });
     return false;
   }
@@ -273,7 +275,7 @@ async function laterQueueCommits(sha) {
       if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
     }
     return out;
-  } catch (e) { log({ group: sha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` }); return []; }
+  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` }); return []; }
 }
 
 // D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
@@ -299,6 +301,8 @@ const groupPrReads = new Map();
 
 // The group commit's result to post, or null when there is nothing to post.
 async function groupResult(groupSha) {
+  // The settling reads after this process wrote the group's status must see fresh PR evidence (no cached PR reading).
+  const fresh = wrote.has(groupSha);
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
   if (!G.ensure(cwd, groupSha)) return { state: FAILURE, why: "group commit not found" };
   if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" }), null;
@@ -314,7 +318,7 @@ async function groupResult(groupSha) {
     const pulls = (await gh.get(`/commits/${p[1]}/pulls`)).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
     if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: reuse a reading made moments ago in this process.
-    const { result } = await reuse(groupPrReads, pulls[0].number, Date.now(), async () => await prResult(pulls[0].number, { strictGui: true }), PR_REUSE_MS);
+    const { result } = await reuse(groupPrReads, pulls[0].number, fresh ? Infinity : Date.now(), async () => await prResult(pulls[0].number, { strictGui: true }), PR_REUSE_MS);
     if (result.head !== p[1]) return { state: FAILURE, why: `#${pulls[0].number} head moved` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c });
     c = p[0];
@@ -337,8 +341,10 @@ async function groupResult(groupSha) {
 // evaluation hit the rate limit) is evaluated again. Costs one list request plus one status read per queue commit when
 // nothing is pending, and nothing at all while the budget is low.
 async function sweepQueue() {
+  // A missing or rate-limited budget read defers the sweep (the next tick retries).
   const budget = await gh.rateLimit().catch(() => null);
-  if (budget && budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
+  if (!budget) return log({ sweep: "skipped", why: "request budget unreadable" });
+  if (budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
   const refs = await gh.all("/git/matching-refs/heads/gh-readonly-queue/main/");
   const states = new Map();
   for (const r of refs) {
@@ -346,14 +352,22 @@ async function sweepQueue() {
     if (!sha || states.has(sha)) continue;
     states.set(sha, ((await gh.get(`/commits/${sha}/status`)).statuses ?? []).find((s) => s.context === CONTEXT)?.state);
   }
-  const targets = sweepTargets(refs, (sha) => states.get(sha));
+  const targets = sweepTargets(refs, (sha) => states.get(sha), 3, Math.floor(Date.now() / SWEEP_TICK_MS));
   log({ sweep: "queue", heads: states.size, pending: targets });
   for (const sha of targets) await evaluateGroupAndPost(sha);
+}
+
+// Ordinary (event) evaluations keep EVENT_RESERVE requests of the shared hourly budget free for the sweep: below it they
+// stop with the named rate-limit notice instead of spending the recovery headroom (GET /rate_limit is free).
+async function admit() {
+  const b = await gh.rateLimit().catch(() => null);
+  if (b && b.remaining < EVENT_RESERVE) throw new RateLimitError(`only ${b.remaining} requests left of the shared budget (reserve ${EVENT_RESERVE} kept for the queue sweep)`, new Date(b.reset * 1000).toISOString());
 }
 
 async function fromEvent() {
   const name = env.GITHUB_EVENT_NAME;
   if (name === "schedule") return sweepQueue();
+  await admit();
   const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
   if (name === "workflow_dispatch") {
