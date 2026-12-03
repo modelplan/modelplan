@@ -141,6 +141,7 @@ import ModelPlanResources
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -237,6 +238,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
+    /// D532 option B: the gear's update lamp opens Settings on About, where the update card lives.
+    var settingsUpdate: (() -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -631,6 +634,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
+        case .openSettingsUpdate:owner.settingsUpdate?()
         case .openHistory:unavailable(path:"intent.openHistory",history:true)
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)

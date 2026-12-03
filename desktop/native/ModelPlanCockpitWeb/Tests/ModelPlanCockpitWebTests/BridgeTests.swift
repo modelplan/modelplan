@@ -369,6 +369,20 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
   }
+  /// D532 option B: the gear's update lamp opens Settings on About through one fixed action with no payload.
+  func testOpenSettingsUpdateIsAFixedActionWithNoPayload() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",2),source:source)
+    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsUpdate"]),source:source),.action(.openSettingsUpdate))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsUpdate","pane":"about"]),source:source),"no pane or URL crosses")
+  }
+  /// D532 option B: the shell carries updateAvailable only while an update waits.
+  func testShellStateSendsTheUpdateLampOnlyWhenTrue() {
+    XCTAssertNil(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall).fields["updateAvailable"])
+    XCTAssertEqual(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall,updateAvailable:true).fields["updateAvailable"] as? Bool,true)
+  }
   /// Owner D277 (CKP-ENG-27): the engine table's Refresh crosses as a current rendered member key or `all`, nothing else.
   func testRefreshMemberRequiresARenderedMemberOrAll() throws {
     let state=CockpitBridgeState(context:try context()),load=try ready(state)
