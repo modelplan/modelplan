@@ -141,7 +141,12 @@ extension CommunityCockpitEntryTests {
             let details = try XCTUnwrap(surface.details, "The production initialize must negotiate cockpitDetailsV1")
             XCTAssertEqual(details.sessionCoverage, "local-last-seen")
             XCTAssertEqual(details.sessions.map(\.sessionRef), ["1111111111111111", "2222222222222222"])
-            XCTAssertEqual(details.sessions.map(\.state), ["running", "idle"])
+            // a6a85851f: with the engine's activity observer on, a running state needs a verified activity verdict (none exists in
+            // this synthetic home), and whether the first details response is built before or after the observer's first pass is
+            // a race on the runner. The ledger's "running" flag alone is therefore not asserted; the idle session never reads running.
+            XCTAssertEqual(details.sessions.count, 2)
+            XCTAssertTrue(["running", "idle"].contains(details.sessions[0].state), "state \(details.sessions[0].state)")
+            XCTAssertEqual(details.sessions[1].state, "idle")
             XCTAssertEqual(details.sessions.map(\.model), ["unknown", "unknown"])
             XCTAssertTrue(details.sessions.allSatisfy { $0.rate == nil })
             XCTAssertEqual(details.recentSessions?.map(\.sessionRef), ["4444444444444444"],

@@ -10,10 +10,12 @@ import (
 	"strings"
 )
 
-// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Its title
-// column is the first message, which is conversation content and never read (Token Monitor's titleForRow and
-// isGeneratedTitle make the same split). The database is opened read-only; only the name of a thread this ledger
-// already tracks is read.
+// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Most threads
+// have none (the owner's own database: about half), so the session list would read "Codex · no project · date" for
+// them; the thread's title column, which Codex fills with the first message, then names the session (b8-owner-64,
+// Pulse's session list titles each row from the session's own task text). The text is cut to one bounded line
+// (cleanTitle) and, like every title, is kept only while project labels are on and never leaves this machine. The
+// database is opened read-only; only the title of a thread this ledger already tracks is read.
 
 var codexRolloutThread = regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$`)
 
@@ -58,15 +60,23 @@ func codexStateDBs() []string {
 	return out
 }
 
-// codexTitle: the thread's generated or user-set name, "" when it has none. Read once per thread per run.
-func (l *PerfLedger) codexTitle(thread string) string {
-	if t, ok := l.codexNames[thread]; ok {
-		return t
+type codexThreadLabels struct {
+	name  string // the actual thread name, also used for the project attribution guard
+	title string // display title, which may fall back to the first message
+}
+
+const maxCodexTitleInput = 1024
+
+// codexLabels resolves one tracked thread per observation. The first-message column is queried only
+// while project labels are enabled, and its value is never used for project attribution.
+func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
+	if labels, ok := l.codexNames[thread]; ok {
+		return labels
 	}
 	if l.codexNames == nil {
-		l.codexNames = map[string]string{}
+		l.codexNames = map[string]codexThreadLabels{}
 	}
-	name := ""
+	var labels codexThreadLabels
 	for _, path := range codexStateDBs() {
 		db, err := openRO(path)
 		if err != nil {
@@ -75,14 +85,20 @@ func (l *PerfLedger) codexTitle(thread string) string {
 		if hasColumns(db, "threads", "id", "name") {
 			var n sql.NullString
 			if db.QueryRow(`SELECT name FROM threads WHERE id = ?`, thread).Scan(&n) == nil && strings.TrimSpace(n.String) != "" {
-				name = n.String
+				labels.name, labels.title = n.String, n.String
+			}
+		}
+		if l.titles && labels.name == "" && hasColumns(db, "threads", "id", "title") {
+			var n sql.NullString
+			if db.QueryRow(`SELECT substr(title, 1, ?) FROM threads WHERE id = ?`, maxCodexTitleInput, thread).Scan(&n) == nil {
+				labels.title = cleanTitle(n.String)
 			}
 		}
 		db.Close()
-		if name != "" {
+		if labels.title != "" {
 			break
 		}
 	}
-	l.codexNames[thread] = name
-	return name
+	l.codexNames[thread] = labels
+	return labels
 }
