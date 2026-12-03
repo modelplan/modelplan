@@ -2631,10 +2631,10 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
   // the probe still needs main's definition: a dispatch from another ref stays hosted
   assert.ok(MERGE_GATES_EXPR.startsWith("${{ github.ref == 'refs/heads/main' && ("));
   assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
-  // the input is used in four places: the run name, the route, the probe's own concurrency group and the guard step's condition;
+  // the input is used in four places: the run name, the route, the probe's own concurrency group and the conditions of the guard and selector-clearing steps;
   // the job condition never mentions it
   const body = text.replace(/^\s*#.*$/gm, "");
-  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 4);
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 5);
   assert.equal(body.split("\n").filter((l) => /inputs\.runner_probe/.test(l) && !/^run-name:|^    runs-on:|^      group: merge-gates-|^        if: /.test(l)).length, 0);
   // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
   assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
@@ -2643,7 +2643,7 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
 
 // macrevb-1456-1: the concurrency key of a probe is its own run id, so it never shares a key (and cancel-in-progress) with the gate of a PR or group.
 // macrevb-1456-2: the guard step refuses a probe from another ref or with a gate selector, so an older evaluator on main never sees a selector.
-test("D547: a probe has its own concurrency group and a guard that refuses another ref and any gate selector", async () => {
+test("D547: a probe has its own concurrency group and a guard that refuses another ref, and selectors are cleared", async () => {
   const { spawnSync } = await import("node:child_process");
   const text = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   const group = /\n      group: (merge-gates-\$\{\{ .* \}\})\n/.exec(text)[1];
@@ -2657,9 +2657,22 @@ test("D547: a probe has its own concurrency group and a guard that refuses anoth
   const script = m[1].replace(/^ {10}/gm, "");
   const guard = (env) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, PROBE_PR: "", PROBE_GROUP: "", GITHUB_REF: "refs/heads/main", ...env }, encoding: "utf8" });
   assert.equal(guard({}).status, 0, "a plain probe from main passes");
-  assert.equal(guard({ PROBE_PR: "5" }).status, 1, "a pr selector is refused");
-  assert.equal(guard({ PROBE_GROUP: "b".repeat(40) }).status, 1, "a group_sha selector is refused");
+  assert.equal(guard({ PROBE_PR: "5" }).status, 0, "a selector no longer fails a main-ref probe (macrevb-1456-4)");
   assert.equal(guard({ GITHUB_REF: "refs/heads/some-branch" }).status, 1, "a probe from another ref is refused");
+  // macrevb-1456-4: the clearing step drops pr and group_sha from the event payload, so the evaluator makes the same single read as a plain probe
+  const clr = /- name: Ignore probe selectors\n        if: .*\n        run: \|\n          (node -e .*)\n/.exec(text);
+  assert.ok(clr, "selector-clearing step exists");
+  const { mkdtempSync, writeFileSync: wfs, readFileSync: rfs } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "gates-clear-"));
+  for (const inputs of [{ runner_probe: true, pr: "5" }, { runner_probe: true, group_sha: "b".repeat(40) }, { runner_probe: true, pr: "5", group_sha: "b".repeat(40), probe_id: "x" }]) {
+    const ev = join(dir, "event.json"); wfs(ev, JSON.stringify({ inputs }));
+    assert.equal(spawnSync("bash", ["-c", clr[1]], { env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: ev }, encoding: "utf8" }).status, 0);
+    const after = JSON.parse(rfs(ev, "utf8")).inputs;
+    assert.equal(after.pr, undefined); assert.equal(after.group_sha, undefined); assert.equal(after.runner_probe, true);
+    assert.equal(after.probe_id, inputs.probe_id);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  assert.ok(text.indexOf("- name: Ignore probe selectors") < text.indexOf("node scripts/merge-gates/evaluate.mjs"), "cleared before the evaluator runs");
   // the guard is conditional on the probe only and comes before the checkout, so ordinary runs and a non-main ordinary dispatch are untouched
   const i = text.indexOf("- name: Runner probe guard");
   assert.ok(i > 0 && i < text.indexOf("actions/checkout@"));
