@@ -1327,8 +1327,8 @@ export const MAC_LEG_JOBS = Object.freeze({
   ".github/workflows/u6-engine-store-core.yml": [],
 });
 for (const l of HOSTED_MAC_LEGS) MAC_LEG_JOBS[l.workflow].push(l.name);
-MAC_LEG_JOBS[".github/workflows/u4b-engine-client.yml"].push(/^transport \/ transport \(macos-15\)$/);
-MAC_LEG_JOBS[".github/workflows/u6-engine-store-core.yml"].push(/^sequences \/ sequences \(macos-15\)$/);
+MAC_LEG_JOBS[".github/workflows/u4b-engine-client.yml"].push(/^transport \/ transport(?: \(macos-15\))?$/);
+MAC_LEG_JOBS[".github/workflows/u6-engine-store-core.yml"].push(/^sequences \/ sequences(?: \(macos-15\))?$/);
 // The covering run's own state: completed green, its macOS legs actually run and green (a "covered" or "not needed" run never
 // covers, and neither does a marker without the jobs it announced).
 export function macCoverRunState(run, jobs, workflow = String(run?.path ?? "").split("@")[0]) {

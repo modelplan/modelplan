@@ -304,6 +304,15 @@ test("mac legs: every queue workflow knows the macOS jobs a cover must have run"
   const jobs = [job(R.MAC_TAIL_JOB, "success", [{ name: R.MAC_RAN_STEP, conclusion: "success" }]), job("transport / transport (macos-15)", "success"), job("transport-linux (ubuntu-latest) / x", "failure")];
   assert.equal(R.macCoverRunState(run, jobs).state, R.SUCCESS, "only the macOS leg is judged here");
   assert.equal(R.macCoverRunState(run, jobs.slice(0, 1)).state, R.FAILURE);
+  // macrev2-1467-4: the Jobs API names of the split callers (no os suffix on the caller job), for both workflows.
+  for (const [path, name] of [[".github/workflows/u4b-engine-client.yml", "transport"], [".github/workflows/u6-engine-store-core.yml", "sequences"]]) {
+    const r = { id: 1, status: "completed", conclusion: "success", path };
+    const ran = job(R.MAC_TAIL_JOB, "success", [{ name: R.MAC_RAN_STEP, conclusion: "success" }]);
+    for (const leg of [`${name} / ${name}`, `${name} / ${name} (macos-15)`]) assert.equal(R.macCoverRunState(r, [ran, job(leg, "success")]).state, R.SUCCESS, leg);
+    assert.equal(R.macCoverRunState(r, [ran, job(`${name} / ${name}`, "skipped")]).state, R.FAILURE, "skipped leg");
+    assert.equal(R.macCoverRunState(r, [ran]).state, R.FAILURE, "missing leg");
+    assert.equal(R.macCoverRunState(r, [ran, job(`${name}-linux (ubuntu-latest) / ${name} (ubuntu-latest)`, "success")]).state, R.FAILURE, "a Linux job is no Mac leg");
+  }
 });
 
 test("workflows: Linux never depends on the macOS tail decision (macrev2-1467-3)", () => {
