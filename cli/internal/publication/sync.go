@@ -94,6 +94,24 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 	}, nil
 }
 
+// NormalizeBase is the base a Client built from base would use (the default when empty, no trailing slash).
+func NormalizeBase(base string) string {
+	if base == "" {
+		base = DefaultBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// StateFor is the part of the cached state that applies to base: freshness, attempt spacing and
+// backoff are per source, so the state recorded for another source is an empty one (what Sync
+// itself compares against).
+func StateFor(s store.State, base string) store.State {
+	if s.Base != NormalizeBase(base) {
+		return store.State{Base: NormalizeBase(base)}
+	}
+	return s
+}
+
 // DisplayBase returns a URL suitable for display, without credentials, query or fragment.
 func DisplayBase(base string) string {
 	if base == "" {
