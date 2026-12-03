@@ -109,6 +109,7 @@ var nativeReaders = map[string]*nativeReader{
 	"kimi":        kimiReader,
 	"cursor":      cursorReader,
 	"minimax":     minimaxReader,
+	"deepseek":    deepseekReader,
 	"opencodego":  opencodegoReader,
 	"kiro":        kiroReader,
 	"copilot":     copilotReader,
@@ -436,7 +437,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
 		if e.Status != "ok" && !loginRoute && !hasManual && !legacyConfigRoute(p, x.Provider) {
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key) {
-				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
+				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels, e.Credits = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels, old.Credits
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
 			}
 		}
@@ -452,6 +453,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		if x.Provider == "copilot" {
 			e.Source = "runtime"
+		}
+		if x.Provider == "deepseek" && e.Status == "ok" {
+			recordDeepSeekBalance(p.Cache, e.Credits, now) // balances only, never the key
 		}
 		if x.Provider == "zai" && hasManual {
 			e.ManualKeyGeneration = generations["zai"] // S8: read with this pasted key
@@ -700,7 +704,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "native readers are off (MODELPLAN_NATIVE)"
 		case x.Blocked != "" && x.Blocked != "no-key":
 			st.Status, st.Reason = "off", x.Blocked
-		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax"):
+		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax" || x.Provider == "deepseek"):
 			st.Status, st.Reason = "missing", x.KeyEnv+" is not set where modelplan runs"
 			if x.Provider == "opencodego" {
 				st.ErrorCode = "no_key" // settles the row ("No OpenCode Go key found, Add key"), never "Reading…"
@@ -718,7 +722,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason, st.ErrorCode = "missing", readingLostReason, "other"
 		case !ok:
 			st.Status, st.Reason = "missing", "not read yet"
-		case e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0:
+		case e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0 && e.Credits == nil:
 			// A reference-only entry (a key change cleared the reading, glmReferenceOnly) has no observation to age.
 			st.Status, st.Reason = "missing", "not read yet"
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter:
@@ -731,16 +735,16 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
-			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 && retainedReadingShown(p, x, e) {
+			if readingSurvivesFailure(e.ErrorCode) && (len(e.Windows) > 0 || e.Credits != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
-					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true}
+					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true, Credits: e.Credits}
 				pruneReaderWindows(&account, now)
-				if len(account.Windows) > 0 {
+				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
 				}
 			}
-		case len(e.Windows) == 0:
+		case len(e.Windows) == 0 && e.Credits == nil:
 			st.Status, st.Reason = "empty", "no usage windows"
 		default:
 			st.Status = "ok"
@@ -754,7 +758,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels,
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: e.Credits,
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now)})
 		}
 		r.Sources = append(r.Sources, st)
@@ -849,7 +853,7 @@ const readingLostReason = "reading lost: read before under the same consent, not
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
-	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+	return e.Provider == provider && (len(e.Windows) > 0 || e.Credits != nil) && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
 }
 
 // legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the
@@ -904,7 +908,7 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // admission may show, and for a detected key the reference of the key sent now must be the reading's own
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
 func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key string) bool {
-	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
+	if !readingSurvivesFailure(code) || (len(old.Windows) == 0 && old.Credits == nil) || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
 	}

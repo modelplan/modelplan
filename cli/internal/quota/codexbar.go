@@ -406,6 +406,8 @@ type codexbarEntry struct {
 	NativeNextAttemptAt *time.Time `json:"nativeNextAttemptAt,omitempty"`
 	ObservedAt          time.Time  `json:"observedAt"`
 	Windows             []Window   `json:"windows,omitempty"`
+	// Credits: a prepaid balance with no windows (DeepSeek); money only, never a key.
+	Credits *Credits `json:"credits,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go), from CodexBar's account id or, for a
 	// native reader, the API key; neither is kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`

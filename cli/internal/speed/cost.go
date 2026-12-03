@@ -42,6 +42,19 @@ type CostRow struct {
 	HourOnly bool
 }
 
+// TimedPricer is a Pricer whose price depends on when the request was made (DeepSeek's peak and
+// off-peak hours, D543). A Pricer without it prices every request alike.
+type TimedPricer interface {
+	RequestAt(source, model, tier string, at time.Time, b tokenacct.Buckets) (usd float64, ok bool)
+}
+
+func requestAt(p Pricer, source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
+	if t, ok := p.(TimedPricer); ok {
+		return t.RequestAt(source, model, tier, at, b)
+	}
+	return p.Request(source, model, tier, b)
+}
+
 // Costs prices the usage view over the last 30 local days. Response-accounting rows are
 // priced per response; other rows by their day totals. Usage without a price stays in
 // UnpricedTokens. Nothing is stored.
@@ -87,7 +100,7 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 				if q.At.After(v.Now) {
 					continue
 				}
-				usd, ok := p.Request(r.Source, r.Model, q.Tier, q.Buckets)
+				usd, ok := requestAt(p, r.Source, r.Model, q.Tier, q.At, q.Buckets)
 				add(key{r.Day, localHour(q.At), r.Source, r.Model, r.Origin, false}, usd, q.Buckets.Sum(), ok, false)
 			}
 			continue

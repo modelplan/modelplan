@@ -12,8 +12,8 @@ package quota
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"math"
 	"os"
@@ -174,6 +174,24 @@ type Credits struct {
 	Unit       string    `json:"unit,omitempty"`     // money | credits; absent for legacy readings
 	ObservedAt time.Time `json:"observedAt"`
 	AgeMinutes *int      `json:"ageMinutes,omitempty"`
+	// DeepSeek (D543, ported from Pulse DeepSeekUsageService): the prepaid balance is money and nothing else.
+	// Granted and ToppedUp split Balance; Peak is the highest balance seen since it last rose (the ring's
+	// "since top-up" basis, never a guess), PeakSince when that was seen; Exhausted is the vendor's own
+	// is_available=false; Wallets lists every currency the account holds (Balance is the chosen one).
+	Granted   *float64   `json:"grantedBalance,omitempty"`
+	ToppedUp  *float64   `json:"toppedUpBalance,omitempty"`
+	Peak      *float64   `json:"peakBalance,omitempty"`
+	PeakSince *time.Time `json:"peakSince,omitempty"`
+	Exhausted bool       `json:"exhausted,omitempty"`
+	Wallets   []Wallet   `json:"wallets,omitempty"`
+}
+
+// Wallet is one currency's money in a multi-currency prepaid account.
+type Wallet struct {
+	Currency string   `json:"currency"`
+	Balance  float64  `json:"balance"`
+	Granted  *float64 `json:"grantedBalance,omitempty"`
+	ToppedUp *float64 `json:"toppedUpBalance,omitempty"`
 }
 
 // CreditsFresh: a balance read this recently is quoted without its age.

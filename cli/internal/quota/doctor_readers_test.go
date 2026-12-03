@@ -86,7 +86,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			}
 			before := diagnosticFiles(t, cache)
 			r := diagnosticRow(t, ReaderDiagnostics(paths(), at), id)
-			if r.State != "ok" || r.Last != "0s" || r.Windows == 0 {
+			if r.State != "ok" || r.Last != "0s" || (r.Windows == 0 && id != "deepseek") { // deepseek reports a balance and no windows
 				t.Fatal("missing cache result", r)
 			}
 			if !reflect.DeepEqual(before, diagnosticFiles(t, cache)) || hits() != called {
