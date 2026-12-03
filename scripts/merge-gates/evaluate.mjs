@@ -15,7 +15,7 @@ import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, postSettled, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, postSettled, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -167,6 +167,37 @@ async function readGuiCover(groupSha, jobs) {
   } catch (e) { log({ group: groupSha, guiCover: `unreadable: ${String(e).slice(0, 120)}` }); return null; }
 }
 
+// D547: a queue run of a MAC_TAIL_WORKFLOWS workflow whose mac-tail job says a later group covers its macOS legs. Read the jobs
+// of every such run (unreadable ones are marked, which keeps the group pending), and for each deferred one find a later
+// merge_group run of the same workflow that contains this group commit and ran its macOS legs green (rules.mjs macCoverState).
+async function readMacCovers(sha, queueRuns) {
+  for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
+    const workflow = String(r.path ?? "").split("@")[0];
+    if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
+    if (!Array.isArray(r.jobs)) {
+      try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
+      catch (e) { r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
+    }
+    if (!macCovered(r.jobs)) continue;
+    r.macCover = await readMacCover(sha, r, workflow);
+  }
+}
+async function readMacCover(sha, run, workflow) {
+  try {
+    const runs = await gh.all(`/actions/workflows/${workflow.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
+    for (const c of runs) {
+      if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
+      if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
+      const jobs = await gh.all(`/actions/runs/${c.id}/jobs?filter=latest`, "jobs", 500);
+      if (macCoverRunState(c, jobs).state !== SUCCESS) continue;
+      log({ group: sha, macCover: c.id, workflow });
+      return { run: c, jobs, contains: true };
+    }
+    log({ group: sha, macCover: `no covering run of ${workflow}` });
+  } catch (e) { log({ group: sha, macCover: `unreadable: ${String(e).slice(0, 120)}` }); }
+  return null;
+}
+
 // D489: the visual job of the latest green U11 cockpit run in scope and its annotations (visual.mjs reads the records).
 // A run that is not green returns only the run (ciState decides it); an unreadable job list or annotation list leaves
 // the annotations unset, which fails the visual check. For a PR it also reads the base the report must name: the first
@@ -258,6 +289,7 @@ async function readQueueCommit(sha) {
   if (desktop) desktop.jobs = desktopJobs;
   await readJobs(queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop));
   const guiCover = desktopJobs ? await readGuiCover(sha, desktopJobs) : null;
+  await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
 }
 

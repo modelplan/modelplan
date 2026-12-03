@@ -328,17 +328,19 @@ function walkYaml(node, visit, path = []) {
 const strings = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 // A matrix value written as an expression is static when its only context is github.event_name and everything else is
 // string literals and the plain operators: then every label it can yield is one of the literals (the u14 pattern that
-// picks between two literal arrays by event). Returns those labels, or null when anything else appears.
+// picks between two literal arrays by event). D547: needs.mac-tail.outputs.mac (the merge-queue macOS tail decision, a
+// string compared with a literal) selects between the same literals and cannot add a label of its own. Returns those labels, or null when anything else appears.
 function staticExpressionLabels(value) {
   const m = /^\$\{\{([^]*)\}\}$/.exec(value.trim());
   if (!m) return null;
   const literals = [];
   const skeleton = m[1].replace(/'((?:[^']|'')*)'/g, (_, lit) => { literals.push(lit.replace(/''/g, "'")); return "L"; });
-  if (!/^(?:\s|L|!=|==|!|&&|\|\||\(|\)|,|fromJSON|contains|github\.event_name)*$/.test(skeleton)) return null;
+  if (!/^(?:\s|L|!=|==|!|&&|\|\||\(|\)|,|fromJSON|contains|github\.event_name|needs\.mac-tail\.outputs\.mac)*$/.test(skeleton)) return null;
   const out = [];
   for (const lit of literals) {
     try {
-      const parsed = JSON.parse(lit);
+      // Only a JSON array of labels is parsed; a bare literal such as 'true' (D547) stays the string it is.
+      const parsed = lit.trimStart().startsWith("[") ? JSON.parse(lit) : lit;
       out.push(...(Array.isArray(parsed) ? parsed : [parsed]));
     } catch { out.push(lit); }
   }

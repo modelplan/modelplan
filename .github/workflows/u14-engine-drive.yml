@@ -62,13 +62,27 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  engine-drive:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u14-engine-drive.yml
+      paths: ^(tools/u14/.*$|scripts/test-consent-engine\.py$|cli/.*$|\.github/workflows/u14-engine-drive\.yml$)
+
+  engine-drive:
+    needs: [queue-scope, mac-tail]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name != 'pull_request' && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

@@ -197,7 +197,10 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
     const want = routed[leg.key === "native" ? "u11-native" : leg.key];
     if (want) { assert.ok((ifLine + osLine).includes(want), `${leg.workflow} ${leg.key}: routed guard`); continue; }
     if (osLine) {
-      assert.ok(osLine.includes(`${Hs.PRE_MERGE_SKIP} && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`), `${leg.workflow} ${leg.key}: macOS matrix leg is main-only`);
+      // D547: in a merge group the macOS leg also follows mac-tail's decision (the last entry that needs it runs it).
+      const mainOnly = [`${Hs.PRE_MERGE_SKIP} && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`,
+        `${Hs.PRE_MERGE_SKIP} && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`];
+      assert.ok(mainOnly.some((s) => osLine.includes(s)), `${leg.workflow} ${leg.key}: macOS matrix leg is main-only`);
       continue;
     }
     assert.match(ifLine, /^    if: \$\{\{ .* \}\}$/, `${leg.workflow} ${leg.key}: if is an expression`);

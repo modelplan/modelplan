@@ -69,13 +69,27 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  transport:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u4b-engine-client.yml
+      paths: ^(clients/swift/ModelPlanEngineClient/.*$|clients/swift/ModelPlanWire/.*$|schema/app-cli/child-environment\.json$|cli/cmd/modelplan/.*$|cli/internal/appserver/.*$|cli/internal/consent/.*$|cli/internal/quota/.*$|\.github/workflows/u4b-engine-client\.yml$)
+
+  transport:
+    needs: [queue-scope, mac-tail]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.draft || github.event_name == 'merge_group' && needs.mac-tail.outputs.mac != 'true') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
     with:
       task: transport

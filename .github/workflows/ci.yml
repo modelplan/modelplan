@@ -157,12 +157,26 @@ jobs:
       - name: "skill: evals"
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the hosted macOS leg runs it; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
+    needs: queue-reuse
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-reuse.outputs.mac == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/ci.yml
+      paths: ^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)
+
   # macOS leg of the claude-code tests. PRs never run it (macOS runners are scarce); pushes to main always run it. D523 (narrows D508): a merge-queue
   # group runs it only when it touches the mac-scope paths (queue-reuse's macscope step), because hosted macOS runners often
   # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
-    needs: [checks, queue-reuse]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.mac == 'true') && github.event_name != 'pull_request' }}
+    needs: [checks, queue-reuse, mac-tail]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

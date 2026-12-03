@@ -84,9 +84,23 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  geometry:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/official-dock.yml
+      paths: ^(desktop/official-visuals/dock/.*$|desktop/third-party/dock-resources/.*$|desktop/native/ModelPlanDock/Native/DockInstrumentRenderer\.swift$|desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/T2ProductionAppearance\.swift$|desktop/native/ModelPlanAppIntegration/Sources/S1Gallery/.*$|desktop/native/ModelPlanAppIntegration/Sources/S1GalleryCore/.*$|desktop/native/ModelPlanAppIntegration/Package\.swift$|desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/ProductionDockFactory\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/T2MaterialSeamTests\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/OfficialDockEntryJourneyTests\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DockWorkingHostInjectionTests\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ZaiMarkSwitchTests\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/S1GalleryTests\.swift$|desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DockContentProviderTests\.swift$|desktop/native/ModelPlanDock/Native/DockInstrumentView\.swift$|\.github/workflows/official-dock\.yml$)
+
+  geometry:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
