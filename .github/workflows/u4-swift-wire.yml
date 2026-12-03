@@ -103,7 +103,7 @@ jobs:
       - run: node scripts/check-source-policy.mjs
   swift-decoder:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && github.event_name != 'push' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

@@ -73,7 +73,7 @@ jobs:
 
   macos-skeleton:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && github.event_name != 'push' }}
     permissions:
       contents: read
       actions: read
