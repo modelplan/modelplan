@@ -94,6 +94,7 @@
   ],
   "shared": [
     "^cli/internal/detect/(catalogue|detect|seen)\\.go$",
+    "^cli/internal/detect/opencodego_lock_(other|unix)\\.go$",
     "^cli/internal/localusage/(accounting|cache_namespace|history_[a-z]+|production|projection)\\.go$",
     "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_scope|forget_identity|identity|manualkey[a-z_]*|member_refresh|production|quota|quota_native|reader_client|reader_errors|readerattempt|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
     "^cli/internal/quota/(codexbar-pin|routes\\.registry)\\.json$",
@@ -603,7 +604,7 @@
         },
         "credential": {
           "paths": [
-            "^cli/internal/detect/opencodego[^/]*\\.go$"
+            "^cli/internal/detect/opencodego(?!_lock)[^/]*\\.go$"
           ],
           "primary": {
             "app": "TokenMonitor",
