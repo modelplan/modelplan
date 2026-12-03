@@ -60,6 +60,7 @@ register('host', {
   pageEffort: ['aria', '模型', 'Models'],
   pageBreakdown: ['aria', '去向', 'Breakdown'],
   settingsAria: ['aria', '设置', 'Settings'],
+  settingsUpdateAria: ['aria', '设置 · 有可用更新', 'Settings · update available'],
   waiting: ['line', '等待读数', 'Waiting for readings'],
   cleared: ['line', '读数已清除', 'Readings cleared'],
   empty: ['text', '还没读到订阅额度。登录一个编程工具后，这里会自动显示。', 'No quota read yet. Sign in to a coding tool and it appears here.'],

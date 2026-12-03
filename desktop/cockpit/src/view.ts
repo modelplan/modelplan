@@ -146,6 +146,8 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  let showProjectNames=true;
  const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);deck.render(shown,at);tape.render(shown,showProjectNames,at);};
  function shellControls(){
+  // D532 option B: a small blue lamp on the gear while an app update waits; the ALERT lamp keeps meaning alerts only.
+  const update=nativeShell?.updateAvailable===true;frame.settings.toggleAttribute('data-update',update);frame.settings.setAttribute('aria-label',ht(locale,update?'host.settingsUpdateAria':'host.settingsAria'));
   const zh=locale==='zh-CN', closed=nativeShell?.profile==='closed', forced=!!nativeShell?.forcedClosed;
   const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.setAttribute('aria-label',alert.classList.contains('lit')?(ht(locale,'host.alertActive')):(ht(locale,'host.alertInactive')));
   attach.setAttribute('aria-pressed',String(!nativeShell?.attached));attach.setAttribute('aria-label',nativeShell?.attached?(ht(locale,'host.detachAria')):(ht(locale,'host.attach')));close.setAttribute('aria-label',ht(locale,'host.closeAria'));
@@ -196,12 +198,12 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   delete root.dataset.shutterMotion;drawShell(nativeShell?.profile==='closed');
  }
  function localise(now?:number){
-  document.documentElement.lang=locale;deck.locale(locale,now);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));
+  document.documentElement.lang=locale;deck.locale(locale,now);tape.locale(locale);
   for(const e of root.querySelectorAll<HTMLElement>('[data-en][data-zh]')){e.textContent=locale==='en'?e.dataset.en!:e.dataset.zh!;if(e.tagName==='BUTTON')e.setAttribute('aria-label',e.textContent);else if(e.classList.contains('ek-name'))e.parentElement?.setAttribute('aria-label',e.textContent);}
   shellControls();help.refresh();
  }
  const bilingual=(e:HTMLElement,en:string,zh:string)=>{e.dataset.en=en;e.dataset.zh=zh;return e;};
- frame.settings.onclick=e=>{if(e.isTrusted)action('openSettings');};
+ frame.settings.onclick=e=>{if(e.isTrusted)action(nativeShell?.updateAvailable===true?'openSettingsUpdate':'openSettings');};
  // A website link never navigates the page: native opens the typed page it names, on a real press only.
  root.addEventListener('click',e=>{const link=(e.target as Element).closest?.<HTMLAnchorElement>('a.website-link');if(!link)return;e.preventDefault();const target=websiteAction(link.href);if(e.isTrusted&&target)action('openWebsite',target);});
  const stop=()=>frame.lamp.classList.remove('state-pulse');
