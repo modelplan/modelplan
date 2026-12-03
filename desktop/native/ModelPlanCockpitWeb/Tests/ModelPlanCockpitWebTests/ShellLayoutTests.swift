@@ -566,19 +566,20 @@ final class ShellLayoutTests: XCTestCase {
         // #1207 round 3: the edge anchor is as wide as the clamp-only boom, so the boom drawn there has that one width with
         // the shutter open or closed and its left side stays on the edge.
         XCTAssertEqual(CockpitDockingBoom.edgeAnchorWidth, 42)
-        for closed in [CGFloat(0), 0.5, 1] {
-            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width), notch.width, "closed \(closed): one width")
-            XCTAssertEqual(CockpitLaunchRack.frame(icon: notch, width: notch.width).minX, 851, "the boom's left side on the edge")
-        }
+        let rack = CockpitLaunchRack.frame(icon: notch, width: notch.width)
+        XCTAssertEqual(rack.width, 42)
+        XCTAssertEqual(rack.minX, 851, "the boom's left side on the edge")
         let plain = CockpitShellLayout.menuBarEdgeAnchor(screen: CockpitScreen(frame: frame, visibleFrame: usable))
         XCTAssertEqual(plain.minX, 756 + 100, "no notch: the nominal notch edge right of the menu bar's centre")
         XCTAssertEqual(plain.minY, usable.maxY)
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: notch, shutterClosed: false, size: .percent100))
         XCTAssertEqual(fit.shoulder.x, notch.midX, accuracy: 0.5, "the left shoulder sits under the rack hanging there")
         XCTAssertGreaterThan(fit.frame.minX, 851 - CockpitShellLayout.shoulderX - 1, "not at the top-right corner (G3-46)")
-        // The rack hangs from the anchor: its frame starts at the notch edge, from the menu bar's edge down.
-        let rack = CockpitLaunchRack.frame(icon: notch)
-        XCTAssertEqual(rack.minX, 851); XCTAssertEqual(rack.maxY, usable.maxY)
+        // The rack hangs from the anchor: with the edge width it starts at the notch edge; the bare call is the fixed
+        // visible width (D538) centred on the anchor. Both hang from the menu bar's edge down.
+        let bare = CockpitLaunchRack.frame(icon: notch)
+        XCTAssertEqual(bare.midX, notch.midX, accuracy: 0.5)
+        XCTAssertEqual(bare.maxY, usable.maxY); XCTAssertEqual(rack.maxY, usable.maxY)
     }
     /// Owner question 11-22 (menubar-right-edge-check): a status item at the far right of a 13-inch MacBook Air menu bar
     /// (1470 x 956 pt, 37 pt notched menu bar, 70 pt Dock, Auto = 85 % capped to 82.5 % by the whole flame, D454). NSPopover-style: the rack stays under the icon,
@@ -703,8 +704,8 @@ final class ShellLayoutTests: XCTestCase {
             // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
             // where the frame is below the boom's lowest point the column is drawn whole, hook included.
             let below = icon.minY - open.frame.maxY, boomLine = icon.minY - open.shoulder.y
-            for widest in [CGFloat(24), 46, 62, 96] {
-                let width = CockpitDockingBoom.drawnWidth(widest: widest), panel = CockpitLaunchRack.frame(icon: icon, width: width)
+            for width in [CGFloat(24), CockpitDockingBoom.visibleWidth, 46, 62, 96] {
+                let panel = CockpitLaunchRack.frame(icon: icon, width: width)
                 let pose = CockpitDockingBoom.pose(width: width, line: boomLine, slide: 1, closure: 1, lugShown: true)
                 var whole = 0
                 for column in stride(from: panel.minX + 0.5, to: panel.maxX, by: 1) {
@@ -712,10 +713,10 @@ final class ShellLayoutTests: XCTestCase {
                     guard pageX >= 8 else { continue }
                     let hiddenFrom = below + open.rackMaskDepth(atPageX: pageX, windowHeight: h)
                     let frameEdge = below + CockpitShellLayout.hullEdgeDepth(atPageX: pageX) * s
-                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(widest) pt: never hidden above the frame")
+                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(width) pt: never hidden above the frame")
                     if frameEdge > pose.boom.maxY { XCTAssertGreaterThanOrEqual(hiddenFrom, pose.boom.maxY); whole += 1 }
                 }
-                XCTAssertGreaterThan(whole, 0, "\(label) \(widest) pt: left of the shoulder the hook hangs whole over empty space")
+                XCTAssertGreaterThan(whole, 0, "\(label) \(width) pt: left of the shoulder the hook hangs whole over empty space")
             }
         }
     }
