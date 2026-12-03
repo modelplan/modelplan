@@ -627,6 +627,24 @@ func TestReview61148PrefixedFreeText(t *testing.T) {
 	}
 }
 
+// macrevb-1442-2 (round 3): hyphenated prose and a provider-prefixed word plus a tier word are vendor
+// text, not model names; only the allow-list reaches the cache.
+func TestReview579ProviderShapedMetadata(t *testing.T) {
+	for _, raw := range []string{"gemini-some-free-text", "Gemini-Acme-Corp-Internal", "claude-acme-pro", "gemini-secret-project-pro", "gemini-acmecorp", "gpt-private-notes", "gemini-3-pro-acme", "model_placeholder_mx", "antigravity-model-abc"} {
+		if got := agNormalizeModel(raw); got != "" {
+			t.Fatalf("%q normalised to %q", raw, got)
+		}
+		if got := agSafeModel(strings.ToLower(raw)); got != agDefaultModel {
+			t.Fatalf("%q survived the cache check as %q", raw, got)
+		}
+	}
+	for raw, want := range map[string]string{"Gemini 3.7 Pro": "gemini-3.7-pro", "gemini-2.5-flash-lite": "gemini-2.5-flash-lite", "model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium", "model_placeholder_m417": "gemini-4-argon", "model_placeholder_m9999": "model_placeholder_m9999"} {
+		if got := agNormalizeModel(raw); got != want {
+			t.Fatalf("%q normalised to %q, want %q", raw, got, want)
+		}
+	}
+}
+
 // macrevb-1442-3: more than 64 databases keep the newest and say the read was bounded.
 func TestAntigravityDiscoveryKeepsNewestAndReportsLimit(t *testing.T) {
 	a := agAccess(t)

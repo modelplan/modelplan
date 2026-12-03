@@ -580,11 +580,41 @@ var agModelTable = map[string]string{
 	"claude 3.5 sonnet": "claude-3-5-sonnet", "claude 3.5 haiku": "claude-3-5-haiku", "claude 3 opus": "claude-3-opus",
 }
 
-// agProviderName is the only text form that may become a model label besides the id table:
-// a lower-case provider model identifier (gemini-..., claude-..., gpt-..., gemma-...,
-// gpt-oss-...) or an unresolved placeholder name. Free text, paths, spaces and the word
-// "unknown" never qualify (D541).
-var agProviderName = regexp.MustCompile(`^((gemini|claude|gpt|gemma|llama|mistral|deepseek|qwen|grok|kimi|glm)-[a-z0-9][a-z0-9._-]{0,63}|model_placeholder_m[0-9]{1,6}|antigravity-model-[0-9]{1,6})$`)
+// Model labels are an allow-list (macrevb-1442-2): a label is persisted only when it is a value of the
+// id/display table, an unresolved placeholder or id name, or a provider family word followed solely by
+// version numbers and model-tier words. Vendor free text, with or without hyphens, never qualifies and
+// becomes the generic label (D541).
+var agPlaceholderName = regexp.MustCompile(`^(model_placeholder_m[0-9]{1,6}|antigravity-model-[0-9]{1,6})$`)
+var agFamilyWord = regexp.MustCompile(`^(gemini|claude|gpt|gemma|llama|mistral|deepseek|qwen|grok|kimi|glm)$`)
+var agIDWord = regexp.MustCompile(`^([0-9]+(\.[0-9]+)*b?|flash|pro|lite|thinking|preview|high|medium|low|extra|sonnet|opus|haiku|mini|nano|ultra|oss)$`)
+
+var agKnownLabels = func() map[string]bool {
+	m := map[string]bool{}
+	for _, v := range agModelTable {
+		m[v] = true
+	}
+	return m
+}()
+
+// agCanonicalLabel reports whether m is on the allow-list.
+func agCanonicalLabel(m string) bool {
+	if len(m) == 0 || len(m) > 64 || strings.Contains(m, "unknown") {
+		return false
+	}
+	if agKnownLabels[m] || agPlaceholderName.MatchString(m) {
+		return true
+	}
+	parts := strings.Split(m, "-")
+	if len(parts) < 2 || !agFamilyWord.MatchString(parts[0]) {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if !agIDWord.MatchString(p) {
+			return false
+		}
+	}
+	return true
+}
 
 // agNormalizeModel maps a logged model name to the provider's name through the id table and
 // display-name table of ccusage, or accepts a provider-name form. Anything else yields "":
@@ -605,16 +635,13 @@ func agNormalizeModel(raw string) string {
 	if m, ok := agModelTable[base]; ok {
 		return m
 	}
-	if converted := strings.ReplaceAll(base, " ", "-"); agSpacedNameOK(base) && agProviderName.MatchString(converted) && !strings.Contains(converted, "unknown") {
+	if converted := strings.ReplaceAll(base, " ", "-"); agSpacedNameOK(base) && agCanonicalLabel(converted) {
 		return converted
 	}
 	return ""
 }
 
-// agDisplayWord is the vocabulary of a spaced display name after its family word ("gemini 2.5 flash
-// lite"): version numbers and model-tier words. Any other word is vendor free text and the name is
-// refused, so "gemini some free text" never turns into a provider-shaped label (macrevb-1442-2).
-var agDisplayWord = regexp.MustCompile(`^([0-9]+(\.[0-9]+)*|flash|pro|lite|thinking|preview|high|medium|low|extra|sonnet|opus|haiku|mini|nano|ultra|oss)$`)
+var agDisplayWord = agIDWord
 
 // agSpacedNameOK reports whether a name with spaces is made only of display-name words.
 func agSpacedNameOK(name string) bool {
@@ -632,7 +659,7 @@ func agSpacedNameOK(name string) bool {
 
 // agSafeModel re-validates a model label read back from the cache.
 func agSafeModel(m string) string {
-	if agProviderName.MatchString(m) && !strings.Contains(m, "unknown") || m == agDefaultModel {
+	if agCanonicalLabel(m) || m == agDefaultModel {
 		return m
 	}
 	return agDefaultModel
