@@ -1324,6 +1324,18 @@ test("D507 original: a Ported from 'original' line exempts that destination file
   const stray = ok(body(PORTED, `- original -> cli/internal/detect/other.go: ModelPlan-original retry timing, no reference app`), [KIMI]);
   assert.equal(stray.state, R.FAILURE);
   assert.match(stray.why, /'original' names a path not changed in this PR: cli\/internal\/detect\/other\.go/);
+  // macrevb-1474-1: an unmapped (new adapter) file stays a failure even when declared original
+  const NEWAD = "cli/internal/quota/brandnewtool.go";
+  const na = ok(body(PORTED, `- original -> ${NEWAD}: ModelPlan-original adapter with no reference app`), [KIMI, NEWAD]);
+  assert.equal(na.state, R.FAILURE);
+  assert.match(na.why, /new adapter/);
+  // macrevb-1474-2: the reference-none-ok waiver still validates an original line it is given
+  const waived = (...lines) => evalPr({ p: pr({ body: `Scenarios: none\nReference: none (no reference app does this at all)\nPorted from:\n${lines.join("\n")}\nDeviations: none`, labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  assert.equal(waived(ORIG).state, R.SUCCESS, "valid original under the waiver");
+  assert.equal(waived(`- original -> ${LOCK}: too short`).state, R.FAILURE);
+  assert.equal(waived(`- original -> ${LOCK}:`).state, R.FAILURE);
+  assert.equal(waived(`- original -> cli/internal/quota/elsewhere.go: ModelPlan-original retry timing, no reference app`).state, R.FAILURE);
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none\nReference: none (no reference app does this at all)", labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS, "legacy waiver body unchanged");
   const p = R.parsePorted(body(PORTED, ORIG));
   assert.deepEqual(p.originals.map((o) => o.ours), [LOCK]);
   assert.equal(p.entries.length, 1);

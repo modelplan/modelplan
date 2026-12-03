@@ -736,10 +736,10 @@ export function toolProblem(pr, paths) {
   const deviations = parseDeviations(pr.body);
   const notes = [];
   for (const p of scoped) {
-    if (original.has(p)) continue;   // declared ModelPlan-original for this file only
     const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
     const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
-    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;   // registering a new adapter is never waived by an original line
+    if (original.has(p)) continue;   // declared ModelPlan-original: exempt from the citation rule for this file only
     if (shared && !named.length) {
       if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
       continue;
@@ -758,6 +758,13 @@ export function toolProblem(pr, paths) {
   return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
 }
 
+// {fail, pending: null} when an 'original' line names a path the diff does not change, else null.
+function originalStray(ported, paths) {
+  const changed = new Set(paths);
+  const stray = ported.originals.filter((o) => !changed.has(o.ours));
+  return stray.length ? { fail: `Ported from: 'original' names a path not changed in this PR: ${stray.map((o) => o.ours).join(", ")} (D507)`, pending: null } : null;
+}
+
 // {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
 // "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
 export function portProblem(pr, paths, refs = null) {
@@ -769,16 +776,19 @@ export function portProblem(pr, paths, refs = null) {
   if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
   if (ref.none) {
     const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
-    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    if (!labelled) return fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    // the waiver skips the citation rules, not the form of an 'original' declaration that is supplied anyway
+    const w = parsePorted(pr.body);
+    if (w.malformed && /'original' line/.test(w.malformed)) return fail(`Ported from: block ${w.malformed} (D507)`);
+    return originalStray(w, paths);
   }
   const app = referenceProblem(pr, paths, true);
   if (app) return fail(app);
   const ported = parsePorted(pr.body);
   if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
   if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
-  const changed = new Set(paths);
-  const stray = ported.originals.filter((o) => !changed.has(o.ours));
-  if (stray.length) return fail(`Ported from: 'original' names a path not changed in this PR: ${stray.map((o) => o.ours).join(", ")} (D507)`);
+  const strayFail = originalStray(ported, paths);
+  if (strayFail) return strayFail;
   const dev = parseDeviations(pr.body);
   if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
