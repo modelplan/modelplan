@@ -2,11 +2,9 @@ package quota
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -168,33 +166,50 @@ func DeepSeekUsedFraction(balance, peak float64) *float64 {
 	return &f
 }
 
-func deepseekBaselinePath(cache string) string {
-	return filepath.Join(cache, "observed", "deepseek-baseline.json")
+// balanceMarks are one key's since-top-up marks per currency. They live in native.json beside the balance, so they
+// are written only by the consent-fenced publish and erased with the balance (macrevb-1447-2), and they carry the
+// key's subscription reference so a replaced key starts its own marks (macrevb-1447-1).
+type balanceMarks struct {
+	Ref   string                  `json:"ref"`
+	Marks map[string]DeepSeekMark `json:"marks"`
 }
 
-// recordDeepSeekBalance advances the per-currency mark with a reading and sets Credits.Peak/PeakSince. Only
-// balances and times are written, never the key. A failure to write leaves the reading without a peak.
-func recordDeepSeekBalance(cache string, c *Credits, now time.Time) {
-	if c == nil || c.Balance == nil || cache == "" {
-		return
+// advanceBalanceMarks advances the reading's currency mark and sets Credits.Peak/PeakSince. Marks of another key
+// (a different reference) are dropped, never carried. Without a reference (identity off) no mark is kept and the
+// reading has no peak. Only balances and times are kept, never the key.
+func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Time) *balanceMarks {
+	if c == nil || c.Balance == nil || ref == "" {
+		if c != nil {
+			c.Peak, c.PeakSince = nil, nil
+		}
+		return nil
 	}
-	marks := map[string]DeepSeekMark{}
-	if b, status := readBounded(deepseekBaselinePath(cache), 16<<10); status == "" {
-		_ = json.Unmarshal(b, &marks)
+	next := &balanceMarks{Ref: ref, Marks: map[string]DeepSeekMark{}}
+	if prev != nil && prev.Ref == ref {
+		for cur, m := range prev.Marks {
+			next.Marks[cur] = m
+		}
 	}
 	var old *DeepSeekMark
-	if m, ok := marks[c.Currency]; ok {
+	if m, ok := next.Marks[c.Currency]; ok {
 		old = &m
 	}
 	mark := AdvanceDeepSeekMark(old, *c.Balance, now)
-	if old == nil || *old != mark {
-		marks[c.Currency] = mark
-		if b, err := json.Marshal(marks); err == nil {
-			if os.MkdirAll(filepath.Dir(deepseekBaselinePath(cache)), 0o700) == nil {
-				_ = writeAtomic(deepseekBaselinePath(cache), b)
-			}
-		}
-	}
+	next.Marks[c.Currency] = mark
 	peak, since := mark.Peak, mark.SetAt
 	c.Peak, c.PeakSince = &peak, &since
+	return next
+}
+
+// deepseekCacheMatches: the cached DeepSeek reading belongs to the key set now (looked up, never allocated). With
+// identity off there is no binding, so a cached balance is never projected (the MiniMax rule, macrevb-1356-1).
+func deepseekCacheMatches(cache string, x Selection, e codexbarEntry) bool {
+	if e.Status != "ok" && len(e.Windows) == 0 && e.SubscriptionRef == "" {
+		return true // nothing of an account to show
+	}
+	if IdentityOff() {
+		return false
+	}
+	ref := lookupSubscription(cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
+	return ref != "" && ref == e.SubscriptionRef
 }
