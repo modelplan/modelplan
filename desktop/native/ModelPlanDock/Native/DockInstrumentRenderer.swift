@@ -275,9 +275,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // b9-owner-79: butt caps. Round caps (Pulse's) bulge into the empty part and, next to twelve
-                    // o'clock, read as a notch with a tick; the empty part must be a plain dark track.
-                    c.setLineCap(.butt)
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
+                    c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
                     c.strokePath()
