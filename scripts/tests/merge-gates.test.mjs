@@ -1021,7 +1021,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
   assert.doesNotMatch(jobIf, /conclusion != 'cancelled'\n/, "cancelled runs are not dropped outright");
   assert.match(jobIf, /conclusion != 'cancelled' \|\| github\.event\.workflow_run\.event == 'merge_group'\n\s+\|\| github\.event\.workflow_run\.pull_requests\[0\]\.head\.sha == github\.event\.workflow_run\.head_sha\)/);
-  assert.match(gates, /group: merge-gates-\$\{\{ github\.event\.workflow_run\.conclusion == 'cancelled' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.match(gates, /group: merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) \|\| github\.event\.workflow_run\.conclusion == 'cancelled' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
   assert.match(readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8"), /cancelledRunSuperseded\(wr, /, "the evaluator re-checks the live head");
 });
 
@@ -2631,13 +2631,40 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
   // the probe still needs main's definition: a dispatch from another ref stays hosted
   assert.ok(MERGE_GATES_EXPR.startsWith("${{ github.ref == 'refs/heads/main' && ("));
   assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
-  // the input is used in exactly two places, the run name and the route: the job condition and concurrency groups never mention it
+  // the input is used in four places: the run name, the route, the probe's own concurrency group and the guard step's condition;
+  // the job condition never mentions it
   const body = text.replace(/^\s*#.*$/gm, "");
-  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 2);
-  assert.equal(body.split("\n").filter((l) => /inputs\.runner_probe/.test(l) && !/^run-name:|^    runs-on:/.test(l)).length, 0);
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 4);
+  assert.equal(body.split("\n").filter((l) => /inputs\.runner_probe/.test(l) && !/^run-name:|^    runs-on:|^      group: merge-gates-|^        if: /.test(l)).length, 0);
   // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
   assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
   assert.ok(workflowProblems(text.replace("github.ref == 'refs/heads/main' && (inputs", "(inputs"), ".github/workflows/merge-gates.yml").length > 0);
+});
+
+// macrevb-1456-1: the concurrency key of a probe is its own run id, so it never shares a key (and cancel-in-progress) with the gate of a PR or group.
+// macrevb-1456-2: the guard step refuses a probe from another ref or with a gate selector, so an older evaluator on main never sees a selector.
+test("D547: a probe has its own concurrency group and a guard that refuses another ref and any gate selector", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const text = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const group = /\n      group: (merge-gates-\$\{\{ .* \}\})\n/.exec(text)[1];
+  assert.match(group, /^merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) \|\| /, "the probe key comes first and carries only the run id");
+  // evaluate the key: a probe carrying a selector must not equal the key of the gate for that selector
+  const key = (ctx) => { const probe = ctx.runner_probe === true; return probe ? `merge-gates-probe-${ctx.run_id}` : `merge-gates-${ctx.pr || ctx.run_id}`; };
+  assert.notEqual(key({ runner_probe: true, pr: "5", run_id: 9 }), key({ pr: "5", run_id: 8 }));
+  // the guard step's script, run for real
+  const m = /- name: Runner probe guard\n(?:.*\n)*?        run: \|\n((?:          .*\n)+)/.exec(text);
+  assert.ok(m, "guard step exists");
+  const script = m[1].replace(/^ {10}/gm, "");
+  const guard = (env) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, PROBE_PR: "", PROBE_GROUP: "", GITHUB_REF: "refs/heads/main", ...env }, encoding: "utf8" });
+  assert.equal(guard({}).status, 0, "a plain probe from main passes");
+  assert.equal(guard({ PROBE_PR: "5" }).status, 1, "a pr selector is refused");
+  assert.equal(guard({ PROBE_GROUP: "b".repeat(40) }).status, 1, "a group_sha selector is refused");
+  assert.equal(guard({ GITHUB_REF: "refs/heads/some-branch" }).status, 1, "a probe from another ref is refused");
+  // the guard is conditional on the probe only and comes before the checkout, so ordinary runs and a non-main ordinary dispatch are untouched
+  const i = text.indexOf("- name: Runner probe guard");
+  assert.ok(i > 0 && i < text.indexOf("actions/checkout@"));
+  assert.match(text.slice(i, i + 200), /if: \$\{\{ inputs\.runner_probe == true \}\}/);
+  assert.deepEqual(workflowProblems(text, ".github/workflows/merge-gates.yml"), []);
 });
 
 test("D547: evaluate.mjs with runner_probe reads one commit status with the job token, posts nothing and ignores pr and group_sha", async () => {
@@ -2657,7 +2684,7 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
   const probe = (inputs, extra = {}) => new Promise((ok) => {
     const ev = join(dir, "event.json"); writeFileSync(ev, JSON.stringify({ inputs }));
     const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], { cwd: root,
-      env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: sha, GITHUB_TOKEN: "tkn", GITHUB_API_URL: api, ...extra } });
+      env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: sha, GITHUB_TOKEN: "tkn", GITHUB_API_URL: api, RUNNER_NAME: "Synthetic-Host-Xyz", GITHUB_STEP_SUMMARY: join(dir, "summary.md"), ...extra } });
     let out = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
     child.on("close", (code) => ok({ code, out }));
   });
@@ -2667,6 +2694,9 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
       const r = await probe(inputs);
       assert.equal(r.code, 0, r.out);
       assert.match(r.out, /"runnerProbe":"ok"/);
+      assert.doesNotMatch(r.out, /Synthetic-Host-Xyz/, "the runner name is never logged (macrevb-1456-3)");
+      assert.doesNotMatch(readFileSync(join(dir, "summary.md"), "utf8"), /Synthetic-Host-Xyz/, "nor written to the job summary");
+      if (inputs.probe_id) assert.match(r.out, /"probeId":"gp1"/);
       assert.deepEqual(calls, ["GET /repos/modelplan/modelplan/commits/" + sha + "/status Bearer tkn"], "one authenticated read, nothing else (no status post, no PR read)");
     }
     // the API path failing fails the probe (a runner that can start Node but not reach the API must not look healthy)

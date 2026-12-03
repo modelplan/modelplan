@@ -338,7 +338,7 @@ async function runnerProbe() {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("runner probe: no GITHUB_SHA");
   const s = await gh.get(`/commits/${sha}/status`);
   if (typeof s?.state !== "string") throw new Error("runner probe: unexpected commit status payload");
-  return log({ runnerProbe: "ok", sha: sha.slice(0, 12), state: s.state, runner: env.RUNNER_NAME ?? null, probeId: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs?.probe_id ?? "" });
+  return log({ runnerProbe: "ok", sha: sha.slice(0, 12), state: s.state, probeId: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs?.probe_id ?? "" });
 }
 
 async function fromEvent() {
