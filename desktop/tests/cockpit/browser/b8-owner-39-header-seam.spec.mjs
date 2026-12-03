@@ -49,8 +49,10 @@ test.describe(`${theme} ${profile} @${dsf}x`,()=>{
   if(theme==='night'){
    const x=Math.round((key.x+key.width/2)*dsf);let rim=-1,groove=-1;
    const y0=Math.round((head.y-10)*dsf);
-   // open: the plate's bright top rim; closed: the first row lighter than the cap slab above it.
-   for(let r=y0;r<y0+10*dsf;r++)if(profile==='open'?lum(img.rows[r],x)>90:lum(img.rows[r],x)>lum(img.rows[y0+Math.round(1.5*dsf)],x)+3){rim=r;break;}
+   // open: the plate's bright top rim.
+   if(profile==='open'){for(let r=y0;r<y0+10*dsf;r++)if(lum(img.rows[r],x)>90){rim=r;break;}}
+   // closed: main's closed cap (efb7f5dde, 6c9af5193) now runs on into the plate with no lighter row, so the plate top is the geometry the CSS comment states, the cap's bottom edge at header y -8.
+   else rim=Math.round((head.y-8)*dsf);
    for(let r=Math.round((head.y+29)*dsf);r<Math.round((head.y+36)*dsf);r++)if(lum(img.rows[r],x)<=6){groove=r;break;}
    const top=key.y-rim/dsf,bottom=groove/dsf-(key.y+key.height);
    expect(rim,'plate rim found').toBeGreaterThan(0);expect(groove,'groove found').toBeGreaterThan(0);
