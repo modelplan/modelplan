@@ -56,14 +56,49 @@ export function isTrusted(user) {
   return !!user && user.login === TRUSTED.login && user.id === TRUSTED.id;
 }
 
+// WP4 (D552, owner 2026-12-03): the separate reviewer identity. The modelplan-reviewer GitHub App (App ID 6050054, installed
+// only on this repository) submits the workflow reviewer's result as a native PR review. Its key lives only in the
+// main-only Actions environment pr-review and is used only by pr-review-sol.yml's mint step (scripts/workflow-policy.mjs),
+// so a review from this bot user is as trusted as a VERDICT comment from TRUSTED. Login, numeric user id and type are all
+// checked, like TRUSTED: a renamed or recycled login never inherits the trust.
+export const REVIEWER_APP = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot", appId: 6050054 });
+export function isReviewerApp(user) {
+  return !!user && user.login === REVIEWER_APP.login && user.id === REVIEWER_APP.id && user.type === REVIEWER_APP.type;
+}
+// Lanes the App may speak for: only the workflow reviewer's counting lanes (pr-review-sol.yml posts (ghsol) or (ghglm));
+// interactive lanes and every shadow lane never come through the App.
+export const APP_REVIEW_LANES = Object.freeze(["(ghsol)", "(ghglm)"]);
+// First line of the App's review body (scripts/pr-review/app.mjs writes it): "REVIEWER-APP: merge|block @ <40 hex> (<lane>)".
+export const APP_REVIEW_RE = /^REVIEWER-APP: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+(?:-[a-z0-9]+)*)\)$/;
+// A native review from the App counts as that lane's VERDICT at the reviewed commit only when everything agrees: the
+// review state (APPROVED = merge, CHANGES_REQUESTED = block; COMMENTED, DISMISSED and PENDING never count), the commit the
+// review is bound to (commit_id) and the first body line, which names the same verdict, the same commit and a lane in
+// APP_REVIEW_LANES. Anything else is null and the review is ignored.
+export function appReviewVerdict(r) {
+  if (!r?.submitted_at || !isReviewerApp(r.user)) return null;
+  const want = r.state === "APPROVED" ? "merge" : r.state === "CHANGES_REQUESTED" ? "block" : null;
+  if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
+  const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
+  if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
+  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+}
+
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
 // submission time (a pending draft review) is not visible to anyone and never counts.
+// A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
+// VERDICT line, so every rule that reads VERDICT lines (verdicts, carry, blocks) treats it as that lane's verdict; the
+// App's own text is never read. Its other reviews are dropped like any untrusted author's.
 export function feed(comments = [], reviews = []) {
   const items = [
     ...comments.map((c, i) => ({ kind: "comment", user: c.user, body: c.body ?? "", at: c.created_at ?? "", i })),
-    ...reviews.filter((r) => r.submitted_at).map((r, i) => ({ kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i })),
+    ...reviews.filter((r) => r.submitted_at).map((r, i) => {
+      const app = isReviewerApp(r.user) ? appReviewVerdict(r) : null;
+      return app
+        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}`, at: r.submitted_at, i: comments.length + i }
+        : { kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i };
+    }),
   ];
-  return items.filter((x) => isTrusted(x.user)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
+  return items.filter((x) => isTrusted(x.user) || x.app === true).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
 }
 
 const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));

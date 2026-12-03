@@ -9,7 +9,8 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
-import { PR_REVIEW_SOL_PATH, prReviewSolProblems, workflowProblems } from "../workflow-policy.mjs";
+import { PR_REVIEW_SOL_PATH, prReviewSolProblems, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import * as A from "../pr-review/app.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const H = "a".repeat(40), OLD = "b".repeat(40), BASE = "c".repeat(40);
@@ -1484,4 +1485,172 @@ test("D428 prDelta (macrevb-1245-4): a file or edit the repair removed after a m
     assert.ok(d.includes("existing.txt") && d.includes("risky edit"), "the reverted edit to an existing file is visible");
     assert.ok(d.length < 2000, `still small: ${d.length}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+// ---- WP4 (D552): the modelplan-reviewer GitHub App ----
+// Invariant: the App key and the installation token never reach PR-branch code, the model, the log or an artifact; the
+// review the App submits is the posted verdict, bound to the reviewed commit, and only behind vars.REVIEWER_APP_PRS.
+const BOT = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
+const appJob = (over = {}) => ({ pr: 7, head: H, verdict: "merge", lane: "ghsol", comment: "https://github.com/modelplan/modelplan/pull/7#issuecomment-1", ...over });
+
+test("reviewer App switch: off unless vars.REVIEWER_APP_PRS selects the PR", () => {
+  for (const s of [undefined, "", " ", "off", "OFF", "0", "7x", "#7", "-7", "07", "17", "true"]) assert.equal(A.appReviewSelected(s, 7), false, String(s));
+  for (const s of ["7", " 7 ", "1,7", "1, 7", "1 7 9", "all", "ALL"]) assert.equal(A.appReviewSelected(s, 7), true, s);
+  assert.equal(A.appReviewSelected("7", "7"), true);
+  assert.equal(A.appReviewSelected("all", 0), true, "all is all (the workflow only reaches here for a resolved PR)");
+  assert.equal(A.appReviewSelected("7", 0), false);
+});
+
+test("reviewer App request: bound to the head; APPROVE/REQUEST_CHANGES on a counting lane, COMMENT on a shadow lane; no model text", () => {
+  const m = A.appReviewRequest(appJob(), "https://github.com/modelplan/modelplan/actions/runs/1");
+  assert.equal(m.commit_id, H);
+  assert.equal(m.event, "APPROVE");
+  assert.equal(m.body.split("\n")[0], `REVIEWER-APP: merge @ ${H} (ghsol)`);
+  assert.match(m.body, /Run: https:\/\/github\.com\/modelplan\/modelplan\/actions\/runs\/1/);
+  assert.equal(A.appReviewRequest(appJob({ verdict: "block" })).event, "REQUEST_CHANGES");
+  assert.equal(A.appReviewRequest(appJob({ lane: "ghglm" })).event, "APPROVE");
+  assert.equal(A.appReviewRequest(appJob({ lane: "ghsolshadow" })).event, "COMMENT");
+  assert.equal(A.appReviewRequest(appJob({ lane: "ghglmshadow", verdict: "block" })).event, "COMMENT");
+  assert.equal(A.appReviewRequest(appJob({ lane: "macrev2" })).event, "COMMENT", "only the workflow lanes count through the App");
+  assert.ok(!A.appReviewRequest(appJob(), "javascript:x").body.includes("javascript"), "a run URL that is not GitHub's is left out");
+  for (const bad of [{ pr: 0 }, { pr: "7" }, { head: "abc" }, { verdict: "approve" }, { lane: "(ghsol)" }, { lane: "x\ny" }, { comment: "http://evil" }, { comment: "https://github.com/a b" }])
+    assert.throws(() => A.appReviewRequest(appJob(bad)), /app review/, JSON.stringify(bad));
+  // The gate reads exactly what the App submits as the lane's verdict at the head.
+  const sub = (j) => ({ ...A.appReviewRequest(j), user: BOT, state: { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[A.appReviewRequest(j).event], submitted_at: at() });
+  assert.deepEqual(R.appReviewVerdict(sub(appJob())), { verdict: "merge", sha: H, lane: "(ghsol)" });
+  assert.deepEqual(R.appReviewVerdict(sub(appJob({ verdict: "block", lane: "ghglm" }))), { verdict: "block", sha: H, lane: "(ghglm)" });
+  assert.equal(R.appReviewVerdict(sub(appJob({ lane: "ghsolshadow" }))), null);
+});
+
+test("sol-post hands only a posted verdict to the App steps, and only when the switch selects the PR", () => {
+  const post = readFileSync(join(root, "scripts/pr-review/sol-post.mjs"), "utf8");
+  const i = post.indexOf("appReviewSelected(env.REVIEWER_APP_PRS, n)");
+  assert.ok(i > post.indexOf("const posted = await gh.post(`/issues/${n}/comments`, { body });"), "after the VERDICT comment is posted");
+  for (const early of ["if (noVerdict) {", "if (oversize) {", "if (waiting) {", "if (late) {"]) assert.ok(post.indexOf(early) < i && post.indexOf(early) > 0, early);
+  assert.match(post, /app_review=true/);
+  assert.doesNotMatch(post, /REVIEWER_APP_PRIVATE_KEY|reviewer-app/, "the comment step never sees the App key or token");
+});
+
+test("app-review.mjs: re-reads the head, submits once as the App, checks the author and commit; prints no token", async () => {
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "app-review-"));
+  const repo = "modelplan/modelplan";
+  const TOKEN = "ghs_testinstallationtoken0123456789abcdef";
+  const state = { head: H, reviews: [], posted: [], user: BOT, auth: [] };
+  const server = createServer((req, res) => {
+    state.auth.push(req.headers.authorization);
+    const u = req.url.split("?")[0];
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7/reviews`) return res.end(JSON.stringify(state.reviews));
+    if (req.method === "POST" && u === `/repos/${repo}/pulls/7/reviews`) {
+      let b = ""; req.on("data", (d) => (b += d));
+      return req.on("end", () => {
+        const q = JSON.parse(b);
+        state.posted.push(q);
+        const r = { id: state.posted.length, user: state.user, commit_id: q.commit_id, body: q.body, state: { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[q.event], submitted_at: at(), html_url: "https://github.com/x" };
+        state.reviews.push(r);
+        res.end(JSON.stringify(r));
+      });
+    }
+    res.statusCode = 404; res.end("{}");
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const run = (job, env = {}) => new Promise((ok) => {
+    mkdirSync(join(dir, "pr-review-sol"), { recursive: true });
+    if (job) writeFileSync(join(dir, "pr-review-sol", "app-review.json"), JSON.stringify(job)); else rmSync(join(dir, "pr-review-sol", "app-review.json"), { force: true });
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/app-review.mjs")], { env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: TOKEN, HEAD_SHA: H, ...env } });
+    let log = "";
+    c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    const a = await run(appJob());
+    assert.equal(a.code, 0, a.log);
+    assert.equal(state.posted.length, 1);
+    assert.deepEqual({ commit_id: state.posted[0].commit_id, event: state.posted[0].event }, { commit_id: H, event: "APPROVE" });
+    assert.ok(state.auth.every((h) => h === `Bearer ${TOKEN}`), "every call uses the App token");
+    assert.ok(!a.log.includes(TOKEN), "the token is never printed");
+    const again = await run(appJob());
+    assert.equal(again.code, 0, again.log);
+    assert.equal(state.posted.length, 1, "a re-run never stacks a duplicate review");
+    state.head = OLD;
+    const moved = await run(appJob({ verdict: "block" }));
+    assert.equal(moved.code, 0, moved.log);
+    assert.equal(state.posted.length, 1, "a moved head gets no review");
+    state.head = H;
+    assert.notEqual((await run(appJob({ head: OLD }))).code, 0, "the job's head must be the step's reviewed head");
+    assert.notEqual((await run(null)).code, 0, "no job file");
+    assert.notEqual((await run(appJob(), { GH_TOKEN: "" })).code, 0, "no token");
+    state.user = { login: "guanbear", id: 11829005, type: "User" };
+    const wrong = await run(appJob({ verdict: "block" }));
+    assert.notEqual(wrong.code, 0, "a review that did not come from the App bot user fails the step");
+    assert.match(wrong.log, /not modelplan-reviewer\[bot\]/);
+    assert.ok(!wrong.log.includes(TOKEN));
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow: the reviewer App key and token are confined to their two steps, after the model call, behind the switch", () => {
+  const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
+  assert.deepEqual(prReviewSolProblems(text), []);
+  assert.deepEqual(reviewerCredentialProblems(text, PR_REVIEW_SOL_PATH), []);
+  assert.match(text, /REVIEWER_APP_PRS: \$\{\{ vars\.REVIEWER_APP_PRS \}\}\n {8}run: node scripts\/pr-review\/sol-post\.mjs/);
+  const mint = "      - name: Mint the reviewer App token (App key only here)\n";
+  const variants = [
+    ["unpinned action", text.replace(/create-github-app-token@[0-9a-f]{40} # v3\.4\.0/, "create-github-app-token@v3")],
+    ["wider permission", text.replace("          permission-pull-requests: write\n", "          permission-pull-requests: write\n          permission-contents: write\n")],
+    ["all repositories", text.replace("          repositories: modelplan\n", "")],
+    ["token kept alive", text.replace("          permission-pull-requests: write\n", "          permission-pull-requests: write\n          skip-token-revoke: true\n")],
+    ["mint before the model call", (() => {
+      const block = text.slice(text.indexOf(mint), text.indexOf("      - name: Submit the native review"));
+      return text.replace(block, "").replace("      - name: Review (model credentials only here)\n", block + "      - name: Review (model credentials only here)\n");
+    })()],
+    ["mint without the switch", text.replace("        if: steps.post.outputs.app_review == 'true'\n        uses: actions/create", "        uses: actions/create")],
+    ["token in the model step", text.replace("          TIER: ${{ steps.prep.outputs.tier }}\n        run: node scripts/pr-review/sol-call.mjs", "          TIER: ${{ steps.prep.outputs.tier }}\n          T: ${{ steps.reviewer-app.outputs.token }}\n        run: node scripts/pr-review/sol-call.mjs")],
+    ["token in the comment step", text.replace("          REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}", "          REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}\n          T: ${{ steps.reviewer-app.outputs.token }}")],
+    ["token step runs other code", text.replace("run: node scripts/pr-review/app-review.mjs", "run: node scripts/pr-review/sol-call.mjs")],
+    ["token step runs PR code", text.replace("run: node scripts/pr-review/app-review.mjs", "run: |\n          git checkout ${{ steps.prep.outputs.head }}\n          node scripts/pr-review/app-review.mjs")],
+    ["key in the review step", text.replace("          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}", "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}\n          K: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}")],
+    ["key in the model step", text.replace("          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}", "          OPENAI_API_KEY: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}")],
+    ["indexed token read", text.replace("GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}", "GH_TOKEN: ${{ steps['reviewer-app'].outputs.token }}")],
+    ["all secrets dumped", text.replace("          HEAD_SHA: ${{ steps.prep.outputs.head }}\n          RUN_URL", "          HEAD_SHA: ${{ steps.prep.outputs.head }}\n          S: ${{ toJSON(secrets) }}\n          RUN_URL")],
+    ["artifact upload", text.replace("      - name: Clean up the review directory", "      - uses: actions/upload-artifact@v4\n        with:\n          path: ${{ runner.temp }}\n      - name: Clean up the review directory")],
+    ["step debug", text.replace("    env:\n      PR: ${{ needs.resolve.outputs.pr }}", "    env:\n      ACTIONS_STEP_DEBUG: true\n      PR: ${{ needs.resolve.outputs.pr }}")],
+    ["PR checkout", text.replace("          ref: main\n          fetch-depth: 0", "          ref: ${{ steps.prep.outputs.head }}\n          fetch-depth: 0")],
+    ["pull_request_target trigger", text.replace("  workflow_dispatch:\n", "  pull_request_target:\n  workflow_dispatch:\n")],
+    ["no main gate", text.replace("github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&", "github.repository == 'modelplan/modelplan' &&")],
+  ];
+  for (const [what, t] of variants) {
+    assert.notEqual(t, text, `${what}: the variant must change the text`);
+    assert.ok(workflowProblems(t, PR_REVIEW_SOL_PATH).length > 0, what);
+  }
+});
+
+test("the pr-review environment and the reviewer App credentials stay in main-only reviewer jobs", () => {
+  const job = (env, gate = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'") =>
+    `jobs:\n  a:\n    if: ${gate}\n    runs-on: ubuntu-24.04\n    ${env}\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n        with:\n          ref: main\n          persist-credentials: false\n      - run: echo ok\n`;
+  const ok = "name: x\non:\n  schedule:\n    - cron: '0 * * * *'\n  workflow_dispatch:\npermissions: {}\n" + job("environment: pr-review");
+  assert.deepEqual(reviewerCredentialProblems(ok, ".github/workflows/x.yml"), []);
+  const bad = [
+    ["pull_request", ok.replace("  schedule:\n    - cron: '0 * * * *'\n", "  pull_request:\n")],
+    ["pull_request_target", ok.replace("  workflow_dispatch:\n", "  pull_request_target:\n")],
+    ["push", ok.replace("  workflow_dispatch:\n", "  push:\n")],
+    ["issue_comment", ok.replace("  workflow_dispatch:\n", "  issue_comment:\n")],
+    ["no main gate", ok.replace(" && github.ref == 'refs/heads/main'", "")],
+    ["PR checkout", ok.replace("          ref: main\n", "          ref: ${{ github.event.pull_request.head.sha }}\n")],
+    ["persisted credentials", ok.replace("persist-credentials: false", "persist-credentials: true")],
+    ["environment object", ok.replace("environment: pr-review", "environment:\n      name: pr-review")],
+    ["dynamic environment", ok.replace("environment: pr-review", "environment: ${{ vars.ENV }}")],
+    ["App key elsewhere", ok.replace("      - run: echo ok", "      - run: echo ok\n        env:\n          K: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}")],
+    ["mint action elsewhere", "on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc\n"],
+  ];
+  for (const [what, t] of bad) assert.ok(reviewerCredentialProblems(t, ".github/workflows/x.yml").length > 0, what);
+  // Every workflow in this repository passes, including the two mac-compile helpers that use the comment token.
+  for (const f of ["mac-compile-sweep.yml", "mac-compile-overflow.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
+    const p = `.github/workflows/${f}`;
+    assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
+  }
 });

@@ -2,11 +2,12 @@
 // pr-review-sol.yml step "Post the verdict". The only step that sees the comment token. It re-reads the PR first: the
 // head must still be the reviewed one and this lane must not have posted there meanwhile (duplicate delivery). The
 // comment quotes the model's answer and ends with the one VERDICT line this workflow vouches for (R19 format).
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { feed, isShadowLane, parseGlmTiers, TRUSTED } from "../merge-gates/rules.mjs";
 import { secretHits } from "./brief.mjs";
+import { appReviewSelected } from "./app.mjs";
 import { postWhy, agreement, parseAnswer, postLane, postProblem, noVerdictNoted, oversizeNoted, glmAdvisory, prClass, prRoute, waitNoted, renderNoVerdictNote, renderOversizeNote, renderScopeNote, renderSolComment, renderWaitNote, scopeNoted, SCOPE_CHANGED } from "./sol.mjs";
 
 const env = process.env;
@@ -95,7 +96,14 @@ const meta = { why, model: read(join(dir, "model")).trim() || env.MODEL, effort:
 const agreeNow = isShadowLane(lane) ? agreement([...items, { kind: "comment", user: TRUSTED, body: `VERDICT: ${answer.verdict} @ ${head} (${lane})`, at: "~" }], head, lane, tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) : null;
 const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "" });
 if (secretHits(body)) fail("the comment looks like it contains a credential");
-await gh.post(`/issues/${n}/comments`, { body });
+const posted = await gh.post(`/issues/${n}/comments`, { body });
+// WP4 (D552): when vars.REVIEWER_APP_PRS selects this PR, hand the posted verdict to the next steps, which mint the
+// reviewer App's token and submit the same verdict as a native review bound to this head (app-review.mjs). Only a posted
+// verdict is handed over: waiting, oversize, no-verdict and late runs never reach here.
+if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
+  writeFileSync(join(dir, "app-review.json"), JSON.stringify({ pr: n, head, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app_review=true\n");
+}
 // macrev2-1254: a GLM answer where GLM may not decide is advice; the head still waits for a Sol/GPT verdict, so raise the
 // waiting event once (the same coordinator event as when every provider is out).
 if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
