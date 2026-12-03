@@ -94,6 +94,7 @@ jobs:
           OWNER_VALUE: owner
           CAPACITY: ${{ vars.MAC_CI_NONGUI_CAPACITY || '2' }}
           FALLBACK_MINUTES: ${{ vars.MAC_OWN_FIRST_FALLBACK_MINUTES || '20' }}
+          LIVE_MINUTES: ${{ vars.MAC_OWN_FIRST_LIVE_MINUTES || '180' }}
           FORCE: ${{ vars.MAC_OWN_FIRST == 'off' && 'hosted' || '' }}
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs

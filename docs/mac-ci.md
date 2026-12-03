@@ -185,7 +185,12 @@ Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
 - **Pick.** `u4b-engine-client.yml`, `u6-engine-store-core.yml` and `desktop.yml` each start a hosted-Linux `mac-pool` job in a
   merge group (`scripts/ci-pool/select.mjs`, `LABEL=modelplan-mac-nongui`). It answers `owner` only when the owner gate and
   `MAC_CI_RUNNER_V2` match, `MAC_OWN_FIRST` is not `off` and a non-GUI slot is free by job count
-  (`MAC_CI_NONGUI_CAPACITY`, default 2); otherwise, or on any selector error, `hosted`. If a job waited more than
+  (`MAC_CI_NONGUI_CAPACITY`, default 2) **and** a job with that label ran on an owner runner in the last
+  `MAC_OWN_FIRST_LIVE_MINUTES` (default 180) or is running now (AUD-05: the Actions token cannot list org runners, so an
+  offline pool with no jobs would otherwise look idle; no evidence means hosted, and a queued job no runner took is not
+  evidence); otherwise, or on any selector error, `hosted`. To seed the evidence after a quiet period, dispatch a probe:
+  `gh workflow run desktop.yml -R modelplan/modelplan -f mac_ci_probe=true -f mac_ci_probe_mode=cli` (its `probe` task
+  takes `modelplan-mac-nongui`; every owner-first job that runs also refreshes it). If a job waited more than
   `MAC_OWN_FIRST_FALLBACK_MINUTES` (default 20) for `modelplan-mac-nongui`, later runs go hosted. Hosted is the direction
   that always gets a runner eventually, so no pick can park a group on an owner Mac that does not exist.
 - **os values.** The caller passes `macos-latest` for the owner branch of `native-headless` and `transport`/`sequences`

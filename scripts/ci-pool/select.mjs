@@ -79,6 +79,19 @@ export function ownerGuiNeeded(classes, manifest) {
   return sel.split(",").some((c) => owner.includes(c));
 }
 
+// #1436 / AUD-05: the production selector has no runner list (the Actions token cannot read org runners), so an offline
+// owner pool with no queued job used to look idle. The non-GUI pool is therefore owner-first only with positive evidence
+// that it is alive: a job with its label is running, or ran on a runner (runner_name set, so not a job that never got one)
+// and started within liveMinutes. No evidence means hosted; the owner can seed it with a runner probe dispatch.
+export function ownerAlive({ label, liveMinutes = 180, now = Date.now(), jobs = [], ownRunId = "" }) {
+  const win = liveMinutes * 60000;
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) && j.runner_name);
+  const live = mine.filter((j) => j.status === "in_progress" || (j.started_at && now - Date.parse(j.started_at) < win));
+  return live.length
+    ? { alive: true, reason: `${live.length} ${label} job(s) ran on an owner runner within ${liveMinutes} min` }
+    : { alive: false, reason: `no ${label} job ran on an owner runner in the last ${liveMinutes} min: no evidence the owner pool is online` };
+}
+
 async function api(path, token) {
   const r = await fetch(path, { headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`);
@@ -114,7 +127,7 @@ async function completedRuns(list, event, fromSecond, toSecond, token) {
   }
 }
 
-export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
+export async function readJobs(repo, token, { workflow, completedSince = null, lookbackDays = 35 } = {}) {
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
@@ -125,7 +138,7 @@ export async function readJobs(repo, token, { workflow, completedSince = null } 
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
     // Actions workflow lifetime, then check updated_at before loading jobs.
-    const earliest = Math.floor(completedSince / 1000) - 35 * 86400;
+    const earliest = Math.floor(completedSince / 1000) - lookbackDays * 86400;
     const latest = Math.ceil(Date.now() / 1000);
     for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
       const completed = await completedRuns(list, event, earliest, latest, token);
@@ -166,8 +179,10 @@ export async function main(env) {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? {} : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
-      result = decide({ ...opts, jobs });
+      const liveMinutes = Number(env.LIVE_MINUTES || 180);
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? { completedSince: opts.now - liveMinutes * 60000, lookbackDays: 2 } : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+      const alive = nonGui ? ownerAlive({ label, liveMinutes, jobs, ownRunId: opts.ownRunId, now: opts.now }) : { alive: true };
+      result = alive.alive ? decide({ ...opts, jobs }) : { pool: "hosted", down: true, reason: alive.reason };
     }
   } catch (e) {
     result = nonGui ? { pool: "hosted", reason: `selector error, using hosted: ${String(e.message).slice(0, 160)}` } : { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
