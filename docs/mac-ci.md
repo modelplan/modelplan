@@ -479,5 +479,9 @@ from another ref stays on `ubuntu-latest`. The evaluator checkout always uses th
 
 Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
 runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable. `scripts/workflow-policy.mjs`
+keeps its original route; start a new evaluation after changing the variable.
+A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
+evaluator's GitHub API path works (reads one commit status with the job token), posts no status and ignores `pr` and
+`group_sha`; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
+group gates carry no such input, so their routing never changes. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.

@@ -53,6 +53,10 @@ on:
         description: Re-evaluate one merge-group commit
         type: string
         default: ""
+      runner_probe:
+        description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status, ignores pr and group_sha"
+        type: boolean
+        default: false
 permissions:
   contents: read
   statuses: write
@@ -106,8 +110,11 @@ jobs:
       cancel-in-progress: true
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
-    # dispatch from any other ref (not main's definition) stays hosted. See docs/mac-ci.md.
-    runs-on: ${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}
+    # dispatch from any other ref (not main's definition) stays hosted. A workflow_dispatch with runner_probe=true (D547, the
+    # coordinator's gates failover) takes the owner runner even while the variable says hosted, so a probe can show the runner
+    # is back without the variable ever being deleted; no PR or group gate carries that input, so their routing never changes.
+    # See docs/mac-ci.md.
+    runs-on: ${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       # No credentials are written to the owner runner's workspace; the repository is public, so the evaluator's git fetches

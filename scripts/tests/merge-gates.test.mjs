@@ -2574,3 +2574,64 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   assert.match(src, /await postSettled\(\(\) => groupResult\(groupSha\), \(r\) => post\(groupSha, r\)\)/);
   assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
 });
+
+// D547: the runner probe. A workflow_dispatch with runner_probe=true takes the gates runner whatever MERGE_GATES_RUNNER says and only walks the
+// evaluator's API path; nothing else about the routing changes and no status is ever posted.
+test("D547: runner_probe is a boolean dispatch input that only widens the dispatch routing, and the policy accepts exactly that route", async () => {
+  const text = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  assert.match(text, /\n      runner_probe:\n        description: .*\n        type: boolean\n        default: false\n/);
+  assert.deepEqual(workflowProblems(text, ".github/workflows/merge-gates.yml"), []);
+  const { MERGE_GATES_EXPR } = await import("../workflow-policy.mjs");
+  assert.ok(MERGE_GATES_EXPR.includes("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')"));
+  // the probe still needs main's definition: a dispatch from another ref stays hosted
+  assert.ok(MERGE_GATES_EXPR.startsWith("${{ github.ref == 'refs/heads/main' && ("));
+  assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
+  // the input is used in exactly one place, the route: the job condition and concurrency groups never mention it
+  const body = text.replace(/^\s*#.*$/gm, "");
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 1);
+  // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
+  assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
+  assert.ok(workflowProblems(text.replace("github.ref == 'refs/heads/main' && (inputs", "(inputs"), ".github/workflows/merge-gates.yml").length > 0);
+});
+
+test("D547: evaluate.mjs with runner_probe reads one commit status with the job token, posts nothing and ignores pr and group_sha", async () => {
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const sha = "a".repeat(40);
+  const dir = mkdtempSync(join(tmpdir(), "gates-probe-"));
+  const calls = [];
+  let status = 200;
+  const server = http.createServer((req, res) => {
+    calls.push(req.method + " " + req.url + " " + (req.headers.authorization ?? ""));
+    res.statusCode = status; res.setHeader("content-type", "application/json");
+    res.end(status === 200 ? JSON.stringify({ state: "pending", statuses: [] }) : JSON.stringify({ message: "nope" }));
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const api = "http://127.0.0.1:" + server.address().port;
+  const probe = (inputs, extra = {}) => new Promise((ok) => {
+    const ev = join(dir, "event.json"); writeFileSync(ev, JSON.stringify({ inputs }));
+    const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], { cwd: root,
+      env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: sha, GITHUB_TOKEN: "tkn", GITHUB_API_URL: api, ...extra } });
+    let out = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    child.on("close", (code) => ok({ code, out }));
+  });
+  try {
+    for (const inputs of [{ runner_probe: true }, { runner_probe: "true" }, { runner_probe: true, pr: "5", group_sha: "b".repeat(40) }]) {
+      calls.length = 0;
+      const r = await probe(inputs);
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /"runnerProbe":"ok"/);
+      assert.deepEqual(calls, ["GET /repos/modelplan/modelplan/commits/" + sha + "/status Bearer tkn"], "one authenticated read, nothing else (no status post, no PR read)");
+    }
+    // the API path failing fails the probe (a runner that can start Node but not reach the API must not look healthy)
+    status = 403; calls.length = 0;
+    assert.equal((await probe({ runner_probe: true })).code, 1);
+    assert.ok(calls.every((c) => c.startsWith("GET ")));
+    status = 200;
+    assert.equal((await probe({ runner_probe: true }, { GITHUB_TOKEN: "" })).code, 1, "no token");
+    // without the input the dispatch behaves as before: a dispatch with no pr and no group_sha is a no-op that reads nothing
+    calls.length = 0;
+    const plain = await probe({ runner_probe: false });
+    assert.equal(plain.code, 0, plain.out); assert.deepEqual(calls, []);
+  } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
