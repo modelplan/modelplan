@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+// Request-budget helpers for the merge-queue gate (pure, unit-tested in scripts/tests/merge-gates-budget.test.mjs).
+// The installation token of a workflow gets about 1,000 REST requests per hour and repository; a gate that fails on
+// "API rate limit exceeded" leaves the merge-queue head with a stale pending status, so the evaluator (a) spends
+// fewer requests, (b) names a rate limit clearly, and (c) a scheduled sweep re-evaluates queue heads still pending.
+
+export class RateLimitError extends Error {
+  constructor(message, resetAt) { super(message); this.name = "RateLimitError"; this.resetAt = resetAt; }
+}
+
+// A GitHub primary or secondary rate-limit answer: HTTP 429, or 403 with no budget left / Retry-After / a rate-limit body.
+export function isRateLimit(status, headers, text = "") {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  return headers.get?.("x-ratelimit-remaining") === "0" || headers.get?.("retry-after") != null || /rate limit/i.test(text);
+}
+
+// Seconds (>= 0) until the budget is back, from Retry-After or x-ratelimit-reset (epoch seconds); null when unknown.
+export function resetSeconds(headers, nowMs = Date.now()) {
+  const after = Number(headers.get?.("retry-after"));
+  if (Number.isFinite(after) && headers.get("retry-after") != null) return Math.max(0, after);
+  const reset = Number(headers.get?.("x-ratelimit-reset"));
+  if (Number.isFinite(reset) && headers.get("x-ratelimit-reset") != null) return Math.max(0, reset - nowMs / 1000);
+  return null;
+}
+
+// Only a short wait is worth holding the job for (the job has a 5 minute timeout); a longer one fails clearly.
+export const MAX_WAIT_SECONDS = 45;
+export const shouldWait = (seconds) => seconds != null && seconds <= MAX_WAIT_SECONDS;
+
+// Paths whose response never changes for the same URL: a commit by full sha, a file at a full sha, a check run's annotations.
+export const IMMUTABLE_GET = /^\/(commits\/[0-9a-f]{40}|contents\/[^?]+\?ref=[0-9a-f]{40}|check-runs\/\d+\/annotations)$/;
+export const isImmutable = (path) => IMMUTABLE_GET.test(path);
+
+// Which merge-queue heads the scheduled sweep re-evaluates: those whose modelplan-gates status is missing or pending.
+// refs: [{object:{sha}}]; statusOf(sha): the head's context state or undefined. At most `max` per sweep, oldest listed first.
+export function sweepTargets(refs, statusOf, max = 3) {
+  const seen = new Set();
+  const out = [];
+  for (const r of refs) {
+    const sha = r?.object?.sha;
+    if (!sha || seen.has(sha)) continue;
+    seen.add(sha);
+    const state = statusOf(sha);
+    if (state === undefined || state === "pending") out.push(sha);
+  }
+  return out.slice(0, max);
+}
+
+// A sweep with less than this many requests left would only add to the starvation; it skips and the next one retries.
+export const SWEEP_MIN_REMAINING = 150;
+
+// A repeated read of one PR inside one evaluator process is reused for this long (a group and the groups stacked on it
+// read the same PRs). Evidence that changes later has its own event.
+export const PR_REUSE_MS = 60_000;
+export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
+  const hit = cache.get(key);
+  if (hit && now - hit.at <= ttl) return hit.value;
+  const value = load();
+  cache.set(key, { at: now, value });
+  return value;
+}

@@ -10,6 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync } from "node:fs";
 import { client } from "./github.mjs";
+import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, reuse, sweepTargets } from "./budget.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
@@ -294,6 +295,8 @@ async function evaluateGroupAndPost(groupSha) {
   await postSettled(() => groupResult(groupSha), (r) => post(groupSha, r));
 }
 
+const groupPrReads = new Map();
+
 // The group commit's result to post, or null when there is nothing to post.
 async function groupResult(groupSha) {
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
@@ -310,7 +313,8 @@ async function groupResult(groupSha) {
     if (mergeProof.ok && !meta.commit?.verification?.verified) mergeProof = { ok: false, why: "group commit is not GitHub-signed" };
     const pulls = (await gh.get(`/commits/${p[1]}/pulls`)).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
     if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
-    const { result } = await prResult(pulls[0].number, { strictGui: true });
+    // The groups stacked on one another read the same PRs: reuse a reading made moments ago in this process.
+    const { result } = await reuse(groupPrReads, pulls[0].number, Date.now(), async () => await prResult(pulls[0].number, { strictGui: true }), PR_REUSE_MS);
     if (result.head !== p[1]) return { state: FAILURE, why: `#${pulls[0].number} head moved` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c });
     c = p[0];
@@ -329,8 +333,27 @@ async function groupResult(groupSha) {
   return { group: steps.map((s) => s.pr), ...result };
 }
 
+// Scheduled catch-up: a merge-queue head whose gate status is still missing or pending (its event was lost, or its
+// evaluation hit the rate limit) is evaluated again. Costs one list request plus one status read per queue commit when
+// nothing is pending, and nothing at all while the budget is low.
+async function sweepQueue() {
+  const budget = await gh.rateLimit().catch(() => null);
+  if (budget && budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
+  const refs = await gh.all("/git/matching-refs/heads/gh-readonly-queue/main/");
+  const states = new Map();
+  for (const r of refs) {
+    const sha = r.object?.sha;
+    if (!sha || states.has(sha)) continue;
+    states.set(sha, ((await gh.get(`/commits/${sha}/status`)).statuses ?? []).find((s) => s.context === CONTEXT)?.state);
+  }
+  const targets = sweepTargets(refs, (sha) => states.get(sha));
+  log({ sweep: "queue", heads: states.size, pending: targets });
+  for (const sha of targets) await evaluateGroupAndPost(sha);
+}
+
 async function fromEvent() {
   const name = env.GITHUB_EVENT_NAME;
+  if (name === "schedule") return sweepQueue();
   const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
   if (name === "workflow_dispatch") {
@@ -377,8 +400,18 @@ const pr = flag("--pr"), group = flag("--group");
 try {
   if (pr) await evaluatePrAndPost(Number(pr));
   else if (group) await evaluateGroupAndPost(group);
+  else if (argv.includes("--sweep")) await sweepQueue();
   else await fromEvent();
+  log({ requests: gh.stats.requests, cached: gh.stats.cached });
 } catch (e) {
+  log({ requests: gh.stats.requests, cached: gh.stats.cached });
+  if (e instanceof RateLimitError) {
+    // Said plainly instead of a bare failure: the status keeps its last value until the scheduled sweep (merge-gates.yml,
+    // every 10 minutes) evaluates the queue heads again once the budget is back.
+    const msg = `merge-gates: GitHub API rate limit exceeded${e.resetAt ? ` (budget resets at ${e.resetAt})` : ""}. No status was changed; the scheduled sweep re-evaluates pending merge-queue heads, or re-run this job after the reset.`;
+    console.log(`::error title=merge-gates rate limited::${msg}`);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, msg + "\n\n");
+  }
   // An evaluator error never turns into a pass; the status stays as it was and the run fails visibly.
   console.error(String(e?.stack || e));
   process.exitCode = 1;
