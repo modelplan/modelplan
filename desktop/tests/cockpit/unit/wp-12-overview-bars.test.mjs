@@ -225,10 +225,10 @@ test('macrevc-1057-8 a lower day with more layers never grows taller than the da
  assert.ok(Math.min(...tops)>=line-0.1,`a bar top ${Math.min(...tops)} is above the line ${line}`);
 });
 
-test('D536 R1 the alert slot is one fixed block: two lines at most, "No alerts" when empty, "+N ▸" ends line 2',()=>{
+test('D536 R1 the alert slot is one fixed block: two lines at most, "No notices" when empty, "+N ▸" ends line 2',()=>{
  const n=k=>Array.from({length:k},(_,i)=>({level:'red',text:'Alert '+i}));
  const lines=html=>(html.match(/<li/g)||[]).length;
- assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No alerts<\/li>/);
+ assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No notices<\/li>/);
  for(const k of [0,1,2,5]){const html=alertSlot({alerts:n(k)});assert.match(html,/^<ul class="mfd-alerts ov-alerts" data-slot="alerts">/);assert.ok(lines(html)<=2,k+' alerts');}
  const five=alertSlot({alerts:n(5)});assert.match(five,/<button class="ov-more" data-mfd="alerts">\+3 ▸<\/button><\/li><\/ul>$/);
  assert.doesNotMatch(alertSlot({alerts:n(2)}),/ov-more/);
