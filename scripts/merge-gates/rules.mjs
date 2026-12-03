@@ -1038,8 +1038,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
   const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
-  const refNote = referenceProblem(pr, paths, false);
-  if (refNote) notes.push(refNote);
+  for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);

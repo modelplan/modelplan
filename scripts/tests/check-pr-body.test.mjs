@@ -2,12 +2,13 @@
 // One source of truth for PR-body rules: the local checker and modelplan-gates (evaluatePr) accept and reject exactly the same bodies.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
-import { checkBody, fixFor } from "../check-pr-body.mjs";
+import { checkBody, fixFor, prLabels } from "../check-pr-body.mjs";
 import { prBodyFile } from "../preflight.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -22,13 +23,14 @@ const removedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", 
 const addedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", patch: '@@ -1,1 +1,2 @@\n+test("D12 keeps the thing", () => {});\n // x' };
 
 // The gate's verdict for a body, through the real evaluatePr; only a FAILURE is a body verdict here (nothing else fails with green CI).
-const gate = (body, files, labels = []) => {
+const OK = new Proxy({}, { get: () => "ok" });
+const gate = (body, files, labels = [], { portRefs = OK, decisionTests = true } = {}) => {
   const pr = { number: 7, state: "open", draft: false, user: ME, body, labels,
     head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } }, base: { ref: "main", repo: { full_name: "modelplan/modelplan" } } };
   const runs = [{ id: 1, workflow_id: R.ANCHOR_WORKFLOW, path: R.ANCHOR_WORKFLOW, name: "ci.yml", status: "completed", conclusion: "success", head_sha: H,
     head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }];
   return R.evaluatePr({ pr, items: [], files, runs, statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, proveMainMerges: () => ({ ok: false }),
-    conf, decisionTests: true, portRefs: new Proxy({}, { get: () => "ok" }) });
+    conf, decisionTests, portRefs });
 };
 
 // [name, body, files, labels, whether the gate must fail it, text of the fix]
@@ -56,7 +58,7 @@ const TABLE = [
 for (const [name, body, files, labels, fails, fix] of TABLE) {
   test(`gate and checker agree: ${name}`, () => {
     const g = gate(body, files, labels);
-    const c = checkBody(body, files, { labels });
+    const c = checkBody(body, files, { labels, portRefs: OK });
     assert.equal(g.state === R.FAILURE, fails, `gate: ${g.state} ${g.why}`);
     assert.equal(c.errors.length > 0, fails, `checker: ${JSON.stringify(c.errors)}`);
     if (fails) {
@@ -68,15 +70,65 @@ for (const [name, body, files, labels, fails, fix] of TABLE) {
 
 test("every problem the rules can print has a specific fix, not the fallback", () => {
   for (const [name, body, files, labels, fails] of TABLE) if (fails) {
-    const c = checkBody(body, files, { labels });
+    const c = checkBody(body, files, { labels, portRefs: OK });
     assert.notEqual(c.errors[0].fix, fixFor("zzz unknown"), name);
   }
 });
 
-test("the gate's advisory notes come out of the same function", () => {
-  const c = checkBody("Scenarios: nonsense words", [{ filename: "scripts/x.mjs" }]);
-  assert.deepEqual(c.errors, []);
-  assert.ok(c.advisory.some((a) => /Scenarios line/.test(a)));
+// macrevb-1449-3: the gate's description carries the shared advisory output, and the checker pairs each note with a fix.
+test("advisory notes: the gate reports exactly what the checker lists, each with a specific fix", () => {
+  for (const [body, files, re] of [
+    ["Scenarios: nonsense words", [{ filename: "scripts/x.mjs" }], /Scenarios line must be/],
+    ["No reference here.", [{ filename: "desktop/native/ModelPlanDock/Sources/a.swift" }], /no Reference: line/],
+  ]) {
+    const c = checkBody(body, files, { portRefs: OK });
+    const g = gate(body, files);
+    assert.deepEqual(c.errors, []);
+    assert.equal(c.advisory.length, 1);
+    assert.match(c.advisory[0].problem, re);
+    assert.notEqual(c.advisory[0].fix, fixFor("zzz unknown"));
+    assert.equal(g.notes.filter((n) => n === c.advisory[0].problem).length, 1, `gate notes: ${JSON.stringify(g.notes)}`);
+    assert.notEqual(g.state, R.FAILURE, "advisory never fails");
+  }
+});
+
+// macrevb-1449-1: citations are verified, never assumed; an absent one fails, an unresolved one is pending (unverified) in both.
+test("citations: missing fails, unresolved is pending, resolved passes, in the gate and the checker alike", () => {
+  const files = [{ filename: READER }];
+  const key = "CodexBar@0827f30 Sources/a.swift";
+  for (const [state, verdict] of [["ok", "ok"], ["missing", "fail"], ["error", "pending"], [undefined, "pending"]]) {
+    const refs = state ? { [key]: state } : {};
+    const c = checkBody(GOOD, files, { portRefs: refs });
+    const g = gate(GOOD, files, [], { portRefs: refs });
+    const got = c.errors.length ? "fail" : c.pending.length ? "pending" : "ok";
+    assert.equal(got, verdict, state);
+    assert.equal(g.state === R.FAILURE ? "fail" : /not verified yet/.test(g.why) ? "pending" : "ok", verdict, `gate: ${g.state} ${g.why}`);
+  }
+  assert.equal(checkBody(GOOD, files).pending.length, 1, "no resolution at all is unverified, not ok");
+});
+
+// macrevb-1449-2: the same label and rollout context gives the same verdict.
+test("label and D493 rollout: the checker follows the gate's context", () => {
+  const files = [removedTest];
+  for (const decisionTests of [true, false]) {
+    const g = gate("Docs.", files, [], { decisionTests });
+    const c = checkBody("Docs.", files, { decisionTests });
+    assert.equal(g.state === R.FAILURE, decisionTests);
+    assert.equal(c.errors.length > 0, decisionTests);
+  }
+  const none = "Reference: none (nothing covers this vendor, searched four apps)\nDeviations: none";
+  for (const labels of [[], [{ name: "reference-none-ok" }]]) {
+    assert.equal(gate(none, [{ filename: READER }], labels).state === R.FAILURE, labels.length === 0);
+    assert.equal(checkBody(none, [{ filename: READER }], { labels }).errors.length > 0, labels.length === 0);
+  }
+});
+
+test("prLabels: --label, then PR_LABELS, then the branch's PR", () => {
+  const gh = () => ["from-gh"];
+  assert.deepEqual(prLabels(["--label", "a", "--label", "b"], { PR_LABELS: "z" }, gh), ["a", "b"]);
+  assert.deepEqual(prLabels([], { PR_LABELS: "x, y" }, gh), ["x", "y"]);
+  assert.deepEqual(prLabels([], { PR_LABELS: "" }, gh), []);
+  assert.deepEqual(prLabels([], {}, gh), ["from-gh"]);
 });
 
 test("prBodyFile: PR_BODY_FILE wins, then .pr-body.md in the root, else null", () => {
@@ -85,31 +137,80 @@ test("prBodyFile: PR_BODY_FILE wins, then .pr-body.md in the root, else null", (
   assert.equal(prBodyFile("/w", {}, () => false), null);
 });
 
-test("CLI: exit 1 with the exact fix for a bad body, 0 for a good one, against a real diff", () => {
+// The real CLI against a temporary repository and a local stand-in for the GitHub contents API.
+const run = (cwd, args, env) => new Promise((ok) => {
+  const c = spawn("node", [join(root, "scripts/check-pr-body.mjs"), ...args], { cwd, env: { ...process.env, PR_LABELS: "", ...env } });
+  let out = "", err = "";
+  c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { err += d; });
+  c.on("close", (status) => ok({ status, out, err }));
+});
+const repo = (withRollout) => {
   const dir = mkdtempSync(join(tmpdir(), "prbody-"));
+  const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+  g("init", "-q", "-b", "main");
+  mkdirSync(join(dir, "cli/internal/quota"), { recursive: true });
+  mkdirSync(join(dir, "scripts/tests"), { recursive: true });
+  mkdirSync(join(dir, "scripts/merge-gates"), { recursive: true });
+  writeFileSync(join(dir, "scripts/tests/x.test.mjs"), 'test("D12 keeps the thing", () => {});\n');
+  writeFileSync(join(dir, READER), "package quota\n");
+  if (withRollout) writeFileSync(join(dir, "scripts/merge-gates/decision-tests.mjs"), "// rules\n");
+  g("add", "."); g("commit", "-qm", "base");
+  g("checkout", "-qb", "feature");
+  writeFileSync(join(dir, READER), "package quota\n// change\n");
+  writeFileSync(join(dir, "scripts/tests/x.test.mjs"), "// removed\n");
+  g("add", "."); g("commit", "-qm", "change");
+  return dir;
+};
+const serve = (status) => new Promise((ok) => {
+  const s = createServer((req, res) => { res.statusCode = status; res.end("{}"); });
+  s.listen(0, "127.0.0.1", () => ok({ api: `http://127.0.0.1:${s.address().port}`, close: () => s.close() }));
+});
+
+test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, D493 only after its rollout", async () => {
+  const dir = repo(true);
+  const api = await serve(200);
   try {
-    const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
-    g("init", "-q", "-b", "main");
-    mkdirSync(join(dir, "cli/internal/quota"), { recursive: true });
-    mkdirSync(join(dir, "scripts/tests"), { recursive: true });
-    writeFileSync(join(dir, "scripts/tests/x.test.mjs"), 'test("D12 keeps the thing", () => {});\n');
-    writeFileSync(join(dir, READER), "package quota\n");
-    g("add", "."); g("commit", "-qm", "base");
-    g("checkout", "-qb", "feature");
-    writeFileSync(join(dir, READER), "package quota\n// change\n");
-    writeFileSync(join(dir, "scripts/tests/x.test.mjs"), "// removed\n");
-    g("add", "."); g("commit", "-qm", "change");
-    const run = (body) => {
-      writeFileSync(join(dir, "body.md"), body);
-      return spawnSync("node", [join(root, "scripts/check-pr-body.mjs"), "--body-file", join(dir, "body.md"), "--base", "main"], { cwd: dir, encoding: "utf8" });
-    };
-    const bad = run(`${REF}\n${PORTED}\nDeviations: none`);
-    assert.equal(bad.status, 1, bad.stdout + bad.stderr);
-    assert.match(bad.stderr, /D493: D12 test removed/);
-    assert.match(bad.stderr, /Fix: Add 'Supersedes: D<n> by D<m>'/);
-    const good = run(`${GOOD}\nSupersedes: D12 by D13`);
-    assert.equal(good.status, 0, good.stdout + good.stderr);
-    assert.match(good.stdout, /PR body check: ok/);
-    assert.equal(spawnSync("node", [join(root, "scripts/check-pr-body.mjs")], { cwd: dir, encoding: "utf8" }).status, 2);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    const body = join(dir, "body.md");
+    const go = (text, env = {}) => { writeFileSync(body, text); return run(dir, ["--body-file", body, "--base", "main"], { MODELPLAN_CHECK_API: api.api, ...env }); };
+    const bad = await go(GOOD);
+    assert.equal(bad.status, 1, bad.out + bad.err);
+    assert.match(bad.err, /D493: D12 test removed/);
+    assert.match(bad.err, /Fix: Add 'Supersedes: D<n> by D<m>'/);
+    const good = await go(`${GOOD}\nSupersedes: D12 by D13`);
+    assert.equal(good.status, 0, good.out + good.err);
+    assert.match(good.out, /PR body check: ok/);
+    assert.equal((await run(dir, [], {})).status, 2);
+  } finally { api.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("CLI: an absent citation fails, an unreachable or skipped verification is UNVERIFIED (exit 3), a label admits Reference: none", async () => {
+  const dir = repo(true);
+  const body = join(dir, "body.md");
+  const ok = `${GOOD}\nSupersedes: D12 by D13`;
+  const go = (text, api, extra = [], env = {}) => { writeFileSync(body, text); return run(dir, ["--body-file", body, "--base", "main", ...extra], { MODELPLAN_CHECK_API: api, ...env }); };
+  const found = await serve(200), gone = await serve(404);
+  try {
+    assert.equal((await go(ok, found.api)).status, 0);
+    const missing = await go(ok, gone.api);
+    assert.equal(missing.status, 1);
+    assert.match(missing.err, /cited reference not found/);
+    const down = await go(ok, "http://127.0.0.1:9");
+    assert.equal(down.status, 3, down.out + down.err);
+    assert.match(down.err, /UNVERIFIED/);
+    assert.equal((await go(ok, found.api, ["--offline"])).status, 3);
+    const none = "Reference: none (nothing covers this vendor, searched four apps)\nDeviations: none\nSupersedes: D12 by D13";
+    assert.equal((await go(none, found.api)).status, 1);
+    assert.equal((await go(none, found.api, [], { PR_LABELS: "reference-none-ok" })).status, 0);
+    assert.equal((await go(none, found.api, ["--label", "reference-none-ok"])).status, 0);
+  } finally { found.close(); gone.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("CLI: before the D493 rollout commit is in HEAD the decision-test rules do not apply, as in the gate", async () => {
+  const dir = repo(false);
+  const found = await serve(200);
+  try {
+    writeFileSync(join(dir, "body.md"), GOOD);
+    const r = await run(dir, ["--body-file", join(dir, "body.md"), "--base", "main"], { MODELPLAN_CHECK_API: found.api });
+    assert.equal(r.status, 0, r.out + r.err);
+  } finally { found.close(); rmSync(dir, { recursive: true, force: true }); }
 });

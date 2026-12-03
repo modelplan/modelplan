@@ -272,7 +272,12 @@ async function main() {
     const r = await runGrouped("node", args, { cwd: root, env: process.env });
     const label = `pr body: node ${args.join(" ")}`;
     if (r.status === 0) { console.log(`PASS  ${label}`); ran.push(label); }
-    else { failed++; console.log(`FAIL  ${label}`); process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`); }
+    else if (r.status === 3) {   // citations unverified: the gate would hold the PR pending, so this is a skip, never a pass
+      const note = "PR body citations could not be verified (offline or GitHub unreachable); re-run with network access, or the gate will hold the PR pending";
+      console.log(`SKIP  pr body: ${note}`);
+      process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}`);
+      skipped.push(note);
+    } else { failed++; console.log(`FAIL  ${label}`); process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`); }
   }
   await withSnapshotAsync(root, head, async (snap) => {
     // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
@@ -311,7 +316,11 @@ async function main() {
       }
     }
   });
-  if (failed) { console.error(`preflight: ${failed} check(s) failed; no stamp written`); return 1; }
+  if (failed) {
+    rmSync(resolve(common, "preflight", `${head}.ok`), { force: true });   // an earlier passing stamp for this head no longer attests
+    console.error(`preflight: ${failed} check(s) failed; no stamp written`);
+    return 1;
+  }
   if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
   const dir = resolve(common, "preflight");
   mkdirSync(dir, { recursive: true });
