@@ -961,7 +961,7 @@ actor EntrySyntheticClient: EngineClient {
         func text(_ root: NSView) -> [String] {
             (root as? NSTextField).map { [$0.stringValue] } ?? root.subviews.flatMap(text)
         }
-        XCTAssertTrue(text(dock.card).contains("Reset 17:00 announced"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Resets 2") })
         XCTAssertTrue(text(dock.card).contains("exp in 30h"))
@@ -974,7 +974,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(ink.blueComponent, 1, accuracy: 0.02); XCTAssertEqual(ink.redComponent * 255, 0x9f, accuracy: 3)
         let content = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(content.links.map(\.url.absoluteString), [originalURL, aihotURL, officialURL, publicationURL])
-        XCTAssertEqual(content.links.map(\.label), ["Original", "AIHot", "Official source", "Source"])
+        XCTAssertEqual(content.links.map(\.label), ["Original ↗", "AIHot ↗", "Official source ↗", "Source ↗"])
         func buttons(_ root: NSView) -> [NSButton] {
             (root as? NSButton).map { [$0] } ?? root.subviews.flatMap(buttons)
         }
@@ -993,12 +993,12 @@ actor EntrySyntheticClient: EngineClient {
         oldAction(URL(string: "https://example.invalid/unlisted")!)
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text(dock.card).contains("预告 17:00 重置"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("重置次数 2") })
         XCTAssertTrue(text(dock.card).contains("30h 后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
-        XCTAssertEqual(chinese.links.map(\.label), ["AIHot", "官方来源", "原文", "来源"])
+        XCTAssertEqual(chinese.links.map(\.label), ["AIHot ↗", "官方来源 ↗", "原文 ↗", "来源 ↗"])
         XCTAssertEqual(arrangedLinkLabels(), chinese.links.map(\.label))
         oldAction(try XCTUnwrap(URL(string: officialURL)))
         XCTAssertEqual(opened.count, 1, "rebuilding the card retires the old link action")
@@ -1017,10 +1017,10 @@ actor EntrySyntheticClient: EngineClient {
         }
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
         // D166: a confirmation shows its time; the balance stays the local reading.
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("已确认 · ") })
-        XCTAssertTrue(text(dock.card).contains("余量以本机读数为准"))
-        XCTAssertTrue(text(dock.card).contains("↺ 额度重置"))
-        XCTAssertFalse(text(dock.card).contains("预告 17:00 重置"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
+        XCTAssertTrue(text(dock.card).contains("本机每周额度尚未见重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
+        XCTAssertTrue(text(dock.card).contains("官方额度重置"))
+        XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
@@ -1031,7 +1031,7 @@ actor EntrySyntheticClient: EngineClient {
         // DOCK-3.7-03 / C19 (D474, macrev2-1289-4) replaced D166's "a restarted local reading is shown as an
         // observation": once the reading restarted after the confirmation, the confirmed direct reset is no longer news,
         // so its card block goes with the dot; the reserve line stays.
-        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmed · ") }, "a restarted reading retires the confirmed direct reset")
+        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "a restarted reading retires the confirmed direct reset")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Resets 1") })

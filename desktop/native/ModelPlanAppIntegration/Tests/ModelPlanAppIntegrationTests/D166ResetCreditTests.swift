@@ -49,8 +49,8 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(event.schedulePrecision, "date")
         let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
         let before = at("2026-11-11T20:00:00Z")
-        XCTAssertEqual(zh.label(event), "↺ 额外重置")
-        XCTAssertEqual(en.label(event), "↺ Banked resets")
+        XCTAssertEqual(zh.label(event), "官方额外重置")
+        XCTAssertEqual(en.label(event), "Official extra reset")
         XCTAssertEqual(zh.title(event, now: before), "预计 11月12日–11月13日 之间")
         XCTAssertEqual(en.title(event, now: before), "Expected between Nov 12 and Nov 13")
         XCTAssertEqual(zh.detail(rose: false), "余量以本机读数为准")
@@ -78,17 +78,17 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(credit.confirmedAtBasis, "observed")
         let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
         let now = at("2026-11-12T11:00:00Z")
-        XCTAssertEqual(zh.title(credit, now: now), "已确认 · 今天 18:20")
-        XCTAssertEqual(en.title(credit, now: now), "Confirmed · Today 18:20")
+        XCTAssertEqual(zh.title(credit, now: now), "18:20 收到确认")
+        XCTAssertEqual(en.title(credit, now: now), "Confirmation received 18:20")
         XCTAssertEqual(zh.notification(credit, rose: false).title, "Codex 额外重置已确认")
         XCTAssertEqual(zh.notification(credit, rose: false).body, "余量以本机读数为准。")
 
         var direct = base; direct["kind"] = "direct_reset"; direct["confirmedAtBasis"] = "firstSeen"
         let reset = try decoded(liveShapedRows(direct))
         XCTAssertFalse(reset.isResetCredit)
-        XCTAssertEqual(zh.label(reset), "↺ 额度重置")
-        XCTAssertEqual(zh.title(reset, now: now), "已确认 · 今天 18:20", "D466: an absolute time, never \"18:20 前\"")
-        XCTAssertEqual(en.title(reset, now: now), "Confirmed · Today 18:20")
+        XCTAssertEqual(zh.label(reset), "官方额度重置")
+        XCTAssertEqual(zh.title(reset, now: now), "18:20 收到确认", "b8-owner-73: the time the confirmation arrived, never \"18:20 前\"")
+        XCTAssertEqual(en.title(reset, now: now), "Confirmation received 18:20")
         XCTAssertEqual(en.notification(reset, rose: true).title, "Codex limit reset confirmed")
         XCTAssertEqual(zh.notification(reset, rose: true).body, "已生效：本机读数已回升。")
         XCTAssertEqual(zh.detail(rose: true), "本机读数已回升 · 余量以本机读数为准")
@@ -102,7 +102,31 @@ final class D166ResetCreditTests: XCTestCase {
         var legacy = base; legacy["kind"] = NSNull(); legacy["confirmedAt"] = NSNull(); legacy["confirmedAtBasis"] = NSNull()
         let old = try decoded(liveShapedRows(legacy))
         XCTAssertFalse(old.isResetCredit); XCTAssertNil(old.confirmedAt)
-        XCTAssertEqual(zh.title(old, now: at("2026-11-12T11:00:00Z")), "已确认 · 11月11日 14:57")
+        XCTAssertEqual(zh.title(old, now: at("2026-11-12T11:00:00Z")), "11月11日 14:57 收到确认")
+    }
+
+    /// b8-owner-73 (D519 §2): the card says the deadline in body words ("明天 16:00 前"), counts down on the next line, and a
+    /// confirmation says what this Mac shows (the public message alone does not prove the account changed).
+    func testB8Owner73CardWordsAnAnnouncedDeadlineAndWhatThisMacShows() throws {
+        let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
+        let now = at("2026-11-12T11:00:00Z")// 19:00 +08
+        let announced = try decoded(liveShapedRows(["kind": "direct_reset", "schedule": ["precision": "deadline",
+            "from": "2026-11-13T08:00:00Z", "through": "2026-11-13T08:00:00Z"]]))
+        XCTAssertEqual(zh.title(announced, now: now), "明天 16:00 前")
+        XCTAssertEqual(en.title(announced, now: now), "By Tomorrow 16:00")
+        XCTAssertEqual(zh.detail(announced, rose: false, now: now), "距截止 21h00")
+        XCTAssertEqual(en.detail(announced, rose: false, now: now), "21h00 to the deadline")
+        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T07:20:00Z")), "距截止 40m")
+        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "", "no countdown once the deadline has passed")
+        let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "schedule": NSNull(),
+            "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
+        XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机每周额度尚未见重置")
+        XCTAssertEqual(en.detail(confirmed, rose: false, now: now), "This Mac's weekly limit has not shown a reset yet")
+        XCTAssertEqual(zh.detail(confirmed, rose: true, now: now), "本机已读到新的每周周期")
+        let credit = try decoded(liveShapedRows(["status": "confirmed", "schedule": NSNull(),
+            "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
+        XCTAssertEqual(zh.detail(credit, rose: false, now: now), zh.bankedConfirmedDetail(credit, now: now), "a banked reset says where it went")
+        XCTAssertEqual(zh.countdown(2 * 86_400 + 3 * 3_600), "2d03h")
     }
 
     /// The confirmed dot shows for three hours after the confirmation, inside a 24-hour hard cap.
@@ -120,7 +144,7 @@ final class D166ResetCreditTests: XCTestCase {
         let event = EngineResetEvent(id: "event", rowID: "codex", provider: "openai", status: "confirmed",
             publishedAt: confirmed.addingTimeInterval(-3600), expiresAt: confirmed.addingTimeInterval(24 * 3600), planIDs: nil,
             confirms: "event", kind: "reset_credit", confirmedAt: confirmed, confirmedAtBasis: "published")
-        XCTAssertEqual(EngineResetEventWording(english: true, calendar: shanghai).title(event, now: confirmed), "Confirmed · Today 18:20")
+        XCTAssertEqual(EngineResetEventWording(english: true, calendar: shanghai).title(event, now: confirmed), "Confirmation received 18:20")
     }
 
     /// macrev2-862-3: a routine refresh of a window that began before the confirmation is not a restart;
@@ -278,7 +302,7 @@ final class D166ResetCreditTests: XCTestCase {
             return try entry.composition.dock.cardContent(for: member)?.rows.first { $0.id.hasPrefix("reset-event:" + id) }
         }
         var row = try XCTUnwrap(notice())
-        XCTAssertEqual(row.label, "↺ Banked resets")
+        XCTAssertEqual(row.label, "Official extra reset")
         XCTAssertTrue(row.value.hasPrefix("Expected between"), row.value)
         XCTAssertEqual(entry.composition.resetSignals.first { $0.id == member }?.reset?.status, .announced)
         try await Task.sleep(for: .milliseconds(100))
@@ -302,7 +326,7 @@ final class D166ResetCreditTests: XCTestCase {
         for _ in 0..<100 where titles.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(titles, ["Codex banked resets confirmed"])
         row = try XCTUnwrap(notice())
-        XCTAssertTrue(row.value.hasPrefix("Confirmed · "), row.value)
+        XCTAssertTrue(row.value.hasPrefix("Confirmation received "), row.value)
         XCTAssertTrue(row.detail.hasPrefix("Issued ") && row.detail.hasSuffix(": +1 reset, now in Reserve"), "D466: a banked reset only adds to the Reserve: \(row.detail)")
         let signal = try XCTUnwrap(entry.composition.resetSignals.first { $0.id == member })
         XCTAssertEqual(DockNoticeProjection.selected(for: signal, at: clock)?.tone, DockNotice.resetConfirmedTone)
