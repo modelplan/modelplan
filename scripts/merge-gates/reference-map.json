@@ -1,5 +1,5 @@
 {
-  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group.",
+  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. A group with portGate true is enforced, not advisory (D507): the PR body also needs a 'Ported from:' block and a 'Deviations:' block, every cited <app>@<sha> <path> must exist in the app's repo at that sha, and 'Reference: none (...)' passes only with the reference-none-ok label. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group. Per-tool rule (D507, owner 2026-12-02): 'toolScope' lists the paths the rule covers; in them every changed path must match an aspect of a 'tools' entry (aspect -> path regexes, a primary reference, a secondary), or a 'shared' regex (tool-independent code), or be a test or Markdown file. A path matching a tool aspect needs that aspect's PRIMARY app in the PR's 'Ported from:' block; citing only the secondary needs a Deviations line naming the primary and why. A path matching nothing is a new adapter and fails until its tool has an entry here (docs/readers/integration-standard.md section 3a). A shared file changed for one tool may be attributed with a body line 'Tool: <tool>/<aspect>' (e.g. 'Tool: kimi/quota'). Pins in 'pins' are the 2026-12-02 survey; the gate checks the cited app, not the sha. antigravity_state.go is shared: it is ModelPlan's own cache, lock and consent layer around the reader, not a port of Token Monitor probe.js.",
   "noneReasonMinLength": 20,
   "repos": {
     "CodexBar": "https://github.com/steipete/CodexBar",
@@ -8,11 +8,14 @@
     "ccusage": "https://github.com/ccusage/ccusage",
     "Tokei": "https://github.com/cclank/tokei",
     "Stats": "https://github.com/exelban/Stats",
-    "Maccy": "https://github.com/p0deje/Maccy"
+    "Maccy": "https://github.com/p0deje/Maccy",
+    "ZCode": "https://github.com/zai-org/ZCode",
+    "OpenUsage": "https://github.com/robinebers/openusage"
   },
   "groups": [
     {
       "name": "reader",
+      "portGate": true,
       "paths": [
         "^cli/internal/(quota|detect|localusage|speed|consent)/",
         "^desktop/native/.*/Sources/.*ReaderCause[^/]*\\.swift$",
@@ -23,7 +26,9 @@
         "Pulse",
         "TokenMonitor",
         "ccusage",
-        "Tokei"
+        "Tokei",
+        "ZCode",
+        "OpenUsage"
       ],
       "dirs": [
         "cli/internal/quota",
@@ -74,6 +79,687 @@
         "desktop/native/Sources/ModelPlanCommunityHost"
       ],
       "hint": "menu bar and native shell (status item and menus, cockpit window controller, help and hint panels, engine lifecycle wake/unlock/display handling); in Sources/ModelPlanShell and Sources/ModelPlanCommunityHost: SystemEvents, StatusItemPlacement, DisplayChangeRecheck, CommunityDelegate and CommunityMenuBarPresentation"
+    }
+  ],
+  "pins": {
+    "Pulse": "8f56b6fc",
+    "CodexBar": "a26ca57b",
+    "TokenMonitor": "b16bdcb5",
+    "ccusage": "fa4fdc22",
+    "Tokei": "22da3252"
+  },
+  "tokeiRule": "Tokei has no licence file: may be cited as behaviour for definitions (speed, cache hit) but never as primary or secondary for code.",
+  "toolScope": [
+    "^cli/internal/(quota|detect|localusage|speed)/"
+  ],
+  "shared": [
+    "^cli/internal/detect/(catalogue|detect|seen)\\.go$",
+    "^cli/internal/detect/opencodego_lock_(other|unix)\\.go$",
+    "^cli/internal/localusage/(accounting|cache_namespace|history_[a-z]+|production|projection)\\.go$",
+    "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_scope|forget_identity|identity|manualkey[a-z_]*|member_refresh|production|quota|quota_native|reader_client|reader_errors|readerattempt|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
+    "^cli/internal/quota/(codexbar-pin|routes\\.registry)\\.json$",
+    "^cli/internal/quota/antigravity_state\\.go$",
+    "^cli/internal/speed/(accounting[a-z_]*|admission|cleared|cost|daily|day_memo|fileid_[a-z]+|history|hourly|jsonreduce|live|lock[a-z_]*|perf[a-z_]*|project|projectid|rankview|speed|sqlite|summary|tokens)\\.go$"
+  ],
+  "tools": [
+    {
+      "tool": "codex",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/codex(account|_provider|_memo)?[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/CodexAppServer.swift",
+            "symbol": "account/rateLimits/read"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/codex/limits.js",
+            "symbol": "readCodexRpcWithCommand"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/codexbin\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Codex/CodexExecutableResolver.swift",
+            "symbol": "resolveCodexExecutableForRPC"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/codex/limits.js",
+            "symbol": "codexRpcCommandCandidates"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/speed/(codex|import)[^/]*\\.go$",
+            "^cli/internal/quota/codex_rollout_index[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/codex/src/paths.rs",
+            "symbol": "codex_usage_sources_from_homes"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ForkCoverage.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "claude",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/claude(account|session|_default)?[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthUsageFetcher.swift"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/claude_credential_agent[^/]*\\.go$",
+            "^cli/internal/quota/claude_default\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/claude/limits.js"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/speed/claude[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/claude/src/dedupe.rs"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ClaudeProjects.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "zcode",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/(zai|zaiconfig|zaiconfig_state|zai_membership)[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/zai/limits.js",
+            "symbol": "fetchZaiLimits"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Resources/Plugins/zai.js"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/zcode_login[^/]*\\.go$",
+            "^cli/internal/quota/zcode_provider_revision[^/]*\\.go$",
+            "^cli/internal/detect/zcode_login\\.go$"
+          ],
+          "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/zai/zcodeDiscovery.js",
+            "symbol": "discoverZcodeConnection"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/AgentActivity.swift",
+            "symbol": "zcodeStorefront"
+          }
+        },
+        "reset": {
+          "paths": [
+            "^cli/internal/quota/zcode_reset[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ZCode",
+            "sha": "a4b44451",
+            "file": "packages/services/src/usage-stats/providers/bigmodelUsageQuotaProvider.ts",
+            "symbol": "getCodingPlanResetStatus"
+          },
+          "secondary": {
+            "app": "OpenUsage",
+            "sha": "53f70b3",
+            "file": "Sources/OpenUsage/Providers/ZAI/ZAIUsageClient.swift",
+            "symbol": "fetchResets"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/speed/zcode[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/zcode/src/parser.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/ZCodeReader.swift"
+          }
+        },
+        "activity": {
+          "paths": [
+            "^cli/internal/speed/activity[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/AgentActivity.swift",
+            "symbol": "zcodeReading"
+          }
+        }
+      }
+    },
+    {
+      "tool": "kimi",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/kimi[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "symbol": "fetchCodeAPIUsage"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/KimiCodeUsageService.swift"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/kimi\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Kimi/KimiSettingsReader.swift",
+            "symbol": "kimiCodeCredential"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*kimi"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/kimi/src/loader.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/KimiCLIStore.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "minimax",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/minimax[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxUsageFetcher.swift"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/minimax/limits.js"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*minimax"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/MiniMaxCodeSessionReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "antigravity",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/antigravity(?!_state)[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/antigravity/probe.js"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/AntigravityUsageService.swift"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/detect/g3_104_gemini_antigravity[^/]*$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/ProviderDiscovery.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe+PortDetection.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*antigravity"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/antigravity/src/parser/sqlite.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/AntigravityCLIReader.swift"
+          }
+        },
+        "activity": {
+          "paths": [
+            "^cli/internal/speed/activity[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/AgentActivity.swift",
+            "symbol": "antigravityVerdict"
+          }
+        }
+      }
+    },
+    {
+      "tool": "gemini",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/gemini[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Gemini/GeminiStatusProbe.swift"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/Profiled/GeminiUsageService.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/gemini[^/]*\\.go$",
+            "^cli/internal/tokenacct/gemini[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/gemini/src/parser.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/GeminiSessionReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "copilot",
+      "note": "transport authority is github/copilot-sdk 53867584; panel apps give field semantics only",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/copilot[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/CopilotUsageService.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*copilot"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/copilot/src/parser/session_state.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/CopilotLogReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "cursor",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/cursor[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/CursorUsageService.swift"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/cursor/probe.js"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/cursor\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Cursor/CursorStatusProbe+AppAuth.swift"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Auth/CursorAppLogin.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/cursor[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/cursor/usageEvents.js"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Cursor/CursorLocalJSONReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "kiro",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/kiro[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/KiroACPClient.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Kiro/KiroUsageLimitsAPI.swift"
+          }
+        },
+        "activity": {
+          "paths": [
+            "^cli/internal/speed/activity[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/AgentActivity.swift",
+            "symbol": "kiro"
+          }
+        }
+      }
+    },
+    {
+      "tool": "opencode",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/opencodego[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoUsageFetcher.swift",
+            "symbol": "fetchAPIUsage"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/OpenCodeGoUsageService.swift"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/detect/opencodego(?!_lock)[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/opencode/goApi.js"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/OpenCodeGoUsageService.swift",
+            "symbol": "storedKey"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/opencode[^/]*\\.go$",
+            "^cli/internal/speed/opencode\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/opencode/src/loader/schema.rs"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/OpenCode/OpenCodeLocalHistoryAdapter.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "amp",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/amp[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/Profiled/AmpUsageService.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Amp/AmpUsageFetcher.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*amp"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/amp/src/parser.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/AmpSessionReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "grok",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/(grok|xsubscription)[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/GrokUsageService.swift"
+          },
+          "secondary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Grok/GrokCreditsProxyFetcher.swift"
+          }
+        },
+        "credential": {
+          "paths": [
+            "^cli/internal/quota/grok\\.go$"
+          ],
+          "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Grok/GrokAuth.swift"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/GrokUsageService.swift"
+          }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*grok"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/grok/src/loader.rs"
+          },
+          "secondary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/clientSources.js"
+          }
+        }
+      }
+    },
+    {
+      "tool": "qwen",
+      "aspects": {
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/qwen[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/qwen/src/parser.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/QwenSessionReader.swift"
+          }
+        }
+      }
+    },
+    {
+      "tool": "droid",
+      "aspects": {
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*droid"
+          ],
+          "primary": {
+            "app": "ccusage",
+            "sha": "fa4fdc22",
+            "file": "rust/adapters/droid/src/parser.rs"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/DroidSessionReader.swift"
+          }
+        }
+      }
     }
   ]
 }

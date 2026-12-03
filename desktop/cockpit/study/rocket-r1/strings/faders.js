@@ -18,7 +18,7 @@ register('fad', {
   cardTrying: ['lcd', '试算中', 'Trying'],
   // One LCD state; cost/ability/speed text is retained for tooltip/accessibility facts.
   tryEffort: ['lcd', '试 {e}', 'Try {e}'],
-  tryCurrent: ['lcd', '试 = 当前', 'Try = Current'],
+  tryCurrent: ['lcd', '试 = 当前', 'Try = Now'],
   tryRec: ['lcd', '试 = ★', 'Try = ★'],
   tryFast: ['lcd', '快速', 'Fast'],
   tryStd: ['lcd', '标准', 'Std'],

@@ -96,6 +96,7 @@ register('host', {
   alCardsOne: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} reset expires within 48 hours'],
   alCardsSome: ['alert', '{s} · 部分额外重置将在 48 小时内到期', '{s} · some resets expire within 48 hours'],
   alCardsMany: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} resets expire within 48 hours'],
+  helpNote18: ['prose', '点点 = 时间进度', 'Dots = time'],
   alPeakOpen: ['alert', '{s} {in} 后进入高峰', '{s} peak in {in}'],
   alPeakT: ['alert', '{s} {in} 后进入高峰（暂定）· 持续 {dur}', '{s} Peak (tentative) in {in} for {dur}'],
   alPeakOpenT: ['alert', '{s} {in} 后进入高峰（暂定）', '{s} Peak (tentative) in {in}'],
