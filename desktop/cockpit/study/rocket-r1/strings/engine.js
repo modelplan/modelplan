@@ -135,7 +135,7 @@ register('eng', {
   allAria: ['aria', '全部订阅（键 0）', 'All subscriptions (key 0)'],
   cautionLitAria: ['aria', '主告警：按下确认并查看告警', 'Master caution: press to acknowledge and see the alerts'],
   cautionAria: ['aria', '主告警灯（无告警）', 'Master caution (no alerts)'],
-  empty: ['text', '未检测到订阅 · modelplan doctor', 'No subscriptions found · modelplan doctor'],
+  empty: ['text', '还没有订阅。登录一个编程工具后会自动出现。', 'No subscriptions yet. Sign in to a coding tool to see it here.'],
   pgPrevAria: ['aria', '上一页订阅', 'Previous subscriptions'],
   pgNextAria: ['aria', '下一页订阅', 'Next subscriptions'],
   pgAria: ['aria', '第 {p} 页，共 {n} 页', 'Page {p} of {n}'],

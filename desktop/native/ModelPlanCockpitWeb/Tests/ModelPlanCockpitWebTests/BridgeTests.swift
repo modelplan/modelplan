@@ -369,6 +369,28 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
   }
+  /// b8-owner-55 (D549): the detection list is checked before it is sent; a connect press names `supported`, `detected` or
+  /// a tool the host sent as detected, nothing else.
+  func testDetectedListAndOpenSettingsRowTargets() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",2),source:source)
+    XCTAssertThrowsError(try state.accept(reply(load,"action",3,extra:["action":"openSettingsRow","key":"codex"]),source:source),"nothing detected yet")
+    let raw=try state.detected([.init(id:"codex",name:"Codex",detected:true),.init(id:"claude",name:"Claude Code",detected:false)])
+    XCTAssertTrue(raw.contains("\"type\":\"detected\""))
+    XCTAssertEqual(state.detectedToolIDs,["codex"])
+    XCTAssertEqual(try state.accept(reply(load,"action",4,extra:["action":"openSettingsRow","key":"codex"]),source:source),.action(.openSettingsRow("codex")))
+    XCTAssertEqual(try state.accept(reply(load,"action",5,extra:["action":"openSettingsRow","key":"supported"]),source:source),.action(.openSettingsRow("supported")))
+    XCTAssertEqual(try state.accept(reply(load,"action",6,extra:["action":"openSettingsRow","key":"detected"]),source:source),.action(.openSettingsRow("detected")))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",7,extra:["action":"openSettingsRow","key":"claude"]),source:source),"not detected")
+    XCTAssertThrowsError(try state.accept(reply(load,"action",8,extra:["action":"openSettingsRow"]),source:source),"a key is required")
+    for bad:[CockpitDetectedTool] in [[.init(id:"Codex",name:"Codex",detected:true)],[.init(id:"codex",name:"",detected:true)],
+                                      [.init(id:"codex",name:"a\nb",detected:true)],[.init(id:"codex",name:"C",detected:true),.init(id:"codex",name:"C",detected:false)],
+                                      (0..<33).map { .init(id:"t\($0)",name:"T",detected:false) }] {
+      XCTAssertThrowsError(try state.detected(bad),"\(bad.prefix(2))")
+    }
+  }
   /// Owner D277 (CKP-ENG-27): the engine table's Refresh crosses as a current rendered member key or `all`, nothing else.
   func testRefreshMemberRequiresARenderedMemberOrAll() throws {
     let state=CockpitBridgeState(context:try context()),load=try ready(state)

@@ -136,6 +136,9 @@ public enum CockpitIntent: Equatable, Sendable {
   /// Owner D277 (CKP-ENG-27): read this shown member again, or every member for `all`. The host resolves the key
   /// against its own members and asks the engine through the widget's per-member refresh.
   case refreshMember(String)
+  /// b8-owner-55 (D549): open Settings › Subscriptions at a row: `supported` (the supported, not installed list), `detected`
+  /// (the detected, not added section) or one tool the host named as detected in its last `detected` message.
+  case openSettingsRow(String)
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
@@ -653,6 +656,18 @@ public final class CockpitBridgeState {
     seenSent = true; noteAnswerable()
     return raw
   }
+  /// b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts, so the empty cockpit can name a detected
+  /// tool. At most 32, unique lowercase ids, short printable names. No receipt: the page only reads it. The ids marked
+  /// detected are the only tools an `openSettingsRow` action may name afterwards.
+  public func detected(_ tools: [CockpitDetectedTool]) throws -> String {
+    guard ready, !blocked else { throw CockpitBridgeError.unavailable }
+    guard tools.count <= 32, Set(tools.map(\.id)).count == tools.count, tools.allSatisfy(\.isValid) else { throw CockpitBridgeError.invalidMessage }
+    let raw = try envelope("detected", extra: ["tools": tools.map { ["id": $0.id, "name": $0.name, "detected": $0.detected] as [String: Any] }])
+    detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
+    return raw
+  }
+  /// b8-owner-55: the tool ids the host last sent as detected.
+  public private(set) var detectedToolIDs: Set<String> = []
   /// Plugin columns: one reading for a running plugin. Only after `plugins`, and only to a visible, unoccluded page.
   public func pluginData(id: String, data: [String: Any]) throws -> String {
     guard ready, !blocked, pluginsSent, visibility.visible, !visibility.occluded else { throw CockpitBridgeError.unavailable }
@@ -788,7 +803,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -810,6 +825,9 @@ public final class CockpitBridgeState {
       case "rangeSelect":
         guard let key = m["key"] as? String, let range = CockpitRange(rawValue: key) else { throw CockpitBridgeError.invalidMessage }
         intent = .rangeSelect(range)
+      case "openSettingsRow":
+        guard let key = m["key"] as? String, key == "supported" || key == "detected" || detectedToolIDs.contains(key) else { throw CockpitBridgeError.invalidMessage }
+        intent = .openSettingsRow(key)
       case "refreshMember":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
@@ -915,5 +933,24 @@ public final class CockpitBridgeState {
       return .rendered
     default: throw CockpitBridgeError.invalidMessage
     }
+  }
+}
+
+/// b8-owner-55 (D549): one tool the cockpit's empty state may name. `id` is the engine's tool key, `name` its product name
+/// (the same in both languages), `detected` whether this Mac has it.
+public struct CockpitDetectedTool: Equatable, Sendable {
+  public let id: String
+  public let name: String
+  public let detected: Bool
+  public init(id: String, name: String, detected: Bool) { self.id = id; self.name = name; self.detected = detected }
+  /// The page's own check (src/first-run-detection.ts); the host drops a tool that would fail it.
+  public var isValidForPage: Bool { isValid }
+  var isValid: Bool {
+    let scalars = Array(id.unicodeScalars)
+    let idOK = (1...32).contains(scalars.count) && scalars.enumerated().allSatisfy { index, c in
+      (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || (index > 0 && (c == "_" || c == "-"))
+    }
+    let trimmed = name.trimmingCharacters(in: .whitespaces)
+    return idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
 }

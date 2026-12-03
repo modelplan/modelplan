@@ -73,6 +73,10 @@ import AppKit
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
+    /// b8-owner-55: scroll a section heading or control into view by its accessibility identifier.
+    func scrollToIdentifier(_ id: String) {
+        if let view = arrangedSubviews.first(where: { $0.accessibilityIdentifier() == id }) { view.scrollToVisible(view.bounds) }
+    }
     /// Scroll the row into view (after the host showed the pane).
     func scrollToRow(_ id: String) { if let view = rowViews[id] { view.scrollToVisible(view.bounds) } }
     /// Put the keyboard selection back on a row after the host redrew the list (a ⌥↑ / ⌥↓ move rebuilds every row).
