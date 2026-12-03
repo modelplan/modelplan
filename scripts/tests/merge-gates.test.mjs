@@ -1973,8 +1973,51 @@ const gjob = (name, conclusion = "success") => ({ name, conclusion });
 const guiJobs = [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)")];
 // What a green run's gui-scope recorded (the notice evaluate.mjs reads back): by default exactly the ring PR's classes.
 const ringRecord = R.requiredGuiClasses([RING], [guiMap]).join(",");
-const evalGui = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, ownerGui });
+const evalGate = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null, guiMapError = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, guiMapError, ownerGui });
+
+// D547: the detailed PR GUI run judgement (prGuiState) is informational now; these helpers test it directly.
+const evalGui = ({ files = [file(RING)], runs = greenCi, maps = [guiMap], p = pr(), ownerGui = null } = {}) => {
+  const guiClasses = R.requiredGuiClasses(files.map((f) => f.filename), maps, { truncated: files.length >= R.FILE_LIST_LIMIT });
+  return guiClasses.length ? { ...R.prGuiState(runs, p, guiClasses, R.requiredGuiClasses([], maps, { truncated: true }), ownerGui), guiClasses } : { state: R.SUCCESS, why: "no class", guiClasses };
+};
+
+test("D547: a PR head is never held for a PR GUI run; a failed one is only an info note", () => {
+  const ok = evalGate();
+  assert.equal(ok.state, R.SUCCESS, "no PR GUI run exists: not pending");
+  assert.ok(ok.guiClasses.includes("app-integration:D65ZeroQuotaTests"));
+  for (const runs of [[guiRun(null, 50, "in_progress")], [guiRun("cancelled")], [guiRun("success")]]) assert.equal(evalGate({ runs: [...greenCi, ...runs] }).state, R.SUCCESS);
+  const failed = evalGate({ runs: [...greenCi, guiRun("failure")] });
+  assert.equal(failed.state, R.SUCCESS);
+  assert.match(failed.why, /PR GUI run failure/);
+});
+
+test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never blocks the PR status; group evaluation stays strict", async () => {
+  const bad = [["unreadable", async () => { throw new Error("HTTP 503"); }], ["malformed", async () => GM.parseMap("{not json", "head:map")]];
+  for (const [why, read] of bad) {
+    const { maps, error } = await GM.advisoryMaps(read);
+    assert.deepEqual(maps, [], why);
+    assert.equal(error, "PR GUI map unreadable (advisory, D547)", why);
+    const r = evalGate({ maps, guiMapError: error });
+    assert.equal(r.state, R.SUCCESS, why);
+    assert.match(r.why, /GUI map unreadable/, why);
+  }
+  // macrevb-1451-3: a filesystem error with a path in its message yields only the fixed text.
+  const fs = await GM.advisoryMaps(async () => { throw Object.assign(new Error("ENOENT: no such file or directory, open '/home/runner/work/secret-acct/map.json'"), { code: "ENOENT" }); });
+  assert.equal(fs.error, "PR GUI map unreadable (advisory, D547)");
+  assert.doesNotMatch(evalGate({ maps: fs.maps, guiMapError: fs.error }).why, /runner|ENOENT|secret/);
+  // macrevb-1451-2: required text first, the GUI advisory leads the info, so a long earlier note cannot push it out.
+  const long = evalGate({ runs: [...greenCi, guiRun("failure")], comments: [comment(v("merge", H, "macrev2"))] });
+  assert.match(R.description(long.why), /info: PR GUI run failure/);
+  assert.ok(long.why.indexOf("info:") < long.why.indexOf("PR GUI run failure"));
+  const ok = await GM.advisoryMaps(async () => [guiMap]);
+  assert.equal(ok.error, null);
+  assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /strictGui \? \{ maps: await guiMaps\(pr, files\), error: null \} : await advisoryMaps\(/);
+  assert.match(src, /await prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
+  assert.match(src, /await prResult\(number\);|await prResult\(number\)/, "the PR-head path is advisory");
+});
 
 test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its recorded classes include no ownerGui class", () => {
   const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
@@ -2124,16 +2167,16 @@ test("D481: PRs with no mapped class, drafts and maps-off are unaffected; a PR G
   assert.equal(evalGui({ files: [file("desktop/native/ModelPlanDock/README.md")] }).state, R.SUCCESS, "native but unmapped");
   assert.equal(evalGui({ maps: null }).state, R.SUCCESS, "no map given");
   assert.equal(evalGui({ maps: [] }).state, R.SUCCESS);
-  assert.match(evalGui({ p: pr({ draft: true }) }).why, /^draft/);
+  assert.match(evalGate({ p: pr({ draft: true }) }).why, /^draft/);
   // mac-compile is reported first: the coordinator dispatches the PR GUI run only after it passed.
-  assert.match(evalGui({ statuses: [] }).why, /^waiting for mac-compile at this head/);
+  assert.match(evalGate({ statuses: [] }).why, /^waiting for mac-compile at this head/);
   // The PR's pull_request desktop run failed: a newer green PR GUI run (same workflow) must not displace it in ciState.
   const prDesktopRed = run(".github/workflows/desktop.yml", "failure", 40);
-  const r = evalGui({ runs: [...greenCi, prDesktopRed, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] });
+  const r = evalGate({ runs: [...greenCi, prDesktopRed, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] });
   assert.equal(r.state, R.FAILURE);
   assert.match(r.why, /desktop\.yml failure/);
   // ... and a failed PR GUI run is reported as such, not as a desktop CI failure; an unrequired one is ignored.
-  assert.match(evalGui({ runs: [...greenCi, run(".github/workflows/desktop.yml", "success", 40), guiRun("failure", 50)] }).why, /^PR GUI run failure/);
+  assert.match(evalGate({ runs: [...greenCi, run(".github/workflows/desktop.yml", "success", 40), guiRun("failure", 50)] }).why, /PR GUI run failure/);
   assert.equal(evalGui({ files: [file("scripts/tool.mjs")], runs: [...greenCi, guiRun("failure", 50)] }).state, R.SUCCESS);
   // A cut-off file list could hide a mapped path: every mapped class is required.
   const many = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`));
@@ -2482,4 +2525,95 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
   const asyncEdit = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 title", () => {\n+test("D12 title", async () => {`);
   assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
   assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
+});
+
+test("merge-group gate: HEADGREEN lets the head merge the group, so every earlier entry's own legs must be green too (gate-hole-1203)", () => {
+  const ok = { state: R.SUCCESS, why: "ok" };
+  const step = (pr) => ({ pr, prResult: ok, mergeProof: { ok: true } });
+  const suite = (base) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
+  const headRuns = suite(100), memberRuns = suite(500);
+  const desktopSuite = (base) => base + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
+  const GUI = "native (macos-latest) / native (macos-latest)";
+  const greenGui = [job("gui-scope", "success"), job(GUI, "success")];
+  const chk = (base, name, conclusion, status = "completed") => ({ name, status, conclusion, check_suite: { id: desktopSuite(base) } });
+  const member = (o = {}) => ({ pr: 1394, sha: SHA1, queueRuns: memberRuns, queueCheckRuns: [], desktopJobs: greenGui, ...o });
+  const ev = (members, o = {}) => R.evaluateGroup({ steps: [step(1394), step(1414)], queueRuns: headRuns, queueCheckRuns: [], desktopJobs: greenGui, groupSha: SHA3, members, now: Date.parse("2026-12-02T21:40:00Z"), ...o });
+  assert.equal(ev([member()]).state, R.SUCCESS, "head and member green");
+  assert.equal(ev([]).state, R.SUCCESS, "no members (a group of one)");
+  // The 2026-12-02 case: #1394's own commit had cockpit-spi-tests failed, gui-defer failed and native-headless cancelled while the head was green.
+  for (const [name, c] of [["cockpit-spi-tests", "failure"], ["gui-defer", "failure"], ["native-headless (macos-latest) / native-headless (macos-latest)", "cancelled"], ["app-smoke", "timed_out"]]) {
+    const r = ev([member({ queueCheckRuns: [chk(500, name, c)] })]);
+    assert.equal(r.state, R.FAILURE, `${name} ${c} in an earlier entry blocks the group`);
+    assert.match(r.why, /group member #1394/); assert.match(r.why, new RegExp(name.replace(/[()/]/g, "\\$&")));
+  }
+  assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "failure" } : r) })]).state, R.FAILURE, "a failed workflow run of the earlier entry");
+  assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "cancelled" } : r) })]).state, R.FAILURE, "a cancelled workflow run of the earlier entry");
+  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job(GUI, "failure")] })]).state, R.FAILURE, "the earlier entry's GUI leg failed");
+  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job("gui-defer", "failure")] })]).state, R.FAILURE, "a failed gui-defer never passes");
+  assert.equal(ev([member({ queueRuns: memberRuns.slice(1) })]).state, R.PENDING, "an earlier entry's run has not started");
+  assert.equal(ev([member({ queueCheckRuns: [chk(500, "cockpit-spi-tests", null, "in_progress")] })]).state, R.PENDING, "an earlier entry's job is unfinished");
+  // Failure outranks a pending head or member.
+  assert.equal(ev([member({ queueCheckRuns: [chk(500, "cockpit-spi-tests", "failure")] })], { queueRuns: headRuns.slice(1) }).state, R.FAILURE, "member failure beats a pending head");
+  assert.equal(ev([member({ queueRuns: memberRuns.slice(1) }), member({ pr: 1428, sha: SHA2, queueCheckRuns: [chk(500, "x", "failure")] })]).state, R.FAILURE, "any member failure beats another member pending");
+  // An earlier entry's GUI leg may be deferred only to a verified covering run; the claim alone never passes.
+  const deferred = [job("gui-scope", "success"), job("gui-defer", "success", [{ name: R.GUI_COVERED_STEP, conclusion: "success" }])];
+  assert.equal(ev([member({ desktopJobs: deferred, guiCover: null })]).state, R.FAILURE, "deferral without a recorded covering run");
+  // The head still fails alone as before.
+  assert.equal(ev([member()], { queueCheckRuns: [chk(100, "cockpit-spi-tests", "failure")] }).state, R.FAILURE, "the head's own failure");
+  // An earlier entry that timed out fails the group instead of waiting forever.
+  const late = ev([member({ queueRuns: memberRuns.slice(1) })], { now: Date.parse("2026-12-02T21:33:00Z") + R.GROUP_WAIT_MS + 60000 });
+  assert.equal(late.state, R.FAILURE); assert.match(late.why, /timed out/);
+});
+
+// macrevb-1445-2: a head and the entry below it are evaluated by different events (different concurrency keys), so two
+// writers can overlap. Replay: the head's own event reads the entry as pending and is slow; the entry's completion event
+// reads it done and posts success first; the slow writer then lands its stale pending. The final status must reflect the
+// completed evidence without a third event.
+test("merge-group gate: overlapping evaluations of one group commit settle on the newest evidence (macrevb-1445-2)", async () => {
+  const ok = { state: R.SUCCESS, why: "ok" };
+  const steps = [{ pr: 1394, prResult: ok, mergeProof: { ok: true } }, { pr: 1414, prResult: ok, mergeProof: { ok: true } }];
+  const suite = (base, done = true) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, done ? "success" : null, 1, done ? "completed" : "in_progress", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
+  const greenGui = [{ name: "gui-scope", conclusion: "success", steps: [] }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "success", steps: [] }];
+  const world = { memberDone: false };   // the entry's queue runs, as GitHub reports them now
+  const read = () => {
+    const member = { pr: 1394, sha: SHA1, queueRuns: suite(500, world.memberDone), queueCheckRuns: [], desktopJobs: world.memberDone ? greenGui : null };
+    return R.evaluateGroup({ steps, queueRuns: suite(100), queueCheckRuns: [], desktopJobs: greenGui, groupSha: SHA3, members: [member], now: Date.parse("2026-12-02T21:40:00Z") });
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  const replay = async (settled) => {
+    world.memberDone = false;
+    const writes = [];
+    let release; const slow = new Promise((r) => { release = r; });
+    const write = (who) => async (r) => { writes.push([who, r.state]); };
+    // Writer A: the head's own event. Its first read sees the entry pending, then its response is delayed.
+    let first = true;
+    const evalA = async () => { const r = read(); if (first) { first = false; await slow; } return r; };
+    const once = async (ev, w) => { const r = await ev(); await w(r); };
+    const a = settled ? R.postSettled(evalA, write("A")) : once(evalA, write("A"));
+    await tick();
+    // The entry's runs finish; its completion event (writer B) re-evaluates the head and posts first.
+    world.memberDone = true;
+    const evalB = async () => read();
+    await (settled ? R.postSettled(evalB, write("B")) : once(evalB, write("B")));
+    release();
+    await a;
+    return writes;
+  };
+  const naive = await replay(false);
+  assert.deepEqual(naive, [["B", R.SUCCESS], ["A", R.PENDING]], "without settling the stale pending lands last (the reviewer's replay)");
+  const writes = await replay(true);
+  assert.deepEqual(writes.at(-1), ["A", R.SUCCESS], "the stale writer re-reads after its own write and corrects it");
+  assert.deepEqual(writes, [["B", R.SUCCESS], ["A", R.PENDING], ["A", R.SUCCESS]]);
+  // A writer whose re-read agrees writes once; a skipped evaluation writes nothing; a flapping read is bounded.
+  const log = [];
+  assert.equal((await R.postSettled(async () => ok, async (r) => log.push(r.state))).state, R.SUCCESS); assert.deepEqual(log, [R.SUCCESS]);
+  assert.equal(await R.postSettled(async () => null, async () => assert.fail("nothing to post")), null);
+  let n = 0; const flaps = [];
+  await R.postSettled(async () => ({ state: n++ % 2 ? R.SUCCESS : R.PENDING }), async (r) => flaps.push(r.state));
+  assert.equal(flaps.length, 1 + R.SETTLE_ROUNDS);
+  // The evaluator posts group statuses only through postSettled.
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /await postSettled\(\(\) => groupResult\(groupSha\), \(r\) => post\(groupSha, r\)\)/);
+  assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
 });
