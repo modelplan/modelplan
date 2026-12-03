@@ -41,7 +41,7 @@ register('cal', {
   legend: ['aria', '色块 = 高峰 · 灰 = 重置 · 红虚线 = 预计用完 · 蓝框 = 公告', 'Block = peak · grey = reset · red dash = est. run-out · blue outline = news'],
   legPeak: ['lcd', '高峰', 'Peak'],
   legReset: ['lcd', '重置', 'Reset'],
-  legRun: ['lcd', '预计用完', 'Run out'],
+  legRun: ['lcd', '用完', 'Run out'],
   legOfficial: ['lcd', '公告', 'News'],
   until: ['line', '至 {d}', 'until {d}'],
   in: ['lcd', '{t} 后', 'in {t}'],

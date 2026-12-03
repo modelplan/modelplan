@@ -35,7 +35,7 @@ test('CKP-STRIP-16 a line reads chip, tool, project, model and effort, elapsed, 
  await expect(first.locator('.t-tool')).toHaveText('Claude');await expect(first.locator('.t-proj')).toHaveText('modelplans.ai');
  await expect(first.locator('.t-me')).toHaveText('Opus 5.5 High');await expect(first.locator('.t-elapsed')).toHaveText('42m');await expect(first.locator('.t-tok')).toHaveText('310k');
  await expect(first.locator('.t-live')).toHaveText('● 61 t/s');await expect(first.locator('.t-live .t-cur')).toHaveCount(1);
- await expect(first).toHaveAttribute('aria-label','Claude · modelplans.ai · Opus 5.5 High · Elapsed 42m · 310k tokens · Running · Session rate 61 t/s');
+ await expect(first).toHaveAttribute('aria-label','Claude · modelplans.ai · Opus 5.5 High · Elapsed 42m · 310k tokens · Running · Session speed 61 t/s');
  // A running session whose speed, start and tokens are not known: those segments are left out, never "--" and never zero.
  const third=rows.nth(1);await expect(third.locator('.t-tool')).toHaveText('Codex');await expect(third.locator('.t-me')).toHaveText('Sol 6.1');
  await expect(third.locator('.t-elapsed')).toHaveText('');await expect(third.locator('.t-tok')).toHaveText('');await expect(third.locator('.t-live')).toHaveText('●');await expect(third.locator('.t-live .t-cur')).toHaveCount(1);
@@ -92,7 +92,7 @@ test('CKP-STRIP-50 overflow reads "N more sessions", opens the where page; no se
  await more.click();await expect(page.locator('.mfd-page.pg-where')).toBeVisible();
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(more).toHaveText('另有 4 个会话 ▸');
  const none=stripData();none.details.sessions=[];
- expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('现在没有会话在跑');
+ expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('现在没有运行中的会话');
  expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);await expect(page.locator('.ck-tape .t-none')).toHaveText('No sessions running now');
 });
 
@@ -127,7 +127,7 @@ test('D470 a line carries the session title after the project and its ≈$ after
  data.details.recentSessions=[{sessionRef:'0000000000000001',source:'claude-code',subscriptionRef:null,model:'unknown',effort:null,projectLabel:'sample-site',projectState:'named',lastObservedAt:ago(0),totalTokens:310000,costUsd:4.2}];
  await open(page,data);const first=page.locator('.ck-tape .t-observed').first(),second=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
  await expect(first.locator('.t-title')).toHaveText('Fix the tape');await expect(first.locator('.t-cost')).toHaveText('≈$4.2');
- await expect(first).toHaveAttribute('aria-label','Claude · sample-site · Fix the tape · Opus 5.5 High · Elapsed 42m · 310k tokens · ≈$4.2 · Running · Session rate 61 t/s');
+ await expect(first).toHaveAttribute('aria-label','Claude · sample-site · Fix the tape · Opus 5.5 High · Elapsed 42m · 310k tokens · ≈$4.2 · Running · Session speed 61 t/s');
  await expect(second.locator('.t-title')).toHaveText('');await expect(second.locator('.t-cost')).toHaveText('');
  const size=await first.locator('.t-cost').evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth,font:parseFloat(getComputedStyle(e).fontSize),tok:parseFloat(getComputedStyle(e.previousElementSibling).fontSize)}));
  expect(size.scroll).toBeLessThanOrEqual(size.client);expect(size.font).toBeLessThan(size.tok);
