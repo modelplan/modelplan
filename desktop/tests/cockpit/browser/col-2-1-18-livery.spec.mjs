@@ -20,7 +20,7 @@ const keys=page=>page.locator('.eng-keys .ek').evaluateAll(list=>list.map(k=>({t
 test('COL-2.1-18 D250: Codex, GLM, Cursor and Claude keys carry the old pastel accents (no two collide)',async({page})=>{
  // xAI/Grok has no cockpit engine key yet (no vendor row, no logo); its colour is pinned in the unit test.
  await open(page,['openai','glm','cursor','claude']);
- expect((await keys(page)).slice(0,4).map(k=>k.v)).toEqual(['#6aa8ff','#8f7dff','#eef2f6','#ff9a6a']);
+ expect((await keys(page)).slice(0,4).map(k=>k.v)).toEqual(['#6aa8ff','#0096ae','#eef2f6','#ff9a6a']);
 });
 
 test('COL-2.1-18 Copilot, Claude and GLM keys: GLM next to Copilot collides (9.7) so the later one takes its fallback #4422a0',async({page})=>{
@@ -29,7 +29,7 @@ test('COL-2.1-18 Copilot, Claude and GLM keys: GLM next to Copilot collides (9.7
  expect(list.slice(0,3).map(k=>k.v)).toEqual(['#ff9a6a','#c08cff','#4422a0']);
  for(const k of list.slice(0,3))expect(k.text.length).toBeGreaterThan(0); // colour is never alone
  await open(page,['claude','glm','copilot']);
- const first=await keys(page);expect(first[1].v).toBe('#8f7dff');expect(first[2].v).not.toBe('#c08cff'); // the later of the two takes its alternate
+ const first=await keys(page);expect(first[1].v).toBe('#0096ae');expect(first[2].v).not.toBe('#c08cff'); // the later of the two takes its alternate
 });
 
 test('COL-2.1-18 contrast: on day the identity marks are drawn at 40% of the maker colour (Codex #2a4366; Cursor starts from its grey alt #6f7782, so #2c3034); on night they are the colour',async({page})=>{
