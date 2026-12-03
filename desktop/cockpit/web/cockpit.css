@@ -71,13 +71,13 @@ html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animati
 @media(prefers-reduced-motion:reduce){#cockpit[data-active][data-shell] .caution.flash{animation:none!important}}
 
 /* D277 (CKP-STRIP-16): chip · tool · project · model + effort · elapsed · tokens · right end ("● 58 t/s" or "6m ago"). */
-.ck-tape .t-observed{grid-template-columns:6px 58px minmax(0,104px) minmax(0,1fr) 38px 40px 74px;grid-template-rows:16px}
+.ck-tape .t-observed{grid-template-columns:6px 58px minmax(0,104px) minmax(0,1fr) 38px 40px 96px;grid-template-rows:16px}
 /* D470: the title and ≈$ columns open only when a listed session has one, so a tape without them keeps the D277 layout. */
 .ck-tape .t-title,.ck-tape .t-cost{display:none}
 .ck-tape.t-has-title .t-title,.ck-tape.t-has-cost .t-cost{display:block}
-.ck-tape.t-has-title .t-observed{grid-template-columns:6px 58px minmax(0,84px) minmax(0,1fr) minmax(0,1fr) 38px 40px 74px}
-.ck-tape.t-has-cost .t-observed{grid-template-columns:6px 58px minmax(0,104px) minmax(0,1fr) 38px 40px 34px 74px}
-.ck-tape.t-has-title.t-has-cost .t-observed{grid-template-columns:6px 58px minmax(0,84px) minmax(0,1fr) minmax(0,1fr) 38px 40px 34px 74px}
+.ck-tape.t-has-title .t-observed{grid-template-columns:6px 58px minmax(0,84px) minmax(0,1fr) minmax(0,1fr) 38px 40px 96px}
+.ck-tape.t-has-cost .t-observed{grid-template-columns:6px 58px minmax(0,104px) minmax(0,1fr) 38px 40px 34px 96px}
+.ck-tape.t-has-title.t-has-cost .t-observed{grid-template-columns:6px 58px minmax(0,84px) minmax(0,1fr) minmax(0,1fr) 38px 40px 34px 96px}
 .ck-tape .t-title{color:var(--lcd-ink)}.ck-tape .t-cost{text-align:right;font-size:10px;color:var(--lcd-muted);opacity:.8}
 .ck-tape .t-elapsed,.ck-tape .t-tok{text-align:right;color:var(--lcd-muted)}
 .ck-tape .t-me .t-eff{color:var(--lcd-muted)}
@@ -343,7 +343,9 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .ck-eng .qtxt.dim{color:var(--lcd-muted)}
 .ck-eng .ec[data-state="error"] .qnum{color:var(--lcd-muted);opacity:.7}
 .ck-eng .qq{font:400 10px/1 var(--f-lcd);color:var(--lcd-muted)}
-/* E1: the quota-only cell gives its reason on a second line and one action at the right (a click opens 订阅). */
+/* E1: the quota-only cell gives its reason on a second line and opens 订阅 as one button. */
+.ck-eng button.qrow-t{background:none;border:0;text-align:start}
+.ck-eng button.qrow-t:focus-visible{outline-offset:-2px}
 .ck-eng .qrow-t:has(.qq-why){flex-wrap:wrap;align-content:center;row-gap:1px}
 .ck-eng .qq-why{order:3;flex:1 0 100%;font:400 10px/12px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ck-eng .qq-go{margin-left:auto;font:500 10px/1 var(--f-lcd);color:var(--lcd-ink-2);white-space:nowrap}

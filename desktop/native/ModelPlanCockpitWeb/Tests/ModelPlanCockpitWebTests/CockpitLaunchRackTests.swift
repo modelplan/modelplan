@@ -129,35 +129,19 @@ final class CockpitLaunchRackTests: XCTestCase {
     XCTAssertEqual(edge.frame.maxX, 1728)
   }
 
-  /// D447 (owner, 11-25): the boom is as wide as the status item's WIDEST occupied width this session, bounded 24-96 pt.
-  /// The item changes width with its text; the boom never shrinks below the widest width seen.
-  func testBoomWidthIsTheWidestStatusWidthClamped() {
-    var tracker = CockpitDockingBoom.WidthTracker()
-    XCTAssertEqual(tracker.width, 40, "nominal width before any status item was measured")
-    tracker.observe(30); XCTAssertEqual(tracker.width, 30)
-    tracker.observe(58); XCTAssertEqual(tracker.width, 58, "a wider item widens the boom")
-    tracker.observe(22); XCTAssertEqual(tracker.width, 58, "a narrower item never shrinks it")
-    tracker.observe(.nan); tracker.observe(-5); tracker.observe(.infinity); XCTAssertEqual(tracker.width, 58, "invalid widths are ignored")
-    tracker.observe(140); XCTAssertEqual(tracker.width, 96, "bounded at 96 pt")
-    var narrow = CockpitDockingBoom.WidthTracker()
-    narrow.observe(8); XCTAssertEqual(narrow.width, 24, "bounded at 24 pt")
-    XCTAssertEqual(narrow.widest, 8)
-  }
-
-  @MainActor func testBoomPanelIsCentredUnderTheIconAtTheGivenWidth() {
-    for (slot, expected) in [(CGFloat(8), CGFloat(24)), (28, 28), (40, 40), (72, 72), (140, 96)] {
+  /// D538: changing the status title moves the centre with the item and keeps the same 30 pt boom.
+  @MainActor func testVisibleBoomKeepsTheCompactWidthAcrossStatusItemSizes() {
+    let logoAnd63Percent: CGFloat = 52
+    for slot in [28, logoAnd63Percent, 60, 45, 28] {
       let icon = CGRect(x: 900, y: 1080, width: slot, height: 37)
       let frame = CockpitLaunchRack.frame(icon: icon)
-      XCTAssertEqual(frame.width, expected)
-      XCTAssertEqual(frame.midX, icon.midX, accuracy: 0.5, "the boom stays centred under the item")
+      XCTAssertEqual(frame.width, 30)
+      XCTAssertGreaterThanOrEqual(frame.width / logoAnd63Percent, 0.55)
+      XCTAssertLessThanOrEqual(frame.width / logoAnd63Percent, 0.60)
+      XCTAssertEqual(frame.midX, icon.midX, accuracy: 0.5)
       XCTAssertEqual(frame.maxY, icon.minY)
       XCTAssertEqual(frame.height, CockpitDockingBoom.length)
-      let widest = CockpitLaunchRack.frame(icon: icon, width: 64)
-      XCTAssertEqual(widest.width, 64, "the session's widest width wins over the current slot")
-      XCTAssertEqual(widest.midX, icon.midX, accuracy: 0.5)
     }
-    XCTAssertEqual(CockpitDockingBoom.width(for: 0), 40, "invalid slot size uses the nominal width")
-    XCTAssertEqual(CockpitDockingBoom.width(for: .nan), 40)
   }
 
   /// D430: one piece. The slide only moves the boom; its size never changes (no telescoping), and it goes from fully
@@ -194,25 +178,18 @@ final class CockpitLaunchRackTests: XCTestCase {
     }
   }
 
-  /// b7-owner-14 (owner 11-29; build 6 audit1127-03 "open too small, closed too big"): one piece has ONE width (D447):
-  /// the widest status width, open or closed, at every width. Supersedes decision C's closed-only widening to the
-  /// clamp-only width (macrev2-1207-2), so a narrow boom may show a little shaft below the menu bar on a closed shell.
-  /// b7-owner-16: closed, the lug stands on the cap's first row (gap + closedCapInset) with the pin in the grip, and the
-  /// hook's lower jaw reaches that row (it tucks behind the cap, never stops above it).
-  @MainActor func testB7Owner14And16TheBoomHasOneWidthAndTheClosedHookReachesTheCap() throws {
+  /// b7-owner-16: the closed hook reaches the cap's first row, with the lug pin in the grip.
+  @MainActor func testTheClosedHookReachesTheCapAtTheVisibleAndEdgeWidths() throws {
     let m = CockpitDockingBoom.metrics, gap = CockpitShellLayout.menuBarGap
     for scale in [CGFloat(0.825), 0.85, 1] {
       let line = gap + CockpitShellLayout.closedCapInset * scale
-      for widest in [CGFloat(24), 28, 32, 40, 58, 96] {
-        let width = CockpitDockingBoom.drawnWidth(widest: widest)
-        XCTAssertEqual(width, widest.rounded(.up), "\(widest) pt: the widest status width, on whole points")
-        XCTAssertEqual(CockpitLaunchRack.frame(icon: CGRect(x: 900, y: 1080, width: widest, height: 37), width: width).width, width)
+      for width in [CockpitDockingBoom.visibleWidth, CockpitDockingBoom.edgeAnchorWidth] {
         let rest = CockpitDockingBoom.pose(width: width, line: line, slide: 1, closure: 1, lugShown: true, closed: 1)
         let lug = try XCTUnwrap(rest.lug)
-        XCTAssertEqual(lug.maxY, line, accuracy: 1e-9, "\(widest) pt: the lug on the cap's first row")
+        XCTAssertEqual(lug.maxY, line, accuracy: 1e-9, "the lug on the cap's first row")
         XCTAssertEqual(rest.boom.minY + rest.boom.height * m.gripY, lug.minY + lug.height * m.lugPinY, accuracy: 1e-9, "pin in the grip")
         XCTAssertEqual(rest.boom.minX + width * m.gripX, lug.minX + lug.width * m.lugPinTip, accuracy: 1e-9)
-        XCTAssertGreaterThanOrEqual(rest.boom.maxY, line - 1, "\(widest) pt at \(scale): the hook reaches the cap (within 1 pt)")
+        XCTAssertGreaterThanOrEqual(rest.boom.maxY, line - 1, "the hook reaches the cap (within 1 pt)")
       }
     }
   }

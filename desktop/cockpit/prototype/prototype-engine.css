@@ -56,6 +56,8 @@
 .ck-eng .qtime{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));column-gap:1.5px;height:2.5px;min-width:0}
 .ck-eng .qtime i{justify-self:center;width:2.5px;height:2.5px;border-radius:50%;background:var(--time-dot-off)}
 .ck-eng .qtime i.on{background:var(--time-dot-on)}
+/* D535: the current-position dot (the last lit one) is slightly larger and brighter, like the widget ring's boundary dot. */
+.ck-eng .qtime i.cur{width:3.5px;height:3.5px;margin-block:-.5px;background:var(--lcd-ink)}
 .ck-eng .qcell.none{display:block}
 
 .ck-eng .qcell.used .qbar i{background:var(--lcd-ghost)}
