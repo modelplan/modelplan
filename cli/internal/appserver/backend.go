@@ -167,6 +167,16 @@ const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
 
+// CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
+const CapabilityAPIAccountsV1 = "apiAccountsV1"
+
+type apiAccountsContextKey struct{}
+
+func APIAccountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
+	return enabled
+}
+
 type accountTodayContextKey struct{}
 
 func AccountTodayEnabled(ctx context.Context) bool {

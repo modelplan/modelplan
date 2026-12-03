@@ -29,6 +29,8 @@ public struct DockQuotaWindowInput: Sendable {
     /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
     /// decision 2 (D474, C9): the ring is amber only when this falls before the window's reset.
     public var runOutAt: Date?
+    /// D544: false for an API account's balance ring, whose card shows the balance row instead of a quota row.
+    public var showsCardRow = true
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
         self.resetsAt=resetsAt;self.durationSeconds=durationSeconds
@@ -57,6 +59,9 @@ public struct DockInstrumentInput: Sendable {
     public var working: DockWorkingSignal?
     /// A plugin ring (D327) instead of quota windows: evaluate draws it in the plugin ink and the card shows its rows.
     public var pluginRing: DockPluginRing?
+    /// D544: an API account's money ("¥36.00"), shown as the readout when no window gives a percentage (the
+    /// "balance only" basis, or no denominator yet). Nil for every subscription, whose readout stays "--".
+    public var balanceReadout: String?
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
@@ -194,7 +199,7 @@ public enum DockInstrumentProjection {
             ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
-        let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? "--"
+        let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
         var time:Double?
         if let selected, value(selected) != nil, let reset=selected.resetsAt, reset>now,
            let duration=selected.durationSeconds, duration.isFinite, duration>0 {

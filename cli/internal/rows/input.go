@@ -127,6 +127,9 @@ type CreditsInput struct {
 	Balance  *float64
 	Unit     string
 	Currency string
+	// Peak/PeakSince: the watched since-top-up mark (D543/D544), projected as Credits.Baseline.
+	Peak      *float64
+	PeakSince *time.Time
 }
 
 // WindowInput keys/roles/plans may contain raw provider values. The projection
