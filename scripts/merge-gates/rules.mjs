@@ -1164,8 +1164,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
   // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
-  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
-  const leg = guiPoolState(jobs, { ownerSkipped });
+  const leg = guiPoolState(jobs, { ownerSkipped: ownerLegDeferred(jobs) });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -1186,7 +1185,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
-export const GUI_COVER_MARKER = "D524-v1";
+export const GUI_COVER_MARKER = "D524-v2";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -1197,6 +1196,7 @@ export const GUI_DEFER_JOB = "gui-defer";
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
+export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1220,7 +1220,10 @@ export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
-  const leg = guiPoolState(jobs);
+  // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
+  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  const ownerSkipped = ownerLegDeferred(jobs);
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
   if (leg.state !== SUCCESS) return leg;
   const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));

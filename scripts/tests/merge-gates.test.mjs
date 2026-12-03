@@ -2281,7 +2281,7 @@ test("D524: native-headless waits for gui-defer and skips only on an explicit ow
   assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
   assert.equal(runs("success", "true"), true);
   // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
-  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
+  assert.equal(R.GUI_COVER_MARKER, "D524-v2");
   assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
 });
 
