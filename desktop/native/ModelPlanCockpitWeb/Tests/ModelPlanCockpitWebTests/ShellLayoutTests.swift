@@ -17,7 +17,7 @@ final class ShellLayoutTests: XCTestCase {
                 let value = try fit(height, closed: closed), label = "\(Int(height)) closed \(closed)"
                 XCTAssertEqual(value.profile, .full, label)
                 XCTAssertEqual(value.rootHeight, value.shutterClosed ? 691 : 905, label)
-                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
                 XCTAssertEqual(value.shellState(attached: true).tier, .tall, label)
                 XCTAssertEqual(value.shellState(attached: false).tier, .tall, label)
             }
@@ -87,8 +87,8 @@ final class ShellLayoutTests: XCTestCase {
     func testD444VeryShortDisplayOpensClosedAtTheFloor() throws {
         let value = try fit(450)
         XCTAssertTrue(value.forcedClosed); XCTAssertTrue(value.shutterClosed); XCTAssertEqual(value.profile, .full)
-        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 509)
-        XCTAssertEqual(value.frame.height, 509 - 114, "the open canvas minus the porthole band")
+        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 517) // (905 + baseReserve 128) * 0.5
+        XCTAssertEqual(value.frame.height, 517 - 114, "the open canvas minus the porthole band")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "inside the room under the 10 pt gap")
         XCTAssertEqual(value.frame.maxY, 490)
         assertHoldsThePage(value, "very short")
@@ -174,7 +174,7 @@ final class ShellLayoutTests: XCTestCase {
         let layout = try placed(width: 1440, height: 2560, bar: 24)
         XCTAssertEqual(layout.profile, .full)
         XCTAssertEqual(layout.scale, 1, "D500: Auto fills the room up to 100 %")
-        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1017))
+        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1033))
     }
 
     /// The window server places borderless panels on whole points: the layout frame is already whole, so the
@@ -209,7 +209,7 @@ final class ShellLayoutTests: XCTestCase {
     }
     /// G3-39: the menu bar is excluded from `usable` once, and a step is taken when its root really fits.
     func testG3_39ProfileFollowsTheRealFitOnLaptopScreens() throws {
-        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1017 + 10. D51: scaled full.
+        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1033 + 10. D51: scaled full.
         XCTAssertEqual(try placed(width: 1440, height: 900, bar: 24).profile, .full)
         // The same Air at "More Space".
         XCTAssertEqual(try placed(width: 1680, height: 1050, bar: 24).profile, .full)
@@ -244,7 +244,7 @@ final class ShellLayoutTests: XCTestCase {
             assertHoldsThePage(value, label)
             XCTAssertEqual(value.frame.maxY, height - bar - 10, accuracy: 1e-9, label)
             XCTAssertGreaterThanOrEqual(bodyBottom(value), dock - 1e-9, label)
-            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
         }
     }
     /// D454 (owner, 2026-11-26): the reserve holds the WHOLE flame and the fit counts it. Attached on a MacBook Air at its
@@ -254,8 +254,11 @@ final class ShellLayoutTests: XCTestCase {
     /// Expected scales (D454 -> D500): 1470x956 85 -> 95.6 % (Dock: 82.5 -> 88.2 %), 1440x900 85 -> 91.1 % (Dock: 78.3 ->
     /// 83.7 %), 1280x832 77.2 -> 82.5 % (Dock: 70.3 -> 75.2 %).
     func testD454AttachedAirsShowTheHullAndTheWholeFlame() throws {
-        // The tallest flame box under the root: the full-thrust sprite under the widest bell (bells.css).
-        let flameTip: CGFloat = 4.515 + 101 * 0.95 * 176 / 160
+        // Bound the animated full-thrust box below the widest bell, including the sway of its lower corner.
+        let width: CGFloat = 101 * 0.95
+        let height = width * 176 / 160 * 1.12
+        let sway = width * 1.02 / 2 * sin(CGFloat(1.9) * .pi / 180)
+        let flameTip = 4.515 + height + sway
         XCTAssertLessThanOrEqual(flameTip, CockpitShellLayout.baseReserve - 1.5, "the reserve holds the flame with a margin")
         let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
             // width, height, menu bar, Dock, scale.
@@ -449,7 +452,7 @@ final class ShellLayoutTests: XCTestCase {
                 assertHoldsThePage(value, label)
             }
         }
-        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1017)
+        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1033)
         XCTAssertEqual(CockpitShellLayout.fitBody, 951)
     }
     /// b8-owner-13 follow-up: the size really drawn for a chosen size (what Settings shows beside the choice) and the diagnostics
@@ -498,7 +501,7 @@ final class ShellLayoutTests: XCTestCase {
         let value = try fit(450, width: 400)
         XCTAssertTrue(value.shutterClosed); XCTAssertTrue(value.forcedClosed)
         XCTAssertEqual(value.rootHeight, 691); XCTAssertEqual(value.scale, 0.5)
-        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1017, accuracy: 0.002, "uniform, up to the whole-point rounding")
+        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1033, accuracy: 0.002, "uniform, up to the whole-point rounding")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "the closed window fits the room")
         assertHoldsThePage(value, "short and narrow")
         XCTAssertGreaterThanOrEqual(value.frame.minY, 50)
@@ -566,19 +569,20 @@ final class ShellLayoutTests: XCTestCase {
         // #1207 round 3: the edge anchor is as wide as the clamp-only boom, so the boom drawn there has that one width with
         // the shutter open or closed and its left side stays on the edge.
         XCTAssertEqual(CockpitDockingBoom.edgeAnchorWidth, 42)
-        for closed in [CGFloat(0), 0.5, 1] {
-            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width), notch.width, "closed \(closed): one width")
-            XCTAssertEqual(CockpitLaunchRack.frame(icon: notch, width: notch.width).minX, 851, "the boom's left side on the edge")
-        }
+        let rack = CockpitLaunchRack.frame(icon: notch, width: notch.width)
+        XCTAssertEqual(rack.width, 42)
+        XCTAssertEqual(rack.minX, 851, "the boom's left side on the edge")
         let plain = CockpitShellLayout.menuBarEdgeAnchor(screen: CockpitScreen(frame: frame, visibleFrame: usable))
         XCTAssertEqual(plain.minX, 756 + 100, "no notch: the nominal notch edge right of the menu bar's centre")
         XCTAssertEqual(plain.minY, usable.maxY)
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: notch, shutterClosed: false, size: .percent100))
         XCTAssertEqual(fit.shoulder.x, notch.midX, accuracy: 0.5, "the left shoulder sits under the rack hanging there")
         XCTAssertGreaterThan(fit.frame.minX, 851 - CockpitShellLayout.shoulderX - 1, "not at the top-right corner (G3-46)")
-        // The rack hangs from the anchor: its frame starts at the notch edge, from the menu bar's edge down.
-        let rack = CockpitLaunchRack.frame(icon: notch)
-        XCTAssertEqual(rack.minX, 851); XCTAssertEqual(rack.maxY, usable.maxY)
+        // The rack hangs from the anchor: with the edge width it starts at the notch edge; the bare call is the fixed
+        // visible width (D538) centred on the anchor. Both hang from the menu bar's edge down.
+        let bare = CockpitLaunchRack.frame(icon: notch)
+        XCTAssertEqual(bare.midX, notch.midX, accuracy: 0.5)
+        XCTAssertEqual(bare.maxY, usable.maxY); XCTAssertEqual(rack.maxY, usable.maxY)
     }
     /// Owner question 11-22 (menubar-right-edge-check): a status item at the far right of a 13-inch MacBook Air menu bar
     /// (1470 x 956 pt, 37 pt notched menu bar, 70 pt Dock, Auto = 85 % capped to 82.5 % by the whole flame, D454). NSPopover-style: the rack stays under the icon,
@@ -703,8 +707,8 @@ final class ShellLayoutTests: XCTestCase {
             // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
             // where the frame is below the boom's lowest point the column is drawn whole, hook included.
             let below = icon.minY - open.frame.maxY, boomLine = icon.minY - open.shoulder.y
-            for widest in [CGFloat(24), 46, 62, 96] {
-                let width = CockpitDockingBoom.drawnWidth(widest: widest), panel = CockpitLaunchRack.frame(icon: icon, width: width)
+            for width in [CGFloat(24), CockpitDockingBoom.visibleWidth, 46, 62, 96] {
+                let panel = CockpitLaunchRack.frame(icon: icon, width: width)
                 let pose = CockpitDockingBoom.pose(width: width, line: boomLine, slide: 1, closure: 1, lugShown: true)
                 var whole = 0
                 for column in stride(from: panel.minX + 0.5, to: panel.maxX, by: 1) {
@@ -712,10 +716,10 @@ final class ShellLayoutTests: XCTestCase {
                     guard pageX >= 8 else { continue }
                     let hiddenFrom = below + open.rackMaskDepth(atPageX: pageX, windowHeight: h)
                     let frameEdge = below + CockpitShellLayout.hullEdgeDepth(atPageX: pageX) * s
-                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(widest) pt: never hidden above the frame")
+                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(width) pt: never hidden above the frame")
                     if frameEdge > pose.boom.maxY { XCTAssertGreaterThanOrEqual(hiddenFrom, pose.boom.maxY); whole += 1 }
                 }
-                XCTAssertGreaterThan(whole, 0, "\(label) \(widest) pt: left of the shoulder the hook hangs whole over empty space")
+                XCTAssertGreaterThan(whole, 0, "\(label) \(width) pt: left of the shoulder the hook hangs whole over empty space")
             }
         }
     }

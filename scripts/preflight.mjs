@@ -85,6 +85,9 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       .sort();
     nodeTest("cockpit unit tests for changed files", related);
   }
+  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
+    checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
+  }
   if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
     checks.push({ name: "skill copies", kind: "run", cmd: "node", args: ["scripts/package-skill.mjs", "--check"] });
   }

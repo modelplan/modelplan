@@ -1275,24 +1275,50 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
-  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
-  for (const s of steps) {
-    const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
-  }
-  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
-  // PRs still set them aside (hosted legs never start on a pull request).
+// One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+// PRs still set them aside (hosted legs never start on a pull request).
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
   const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
-  if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  return ci;
+}
+
+// members: the queue commits below the group head, one per earlier PR of the group in queue order ({ pr, sha, queueRuns,
+// queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
+// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
+// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
+// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
+// That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
+// it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
+// merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
+  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
+  for (const s of steps) {
+    const n = `#${s.pr}`;
+    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+  }
+  const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
+  const memberState = (m, i) => {
+    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now });
+    if (ci.state !== SUCCESS) return ci;
+    const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
+    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
+  };
+  const legs = [
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
+  ];
+  const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
+  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
@@ -1300,6 +1326,28 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+}
+
+// macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the
+// run's head sha), and an entry's completion re-evaluates the heads stacked on it (evaluate.mjs fromRun), so a head can be
+// evaluated by its own event and by an earlier entry's event at once. Commit-status writes are last-writer-wins: a writer
+// that read the entry as pending could land its write after a fresher writer's success and leave the head pending with
+// no event left to fix it. So every writer reads the evidence again after its own write and writes again while the state
+// changed. Whichever write lands last, its writer's next read starts after it, so after every other writer's write and the
+// read behind it, and sees evidence at least as new; a stale write is then corrected by that writer itself.
+// evaluate() -> { state, ... } or null (nothing to post: skipped); write(result) posts it. Returns the last written result.
+export const SETTLE_ROUNDS = 3;
+export async function postSettled(evaluate, write, rounds = SETTLE_ROUNDS) {
+  let last = await evaluate();
+  if (!last) return null;
+  await write(last);
+  for (let i = 0; i < rounds; i++) {
+    const again = await evaluate();
+    if (!again || again.state === last.state) return last;
+    await write(again);
+    last = again;
+  }
+  return last;
 }
 
 export function description(text) {
