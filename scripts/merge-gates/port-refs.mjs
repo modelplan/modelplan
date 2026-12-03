@@ -14,9 +14,14 @@ const cache = new Map();
 export const clearPortCache = () => cache.clear();
 
 // "run()", "Type.method", "a, b", "a/b" -> ["run"], ["method"], ["a", "b"]: the last segment of each name, no call parens.
+// Call arguments (nested too) are dropped first, so spaces and commas inside them never split a list.
+const stripCalls = (s) => { let t = s, p; do { p = t; t = t.replace(/\([^()]*\)/g, ""); } while (t !== p); return t.replace(/\(.*$/, ""); };
+const members = (fn) => stripCalls(String(fn ?? "")).split(/[,/]/).map((s) => s.trim().split(/::|[.#]/).filter(Boolean).pop() ?? "");
 export function symbolNames(fn) {
-  return [...new Set(String(fn ?? "").replace(/\([^)]*\)?/g, "").split(/[,/]/).map((s) => s.trim().split(/::|[.#]/).filter(Boolean).pop() ?? "").filter(Boolean))];
+  return [...new Set(members(fn).filter(Boolean))];
 }
+// true when the declared function part names at least one symbol and no list member normalizes to nothing (macrevb-1454-1)
+export const symbolsDeclared = (fn) => { const m = members(fn); return m.length > 0 && m.every(Boolean); };
 const hasWord = (text, name) => new RegExp(`(?<![\\w$])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`).test(text);
 const decode = (j) => (j && j.encoding === "base64" && typeof j.content === "string" ? Buffer.from(j.content, "base64").toString("utf8") : null);
 
@@ -34,7 +39,10 @@ export async function resolveCitations(citations, get, { api = "https://api.gith
       state = "ok";
       if (names.length) {
         let text = decode(j);
-        if (text === null && j?.sha) text = decode(await get(`${api}/repos/${c.repo}/git/blobs/${j.sha}`));
+        if (text === null && j?.sha) {
+          // The path already resolved, so a failed blob read is a transient error (pending, not cached), never "missing" (macrevb-1454-4).
+          try { text = decode(await get(`${api}/repos/${c.repo}/git/blobs/${j.sha}`)); } catch { text = null; }
+        }
         if (text === null) state = "error";
         else {
           const absent = names.filter((n) => !hasWord(text, n));

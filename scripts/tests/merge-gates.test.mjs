@@ -1413,6 +1413,36 @@ test("D507 port gate: a cited symbol must appear in the cited file at the cited 
   assert.equal(p({ "CodexBar@0827f30 Sources/a.swift": "ok" }), null);
 });
 
+test("D507 port gate round 2 (macrevb-1454-1, -2, -4): empty symbols are malformed, spaced lists and calls parse, a blob 404 is pending", async () => {
+  const { resolveCitations, clearPortCache } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const L = (fn) => `Ported from:\n- CodexBar@0827f30 Sources/a.swift:${fn} -> cli/internal/quota/kimi.go:g`;
+  // 1: an empty token or list member is malformed, not silently dropped
+  for (const fn of ["()", ".", "fetchQuota,", ",fetchQuota", "fetchQuota,,parseReset", "fetchQuota/()"])
+    assert.match(R.parsePorted(L(fn)).malformed ?? "", /malformed line/, `empty symbol in '${fn}'`);
+  assert.equal(R.parsePorted(L("fetchQuota,parseReset")).malformed, null);
+  // 2: a space after the comma or inside call arguments is an ordinary citation
+  assert.equal(R.parsePorted(L("fetchQuota, parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(a, b), parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(g(a, b), c)")).malformed, null);
+  const run = async (fn, get) => { clearPortCache(); const c = R.portCitations(L(fn)); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("fetchQuota, parseReset", get), "ok");
+  assert.equal(await run("fetchQuota(a, b), parseReset", get), "ok");
+  assert.equal(await run("fetchQuota, nope", get), "symbol-missing:nope", "a missing second name still fails");
+  // 4: contents metadata found, blob read 404: pending (error), not cached; a retry with a readable blob checks the symbol
+  let readable = false;
+  const flaky = async (u) => { if (u.includes("/git/blobs/")) { if (!readable) throw new Error("GET: HTTP 404 x"); return file64(SRC); } return { sha: "abc", encoding: "none", content: "" }; };
+  assert.equal(await run("fetchQuota", flaky), "error");
+  readable = true;
+  const c = R.portCitations(L("fetchQuota"));
+  assert.equal((await resolveCitations(c, flaky)).get(c[0].key), "ok", "not cached after the blob error");
+  clearPortCache();
+  assert.equal(await run("fetchQuota", async () => { throw new Error("GET: HTTP 404 x"); }), "missing", "a 404 on the path itself stays missing");
+  clearPortCache();
+});
+
 test("D507 round 2: mixed paths keep the advisory advisory; Reference paths resolve; over 40 citations fail at once; empty reasons fail", () => {
   const good = new Proxy({}, { get: () => "ok" });
   const run = (body, paths, refs = good) => evalPr({ p: pr({ body }), files: paths.map((p) => file(p)), rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
