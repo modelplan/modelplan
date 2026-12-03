@@ -1086,13 +1086,56 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 // can still be queued on the single GUI Mac while the list says otherwise (2026-11-15 incident: #803 and others merged
 // with that job queued). So every check run of a counted queue run must also be completed and green; it is read
 // per job, not through the run. Fail closed: failed, cancelled or timed-out jobs fail the group; unfinished ones keep
-// it pending, but past GROUP_WAIT_MS (85 min by default) since the group's first run started it fails with a timeout, so it never hangs.
+// it pending. Timeouts never count time spent waiting for a runner against a job's running time (2026-12-03: #1457 and #1392
+// were failed after 85 min while hosted macOS jobs were still queued): a job that has RUNNING past GROUP_WAIT_MS (85 min by
+// default, from the job's own started_at) fails the group, and a job that has been QUEUED past QUEUED_WAIT_MS (170 min) fails
+// it too, so a job that never gets a runner still ends in bounded time. The status text names the rule that fired.
 // Note: the timeout is only checked when the gate is evaluated (any workflow_run completion or dispatch); a group
 // with no further event is dropped by the queue's own check_response_timeout (follow-up #989).
 // A workflow_run of desktop completing re-evaluates the group (merge-gates.yml), so no polling is needed.
-// Coupling: the repository ruleset's merge-queue check_response_timeout is 90 min; GitHub drops a group after that, so
-// this default (85 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES.
+// Coupling: the repository ruleset's merge-queue check_response_timeout is 180 min; GitHub drops a group after that, so
+// the queued cap (170 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES
+// (running cap) and QUEUED_WAIT_MINUTES (queued cap).
 export const GROUP_WAIT_MS = (Number(process.env.GROUP_WAIT_MINUTES) > 0 ? Number(process.env.GROUP_WAIT_MINUTES) : 85) * 60 * 1000;
+export const QUEUED_WAIT_MS = (Number(process.env.QUEUED_WAIT_MINUTES) > 0 ? Number(process.env.QUEUED_WAIT_MINUTES) : 170) * 60 * 1000;
+const mins = (ms) => Math.round(ms / 60000);
+// The first timeout rule that fired for the unfinished jobs of one queue commit, or null. Running time is measured from
+// each job's own started_at; a queued job (GitHub sets its started_at to the time it was queued) is only held to the queued cap.
+export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now(), jobs = []) {
+  const counted = latestRuns(queueRuns, queueRunScope(repo));
+  const suites = new Map(counted.map((r) => [r.check_suite_id, r]).filter(([id]) => id != null));
+  const covered = new Set(); // runs with any per-job evidence: their own jobs decide, never the workflow's age
+  const t = (x) => Date.parse(x);
+  const fired = [];
+  const judge = (name, status, since) => {
+    if (!Number.isFinite(since)) return; // an unknown job start is never replaced by the workflow's time
+    if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
+    else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  };
+  for (const c of queueCheckRuns) {
+    const run = suites.get(c.check_suite?.id);
+    if (!run) continue;
+    covered.add(run);
+    if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
+  }
+  // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
+  // after its upstream finished): it counts too, from its own created_at.
+  const seenJobs = new Set();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
+    if (seenJobs.has(j.id ?? j)) continue;
+    seenJobs.add(j.id ?? j);
+    covered.add(r);
+    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
+  }
+  for (const r of counted) {
+    // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
+    // run without job records has no job start to measure, so it is not timed here.
+    if (r.status === "completed" || r.status === "in_progress" || covered.has(r)) continue;
+    const since = t(r.created_at);
+    if (Number.isFinite(since) && now - since > QUEUED_WAIT_MS) fired.push(`queued cap: run ${r.name} queued ${mins(now - since)} min (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  }
+  return fired.length ? fired.join("; ") : null;
+}
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false } = {}) {
@@ -1121,8 +1164,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
   // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
-  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
-  const leg = guiPoolState(jobs, { ownerSkipped });
+  const leg = guiPoolState(jobs, { ownerSkipped: ownerLegDeferred(jobs) });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -1154,6 +1196,7 @@ export const GUI_DEFER_JOB = "gui-defer";
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
+export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1179,7 +1222,10 @@ export const DESKTOP_HOSTED_JOBS = Object.freeze(["cockpit-spi-tests", "app-smok
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
-  const leg = guiPoolState(jobs);
+  // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
+  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  const ownerSkipped = ownerLegDeferred(jobs);
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
   if (leg.state !== SUCCESS) return leg;
   const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
@@ -1377,8 +1423,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   if (ci.state === PENDING) {
+    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
+    if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
+    // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
   }
   return ci;
 }
