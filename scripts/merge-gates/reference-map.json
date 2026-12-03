@@ -340,6 +340,21 @@
       }
     },
     {
+      "tool": "deepseek",
+      "aspects": {
+        "quota": {
+          "paths": [
+            "^cli/internal/quota/deepseek[^/]*\\.go$"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "fd98328",
+            "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
+          }
+        }
+      }
+    },
+    {
       "tool": "minimax",
       "aspects": {
         "quota": {
