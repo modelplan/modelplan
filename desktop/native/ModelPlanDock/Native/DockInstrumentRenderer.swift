@@ -27,6 +27,15 @@ public enum DockClockDotPlacement {
         return (snapped, max(radius, unit * CGFloat(0.5).squareRoot()))
     }
 }
+/// D535: the time ring keeps lit = remaining; its boundary dot (the last lit one, the current position) is slightly
+/// larger and, drawn twice over the same ink, brighter, like the cockpit bar's current-position dot.
+public enum DockClockBoundaryDot {
+    public static let radiusScale: CGFloat = 1.2
+    public static func isBoundary(index: Int, litCount: Int) -> Bool { litCount > 0 && index == litCount - 1 }
+    public static func radius(_ base: CGFloat, index: Int, litCount: Int) -> CGFloat { isBoundary(index: index, litCount: litCount) ? base * radiusScale : base }
+    /// How many times a dot is painted: the boundary dot twice (80 % white over itself reads about 96 %).
+    public static func passes(index: Int, litCount: Int) -> Int { isBoundary(index: index, litCount: litCount) ? 2 : 1 }
+}
 /// Optional native equivalent of a supplied CSS radial alpha overlay.
 public struct DockRadialOverlayRecipe: Codable, Sendable {public var radius: CGFloat; public var alphas: [CGFloat]}
 public struct DockTextRecipe: Codable, Sendable {public var fontResource:String?;public var systemFontName:String?;public var useSystemUIFont:Bool?;public var language:String?;public var size:CGFloat,weight:Double}
@@ -450,8 +459,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     c.setFillColor(try ink("clock"))
                     let toDevice=c.userSpaceToDeviceSpaceTransform
                     for i in 0..<count {let a=Double(i)*2 * .pi/Double(clock.positions)
-                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:clock.dotRadius,snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
-                        c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}
+                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:DockClockBoundaryDot.radius(clock.dotRadius,index:i,litCount:count),snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
+                        for _ in 0..<DockClockBoundaryDot.passes(index:i,litCount:count){c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}}
                 }
             }
         }
