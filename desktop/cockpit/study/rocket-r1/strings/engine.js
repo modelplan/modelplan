@@ -95,9 +95,9 @@ register('eng', {
   loadingShort: ['lcd', '读取', 'Wait'],
   ageCompact: ['lcd', '−{t}', '−{t}'],
   quotaOnly: ['lcd', '仅额度', 'Quota only'],
-  // E1 (Fable 12-01, STANDARD 4.15): the quota-only cell says why in one line and offers one action (the click opens 订阅).
-  quotaOnlyWhy: ['lcd', '不提供用量记录', 'No usage history'],
-  quotaOnlyAria: ['aria', '只有额度：这个工具不提供用量记录', 'Quota only: this tool keeps no usage history'],
+  // E1 (Fable 12-01, STANDARD 4.15): the quota-only cell says why in one line and offers one action (the button opens 订阅).
+  quotaOnlyWhy: ['lcd', '用量记录暂不可用', 'History unavailable'],
+  quotaOnlyAria: ['aria', '查看订阅：仅额度，用量记录暂不可用', 'Details: quota only, usage history unavailable'],
   quotaOnlyGo: ['lcd', '看订阅 ›', 'Details ›'],
   // G3-156 / CKP-ENG-53: the range row follows the header range; history is read but nothing is recorded in the range
   noUsage: ['lcd', '{r}暂无用量', 'No usage {r}'],
@@ -112,7 +112,7 @@ register('eng', {
   cards: ['lcd', '↺{n}', '↺{n}'],
   credits: ['lcd', '{n}点', '{n} cr'],
   // D474 §3.1 (CKP-ENG-52, C24, C43): the reserve's amber clause says how many expire and when, within 48 h only.
-  expires: ['lcd', '{n} 次 {t} 后到期', {"one": "{n} expires in {t}", "other": "{n} expire in {t}"}],
+  expires: ['line', '{n} 次 {t} 后到期', {"one": "{n} expires in {t}", "other": "{n} expire in {t}"}],
   expiresShort: ['lcd', '{t}到期', '{n} exp. {t}'],
   expiresNarrowest: ['lcd', '{t}到期', 'reset exp. {t}'],
   // D466: the reserve's blue "+1" (a banked reset confirmed during its news clock) and the key's one blue news dot.

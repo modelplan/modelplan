@@ -13,6 +13,7 @@
 import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
+import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
@@ -559,7 +560,7 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 const REFERENCE_MAP = referenceMap;
 const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
-export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy" });
+export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
 const REFERENCE_REF = /^([0-9a-f]{7,40}|v?[0-9][A-Za-z0-9._-]*)$/;
 
@@ -591,8 +592,10 @@ export function parseReference(body) {
 }
 
 // null when the PR is out of scope or declares an allowed reference; else why it falls short.
-export function referenceProblem(pr, paths) {
-  const groups = referenceGroups(paths);
+// gated: true checks only the port-gated groups, false only the advisory ones, null all (macrev2-1410-2: a mixed PR keeps the
+// widget and shell groups advisory).
+export function referenceProblem(pr, paths, gated = null) {
+  const groups = referenceGroups(paths).filter((g) => gated === null || Boolean(g.portGate) === gated);
   if (!groups.length) return null;
   const names = groups.map((g) => g.name).join(" + ");
   const { declared, refs, none, malformed } = parseReference(pr.body);
@@ -602,6 +605,175 @@ export function referenceProblem(pr, paths) {
   const used = new Set(refs.map((r) => r.app));
   const bad = groups.find((g) => !g.apps.some((a) => used.has(a)));
   return bad ? `${bad.name} PR must follow one of ${bad.apps.join(", ")} (D239); got ${[...used].join(", ")}` : null;
+}
+
+// ---- Port gate (D507, owner 2026-12-02: "port the reference, do not invent") ----
+// A group marked "portGate" in reference-map.json (the reader group) is enforced. Besides the Reference: line the body needs
+//   Ported from:
+//   - <app>@<sha> <path>:<function> -> <our path>:<function>      (one line per ported behaviour)
+//   Deviations: none      (or one line per deviation, each with its reason: "... because ...", "... - ...", "reason: ...")
+// Every cited <app>@<sha> <path> must exist in the app's repository at that sha (port-refs.mjs resolves them; evaluate.mjs
+// passes the result as refs). "Reference: none (...)" passes only with the PORT_NONE_LABEL label, applied by the coordinator.
+export const PORT_NONE_LABEL = "reference-none-ok";
+const PORTED_LINE = /^\s*\*{0,2}Ported from(?::\*{0,2}|\*{0,2}:)\s*/i;
+const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
+const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
+const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
+const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
+
+// The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
+// blank line, a heading or another "Name:" line. HTML comments (the PR template's) are ignored. null: no such line.
+function blockLines(body, re) {
+  const ls = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, ""));
+  const i = ls.findIndex((l) => re.test(l));
+  if (i < 0) return null;
+  const first = ls[i].replace(re, "").replace(/\*+\s*$/, "").trim();
+  const out = first ? [first] : [];
+  let j = i + 1;
+  if (!first) while (j < ls.length && !ls[j].trim()) j++;
+  for (; j < ls.length && ls[j].trim(); j++) {
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    out.push(ls[j].replace(BULLET, "").trim());
+  }
+  return out;
+}
+
+const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
+
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+export function parsePorted(body) {
+  const block = blockLines(body, PORTED_LINE);
+  if (block === null) return { declared: false, entries: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  const entries = [];
+  for (const l of block) {
+    const m = PORTED_ENTRY.exec(l);
+    const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
+    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
+      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+    entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
+  }
+  return { declared: true, entries, malformed: null };
+}
+
+// {declared, none, items, malformed}
+export function parseDeviations(body) {
+  const block = blockLines(body, DEVIATIONS_LINE);
+  if (block === null) return { declared: false, none: false, items: [], malformed: null };
+  if (!block.length) return { declared: true, none: false, items: [], malformed: "is empty" };
+  if (block.length === 1 && /^none\.?$/i.test(block[0])) return { declared: true, none: true, items: [], malformed: null };
+  const bad = block.find((l) => /^none\b/i.test(l) || !REASON_MARK.test(l));
+  return { declared: true, none: false, items: block, malformed: bad === undefined ? null : `needs a reason on '${bad.slice(0, 60)}' (because ..., - ..., reason: ...) or 'Deviations: none'` };
+}
+
+// The distinct citations a body names (valid lines only), for the caller to resolve.
+// Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
+export function portCitations(body) {
+  const out = new Map();
+  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  const ref = parseReference(body);
+  for (const r of ref.refs) {
+    const repo = repoOf(r.app);
+    if (!repo) continue;
+    for (const raw of r.paths) {
+      const path = raw.replace(/:\d+(?:-\d+)?$/, "");
+      const key = `${r.app}@${r.ref} ${path}`;
+      if (!out.has(key)) out.set(key, { app: r.app, repo, sha: r.ref, path, key });
+    }
+  }
+  return [...out.values()];
+}
+export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGate);
+
+// ---- Per-tool reference (D507, owner 2026-12-02) ----
+// reference-map.json "tools": tool -> aspect (quota, credential, local, reset, activity) -> path regexes, a primary and a secondary
+// reference. In "toolScope" every changed path (tests and Markdown aside) must match a tool aspect or a "shared" regex. A tool path
+// needs its aspect's PRIMARY app in "Ported from:"; the secondary alone needs a Deviations line naming the primary. A path that
+// matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
+// "Tool: <tool>/<aspect>".
+const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
+const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
+const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
+const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
+export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
+const TOOL_LINE = /^\s*\*{0,2}Tool(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i;
+
+// The "Tool: <tool>/<aspect>[, ...]" declarations of a body: {declared: [{tool, aspect, ok}]}.
+export function parseToolDecl(body) {
+  const line = lines((body ?? "").replace(/<!--[\s\S]*?-->/g, "")).map((l) => TOOL_LINE.exec(l)).find(Boolean);
+  const declared = (line?.[1] ?? "").split(/[,\s]+/).filter(Boolean).map((s) => {
+    const [tool, aspect] = s.toLowerCase().split("/");
+    return { tool, aspect, entry: TOOL_ASPECTS.find((a) => a.tool === tool && a.aspect === aspect) ?? null };
+  });
+  return { declared };
+}
+
+// Why the changed paths fall short of the per-tool rule, or null. Evidence is per changed file: a Ported from line must name the
+// file as its destination (our path) and cite the primary of the file's part (macrev2-1410-8). A path that is neither mapped to a
+// tool nor shared is a new adapter and fails whatever Tool: line the body has (macrev2-1410-7); Tool: only binds a shared file.
+export function toolProblem(pr, paths) {
+  const scoped = [...new Set(paths)].filter((p) => TOOL_SCOPE.some((re) => re.test(p)) && !TOOL_EXEMPT.test(p));
+  if (!scoped.length) return null;
+  const { declared } = parseToolDecl(pr.body);
+  const unknownDecl = declared.filter((d) => !d.entry);
+  const named = declared.filter((d) => d.entry).map((d) => d.entry);
+  const entries = parsePorted(pr.body).entries;
+  const deviations = parseDeviations(pr.body);
+  const notes = [];
+  for (const p of scoped) {
+    const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
+    const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (shared && !named.length) {
+      if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
+      continue;
+    }
+    const cands = own.length ? own : named;
+    const here = entries.filter((e) => e.ours === p);
+    const label = cands.map((c) => `${c.tool}/${c.aspect}`).join(" or ");
+    const primary = [...new Set(cands.map((c) => c.primary.app))].join(" or ");
+    if (here.some((e) => cands.some((c) => c.primary.app === e.app))) continue;
+    const second = here.some((e) => cands.some((c) => c.secondary?.app === e.app));
+    const why = deviations.items.some((d) => cands.some((c) => d.toLowerCase().includes(c.primary.app.toLowerCase())));
+    if (second && why) continue;
+    notes.push(second ? `${p} (${label}) cites only the secondary: add a Deviations line naming ${primary} and why`
+      : `${p} (${label}) needs a Ported from line with it as destination, citing ${cands.map((c) => `${c.primary.app} ${c.primary.file}`).join(" or ")}`);
+  }
+  return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
+}
+
+// {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
+// "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
+export function portProblem(pr, paths, refs = null) {
+  if (!portTouch(paths)) return null;
+  const names = referenceGroups(paths).filter((g) => g.portGate).map((g) => g.name).join(" + ");
+  const fail = (why) => ({ fail: why, pending: null });
+  const ref = parseReference(pr.body);
+  if (!ref.declared) return fail(`${names} PR: no Reference: line (D239)`);
+  if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
+  if (ref.none) {
+    const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
+    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+  }
+  const app = referenceProblem(pr, paths, true);
+  if (app) return fail(app);
+  const ported = parsePorted(pr.body);
+  if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
+  if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const dev = parseDeviations(pr.body);
+  if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
+  if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
+  const tool = toolProblem(pr, paths);
+  if (tool) return fail(tool);
+  const cites = portCitations(pr.body);
+  if (cites.length > PORT_CITATION_LIMIT) return fail(`${cites.length} distinct citations in Reference: and Ported from: (D507); the gate resolves at most ${PORT_CITATION_LIMIT}, so cite fewer files`);
+  const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
+  const missing = cites.filter((c) => get(c.key) === "missing");
+  if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const unknown = cites.filter((c) => get(c.key) !== "ok");
+  return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }
 
 // ---- Trains ----
@@ -780,7 +952,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, visual = null, decisionTests = false }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -848,17 +1020,20 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const refNote = referenceProblem(pr, paths);
+  const port = portProblem(pr, paths, portRefs);
+  const refNote = referenceProblem(pr, paths, false);
   if (refNote) notes.push(refNote);
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
+  if (port?.fail) return res(FAILURE, say(port.fail), extra);
   const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
   if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
+  if (port?.pending) return res(PENDING, say(port.pending), extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
@@ -885,7 +1060,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
-  const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true })) : null;
+  const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
   if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
@@ -943,7 +1118,9 @@ export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
 export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
-  const leg = guiPoolState(jobs);
+  // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
+  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -969,6 +1146,12 @@ export const GUI_COVER_MARKER = "D524-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
+// of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
+export const GUI_OWNER_DEFER_MARKER = "D530-v1";
+export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1014,7 +1197,7 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
 }
 
 // The GUI leg jobs of one desktop run: one pool green (native, or native-hosted + native-owner-gui), none failed.
-export function guiPoolState(jobs) {
+export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   // Only the actual GUI leg jobs count (names from a real merge-group run: the reusable workflow's job named after the
   // task, "<caller> (os) / <task> (os)"). Its other child jobs (probe, sequences, transport, u11-native, ...) are skipped
   // by design and ignored, and so is a whole job skipped before it expanded (its name keeps "${{ matrix.os }}").
@@ -1023,7 +1206,7 @@ export function guiPoolState(jobs) {
   const O = jobs.filter((j) => /^native-owner-gui \([^)$]*\) \/ native-owner-gui \([^)$]*\)$/.test(j.name));
   const leg = [...A, ...H, ...O];
   if (leg.some((j) => j.conclusion !== "success")) return { state: FAILURE, why: `GUI leg ${leg.filter((j) => j.conclusion !== "success").map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
-  if (A.length || (H.length && O.length)) return { state: SUCCESS, why: "GUI leg green" };
+  if (A.length || (H.length && (O.length || ownerSkipped))) return { state: SUCCESS, why: "GUI leg green" };
   return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
@@ -1062,7 +1245,7 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
-export function prGuiState(runs, pr, classes, full = classes) {
+export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
   const r = runs.filter(prGuiRunScope(pr)).sort((a, b) => b.id - a.id)[0];
@@ -1078,7 +1261,10 @@ export function prGuiState(runs, pr, classes, full = classes) {
   if (abs.many) return { state: PENDING, why: `merge main first: ${abs.many} mapped classes do not exist at this head` };
   const gone = bareNames(classes.filter((c) => abs.list.includes(c)));
   if (gone.length) return { state: PENDING, why: `merge main first: class ${short(gone)} does not exist at this head` };
-  const leg = guiPoolState(r.jobs);
+  // Owner 2026-12-02 (gui-pool): a hosted run skips native-owner-gui when its recorded classes include no ownerGui class
+  // of main's native-test-partition.json; unknown ownerGui or a hashed record keeps the pair required.
+  const ownerSkipped = Array.isArray(ownerGui) && !!rec.list && !bareNames(rec.list).some((c) => ownerGui.includes(c));
+  const leg = guiPoolState(r.jobs, { ownerSkipped });
   if (leg.state !== SUCCESS) return { state: FAILURE, why: leg.missing ? `PR GUI run ran no GUI leg, but the map needs classes: ${list}` : `PR GUI run: ${leg.why} (classes: ${list})` };
   if (rec.list) {
     const missing = bareNames(classes.filter((c) => !rec.list.includes(c)));
@@ -1089,24 +1275,50 @@ export function prGuiState(runs, pr, classes, full = classes) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
-  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
-  for (const s of steps) {
-    const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
-  }
-  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
-  // PRs still set them aside (hosted legs never start on a pull request).
+// One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+// PRs still set them aside (hosted legs never start on a pull request).
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
   const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
-  if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  return ci;
+}
+
+// members: the queue commits below the group head, one per earlier PR of the group in queue order ({ pr, sha, queueRuns,
+// queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
+// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
+// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
+// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
+// That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
+// it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
+// merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
+  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
+  for (const s of steps) {
+    const n = `#${s.pr}`;
+    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+  }
+  const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
+  const memberState = (m, i) => {
+    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now });
+    if (ci.state !== SUCCESS) return ci;
+    const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
+    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
+  };
+  const legs = [
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
+  ];
+  const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
+  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
@@ -1114,6 +1326,28 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+}
+
+// macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the
+// run's head sha), and an entry's completion re-evaluates the heads stacked on it (evaluate.mjs fromRun), so a head can be
+// evaluated by its own event and by an earlier entry's event at once. Commit-status writes are last-writer-wins: a writer
+// that read the entry as pending could land its write after a fresher writer's success and leave the head pending with
+// no event left to fix it. So every writer reads the evidence again after its own write and writes again while the state
+// changed. Whichever write lands last, its writer's next read starts after it, so after every other writer's write and the
+// read behind it, and sees evidence at least as new; a stale write is then corrected by that writer itself.
+// evaluate() -> { state, ... } or null (nothing to post: skipped); write(result) posts it. Returns the last written result.
+export const SETTLE_ROUNDS = 3;
+export async function postSettled(evaluate, write, rounds = SETTLE_ROUNDS) {
+  let last = await evaluate();
+  if (!last) return null;
+  await write(last);
+  for (let i = 0; i < rounds; i++) {
+    const again = await evaluate();
+    if (!again || again.state === last.state) return last;
+    await write(again);
+    last = again;
+  }
+  return last;
 }
 
 export function description(text) {

@@ -40,7 +40,7 @@ func TestPendingResetLivePublicationB8Owner62(t *testing.T) {
 		{"awaiting confirmation after the deadline", deadline.Add(23 * time.Hour), true},
 		{"a day after the deadline", deadline.Add(24*time.Hour + time.Minute), false},
 	} {
-		if got := pendingReset(o.Data.Resets, c.at); got != c.want {
+		if got := HasPendingReset(o.Data.Resets, c.at); got != c.want {
 			t.Errorf("%s: pending=%v, want %v", c.name, got, c.want)
 		}
 	}

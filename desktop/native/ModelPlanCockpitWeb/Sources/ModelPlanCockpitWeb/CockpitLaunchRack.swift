@@ -99,7 +99,7 @@ public enum CockpitDetachLanding {
   }
 }
 
-/// CKP-SHELL-33 (owner D430, D439, D446, D447): the docking boom. One piece, never telescoping: it slides down out of the
+/// CKP-SHELL-33 (owner D430, D439, D446, D538): the docking boom. One piece, never telescoping: it slides down out of the
 /// menu bar with its clamp open, and when the cockpit is home the clamp closes on the lug on the canopy frame with a small
 /// settle; a put back or detach runs the reverse. Its upper part, mount plate included, stays tucked behind the menu bar
 /// (coordinator decision C, 11-25: the 10 pt gap is unchanged, so only the lower shaft and the clamp show; with the
@@ -124,16 +124,15 @@ public enum CockpitDockingBoom {
   /// its upright stands just right of the jaw tips, the pin reaching into the clamp; the poses differ from row 1193.
   public static let metrics = Metrics(aspect: 1414.0 / 630, gripY: 1285.0 / 1414, gripX: 380.0 / 630, clampTop: 1193.0 / 1414,
                                       lugWidth: 0.318, lugAspect: 554.0 / 956, lugPinTip: 1.0 / 956, lugPinY: 269.5 / 554)
-  /// #1207 bounds for the status-item width, and the width used before any status item was measured.
-  public static let nominalWidth: CGFloat = 40
+  /// D538: the compact December 1 look, a little over half a logo + 63% item.
+  /// Use the same width for every visible item and for both shutter positions.
+  public static let visibleWidth: CGFloat = 30
   /// D378 with decision C: the menu-bar edge anchor of a hidden status item is as wide as a boom whose clamp alone fills
   /// the 10 pt gap (42 pt), so that boom has one width with the shutter open or closed and its left side stays on the
   /// notch's right edge either way.
   public static var edgeAnchorWidth: CGFloat {
-    max(nominalWidth, clampOnlyWidth(line: CockpitShellLayout.menuBarGap).rounded(.up))
+    max(40, clampOnlyWidth(line: CockpitShellLayout.menuBarGap).rounded(.up))
   }
-  public static let minimumWidth: CGFloat = 24
-  public static let maximumWidth: CGFloat = 96
   /// The panel's height below the menu bar. The boom never reaches below the canopy line, far above this.
   public static let length: CGFloat = 150
   /// The settle as the clamp closes (and opens): the boom dips this fraction of its width at mid-travel (less on a closed
@@ -141,20 +140,6 @@ public enum CockpitDockingBoom {
   public static let settleDepth: CGFloat = 0.025
   /// The clamp's travel between open and closed.
   public static let clampTravel: TimeInterval = 0.14
-
-  /// A status-item width bounded for very narrow or unusually wide items; an invalid one is the nominal width.
-  static func width(for slot: CGFloat) -> CGFloat {
-    guard slot.isFinite, slot > 0 else { return nominalWidth }
-    return min(maximumWidth, max(minimumWidth, slot))
-  }
-  /// D447 (owner, 11-25): the boom is as wide as the status item's WIDEST occupied width. The item changes width with its
-  /// text, so the widest width seen this session is kept and the boom never shrinks below it.
-  public struct WidthTracker: Equatable, Sendable {
-    public private(set) var widest: CGFloat = 0
-    public init() {}
-    public mutating func observe(_ slot: CGFloat) { if slot.isFinite, slot > widest { widest = slot } }
-    public var width: CGFloat { widest > 0 ? CockpitDockingBoom.width(for: widest) : nominalWidth }
-  }
 
   /// How far above the canopy line the clamp's top edge is, per point of boom width: the lug's pin height plus the
   /// clamp's art from its top row down to the grip.
@@ -165,12 +150,6 @@ public enum CockpitDockingBoom {
   /// clamp alone fills the gap down to `line` at rest (its shaft stays behind the menu bar; the clamp's settle is capped
   /// to the headroom that leaves, so the travel never shows shaft either, D449's ~41.5 pt).
   public static func clampOnlyWidth(line: CGFloat) -> CGFloat { max(0, line) / clampRise() }
-  /// The width the boom is drawn at, on whole points: the widest status width (D447), open or closed. b7-owner-14 (owner
-  /// 11-29, and build 6's audit1127-03 "open too small, closed too big"): the closed shell no longer widens a narrow
-  /// item's boom to `clampOnlyWidth` (decision C's clamp-only look), which drew a visibly different tower open and
-  /// closed; one piece has one width (D447). A narrow boom on the closed shell shows a little shaft under the menu bar.
-  public static func drawnWidth(widest: CGFloat) -> CGFloat { widest.rounded(.up) }
-
   public enum Clamp: Equatable, Sendable { case open, closing, closed, opening }
   /// D439 (macrev2-1207-1): a departure (key detach, the icon close) first opens the clamp and holds the cockpit and the
   /// boom still for this long; only then do they move. At once under Reduce Motion.
@@ -283,30 +262,27 @@ struct CockpitRackArt {
   /// The cockpit window and level the rack was last ordered below (G3-156: a level change needs a re-order too).
   private var orderedBelow: (number: Int, level: NSWindow.Level)?
   init(art: CockpitRackArt) { view.art = art }
-  /// D447: the widest status-item width seen this session (shared by every cockpit window of the process).
-  static var statusWidths = CockpitDockingBoom.WidthTracker()
   /// The last known canopy line under the boom, in points below the menu bar, and how closed the shutter is there (0-1),
   /// kept while the cockpit is away from home.
   private(set) var line: CGFloat = CockpitShellLayout.menuBarGap
   private(set) var closed: CGFloat = 0
   var pose: CockpitDockingBoom.Pose? { view.pose }
-  /// The boom follows the widest status-item width, centred on the icon, from the menu bar's bottom edge down 150 pt.
+  /// Centre the boom under the icon and position it below the menu bar.
   static func frame(icon: CGRect, width: CGFloat? = nil) -> CGRect {
-    let width = width ?? CockpitDockingBoom.width(for: icon.width)
+    let width = (width ?? CockpitDockingBoom.visibleWidth).rounded(.up)
     return CGRect(x: (icon.midX - width / 2).rounded(), y: icon.minY - CockpitDockingBoom.length,
                   width: width, height: CockpitDockingBoom.length)
   }
   /// Places the boom under `icon` and below `cockpit`, hidden inside `cockpitHidden` below its shoulder line. `line` is
   /// the attached cockpit's canopy line (screen y) when known; `slide`, `closure` and `lugShown` set the pose.
-  /// `width` overrides the widest status width (D378: the menu-bar edge anchor of a hidden item uses its own width).
+  /// `width` overrides the visible boom width for the D378 hidden-item edge anchor.
   /// `outline` (b7-owner-15): the hidden region's polygon in screen coordinates, following the canopy frame's edge.
   func update(icon: CGRect?, width own: CGFloat? = nil, cockpit: NSWindow?, hidden cockpitHidden: CGRect?, outline: [CGPoint]? = nil,
               line canopy: (y: CGFloat, closed: CGFloat)?, slide value: CGFloat, closure: CGFloat, lugShown: Bool) {
     self.icon = icon
     if let icon, let canopy, canopy.y.isFinite { line = max(0, icon.minY - canopy.y); closed = canopy.closed }
     guard let icon, let cockpit, value > 0 || closure > 0 else { panel?.orderOut(nil); orderedBelow = nil; view.pose = nil; return }
-    let widest = own ?? (Self.statusWidths.widest > 0 ? Self.statusWidths.width : CockpitDockingBoom.width(for: icon.width))
-    let frame = Self.frame(icon: icon, width: CockpitDockingBoom.drawnWidth(widest: widest))
+    let frame = Self.frame(icon: icon, width: own)
     if panel == nil {
       let made = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
       made.isOpaque = false; made.backgroundColor = .clear; made.hasShadow = false

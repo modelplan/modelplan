@@ -116,8 +116,12 @@ function today(col,m){
  const range=m.range||'today';
  const cost=approxCost(col.cost);
  const parts=(col.shared?`<span class="qtokens shared">—</span>`:col.today==null?'':`<span class="qtokens">${tok(col.today)}</span>`)+(cost?`<span class="qcost" title="${esc(t('eng.costHint'))}" aria-label="${esc(cost+' · '+t('eng.costHint'))}">${esc(cost)}</span>`:'')+(col.speed==null?'':`<span class="qaverage" aria-label="${esc(t('eng.averageAria',{n:col.speed}))}">${Math.round(col.speed)}<em> t/s</em></span>`);
- const h=todayHover(col,m),hc=h?` tabindex="0" ${hcAttrs(`range:${col.id}`,h.title,h.facts,h.basis)}`:col.quotaOnly&&!col.noUsage?` tabindex="0" ${hcAttrs(`range:${col.id}`,t('eng.quotaOnlyAria'),[],'')}`:` aria-label="${esc(t(range==='today'?'eng.todayBasis':'eng.rangeBasis'))}"`;
- return `<div class="qrow qrow-t"${hc}>${parts||(col.noUsage?`<span class="qq">${t('eng.noUsage',{r:t('eng.noUsageRange'+cap(range))})}</span>`:col.quotaOnly?`<span class="qq">${t('eng.quotaOnly')}</span><span class="qq-why">${t('eng.quotaOnlyWhy')}</span><span class="qq-go">${t('eng.quotaOnlyGo')}</span>`:'')}</div>`;}
+ if(!parts&&col.quotaOnly&&!col.noUsage){
+  const hc=hcAttrs(`range:${col.id}`,t('eng.quotaOnlyAria'),[]);
+  return `<button type="button" class="qrow qrow-t" tabindex="0" ${hc}><span class="qq">${t('eng.quotaOnly')}</span><span class="qq-why">${t('eng.quotaOnlyWhy')}</span><span class="qq-go">${t('eng.quotaOnlyGo')}</span></button>`;
+ }
+ const h=todayHover(col,m),hc=h?` tabindex="0" ${hcAttrs(`range:${col.id}`,h.title,h.facts,h.basis)}`:` aria-label="${esc(t(range==='today'?'eng.todayBasis':'eng.rangeBasis'))}"`;
+ return `<div class="qrow qrow-t"${hc}>${parts||(col.noUsage?`<span class="qq">${t('eng.noUsage',{r:t('eng.noUsageRange'+cap(range))})}</span>`:'')}</div>`;}
 // Within 48 h an expiry reads in whole hours ("40h"), under an hour in minutes.
 const expiryLeft = m => m < 60 ? `${Math.max(1,Math.round(m))}m` : `${Math.round(m/60)}h`;
 function reserve(col,m,ui){
