@@ -695,7 +695,7 @@ jobs:
       matrix:
         os:
         - macos-latest
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: native
       os: ${{ matrix.os }}
@@ -716,7 +716,7 @@ jobs:
       matrix:
         os:
         - macos-15
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: native-hosted-gui
       os: ${{ matrix.os }}
@@ -729,7 +729,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: native-owner-gui
       os: macos-latest
@@ -739,18 +739,52 @@ jobs:
   # non-head entry that gui-defer covered skips it, and modelplan-gates accepts that only when the verified covering
   # run's native-headless is green (rules.mjs coverGuiState). Anything else (gui-defer skipped, failed or own=true,
   # and every push or PR run) runs it as before: only gui-defer succeeded with own=false defers.
+  # #1436 (owner 2026-12-03): own-Mac-first for the merge queue. Probes the owner non-GUI Macs (scripts/ci-pool/select.mjs): the owner pool
+  # when one is idle, else hosted (also when MAC_OWN_FIRST=off, the owner gate does not match or MAC_CI_RUNNER_V2 is not the owner
+  # route). A pool that kept a job queued over 20 minutes sends later runs hosted. The pinned trusted-mac.yml still decides the runner.
+  mac-pool:
+    needs: [queue-scope, gui-defer]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' && (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pool: ${{ steps.pick.outputs.pool }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OWNER_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_OWN_FIRST != 'off' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}
+          OWNER_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          LABEL: modelplan-mac-nongui
+          OWNER_VALUE: owner
+          CAPACITY: ${{ vars.MAC_CI_NONGUI_CAPACITY || '2' }}
+          FALLBACK_MINUTES: ${{ vars.MAC_OWN_FIRST_FALLBACK_MINUTES || '20' }}
+          FORCE: ${{ vars.MAC_OWN_FIRST == 'off' && 'hosted' || '' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+        run: node scripts/ci-pool/select.mjs
+
   native-headless:
     name: native-headless (macos-latest)
-    needs: [queue-scope, pr-scope, gui-defer]
+    needs: [queue-scope, pr-scope, gui-defer, mac-pool]
     if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: native-headless
-      os: macos-latest
+      os: ${{ github.event_name == 'merge_group' && needs.mac-pool.outputs.pool != 'owner' && 'macos-hosted' || 'macos-latest' }}
 
   runner-probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}
       os: macos-latest

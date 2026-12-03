@@ -69,14 +69,48 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  transport:
+  # #1436 (owner 2026-12-03): own-Mac-first for the merge queue. Probes the owner non-GUI Macs (scripts/ci-pool/select.mjs): the owner pool
+  # when one is idle, else hosted (also when MAC_OWN_FIRST=off, the owner gate does not match or MAC_CI_RUNNER_V2 is not the owner
+  # route). A pool that kept a job queued over 20 minutes sends later runs hosted. The pinned trusted-mac.yml still decides the runner.
+  mac-pool:
     needs: queue-scope
+    if: ${{ github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pool: ${{ steps.pick.outputs.pool }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OWNER_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_OWN_FIRST != 'off' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}
+          OWNER_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          LABEL: modelplan-mac-nongui
+          OWNER_VALUE: owner
+          CAPACITY: ${{ vars.MAC_CI_NONGUI_CAPACITY || '2' }}
+          FALLBACK_MINUTES: ${{ vars.MAC_OWN_FIRST_FALLBACK_MINUTES || '20' }}
+          FORCE: ${{ vars.MAC_OWN_FIRST == 'off' && 'hosted' || '' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+        run: node scripts/ci-pool/select.mjs
+
+  transport:
+    needs: [queue-scope, mac-pool]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
     with:
       task: transport
-      os: ${{ matrix.os }}
+      os: ${{ matrix.os == 'macos-15' && needs.mac-pool.outputs.pool == 'owner' && 'macos-latest' || matrix.os }}

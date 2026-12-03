@@ -154,18 +154,23 @@ export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
-  const canUseOwner = label !== "modelplan-mac-gui" ||
-    (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
+  // #1436: the non-GUI pool (merge-queue transport, sequences, native-headless) is owner-first only when the caller says the
+  // pinned route admits it (OWNER_ELIGIBLE) and the owner runner mode is on; any doubt, including a selector error, is hosted
+  // there, because an owner job that no runner takes would sit in the queue. The older pools keep their owner default.
+  const nonGui = label === "modelplan-mac-nongui";
+  const canUseOwner = nonGui
+    ? env.OWNER_ELIGIBLE === "true" && env.OWNER_RUNNER_MODE?.toLowerCase() === "self-hosted"
+    : label !== "modelplan-mac-gui" || (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
   let result;
   try {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? {} : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
       result = decide({ ...opts, jobs });
     }
   } catch (e) {
-    result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
+    result = nonGui ? { pool: "hosted", reason: `selector error, using hosted: ${String(e.message).slice(0, 160)}` } : { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
   }
   let manifest = null, partitionAligned = true;
   if (env.GUI_CLASSES !== undefined) {

@@ -95,11 +95,11 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
-| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436) |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
-| `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min |
+| `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436) |
+| `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436) |
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -172,6 +172,34 @@ place. modelplan-gates accepts the group only with that recorded job (and `nativ
 recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
 another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
+## Own-Mac-first for the merge queue (#1436, owner 2026-12-03)
+
+The hosted macOS pool allows five concurrent jobs, so a merge group's Mac jobs queued for 40+ minutes while the owner's
+Macs sat idle. In the merge queue only, `transport`, `sequences` and `native-headless` now go to the owner's non-GUI
+Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
+
+- **Route.** `trusted-mac.yml` admits those three tasks on a `merge_group` run of a `gh-readonly-queue/main/` branch
+  behind `vars.MAC_OWN_FIRST != 'off'`, with the owner identity gate (`guanbear`, repository) and
+  `MAC_CI_RUNNER_V2 == 'self-hosted'` unchanged and only the non-GUI label (never the GUI Mac, D94). It was not admitted
+  before: this needs the new pin, which the owner adds to the `modelplan-mac` runner group (see "Admission boundary").
+- **Pick.** `u4b-engine-client.yml`, `u6-engine-store-core.yml` and `desktop.yml` each start a hosted-Linux `mac-pool` job in a
+  merge group (`scripts/ci-pool/select.mjs`, `LABEL=modelplan-mac-nongui`). It answers `owner` only when the owner gate and
+  `MAC_CI_RUNNER_V2` match, `MAC_OWN_FIRST` is not `off` and a non-GUI slot is free by job count
+  (`MAC_CI_NONGUI_CAPACITY`, default 2); otherwise, or on any selector error, `hosted`. If a job waited more than
+  `MAC_OWN_FIRST_FALLBACK_MINUTES` (default 20) for `modelplan-mac-nongui`, later runs go hosted. Hosted is the direction
+  that always gets a runner eventually, so no pick can park a group on an owner Mac that does not exist.
+- **os values.** The caller passes `macos-latest` for the owner branch of `native-headless` and `transport`/`sequences`
+  and keeps `macos-15` for their hosted leg; `native-headless` uses `macos-hosted` (no clause matches it, so it takes the
+  final hosted `macos-latest` branch) and keeps the job name `native-headless (macos-latest)`. The macOS 14 runtime
+  artifact step accepts both values.
+- **Limit.** A job already queued on an owner Mac cannot move to hosted inside the same run (GitHub cancels runs, not jobs),
+  so the 20 minute fallback is applied when the next run picks, not by re-queueing a started group.
+- **Turn off.** `gh variable set MAC_OWN_FIRST -R modelplan/modelplan --body off` puts every queue Mac job back on hosted
+  from the next group (the route clause and the probe both read it); delete the variable or set another value to turn it on again.
+  Pull requests, pushes and dispatches are unchanged: the GUI legs keep their own selector (`gui-pool`).
+- **Pin.** The change is in `trusted-mac.yml` at `fa01fb82b7624bdfc0fded31df29b6682b186170`; every caller uses that one pin, and the PR must be merged with a
+  merge commit so the pinned commit stays reachable.
+
 ## Ordinary owner Macs for headless workflows
 
 `MAC_CI_NONGUI=enabled` (owner D62, 2026-11-08) moves the `u11-native` task of `trusted-mac.yml` to the
@@ -231,8 +259,9 @@ and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merg
 `merge_group` has no paths filter, and skips the jobs when the group changes none
 of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
-pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
-group, and `native-headless` hosted like every other event (D198; D246 reverted). D524 (2026-11-30): in the queue
+pinned `trusted-mac.yml` routes the GUI tasks of a `merge_group` run to the self-hosted
+group, and `native-headless` hosted like every other event (D198; D246 reverted), except that #1436 sends the queue's
+`native-headless`, `transport` and `sequences` to the owner non-GUI Macs first ("Own-Mac-first for the merge queue" below). D524 (2026-11-30): in the queue
 `native-headless` runs once per group window, on the head, like the GUI leg: `needs: gui-defer`, and a non-head entry
 that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
 (`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the

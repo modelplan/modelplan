@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+// #1436 (owner 2026-12-03): merge-queue non-GUI Mac jobs go to the owner non-GUI Macs first. Selector behaviour and the
+// wiring in trusted-mac.yml and its callers.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { main } from "../ci-pool/select.mjs";
+
+const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
+const L = "modelplan-mac-nongui";
+const jobBody = (text, name) => text.split("\n  " + name + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+
+async function pick(t, env, jobs, ok = true) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-first-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "output");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!ok) return { ok: false, status: 503 };
+    const u = new URL(url);
+    if (u.pathname.endsWith("/jobs")) return { ok: true, json: async () => ({ jobs }) };
+    if (u.searchParams.get("status") === "queued") return { ok: true, json: async () => ({ total_count: 1, workflow_runs: [{ id: 7 }] }) };
+    return { ok: true, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+  });
+  await main({ LABEL: L, OWNER_VALUE: "owner", OWNER_ELIGIBLE: "true", OWNER_RUNNER_MODE: "self-hosted", CAPACITY: "2", FALLBACK_MINUTES: "20", OWN_RUN_ID: "99", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic", ...env });
+  return /^pool=(\w+)$/m.exec(fs.readFileSync(output, "utf8"))[1];
+}
+const j = (status, minutesAgo = 1) => ({ status, labels: ["self-hosted", L], created_at: new Date(Date.now() - minutesAgo * 60000).toISOString(), run_id: 7 });
+
+test("non-GUI pool: owner only when eligible, the owner mode is on and a slot is free", async (t) => {
+  assert.equal(await pick(t, {}, []), "owner");
+  assert.equal(await pick(t, { OWNER_ELIGIBLE: "false" }, []), "hosted", "owner gate does not match");
+  assert.equal(await pick(t, { OWNER_RUNNER_MODE: "" }, []), "hosted", "MAC_CI_RUNNER_V2 is not the owner route");
+  assert.equal(await pick(t, { FORCE: "hosted" }, []), "hosted", "MAC_OWN_FIRST=off forces hosted");
+  assert.equal(await pick(t, {}, [j("in_progress"), j("queued")]), "hosted", "both slots are taken");
+});
+
+test("non-GUI pool: a job queued over 20 minutes, or a selector error, means hosted, never a silent owner queue", async (t) => {
+  assert.equal(await pick(t, {}, [j("queued", 25)]), "hosted");
+  assert.equal(await pick(t, {}, [j("queued", 5)]), "owner", "a recent queue does not trip the fallback while a slot is free");
+  assert.equal(await pick(t, {}, [], false), "hosted");
+});
+
+test("trusted-mac.yml: merge-queue transport, sequences and native-headless take the non-GUI label behind MAC_OWN_FIRST, owner gate unchanged", () => {
+  const route = /runs-on: (\$\{\{ .* \}\})\n/.exec(read(".github/workflows/trusted-mac.yml"))[1];
+  const clause = "(vars.MAC_OWN_FIRST != 'off' && (inputs.task == 'transport' || inputs.task == 'sequences' || inputs.task == 'native-headless') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))";
+  assert.ok(route.includes(clause));
+  assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (vars.MAC_OWN_FIRST != 'off' && github.event_name == 'merge_group'))"));
+  // The event clause sits inside the same conjunction as the owner identity gate and MAC_CI_RUNNER_V2.
+  const owner = route.split("|| (inputs.os == 'ubuntu-latest'")[0];
+  assert.ok(owner.indexOf("github.actor_id == '11829005'") < owner.indexOf(clause));
+  assert.ok(owner.indexOf(clause) < owner.indexOf("vars.MAC_CI_RUNNER_V2 == 'self-hosted'"));
+  assert.ok(!owner.includes("pull_request_target"));
+  // Only the tasks named in the clause can take the non-GUI label in the queue; GUI tasks keep the GUI label.
+  assert.ok(route.includes("(inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]'"));
+  assert.ok(route.includes("macos-hosted") === false, "macos-hosted is simply an unmatched os: the final hosted branch");
+  const text = read(".github/workflows/trusted-mac.yml");
+  assert.match(jobBody(text, "native-headless"), /name: native-headless \(\$\{\{ inputs\.os == 'macos-hosted' && 'macos-latest' \|\| inputs\.os \}\}\)/);
+  assert.equal(text.match(/if: \$\{\{ inputs\.os == 'macos-latest' \|\| inputs\.os == 'macos-hosted' \}\}/g).length, 2, "the macOS 14 runtime artifact is kept on the hosted branch");
+});
+
+test("callers: a mac-pool probe feeds os, hosted unless the pool says owner, one pin everywhere", () => {
+  for (const [file, job, needs] of [["u4b-engine-client.yml", "transport", "queue-scope"], ["u6-engine-store-core.yml", "sequences", "queue-scope"], ["desktop.yml", "native-headless", "[queue-scope, gui-defer]"]]) {
+    const text = read(".github/workflows/" + file);
+    const pool = jobBody(text, "mac-pool");
+    assert.ok(pool.includes("needs: " + needs + "\n"), file);
+    assert.match(pool, /runs-on: ubuntu-latest\n/);
+    assert.match(pool, /LABEL: modelplan-mac-nongui\n/);
+    assert.match(pool, /FALLBACK_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_FALLBACK_MINUTES \|\| '20' \}\}/);
+    assert.match(pool, /FORCE: \$\{\{ vars\.MAC_OWN_FIRST == 'off' && 'hosted' \|\| '' \}\}/);
+    assert.match(pool, /OWNER_ELIGIBLE: .*vars\.MAC_OWN_FIRST != 'off' && github\.actor_id == '11829005' && github\.actor == 'guanbear' && github\.triggering_actor == 'guanbear' && github\.event_name == 'merge_group'/);
+    assert.doesNotMatch(pool, /secrets\./);
+    assert.match(jobBody(text, job), /needs: \[[^\]]*mac-pool\]/);
+  }
+  assert.match(read(".github/workflows/u4b-engine-client.yml"), /os: \$\{\{ matrix\.os == 'macos-15' && needs\.mac-pool\.outputs\.pool == 'owner' && 'macos-latest' \|\| matrix\.os \}\}/);
+  assert.match(read(".github/workflows/desktop.yml"), /os: \$\{\{ github\.event_name == 'merge_group' && needs\.mac-pool\.outputs\.pool != 'owner' && 'macos-hosted' \|\| 'macos-latest' \}\}/);
+});
