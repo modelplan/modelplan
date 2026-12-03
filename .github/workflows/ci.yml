@@ -161,7 +161,7 @@ jobs:
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
     needs: queue-reuse
-    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-reuse.outputs.mac == 'true' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
     permissions:
       contents: read
       actions: read

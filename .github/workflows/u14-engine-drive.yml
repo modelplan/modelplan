@@ -66,7 +66,7 @@ jobs:
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
     permissions:
       contents: read
       actions: read
@@ -78,7 +78,7 @@ jobs:
 
   engine-drive:
     needs: [queue-scope, mac-tail]
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     strategy:
       fail-fast: false
       matrix:

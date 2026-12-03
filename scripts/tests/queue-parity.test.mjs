@@ -235,6 +235,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     writeFileSync(join(repo, "base.txt"), "a");
     sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "base");
     const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
     const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };

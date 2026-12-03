@@ -938,7 +938,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, WINDOW_BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

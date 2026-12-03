@@ -3,7 +3,9 @@
 // legs are covered by a later group the gate re-verifies.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as M from "../merge-gates/mac-tail.mjs";
@@ -98,19 +100,18 @@ function stub({ queues = [[]], runs = () => [], compare = {}, jobs = {}, mainRul
   };
 }
 const AHEAD = { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } };
-const touching = (n) => ({ [n]: [{ filename: "cli/x.go" }] });
 async function runDefer(gh, over = {}) {
   let t = Date.parse("2026-12-03T09:33:30Z");
   const slept = [];
   const r = await M.defer({ gh, repo: REPO, sha: SHA1, runId: 901, ref: REF, workflow: WF, readOwn: async () => true,
-    prTouches: async (n) => (await gh.all(`/pulls/${n}/files`)).some((f) => /^cli\//.test(f.filename)),
+    readWindow: async () => true,
     now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, deadlineMs: 10 * 60000, intervalMs: 90000, settleMs: 60000, ...over });
   return { ...r, polls: slept.length };
 }
 
-test("defer: an entry whose own diff touches no watched path runs nothing", async () => {
+test("defer: an entry whose own diff and group window touch no watched path runs nothing", async () => {
   const gh = stub();
-  const r = await runDefer(gh, { readOwn: async () => false });
+  const r = await runDefer(gh, { readOwn: async () => false, readWindow: async () => false });
   assert.equal(r.mac, false);
   assert.equal(gh.calls.length, 0, "no API call needed");
 });
@@ -119,11 +120,10 @@ test("defer: the last entry that needs the legs runs them after the settle time;
   const tail = await runDefer(stub({ queues: [[entry(1234, 1, "MERGEABLE"), entry(1302, 2)]] }));
   assert.equal(tail.mac, true, tail.why);
   assert.equal(tail.polls, 1, "waits out the settle before deciding");
-  // Later entries that touch nothing watched (or are outside the build window) do not cover it.
-  const quiet = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2), entry(1307, 3, "QUEUED")]], files: { 1306: [{ filename: "docs/a.md" }], 1307: touching(1307)[1307] && touching(1307) } }));
-  assert.equal(quiet.mac, true, quiet.why);
-  // An unreadable file list counts as "does not cover": this entry runs its own legs.
-  assert.equal((await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2)]] }))).mac, true);
+  // A later entry whose run already finished without covering this one (it failed) does not hold it back.
+  const finished = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]],
+    runs: () => [coverRun({ conclusion: "failure" })], compare: AHEAD, jobs: { 902: ranJobs } }));
+  assert.equal(finished.mac, true, finished.why);
   // Queue unreadable three times, not a queue branch, own diff unreadable: today's behaviour, own legs.
   const down = await runDefer(stub({ queues: [[]], graphqlFail: 9 }));
   assert.equal(down.mac, true); assert.match(down.why, /unreadable/);
@@ -133,7 +133,7 @@ test("defer: the last entry that needs the legs runs them after the settle time;
 
 test("defer: an earlier entry is covered by a later group that contains it and ran its legs green", async () => {
   const later = coverRun({ status: "in_progress", conclusion: null });
-  const gh = stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], files: touching(1306),
+  const gh = stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]],
     runs: (poll) => [poll >= 3 ? coverRun() : later], compare: AHEAD, jobs: { 902: ranJobs } });
   const r = await runDefer(gh);
   assert.equal(r.mac, false, r.why);
@@ -141,21 +141,45 @@ test("defer: an earlier entry is covered by a later group that contains it and r
   assert.equal(r.cover.id, 902);
   assert.equal(gh.calls.filter((c) => c.startsWith("/compare/")).length, 1, "containment is asked once per commit");
   // Not containing: never covered, still waiting on a pending later entry: fails at the deadline.
-  const apart = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], files: touching(1306),
+  const apart = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]],
     runs: () => [later], compare: { [SHA3]: { status: "diverged", ahead_by: 1, behind_by: 1 } }, jobs: { 902: ranJobs } }));
   assert.equal(apart.fail, true);
   assert.match(apart.why, /no verified covering run of .*u14-engine-drive\.yml within 10 min/);
   // The later run finished green but ran no macOS legs (it was covered itself): not a cover, and it is finished, so this entry runs.
-  const hollow = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], files: touching(1306),
+  const hollow = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]],
     runs: () => [coverRun()], compare: AHEAD, jobs: { 902: coveredJobs } }));
   assert.equal(hollow.mac, true, hollow.why);
 });
 
+test("defer: a tail whose own diff touches nothing still runs the legs for an earlier entry's changes, which covers it (D488 interaction)", async () => {
+  // Two-entry group: entry 1 (#1302) changes watched (desktop) paths, the tail (#1306) changes docs only.
+  const TAIL_SHA = SHA3;
+  const tailRef = `refs/heads/gh-readonly-queue/main/pr-1306-${SHA2}`;
+  const queue = [[entry(1302, 1, "AWAITING_CHECKS", SHA1), entry(1306, 2, "AWAITING_CHECKS", TAIL_SHA)]];
+  const tail = await runDefer(stub({ queues: queue }), { sha: TAIL_SHA, runId: 902, ref: tailRef, readOwn: async () => false, readWindow: async () => true });
+  assert.equal(tail.mac, true, tail.why);
+  assert.match(tail.why, /tail of a window/);
+  // Entry 1 is covered by the tail's run (it contains entry 1 and ran its legs), never waiting for the deadline.
+  const one = await runDefer(stub({ queues: queue, runs: () => [coverRun({ head_branch: tailRef })], compare: AHEAD, jobs: { 902: ranJobs } }),
+    { readOwn: async () => true, readWindow: async () => true });
+  assert.equal(one.mac, false, one.why);
+  assert.equal(one.covered, true);
+  assert.equal(one.polls, 0, "found at once");
+  // A middle entry with nothing of its own runs nothing: the later group covers the window. A docs-only window runs nothing.
+  const mid = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2)]] }), { readOwn: async () => false });
+  assert.equal(mid.mac, false); assert.match(mid.why, /later group covers/);
+  const none = await runDefer(stub(), { readOwn: async () => false, readWindow: async () => false });
+  assert.equal(none.mac, false);
+  // Rollout: before main's gate verifies covers, only an entry's own diff runs the legs (today's behaviour).
+  const old = await runDefer(stub({ queues: queue, mainRules: "export const X = 1;\n" }), { sha: TAIL_SHA, runId: 902, ref: tailRef, readOwn: async () => false });
+  assert.equal(old.mac, false);
+});
+
 test("defer: when the later entry fails or leaves, this entry runs its own legs; leaving the queue uncovered fails", async () => {
-  const failed = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], files: touching(1306),
+  const failed = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]],
     runs: () => [coverRun({ conclusion: "failure" })], compare: AHEAD, jobs: { 902: ranJobs } }));
   assert.equal(failed.mac, true, failed.why);
-  const removed = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2)], [entry(1302, 1)]], files: touching(1306) }));
+  const removed = await runDefer(stub({ queues: [[entry(1302, 1), entry(1306, 2)], [entry(1302, 1)]] }));
   assert.equal(removed.mac, true, removed.why);
   const gone = await runDefer(stub({ queues: [[entry(1306, 1)]] }));
   assert.equal(gone.fail, true);
@@ -163,7 +187,7 @@ test("defer: when the later entry fails or leaves, this entry runs its own legs;
 });
 
 test("defer: no deferral until main's gate carries the marker", async () => {
-  const waits = { queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], files: touching(1306), runs: () => [coverRun()], compare: AHEAD, jobs: { 902: ranJobs } };
+  const waits = { queues: [[entry(1302, 1), entry(1306, 2, "AWAITING_CHECKS", SHA3)]], runs: () => [coverRun()], compare: AHEAD, jobs: { 902: ranJobs } };
   const none = await runDefer(stub({ ...waits, mainRules: "export const NOTHING = 1;\n" }));
   assert.equal(none.mac, true); assert.match(none.why, /cannot verify a macOS cover yet/);
   assert.equal((await runDefer(stub({ ...waits, mainRules: null }))).mac, true, "main's rules unreadable");
@@ -199,4 +223,31 @@ test("workflows: every macOS-bearing queue workflow calls mac-tail and its macOS
     assert.match(body, /needs: \[queue-scope, pr-ref, pr-scope, gui-defer\]/, id);
     assert.match(body, /\(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)/, id);
   }
+});
+
+test("desktop.yml queue-scope judges the group window: a docs-only tail above a desktop-changing entry still runs the legs", () => {
+  const text = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const at = text.indexOf("\n  queue-scope:\n");
+  const step = text.slice(at).split("\n      - id: scope\n")[1];
+  const lines = step.split("\n"), r = lines.findIndex((l) => /^        run: \|$/.test(l));
+  const body = [];
+  for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const repo = mkdtempSync(join(tmpdir(), "queue-scope-"));
+  const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
+  sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
+  const commit = (f) => { mkdirSync(join(repo, f, ".."), { recursive: true }); writeFileSync(join(repo, f), String(Math.random())); sh("git", "add", "-A"); sh("git", "commit", "-qm", f); };
+  commit("README.txt");
+  sh("git", "update-ref", "refs/remotes/origin/main", "HEAD");
+  commit("desktop/native/ModelPlanCockpitWeb/a.swift");      // entry 1 (its own queue commit)
+  const base = sh("git", "rev-parse", "HEAD");               // the tail's merge_group.base_sha
+  commit("docs/note.txt");                                    // the tail: docs only
+  const out = join(repo, "out.txt"); writeFileSync(out, "");
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
+  assert.equal(x.status, 0, x.stderr + x.stdout);
+  const o = readFileSync(out, "utf8");
+  assert.match(o, /^gui=true$/m, "the tail runs the GUI share for the earlier entry's desktop change");
+  assert.match(o, /^hosted=true$/m);
+  assert.match(o, /^run=true$/m);
+  assert.doesNotMatch(o, /=false/);
 });
