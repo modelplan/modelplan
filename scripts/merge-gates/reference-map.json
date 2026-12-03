@@ -351,16 +351,6 @@
             "sha": "fd98328",
             "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
           }
-        },
-        "pricing": {
-          "paths": [
-            "^cli/internal/cost/deepseek[^/]*\\.go$"
-          ],
-          "primary": {
-            "app": "Pulse",
-            "sha": "fd98328",
-            "file": "Sources/Pulse/Providers/DeepSeekBalanceBasis.swift"
-          }
         }
       }
     },
