@@ -80,6 +80,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: "source-policy: i18n pairs (D18)"
+        if: ${{ !cancelled() }}
+        run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
       - name: "source-policy: workflow policy tests"
         if: ${{ !cancelled() }}
         env:

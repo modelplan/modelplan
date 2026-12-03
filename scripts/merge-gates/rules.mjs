@@ -952,7 +952,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1061,7 +1061,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
-  if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
+  // D547 (owner 2026-12-03): the PR head is never held for a PR GUI run; a failed one that exists is reported as a note only.
+  // macrevb-1451-2: the required text comes first in the status and the info last; the GUI advisory leads the info so the
+  // 140-character cut drops other notes before it.
+  if (gui?.state === FAILURE) notes.unshift(gui.why);
+  if (guiMapError) notes.unshift(guiMapError);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
   // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
@@ -1069,8 +1073,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // already held back by ciState above. A data-sync PR never touches desktop/native.
   if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
-  // D481: after mac-compile, because the coordinator dispatches the PR GUI run only once mac-compile passed.
-  if (gui && gui.state !== SUCCESS) return res(PENDING, say(gui.why), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
@@ -1210,9 +1212,11 @@ export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
-// ---- PR GUI leg (D481, owner 2026-11-27) ----
-// A ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needs a successful PR GUI run
-// at its exact head before this gate passes: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
+// ---- PR GUI leg (D481, owner 2026-11-27; no longer required, D547 2026-12-03) ----
+// D547: native GUI test classes run only in the merge queue (group tail, D488). evaluatePr no longer requires a PR GUI run; a
+// failed one is shown as an info note. The manual run below (label needs-pr-gui) and prGuiState stay for that report.
+// Formerly: a ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needed a successful PR GUI run
+// at its exact head before this gate passed: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
 // sha=<head>, titled "desktop PR GUI #<n> @ <head>" (desktop.yml run-name; the runs API carries no inputs, so the title
 // binds the run to the head, as mac-compile.yml's title does). It runs only the mapped classes, through the pinned
 // trusted-mac.yml (`gui_classes`). PRs with no mapped class are unaffected; the merge queue still runs the whole share.
@@ -1275,24 +1279,50 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
-  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
-  for (const s of steps) {
-    const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
-  }
-  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
-  // PRs still set them aside (hosted legs never start on a pull request).
+// One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+// PRs still set them aside (hosted legs never start on a pull request).
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
   const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
   }
-  if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  return ci;
+}
+
+// members: the queue commits below the group head, one per earlier PR of the group in queue order ({ pr, sha, queueRuns,
+// queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
+// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
+// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
+// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
+// That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
+// it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
+// merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
+  if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
+  for (const s of steps) {
+    const n = `#${s.pr}`;
+    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+  }
+  const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
+  const memberState = (m, i) => {
+    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now });
+    if (ci.state !== SUCCESS) return ci;
+    const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
+    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
+  };
+  const legs = [
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
+  ];
+  const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
+  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
@@ -1300,6 +1330,28 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+}
+
+// macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the
+// run's head sha), and an entry's completion re-evaluates the heads stacked on it (evaluate.mjs fromRun), so a head can be
+// evaluated by its own event and by an earlier entry's event at once. Commit-status writes are last-writer-wins: a writer
+// that read the entry as pending could land its write after a fresher writer's success and leave the head pending with
+// no event left to fix it. So every writer reads the evidence again after its own write and writes again while the state
+// changed. Whichever write lands last, its writer's next read starts after it, so after every other writer's write and the
+// read behind it, and sees evidence at least as new; a stale write is then corrected by that writer itself.
+// evaluate() -> { state, ... } or null (nothing to post: skipped); write(result) posts it. Returns the last written result.
+export const SETTLE_ROUNDS = 3;
+export async function postSettled(evaluate, write, rounds = SETTLE_ROUNDS) {
+  let last = await evaluate();
+  if (!last) return null;
+  await write(last);
+  for (let i = 0; i < rounds; i++) {
+    const again = await evaluate();
+    if (!again || again.state === last.state) return last;
+    await write(again);
+    last = again;
+  }
+  return last;
 }
 
 export function description(text) {
