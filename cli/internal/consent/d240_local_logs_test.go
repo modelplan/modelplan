@@ -13,7 +13,8 @@ import (
 func TestD240AutoLocalLogScopesAreLocalLogsOnly(t *testing.T) {
 	s := Empty()
 	got := AutoLocalLogScopes(s, map[string]bool{"gemini": true, "kiro": true, "antigravity": true, "minimax": true, "opencode": true, "cursor": true})
-	want := []string{ScopeCursorLocalHistory, ScopeGeminiLocalHistory}
+	// Kiro: its local session headers are a local-log scope like Gemini's; its runtime usage is not.
+	want := []string{ScopeCursorLocalHistory, ScopeGeminiLocalHistory, ScopeKiroLocalHistory}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("auto scopes = %v, want %v", got, want)
 	}

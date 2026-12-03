@@ -187,7 +187,7 @@ func TestHistoryConsentProviderGateAndUnsafePaths(t *testing.T) {
 	if r.Availability != "denied" {
 		t.Fatal(r)
 	}
-	for _, tool := range []string{"amp", "droid", "kimi", "copilot", "grok", "qwen", "gemini"} {
+	for _, tool := range []string{"amp", "droid", "kiro", "kimi", "copilot", "grok", "qwen", "gemini"} {
 		for _, rel := range []string{"oauth_creds.json", "auth.json", "settings.json", "history.jsonl", "credentials/token.json"} {
 			if historyAllowed(tool, rel) {
 				t.Fatal(tool, rel)

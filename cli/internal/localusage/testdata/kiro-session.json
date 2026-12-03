@@ -1,0 +1,15 @@
+{
+  "session_id": "private-session-canary",
+  "cwd": "/private/project-canary",
+  "session_state": {
+    "rts_model_state": {"model_info": {"model_id": "claude-sonnet-4.5"}},
+    "conversation_metadata": {
+      "user_turn_metadatas": [
+        {"input_token_count": 120, "output_token_count": 30, "end_timestamp": 1792750000, "message_ids": ["private-message-canary"], "context_window_tokens": 200000, "context_usage_percentage": 55.5},
+        {"input_token_count": 10, "output_token_count": 0, "end_timestamp": 1792750600000},
+        {"input_token_count": 0, "output_token_count": 0, "end_timestamp": 1792750000},
+        {"end_timestamp": 1792750000}
+      ]
+    }
+  }
+}

@@ -48,7 +48,7 @@ func compileDefinitions() []ScopeDefinition {
 		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
 		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
 		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
-		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
+		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory, ScopeKiroLocalHistory,
 	} {
 		tool, path, _ := strings.Cut(id, ".")
 		d := ScopeDefinition{ID: id, Tool: tool}
@@ -132,7 +132,7 @@ func ValidScope(id string) bool {
 // bridge route; they do not prove access to a native saved-login path.
 func schemaOneScopes(tool string, r Record) []string {
 	var ids []string
-	local := map[string]string{"claude": ScopeClaudeLocalHistory, "codex": ScopeCodexLocalHistory, "gemini": ScopeGeminiLocalHistory, "grok": ScopeGrokLocalHistory, "kimi": ScopeKimiLocalHistory, "copilot": ScopeCopilotLocalHistory, "zai": ScopeZaiLocalHistory, "opencodego": ScopeOpenCodeGoLocalHistory, "amp": ScopeAmpLocalHistory, "droid": ScopeDroidLocalHistory, "qwen": ScopeQwenLocalHistory}
+	local := map[string]string{"claude": ScopeClaudeLocalHistory, "codex": ScopeCodexLocalHistory, "gemini": ScopeGeminiLocalHistory, "grok": ScopeGrokLocalHistory, "kimi": ScopeKimiLocalHistory, "copilot": ScopeCopilotLocalHistory, "zai": ScopeZaiLocalHistory, "opencodego": ScopeOpenCodeGoLocalHistory, "amp": ScopeAmpLocalHistory, "droid": ScopeDroidLocalHistory, "qwen": ScopeQwenLocalHistory, "kiro": ScopeKiroLocalHistory}
 	if id := local[tool]; id != "" {
 		ids = append(ids, id)
 	}

@@ -1,0 +1,1 @@
+The CLI can now read the tokens Kiro records per turn and per model from its local session files, once you allow the new Kiro local-history reading. A model Kiro names that ModelPlan does not list yet is shown by its name, never as unknown.
