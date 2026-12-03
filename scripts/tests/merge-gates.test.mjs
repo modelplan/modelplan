@@ -1973,8 +1973,24 @@ const gjob = (name, conclusion = "success") => ({ name, conclusion });
 const guiJobs = [gjob("gui-scope"), gjob("native (macos-latest) / native (macos-latest)")];
 // What a green run's gui-scope recorded (the notice evaluate.mjs reads back): by default exactly the ring PR's classes.
 const ringRecord = R.requiredGuiClasses([RING], [guiMap]).join(",");
-const evalGui = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null } = {}) =>
+const evalGate = ({ files = [file(RING)], runs = greenCi, statuses = [compileOk], maps = [guiMap], p = pr(), comments = [comment(v("merge", H, "macrev2"))], ownerGui = null } = {}) =>
   R.evaluatePr({ pr: p, items: R.feed(comments, []), files, runs, statuses, verifiedEdge: () => false, conf, guiMaps: maps, ownerGui });
+
+// D547: the detailed PR GUI run judgement (prGuiState) is informational now; these helpers test it directly.
+const evalGui = ({ files = [file(RING)], runs = greenCi, maps = [guiMap], p = pr(), ownerGui = null } = {}) => {
+  const guiClasses = R.requiredGuiClasses(files.map((f) => f.filename), maps, { truncated: files.length >= R.FILE_LIST_LIMIT });
+  return guiClasses.length ? { ...R.prGuiState(runs, p, guiClasses, R.requiredGuiClasses([], maps, { truncated: true }), ownerGui), guiClasses } : { state: R.SUCCESS, why: "no class", guiClasses };
+};
+
+test("D547: a PR head is never held for a PR GUI run; a failed one is only an info note", () => {
+  const ok = evalGate();
+  assert.equal(ok.state, R.SUCCESS, "no PR GUI run exists: not pending");
+  assert.ok(ok.guiClasses.includes("app-integration:D65ZeroQuotaTests"));
+  for (const runs of [[guiRun(null, 50, "in_progress")], [guiRun("cancelled")], [guiRun("success")]]) assert.equal(evalGate({ runs: [...greenCi, ...runs] }).state, R.SUCCESS);
+  const failed = evalGate({ runs: [...greenCi, guiRun("failure")] });
+  assert.equal(failed.state, R.SUCCESS);
+  assert.match(failed.why, /PR GUI run failure/);
+});
 
 test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its recorded classes include no ownerGui class", () => {
   const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
@@ -2124,16 +2140,16 @@ test("D481: PRs with no mapped class, drafts and maps-off are unaffected; a PR G
   assert.equal(evalGui({ files: [file("desktop/native/ModelPlanDock/README.md")] }).state, R.SUCCESS, "native but unmapped");
   assert.equal(evalGui({ maps: null }).state, R.SUCCESS, "no map given");
   assert.equal(evalGui({ maps: [] }).state, R.SUCCESS);
-  assert.match(evalGui({ p: pr({ draft: true }) }).why, /^draft/);
+  assert.match(evalGate({ p: pr({ draft: true }) }).why, /^draft/);
   // mac-compile is reported first: the coordinator dispatches the PR GUI run only after it passed.
-  assert.match(evalGui({ statuses: [] }).why, /^waiting for mac-compile at this head/);
+  assert.match(evalGate({ statuses: [] }).why, /^waiting for mac-compile at this head/);
   // The PR's pull_request desktop run failed: a newer green PR GUI run (same workflow) must not displace it in ciState.
   const prDesktopRed = run(".github/workflows/desktop.yml", "failure", 40);
-  const r = evalGui({ runs: [...greenCi, prDesktopRed, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] });
+  const r = evalGate({ runs: [...greenCi, prDesktopRed, guiRun("success", 50, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] });
   assert.equal(r.state, R.FAILURE);
   assert.match(r.why, /desktop\.yml failure/);
   // ... and a failed PR GUI run is reported as such, not as a desktop CI failure; an unrequired one is ignored.
-  assert.match(evalGui({ runs: [...greenCi, run(".github/workflows/desktop.yml", "success", 40), guiRun("failure", 50)] }).why, /^PR GUI run failure/);
+  assert.match(evalGate({ runs: [...greenCi, run(".github/workflows/desktop.yml", "success", 40), guiRun("failure", 50)] }).why, /PR GUI run failure/);
   assert.equal(evalGui({ files: [file("scripts/tool.mjs")], runs: [...greenCi, guiRun("failure", 50)] }).state, R.SUCCESS);
   // A cut-off file list could hide a mapped path: every mapped class is required.
   const many = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`));
