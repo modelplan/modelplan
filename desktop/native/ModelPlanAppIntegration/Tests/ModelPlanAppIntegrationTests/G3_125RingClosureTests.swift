@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 import ModelPlanDock
 
-/// G3-125 / Pulse v1.12.4 `Sources/Pulse/Panel/UsageRingView.swift`:
+/// G3-125, b9-owner-79 / Pulse v1.12.4 `Sources/Pulse/Panel/UsageRingView.swift`:
 /// Pulse trims a Circle and strokes it with round caps. At radius 20 and width 2.6,
 /// the missing 1% segment is shorter than the caps, so a 99% ring is visually closed;
 /// 100% is an explicitly closed circle, never an open arc with coincident butt caps.
@@ -31,7 +31,7 @@ import ModelPlanDock
             "outer": ["radius": radius, "width": lineWidth, "minimumVisibleFraction": 0, "opacity": 1],
             "inner": ["radius": 14, "width": 1.2, "minimumVisibleFraction": 0, "opacity": 1],
             "clock": ["radius": 9, "dotRadius": 1, "backWidth": 1, "positions": 12],
-            "notchWidth": 0, "caseInnerRadius": 4, "singleWindowCaseInnerRadius": 4,
+            "notchWidth": 3, "caseInnerRadius": 4, "singleWindowCaseInnerRadius": 4,
             "showsReadout": false, "fallbackVendorName": false
         ]
         func ink(_ r: Double, _ g: Double, _ b: Double) -> [String: Double] {
@@ -72,16 +72,17 @@ import ModelPlanDock
         return coloured
     }
 
-    func testNinetyNineAndOneHundredPercentRingsCloseLikePulseRoundCaps() throws {
-        let samples99 = try colouredSamples(in: image(remainingPercent: 99))
-        let samples100 = try colouredSamples(in: image(remainingPercent: 100))
-        let samples95 = try colouredSamples(in: image(remainingPercent: 95))
-
-        XCTAssertGreaterThanOrEqual(samples99, sampleCount - 3,
-            "Pulse's round caps cover the 1% remainder when its arc length is less than the 2.6pt stroke: \(samples99)/\(sampleCount)")
-        XCTAssertGreaterThanOrEqual(samples100, sampleCount - 3,
-            "100% uses a closed circle, with no seam at twelve o'clock: \(samples100)/\(sampleCount)")
-        XCTAssertLessThan(samples95, sampleCount - 8,
-            "the control still shows a real gap once the remainder exceeds the round-cap overlap: \(samples95)/\(sampleCount)")
+    /// b9-owner-79: a 100 % ring is one seamless circle (no gap, no notch line at twelve); below 100 % the arc is
+    /// exactly its fraction (butt caps, no bulge into the empty track, no tick at twelve).
+    func testRingsDrawExactlyTheirFractionWithNoNotchOrTick() throws {
+        let expected: [(Double, Int)] = [(100, sampleCount), (97, 698), (3, 22), (0, 0)]
+        for (percent, want) in expected {
+            let got = try colouredSamples(in: image(remainingPercent: percent))
+            if percent == 100 {
+                XCTAssertGreaterThanOrEqual(got, sampleCount - 1, "100% is one closed circle: \(got)/\(sampleCount)")
+            } else {
+                XCTAssertEqual(got, want, accuracy: 3, "\(percent)% should colour about \(want) samples, got \(got)")
+            }
+        }
     }
 }
