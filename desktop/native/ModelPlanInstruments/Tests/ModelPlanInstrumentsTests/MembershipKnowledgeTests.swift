@@ -32,7 +32,7 @@ final class MembershipKnowledgeModelTests: XCTestCase {
                 let p = EngineTablePresentation(columns: [], requestedPage: 0, scope: .all, language: language,
                     now: Fixtures.now, membershipKnowledge: knowledge)
                 XCTAssertEqual(p.emptyLabel, text)
-                XCTAssertFalse(p.emptyLabel.contains("modelplan doctor"), "b8-owner-55: the doctor command is only under the Overview's details")
+                XCTAssertFalse(p.emptyLabel?.contains("modelplan doctor") ?? true, "b8-owner-55: the doctor command is only under the Overview's details")
                 XCTAssertEqual(p.membershipKnowledge, knowledge)
                 XCTAssertEqual(p.tracks, 6); XCTAssertEqual(p.pageCount, 1)
             }

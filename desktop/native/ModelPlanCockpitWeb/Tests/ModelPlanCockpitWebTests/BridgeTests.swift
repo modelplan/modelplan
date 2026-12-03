@@ -387,7 +387,7 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(reply(load,"action",8,extra:["action":"openSettingsRow"]),source:source),"a key is required")
     for bad:[CockpitDetectedTool] in [[.init(id:"Codex",name:"Codex",detected:true)],[.init(id:"codex",name:"",detected:true)],
                                       [.init(id:"codex",name:"a\nb",detected:true)],[.init(id:"codex",name:"C",detected:true),.init(id:"codex",name:"C",detected:false)],
-                                      (0..<33).map { .init(id:"t\($0)",name:"T",detected:false) }] {
+                                      (0..<33).map { CockpitDetectedTool(id:"t\($0)",name:"T",detected:false) }] {
       XCTAssertThrowsError(try state.detected(bad),"\(bad.prefix(2))")
     }
   }

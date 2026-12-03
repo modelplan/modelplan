@@ -16,11 +16,12 @@ import ModelPlanSettings
         controller.observe { [weak self] in self?.refresh() }
         refresh()
     }
-    /// Detected tools first (engine order), then the supported ones this Mac lacks; at most 32. Nil before any facts.
+    /// Detected tools first, then the supported ones this Mac lacks, each in engine order; at most 32. Nil before any facts.
     static func tools(settingsTools: [(tool: String, detected: Bool)], hasFacts: Bool, isReading: (String) -> Bool) -> [CockpitDetectedTool]? {
         guard hasFacts else { return nil }
         var seen = Set<String>(), result = [CockpitDetectedTool]()
-        for tool in settingsTools {
+        let ordered = settingsTools.filter { $0.detected } + settingsTools.filter { !$0.detected }
+        for tool in ordered {
             let id = tool.tool.lowercased()
             guard seen.insert(id).inserted, !(tool.detected && isReading(tool.tool)) else { continue }
             let value = CockpitDetectedTool(id: id, name: SettingsScopeConsentView.toolName(tool.tool).english, detected: tool.detected)
@@ -31,8 +32,13 @@ import ModelPlanSettings
         return result
     }
     func refresh() {
-        guard let tools = Self.tools(settingsTools: controller.settingsTools.map { ($0.tool, $0.detected) }, hasFacts: controller.facts != nil,
-                                     isReading: { [controller] in controller.isToolReading($0) }) else { return }
+        let entries: [(tool: String, detected: Bool)] = controller.settingsTools.map { (tool: $0.tool, detected: $0.detected) }
+        guard let tools = Self.tools(settingsTools: entries, hasFacts: controller.facts != nil,
+                                     isReading: { [controller] in controller.isToolReading($0) }) else {
+            // A consent or store clear dropped the facts: the page forgets the tools it could name until new facts arrive.
+            if coordinator?.detectedTools != nil { coordinator?.detectedTools = [] }
+            return
+        }
         coordinator?.detectedTools = tools
     }
 }
