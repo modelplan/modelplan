@@ -76,10 +76,10 @@ jobs:
     needs: queue-scope
     if: ${{ github.event_name == 'merge_group' && needs.queue-scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
-    # macrevc-1436-1: the probe is a routing hint, never a verification dependency. A checkout, setup or script failure here
-    # leaves its output empty (hosted) and must not skip the verification legs or fail the workflow.
-    continue-on-error: true
-    timeout-minutes: 5
+    # macrevc-1436-1: the probe is advisory. Every step is continue-on-error with its own timeout, so a checkout, setup or script
+    # failure leaves the output empty (hosted) and the JOB still concludes success: the queue gate reads per-job conclusions, and a
+    # job-level continue-on-error would still report a failed job to it.
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -87,13 +87,19 @@ jobs:
       pool: ${{ steps.pick.outputs.pool }}
     steps:
       - uses: actions/checkout@v4
+        continue-on-error: true
+        timeout-minutes: 2
         with:
           sparse-checkout: scripts/ci-pool
           persist-credentials: false
       - uses: actions/setup-node@v4
+        continue-on-error: true
+        timeout-minutes: 2
         with:
           node-version: "24"
       - id: pick
+        continue-on-error: true
+        timeout-minutes: 3
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OWNER_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_OWN_FIRST != 'off' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}

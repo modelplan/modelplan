@@ -191,8 +191,10 @@ Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
   offline). A missing, malformed, zero or stale value (older than `MAC_OWN_FIRST_STATE_MAX_MINUTES`, default 10) means
   `hosted`, as does any selector error. The count replaces `MAC_CI_NONGUI_CAPACITY`, so queued and running owner jobs decide
   what is free. **Until the coordinator publishes the variable the queue stays hosted.**
-- **Probe failure.** `mac-pool` is `continue-on-error`: a checkout, setup or script failure leaves its output empty (hosted)
-  and neither skips the verification legs nor fails the workflow; a real failure of a verification leg still does.
+- **Probe failure.** `mac-pool` is advisory: each of its steps is `continue-on-error` with its own timeout, so a checkout, setup
+  or script failure leaves the output empty (hosted) and the job still concludes success. The queue gate reads every job's own
+  conclusion, so a job-level `continue-on-error` (which still reports a failed job) is not used; a real failure of a
+  verification leg still blocks the group (replay test in `mac-own-first.test.mjs`).
 - **Fallback.** If a job waited more than `MAC_OWN_FIRST_FALLBACK_MINUTES` (default 20) for `modelplan-mac-nongui`, later runs go hosted. Hosted is the direction
   that always gets a runner eventually, so no pick can park a group on an owner Mac that does not exist.
 - **os values.** The caller passes `macos-latest` for the owner branch of `native-headless` and `transport`/`sequences`

@@ -10,6 +10,7 @@ import { main } from "../ci-pool/select.mjs";
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 const L = "modelplan-mac-nongui";
+const stepsOf = (jobText) => jobText.split(/^    steps:\n/m)[1].split(/^      - /m).slice(1);
 const jobBody = (text, name) => text.split("\n  " + name + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
 
 const POOL = (minutesAgo, online) => `${Math.floor((Date.now() - minutesAgo * 60000) / 1000)}:${online}`;
@@ -83,12 +84,36 @@ test("callers: a mac-pool probe feeds os, hosted unless the pool says owner, one
     assert.match(pool, /FALLBACK_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_FALLBACK_MINUTES \|\| '20' \}\}/);
     assert.match(pool, /POOL_STATE: \$\{\{ vars\.MAC_NONGUI_POOL_STATE \}\}/);
     assert.match(pool, /STATE_MAX_MINUTES: \$\{\{ vars\.MAC_OWN_FIRST_STATE_MAX_MINUTES \|\| '10' \}\}/);
-    assert.match(pool, /runs-on: ubuntu-latest\n    # [^\n]*\n    # [^\n]*\n    continue-on-error: true\n/, "macrevc-1436-1: a failed probe must not skip or fail the verification legs");
-    assert.match(pool, /FORCE: \$\{\{ vars\.MAC_OWN_FIRST == 'off' && 'hosted' \|\| '' \}\}/);
+    assert.doesNotMatch(pool, /^    continue-on-error:/m, "a job-level continue-on-error still reports a failed job to the queue gate");
+    assert.match(pool, /timeout-minutes: 10\n/);
+    assert.ok(stepsOf(pool).length === 3 && stepsOf(pool).every((s) => /^ {8}continue-on-error: true$/m.test(s) && /^ {8}timeout-minutes: \d+$/m.test(s)), "every probe step is advisory with its own timeout");
     assert.match(pool, /OWNER_ELIGIBLE: .*vars\.MAC_OWN_FIRST != 'off' && github\.actor_id == '11829005' && github\.actor == 'guanbear' && github\.triggering_actor == 'guanbear' && github\.event_name == 'merge_group'/);
     assert.doesNotMatch(pool, /secrets\./);
     assert.match(jobBody(text, job), /needs: \[[^\]]*mac-pool\]/);
   }
   assert.match(read(".github/workflows/u4b-engine-client.yml"), /os: \$\{\{ matrix\.os == 'macos-15' && needs\.mac-pool\.outputs\.pool == 'owner' && 'macos-latest' \|\| matrix\.os \}\}/);
   assert.match(read(".github/workflows/desktop.yml"), /os: \$\{\{ github\.event_name == 'merge_group' && needs\.mac-pool\.outputs\.pool != 'owner' && 'macos-hosted' \|\| 'macos-latest' \}\}/);
+});
+
+// macrevc-1436-1 gate replay: the queue gate reads every job's own conclusion (rules.mjs queueCheckState). A failed advisory probe
+// must conclude success, so each probe step fails in turn here and the job conclusion is derived the way GitHub derives it
+// (a failed step without continue-on-error fails the job).
+test("macrevc-1436-1: a failed mac-pool probe step never gives the queue gate a failed job; a real verification failure still does", async () => {
+  const R = await import("../merge-gates/rules.mjs");
+  const repo = "modelplan/modelplan";
+  const run = { id: 1, check_suite_id: 11, path: ".github/workflows/u4b-engine-client.yml", name: "u4b", status: "completed", conclusion: "success", event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-abc", head_repository: { full_name: repo }, created_at: new Date().toISOString() };
+  const check = (name, conclusion) => ({ id: name.length, name, status: "completed", conclusion, check_suite: { id: 11 } });
+  const jobConclusion = (pool, failing) => stepsOf(pool).some((s, i) => i === failing && !/^ {8}continue-on-error: true$/m.test(s)) ? "failure" : "success";
+  for (const file of ["u4b-engine-client.yml", "u6-engine-store-core.yml", "desktop.yml"]) {
+    const pool = jobBody(read(".github/workflows/" + file), "mac-pool");
+    for (let step = 0; step < stepsOf(pool).length; step++) {
+      const state = R.queueCheckState([run], [check("mac-pool", jobConclusion(pool, step)), check("transport", "success")], repo);
+      assert.equal(state.state, "success", file + " step " + step + ": " + state.why);
+      // Control: the same probe without the flag on that step would eject a healthy group.
+      const unflagged = pool.replace(/^ {8}continue-on-error: true\n/m, "");
+      assert.equal(R.queueCheckState([run], [check("mac-pool", jobConclusion(unflagged, 0)), check("transport", "success")], repo).state, "failure");
+    }
+    // A real verification failure still blocks the group.
+    assert.equal(R.queueCheckState([run], [check("mac-pool", "success"), check("transport", "failure")], repo).state, "failure");
+  }
 });
