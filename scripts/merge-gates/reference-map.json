@@ -348,7 +348,7 @@
           ],
           "primary": {
             "app": "Pulse",
-            "sha": "fd98328",
+            "sha": "fd98328a",
             "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
           }
         }

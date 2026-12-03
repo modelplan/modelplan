@@ -1520,7 +1520,7 @@ test("merge-group gate waits for the group's GUI job, fails closed, times out", 
   const steps = [{ pr: 7, prResult: ok, mergeProof: { ok: true } }];
   const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, created_at: "2026-11-15T15:00:00Z" }));
   const desktopSuite = 100 + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
-  const gui = (status, conclusion = null) => ({ name: "native (macos-latest) / native (macos-latest)", status, conclusion, check_suite: { id: desktopSuite } });
+  const gui = (status, conclusion = null) => ({ name: "native (macos-latest) / native (macos-latest)", status, conclusion, started_at: "2026-11-15T15:00:00Z", check_suite: { id: desktopSuite } });
   const now = Date.parse("2026-11-15T15:31:00Z");
   const ev = (checks, at = now) => R.evaluateGroup({ steps, queueRuns: runs, queueCheckRuns: checks, now: at });
   assert.equal(ev([gui("completed", "success")]).state, R.SUCCESS);
@@ -1531,10 +1531,59 @@ test("merge-group gate waits for the group's GUI job, fails closed, times out", 
   assert.match(queued.why, /native \(macos-latest\)/);
   assert.equal(ev([gui("in_progress")]).state, R.PENDING);
   for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(ev([gui("completed", c)]).state, R.FAILURE, c);
-  const late = ev([gui("queued")], now + R.GROUP_WAIT_MS + 60000);
+  const late = ev([gui("queued")], now + R.QUEUED_WAIT_MS + 60000);
   assert.equal(late.state, R.FAILURE);
   assert.match(late.why, /timed out/);
+  assert.equal(ev([gui("queued")], now + R.GROUP_WAIT_MS + 60000).state, R.PENDING, "queued time is not running time");
   assert.equal(ev([{ ...gui("queued"), check_suite: { id: 9999 } }]).state, R.SUCCESS, "another suite's job is not the queue's");
+});
+
+// 2026-12-03: #1457 and #1392 were failed "after 85 min" while hosted macOS jobs were still waiting for a runner.
+test("merge-group timeout: running time from the job's own start, a separate queued cap", () => {
+  const ok = { state: R.SUCCESS, why: "ok" };
+  const steps = [{ pr: 7, prResult: ok, mergeProof: { ok: true } }];
+  const T0 = Date.parse("2026-12-03T10:47:00Z");
+  const min = (m) => new Date(T0 + m * 60000).toISOString();
+  const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, created_at: min(0) }));
+  const suite = 100 + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  const job = (status, started) => ({ name: "macos-skeleton", status, conclusion: null, started_at: started, check_suite: { id: suite } });
+  const ev = (checks, at) => R.evaluateGroup({ steps, queueRuns: runs, queueCheckRuns: checks, now: T0 + at * 60000 });
+  const a = ev([job("in_progress", min(120))], 130);
+  assert.equal(a.state, R.PENDING, "queued 120 min, then running 10 min");
+  const b = ev([job("in_progress", min(5))], 95);
+  assert.equal(b.state, R.FAILURE, "running 90 min"); assert.match(b.why, /running cap/); assert.match(b.why, /macos-skeleton/);
+  const c = ev([job("queued", min(0))], 175);
+  assert.equal(c.state, R.FAILURE, "queued 175 min, never started"); assert.match(c.why, /queued cap/);
+  assert.equal(ev([job("queued", min(0))], 165).state, R.PENDING, "queued 165 min is still within the cap");
+  assert.equal(ev([job("queued", min(0))], 100).state, R.PENDING, "queued past 85 min is not a running timeout");
+});
+
+// macrevb-1468-1: a job's timers come from its own records, never from the workflow's age.
+test("merge-group timeout: split Checks/Jobs snapshots and unknown job starts never turn workflow age into job time", () => {
+  const T0 = Date.parse("2026-12-03T10:47:00Z");
+  const min = (m) => new Date(T0 + m * 60000).toISOString();
+  const queueRuns = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, created_at: min(0) }));
+  const di = R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  const desktop = { ...queueRuns[di], id: 777, status: "in_progress", conclusion: null, run_started_at: min(0) };
+  queueRuns[di] = desktop;
+  const suite = { id: 100 + di };
+  const done = { name: "setup", status: "completed", conclusion: "success", started_at: min(1), check_suite: suite };
+  const at = (m, over = {}) => R.groupTimeout(queueRuns, over.checks ?? [done], R.REPO ?? undefined, T0 + m * 60000, over.jobs ?? []);
+  const q = (name, created) => ({ id: 1, run_id: 777, name, status: "queued", created_at: min(created), started_at: min(created) });
+  // 114-minute-old workflow, completed setup checks, a dependent job queued 5 minutes ago in the newer Jobs response
+  assert.equal(at(114, { jobs: [{ id: 2, run_id: 777, name: "setup", status: "completed", created_at: min(1) }, q("macos-skeleton", 109)] }), null);
+  // a started run with no job evidence at all is not failed by workflow age
+  assert.equal(at(114, { checks: [] }), null);
+  // a running check without a start timestamp is not timed
+  assert.equal(at(114, { checks: [{ name: "x", status: "in_progress", conclusion: null, check_suite: suite }] }), null);
+  // a job with a known 90-minute running age still fails, in either source
+  assert.match(at(114, { checks: [{ name: "x", status: "in_progress", started_at: min(24), check_suite: suite }] }), /running cap: x running 90 min/);
+  assert.match(at(114, { jobs: [{ id: 3, run_id: 777, name: "y", status: "in_progress", started_at: min(24) }] }), /running cap: y/);
+  // a queued job in the Jobs response is held to the queued cap from its own creation
+  assert.match(at(300, { jobs: [q("macos-skeleton", 125)] }), /queued cap: macos-skeleton queued 175 min/);
+  // end to end through queueCommitState
+  const r = R.queueCommitState({ queueRuns, queueCheckRuns: [done], desktopJobs: [q("macos-skeleton", 109)], now: T0 + 114 * 60000 });
+  assert.notEqual(r.state, R.FAILURE);
 });
 
 test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI share not needed", () => {
@@ -2232,7 +2281,7 @@ test("D524: native-headless waits for gui-defer and skips only on an explicit ow
   assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
   assert.equal(runs("success", "true"), true);
   // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
-  assert.equal(R.GUI_COVER_MARKER, "D524-v1");
+  assert.equal(R.GUI_COVER_MARKER, "D524-v2");
   assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
 });
 
@@ -2562,7 +2611,7 @@ test("merge-group gate: HEADGREEN lets the head merge the group, so every earlie
   // The head still fails alone as before.
   assert.equal(ev([member()], { queueCheckRuns: [chk(100, "cockpit-spi-tests", "failure")] }).state, R.FAILURE, "the head's own failure");
   // An earlier entry that timed out fails the group instead of waiting forever.
-  const late = ev([member({ queueRuns: memberRuns.slice(1) })], { now: Date.parse("2026-12-02T21:33:00Z") + R.GROUP_WAIT_MS + 60000 });
+  const late = ev([member({ queueRuns: memberRuns.slice(1) })], { now: Date.parse("2026-12-02T21:33:00Z") + R.QUEUED_WAIT_MS + 60000 });
   assert.equal(late.state, R.FAILURE); assert.match(late.why, /timed out/);
 });
 
