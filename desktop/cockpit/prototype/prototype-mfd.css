@@ -29,7 +29,7 @@
 .ok{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--row-h,18px);padding:0 6px;border-radius:4px;
   background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);cursor:pointer}
 .ok-l{display:flex;align-items:center;min-width:0;font:500 10px/1 var(--f-silk);letter-spacing:0;white-space:nowrap}
-.ok-l b{position:relative;font-weight:500;color:var(--silk-dim);white-space:nowrap}
+.ok-l b{position:relative;font-weight:500;color:var(--ink-key);white-space:nowrap}
 .ok-l b.on{color:var(--silk-hi)}
 .ok-l b.on::after{content:"";position:absolute;left:20%;right:20%;bottom:-4px;height:2px;border-radius:1px;background:var(--key-led-on);box-shadow:var(--key-led-glow)}
 .ok-sep{flex:none;width:1px;height:9px;margin:0 7px;background:var(--silk-dim);opacity:.55}
@@ -45,7 +45,6 @@
 .mfd-page.is-view{padding-top:22px}
 .mfd-fill{position:relative;flex:1 1 0!important;min-height:0;overflow:hidden}
 .mfd-fill>svg:first-child{position:absolute;left:0;top:0;overflow:visible}
-.pg-overview .ov-chart{max-width:100%;max-height:calc(100% - 2px)}
 .mfd-back{position:absolute;left:6px;top:4px;z-index:2;padding:1px 4px;border-radius:3px;font:10px/14px var(--f-lcd);color:var(--muted);white-space:nowrap}
 .mfd-back:hover,.mfd-back:focus-visible{color:var(--text);background:var(--lcd-ghost)}
 .mfd-page .sp{flex:1}
@@ -67,12 +66,18 @@
 .mfd-alerts li.al-go{cursor:pointer}.mfd-alerts li.al-go:hover span{text-decoration:underline}
 .mfd-alerts.all{border:0;gap:4px;overflow-y:auto;flex:1 1 0!important;min-height:0;align-content:start}
 .mfd-alerts.all li span{white-space:normal}
-.al-red{color:var(--red)}.al-amber{color:var(--amber)}.al-blue{color:var(--blue)}
+.al-red{color:var(--st-crit-text)}.al-amber{color:var(--amber)}.al-blue{color:var(--blue)}
 /* D519: the run-out segment of an alert sentence is red TEXT (#ff5f5f); the reset segment stays neutral. */
 .mfd-alerts .al-out{color:var(--st-crit-text)}.mfd-alerts .al-reset{color:var(--lcd-muted)}
 .al-more{grid-template-columns:1fr!important}
 .al-more button{justify-self:start;padding:0;font:10px/1.3 var(--f-lcd);color:var(--muted)}.al-more button:hover{color:var(--text)}
-.mfd-alerts.ack{}
+/* Keep the acknowledged row's accent in its own severity. */
+#cockpit .mfd-alerts.all li.al-mark.al-red{background:color-mix(in srgb,var(--st-low) 16%,transparent)}
+#cockpit .mfd-alerts.all li.al-mark.al-red.al-flash{animation-name:cockpit-red-alert-row-flash}
+@keyframes cockpit-red-alert-row-flash{
+  from{background:color-mix(in srgb,var(--st-low) 36%,transparent)}
+  to{background:color-mix(in srgb,var(--st-low) 16%,transparent)}
+}
 
 .ov-top{display:flex;align-items:flex-end;gap:5px}
 .ov-top em{font:10px/1 var(--f-lcd);color:var(--muted)}
@@ -165,7 +170,7 @@ img.mg{object-fit:contain;background:none}
 .cmp-foot{display:flex;align-items:baseline;justify-content:flex-end;gap:8px;min-width:0;height:12px;margin-top:2px;overflow:hidden}
 .cmp-links .cmp-link-i{font-size:11px;text-decoration:none}
 .cmp-links{display:flex;flex:none;gap:8px;font:10px/12px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
-.tune-links{position:absolute;z-index:2;left:0;right:48px;bottom:0;display:flex;gap:7px;font:9px/9px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
+.tune-links{position:absolute;z-index:2;left:0;right:48px;bottom:0;display:flex;gap:7px;font:10px/9px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .cmp-note{display:flex;gap:4px 10px;flex-wrap:wrap;font:10px/12px var(--f-lcd);color:var(--muted)}
 .cmp-note em{white-space:nowrap}
 .cmp-lad{display:flex;padding:0 var(--cr,0px) 0 var(--cl,0px)}
@@ -193,8 +198,8 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd{--pc-cost:#8d97a1;--pc-dim:#5d6873;--pc-glass:#04070c}
 .cmp-bars-row{position:relative;flex:none;height:58px}
 .cmp-bars-row>svg{position:absolute;left:0;top:0;overflow:visible}
-.dk-mfd .cmp-bars .pc-label{font:9px var(--f-lcd);fill:var(--lcd-muted)}
-.dk-mfd .cmp-bars .pc-max{font:7.5px var(--f-lcd);fill:var(--pc-dim)}
+.dk-mfd .cmp-bars .pc-label{font:10px var(--f-lcd);fill:var(--lcd-muted)}
+.dk-mfd .cmp-bars .pc-max{font:10px var(--f-lcd);fill:var(--pc-dim)}
 .dk-mfd .pc-abl .pc-chip{fill:var(--lcd-ink);opacity:.85}.dk-mfd .pc-cost .pc-chip{fill:var(--pc-cost)}
 /* v12: stereo lanes with notches. Track = the whole 0-100 % length, a faint tint of the bar colour in a 1 px outline. */
 .dk-mfd .pc-abl .pc-track{fill:var(--lcd-ink);fill-opacity:.075}.dk-mfd .pc-cost .pc-track{fill:var(--pc-cost);fill-opacity:.11}
@@ -216,7 +221,7 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd .pc-rec{fill:var(--gold-lcd)}
 .dk-mfd .pc-star{fill:var(--gold-lcd);stroke:var(--pc-glass);stroke-width:.9;stroke-linejoin:round;paint-order:stroke}
 .dk-mfd .pc-num{font:10px var(--f-lcd);stroke:var(--pc-glass);stroke-width:3;stroke-linejoin:round;paint-order:stroke}
-.dk-mfd .pc-num .pc-unit{font-size:7px}
+.dk-mfd .pc-num .pc-unit{font-size:10px}
 .dk-mfd .pc-num.pc-current{fill:var(--lcd-ink)}.dk-mfd .pc-num.pc-current .pc-unit{fill:var(--lcd-muted)}
 .dk-mfd .pc-num.pc-trial,.dk-mfd .pc-num.pc-trial .pc-unit,.dk-mfd .pc-num .pc-eq{fill:var(--trial)}
 /* the bars and the chart are linked: the pointer on an effort (a bar segment, a chart column, an effort key) previews it
@@ -234,7 +239,7 @@ img.mg{object-fit:contain;background:none}
 /* column backgrounds: a pale white haze (current), a pale blue haze with a blue border (trial, on top); no ★ column (V1-FINAL §8.5) */
 .dk-mfd .cmp-chart .pc-band-trial{fill:#7cc4ff4d;stroke:var(--trial);stroke-width:1}
 .dk-mfd .cmp-chart .pc-grid{stroke:#ffffff12;stroke-dasharray:2 3}.dk-mfd .cmp-chart .pc-grid.unit{stroke:#ffffff1f}
-.dk-mfd .cmp-chart .pc-tick-l{font:8px var(--f-lcd);fill:var(--pc-dim)}
+.dk-mfd .cmp-chart .pc-tick-l{font:10px var(--f-lcd);fill:var(--pc-dim)}
 .dk-mfd .pc-line polyline{fill:none;stroke-linejoin:round;stroke-width:1.5}
 .dk-mfd .pc-line.pc-abl polyline{stroke:var(--lcd-ink)}.dk-mfd .pc-line.pc-cost polyline{stroke:var(--pc-cost)}
 .dk-mfd .pc-line.pc-time polyline{stroke:var(--lcd-muted);stroke-width:1.2;stroke-dasharray:.1 3;stroke-linecap:round}
@@ -243,7 +248,7 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd .pc-ring{fill:var(--pc-glass);stroke:var(--trial);stroke-width:1.3}
 .dk-mfd .pc-ring.pc-ring-rec{fill:none;stroke-width:1.2}
 .dk-mfd .pc-legend-time{stroke:var(--lcd-muted);stroke-width:1.2;stroke-dasharray:.1 2.6;stroke-linecap:round}
-.dk-mfd .pc-legend-l{font:8.5px var(--f-lcd);fill:var(--pc-dim)}
+.dk-mfd .pc-legend-l{font:10px var(--f-lcd);fill:var(--pc-dim)}
 .dk-mfd .cmp-chart .pc-hit{cursor:pointer}
 
 .mfd-vk .vk-back .ok-l{color:var(--silk-hi);overflow:hidden;text-overflow:ellipsis}
@@ -279,7 +284,7 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .ss dt{color:var(--muted);font-size:10px}.ss dd{margin:0}.ss dd.gold,.ss .gold{color:var(--gold)}
 
 
-#cockpit .mfd-src{outline:1.5px solid color-mix(in srgb,var(--silk-hi) 80%,transparent);outline-offset:2px}
+#cockpit .mfd-src:not(.caution){outline:1.5px solid color-mix(in srgb,var(--silk-hi) 80%,transparent);outline-offset:2px}
 #cockpit .ck-tape .mfd-src{outline:none;background:color-mix(in srgb,var(--lcd-ink) 12%,transparent);box-shadow:inset 2px 0 0 var(--lcd-ink)}
 #cockpit .fd-strip.mfd-src{outline:none;box-shadow:var(--bezel),0 0 0 2px var(--blue),0 0 8px color-mix(in srgb,var(--blue) 40%,transparent)}
 #cockpit .hud.mfd-src{outline:1.5px solid color-mix(in srgb,var(--lcd-ink) 70%,transparent);outline-offset:0}
@@ -301,16 +306,15 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 
 
 
-.mfd-ok.mfd-vk{grid-template-columns:1fr 1fr}
 /* fast on: the Standard lines stay faint, a band joins each pair */
 .dk-mfd .pc-fastband{stroke:none;opacity:.13}.dk-mfd .pc-fastband.pc-cost{fill:var(--pc-cost)}.dk-mfd .pc-fastband.pc-time{fill:var(--lcd-muted)}
 .dk-mfd .pc-line.pc-std{opacity:.4}
-.dk-mfd .cmp-chart .pc-up{fill:var(--pc-cost)}.dk-mfd .cmp-chart .pc-up-l{font:8px var(--f-lcd);fill:var(--pc-cost)}
+.dk-mfd .cmp-chart .pc-up{fill:var(--pc-cost)}.dk-mfd .cmp-chart .pc-up-l{font:10px var(--f-lcd);fill:var(--pc-cost)}
 .dk-mfd .pc-gap{fill:var(--pc-glass)}.dk-mfd .pc-shade{fill:var(--pc-glass);opacity:.55}
 .dk-mfd .cmp-bars.lane-3 .pc-t0{stop-color:#4aa3ff}.dk-mfd .cmp-bars.lane-3 .pc-t1{stop-color:#3a8df0;stop-opacity:.9}
 .dk-mfd .cmp-bars.lane-3 .pc-glow.trial rect{fill:#4aa3ff}
 .dk-mfd .cmp-chart .pc-col-l{font:10px var(--f-lcd);pointer-events:none}.dk-mfd .cmp-chart .pc-col-current{fill:var(--lcd-ink)}.dk-mfd .cmp-chart .pc-col-trial,.dk-mfd .cmp-chart .pc-col-both{fill:var(--trial)}
-.dk-mfd .cmp-chart .pc-col-star{fill:var(--gold-lcd);font-size:9px}
+.dk-mfd .cmp-chart .pc-col-star{fill:var(--gold-lcd);font-size:10px}
 /* D444: the compact shell is retired; the hint and website link always show in full (CKP-FAD-18 / CKP-MFD-54 compact forms). */
 .cmp-trial-i{display:none}
 /* WP-13 (V1-FINAL 8.3, 8.4): the Models usage list and the Where project rows. Each row's background bar is as long as
@@ -376,11 +380,12 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .wu-t{font:400 12px/1 var(--f-lcd);color:var(--text);text-align:right}
 .wu-bar{position:absolute;left:0;bottom:0;height:2px;width:var(--p,0%);background:var(--v,color-mix(in srgb,var(--lcd-ink) 60%,transparent));pointer-events:none}
 .wu-bucket .wd-n{color:var(--muted)}
-.wu-cut{flex:none;margin:2px 0 0;font:9.5px/13px var(--f-lcd);color:var(--muted)}
+.wu-cut{flex:none;margin:2px 0 0;font:10px/13px var(--f-lcd);color:var(--muted)}
 .wu-run{font-weight:400;color:var(--teal,var(--lcd-ink));margin-right:3px}
 .wd.wu-s{min-height:30px}
 .wu-s .wd-n{display:flex;flex-direction:column;line-height:13px}
-.wu-meta{font-size:9.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.wu-l1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wu-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wu-review .wd-n em{font-style:normal;margin-left:4px}
 .wu-other{color:var(--muted)}
 .wu-back{flex:none;align-self:flex-start;font:10px/15px var(--f-lcd);color:var(--text);background:none;border:0;padding:0;cursor:pointer}
@@ -454,3 +459,30 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .u-aux b{font:500 11px/14px var(--f-lcd);color:var(--lcd-ink)}
 .u-cost rect{fill:var(--acc);fill-opacity:.75}.u-cost rect.now{fill-opacity:1}.u-cost rect.e{fill:var(--lcd-rule);fill-opacity:1}
 .sp-stats .missing{display:block;margin-top:4px;color:var(--lcd-muted);white-space:normal}
+/* D536 (b8-owner-46): 总览 in four fixed regions. R1 alert slot 30 · R2 totals 22 · R3 chart (flex) · R4 foot 12, so the chart's
+   baseline and the totals row never move with the alert count, the range or the state. The shared label column is 44 px. */
+.mfd-page.pg-overview{--sp-lbl:44px;gap:0}
+.mfd-alerts.ov-alerts{box-sizing:border-box;height:30px;padding:0 0 3px;gap:0;grid-template-rows:13px 13px;overflow:hidden}
+.mfd-alerts.ov-alerts.short{height:17px;grid-template-rows:13px}
+.mfd-alerts.ov-alerts li{grid-template-columns:10px minmax(0,1fr) auto;gap:0 3px;font:10px/13px var(--f-lcd);min-width:0}
+.mfd-alerts.ov-alerts li.ov-none{display:block;color:var(--lcd-muted)}
+.ov-alerts .ov-more{padding:0 0 0 6px;border:0;background:none;font:10px/13px var(--f-lcd);color:var(--lcd-muted);cursor:pointer;white-space:nowrap}
+.ov-alerts .ov-more:hover,.ov-alerts .ov-more:focus-visible{color:var(--lcd-ink)}
+.mfd-page.pg-overview .ov-top{margin-top:5px;height:22px;display:grid;grid-template-columns:minmax(var(--sp-lbl),auto) auto auto auto minmax(0,1fr) minmax(0,auto);column-gap:6px;align-items:baseline}
+.pg-overview .ov-top .ov-per{min-width:0;overflow:hidden}
+.pg-overview .ov-top>*{font:10px/22px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
+.pg-overview .ov-top .ov-total{font:600 20px/22px var(--f-lcd);font-variant-numeric:tabular-nums;color:var(--lcd-ink)}
+.pg-overview .ov-top .ov-unit{margin-left:-3px}
+.pg-overview .ov-top .ov-usd,.pg-overview .ov-top .ov-per em{font:500 11px/22px var(--f-lcd);font-style:normal;color:var(--lcd-ink-2,#c6ced7)}
+.pg-overview .ov-top .ov-per i{font-style:normal}
+.mfd-page.pg-overview .ov-ghost{margin-top:5px;height:22px;visibility:hidden}
+.pg-overview .ov-top.ov-skel i{width:96px;height:18px;align-self:center}
+.pg-overview .mfd-fill[data-fill="ov"],.pg-overview .ov-state{margin-top:4px;flex:1 1 0;min-height:56px}
+.pg-overview .ov-state{display:flex;align-items:center;justify-content:center}
+.pg-overview .ov-noprice{margin:0;font:10px/12px var(--f-lcd);color:var(--lcd-muted);text-align:center}
+.ov-chart .ov-bar{fill-opacity:.72}.ov-chart .ov-last .ov-bar{fill-opacity:1}
+.ov-chart .ov-stub{fill:var(--lcd-muted);opacity:.5}.ov-chart .ov-last .ov-stub{fill:var(--lcd-ink);opacity:.6}
+.ov-chart .ov-tick{stroke:var(--lcd-rule);stroke-width:1;fill:none}
+.ov-chart text.ov-ax.cur,.ov-heat text.hm-m.cur{fill:var(--lcd-ink);font-weight:600}
+.mfd-page.pg-overview .ov-foot{margin-top:3px;height:12px;padding-bottom:0;align-items:center}
+.pg-overview .ov-foot .ov-note,.pg-overview .ov-foot .eng-upd{font:10px/12px var(--f-lcd)}

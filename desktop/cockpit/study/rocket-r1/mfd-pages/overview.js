@@ -5,7 +5,7 @@
 // The Grid key switches layer 3 to the day-by-hour heatmap (D390). Pure view (spec 2.6).
 import {t} from '../i18n.js';
 import {chartPalette} from '../chart-colours.js';
-import {esc, tok, unit, md, mon, tip, fill} from './fmt.js';
+import {esc, tok, unit, md, mon, wd, tip, fill} from './fmt.js';
 import {accountsIn, rangeKey} from './scope.js';
 import {statusItems,statusRow} from './public-helpers.js';
 import {bullet, sentenceHtml} from './alerts.js';
@@ -14,13 +14,7 @@ import {bullet, sentenceHtml} from './alerts.js';
 // steps would date a bucket a day off (audit F 6). The series are indexed by local calendar day (prototype-history.ts).
 const daysBefore = (ms, back) => { const x = new Date(ms); return new Date(x.getFullYear(), x.getMonth(), x.getDate() - back, x.getHours(), x.getMinutes(), x.getSeconds(), x.getMilliseconds()).getTime(); };
 
-// D-b6-2 (owner build 6): the chart is the page's purpose, so it keeps at least CHART_MIN_SHARE of the page body; the alert
-// lines get what is left after the totals row and note (OVERHEAD px), one line costs LINE px. The budget counts the "+N ▸" line,
-// so 2 means one alert and "+N ▸" (two alerts that fit are both shown), and it is never above 3 however tall the screen is.
-export const CHART_MIN_SHARE = 0.55, ALERT_OVERHEAD = 56, ALERT_LINE = 17, ALERT_LINES = [2, 3];
-export const alertBudget = pageH => Math.max(ALERT_LINES[0], Math.min(ALERT_LINES[1], Math.floor((pageH - Math.round(pageH * CHART_MIN_SHARE) - ALERT_OVERHEAD - 3) / ALERT_LINE)));
-
-export function alertList(d, {max = 3} = {}) {
+function alertItems(d) {
   let a = statusItems(d.alerts);
   // Three or more subscriptions that cannot be read merge into one grey line (V1-FINAL §8.1). A retained (stale) reading is
   // not unreadable: it keeps its own line with the reading's age.
@@ -28,6 +22,19 @@ export function alertList(d, {max = 3} = {}) {
   // b7-owner-11j: the merged line names the subscriptions it stands for (its hover) and, like every unreadable row, opens
   // Settings › Subscriptions on a press (the deck answers [data-settings]).
   if (grey.length >= 3) a = [...a.filter(x => !grey.includes(x)), {level: 'grey', kind: 'unreadable', settings: true, text: t('mfd.ovUnreadN', {n: grey.length}), tip: t('mfd.ovUnreadTip', {names: grey.map(x => x.name).filter(Boolean).join(' · ')})}];
+  return a;
+}
+const alertRow = (x, more = '') => `<li class="al-${x.level}${x.settings ? ' al-go' : ''}"${x.news ? ` data-news="${esc(x.news)}"` : ''}${x.settings ? ' data-settings=""' : ''} data-tip="${esc(x.tip || x.text)}">${bullet(x)}<span>${sentenceHtml(x.text)}</span>${more}</li>`;
+// D536 R1: the overview's alert slot has a fixed height whatever the alert count, so the chart under it never moves: two lines
+// ("No alerts" when empty, the "+N ▸" button at the end of line 2); one line on a short cockpit (V1-FINAL §13).
+export function alertSlot(d, {short = false} = {}) {
+  const a = alertItems(d), lines = short ? 1 : 2, shown = a.slice(0, lines), rest = a.length - shown.length;
+  const body = a.length ? shown.map((x, i) => alertRow(x, rest > 0 && i === shown.length - 1 ? `<button class="ov-more" data-mfd="alerts">${t('mfd.moreAlerts', {n: rest})}</button>` : '')).join('') : `<li class="ov-none">${t('mfd.noAlerts')}</li>`;
+  return `<ul class="mfd-alerts ov-alerts${short ? ' short' : ''}" data-slot="alerts">${body}</ul>`;
+}
+
+export function alertList(d, {max = 3} = {}) {
+  const a = alertItems(d);
   if (!a.length) return '';
   const shown = a.length > max ? a.slice(0, max - 1) : a;
   const row = x => `<li class="al-${x.level}${x.settings ? ' al-go' : ''}"${x.news ? ` data-news="${esc(x.news)}"` : ''}${x.settings ? ' data-settings=""' : ''} data-tip="${esc(x.tip || x.text)}">${bullet(x)}<span>${sentenceHtml(x.text)}</span></li>`;
@@ -49,6 +56,7 @@ export function usd(v) {
   const k = v / 1000;
   return k < 999.5 ? `≈$${Number(k.toPrecision(k < 100 ? 2 : 3))}k` : `≈$${Number((k / 1000).toPrecision(2))}M`;
 }
+const textWidth = str => [...String(str)].reduce((w, ch) => w + (/[　-鿿＀-￯]/.test(ch) ? 10 : 5.6), 0);
 const startOfDay = ms => { const x = new Date(ms); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
 const mmdd = ms => { const x = new Date(ms); return `${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const sums = (costs, n) => {
@@ -79,8 +87,9 @@ function totals(d, ui, list, costs) {
   if (money == null && tokens == null) return '';
   const label = since != null ? t('mfd.ovSince', {d: mmdd(since)}) : t(today ? 'mfd.ovToday' : n === 7 ? 'mfd.ov7d' : 'mfd.ov30d');
   // D464/D474 (b7-owner-5): tokens are the headline, ≈$ is the small figure beside it; ≈$ leads only when no token count exists.
-  return `<div class="ov-top"><span class="lbl">${esc(label)}</span><b class="ov-total">${esc(tokens != null ? tok(tokens) : usd(money))}</b>${money != null && tokens != null ? `<span class="ov-usd">${usd(money)}</span>` : ''}<span class="sp"></span>${
-    money != null && !today ? `<span class="ov-per">${t('mfd.ovPerDay', {c: usd(money / covered)})}</span>` : ''}</div>`;
+  // D536 R2: six fixed cells on one baseline (label, total, unit, ≈$, spacer, per day); an absent figure leaves its cell empty.
+  const per = money != null && !today ? `<span class="ov-per"><i>${t('mfd.ovPerDay')}</i> <em>${usd(money / covered)}</em></span>` : '<span class="ov-pad"></span>';
+  return `<div class="ov-top"><span class="lbl">${esc(label)}</span><b class="ov-total">${esc(tokens != null ? tok(tokens) : usd(money))}</b>${tokens != null ? `<span class="ov-unit">${t('mfd.ovToken')}</span>` : '<span class="ov-pad"></span>'}${money != null && tokens != null ? `<span class="ov-usd">${usd(money)}</span>` : '<span class="ov-pad"></span>'}<span class="sp"></span>${per}</div>`;
 }
 
 // Equal width buckets, no interpolation. `list` holds ≈cost series (US dollars per day, or per hour for Today); a null day
@@ -90,12 +99,20 @@ export function overviewBars(d,ui,list){
  const palette=chartPalette(d.accounts.filter(a=>list.some(x=>x.a.id===a.id))),byId=new Map(palette.map(x=>[x.id,x]));
  const ser=list.map(x=>({a:x.a,fill:byId.get(x.a.id).fill,v:hourly?(d.cost?.hourly?.find(h=>h.accountId===x.a.id)?.values||Array(24).fill(null)).map((v,i)=>instants?.[i]!=null&&instants[i]<startOfDay(d.now)?null:v):x.daily.values.slice(-n)}));
  const total=Array.from({length:n},(_,i)=>ser.reduce((s,x)=>s+(x.v[i]||0),0));
- const max=Math.max(...(ui.stack?total:ser.flatMap(x=>x.v.map(v=>v||0))),0),top=12,base=Math.max(top+12,H-15);
- const pitch=W/n,bw=Math.max(.5,pitch-2),height=base-top;
+ // D536 R3: top 12 (the max label), a 13 px axis band under the base; every slot is a day (or an hour) across the whole width.
+ const max=Math.max(...(ui.stack?total:ser.flatMap(x=>x.v.map(v=>v||0))),0),top=12,base=Math.max(top+12,H-13);
+ const pitch=W/n,bw=!hourly&&n===7?Math.min(30,Math.round(pitch*.62)):Math.max(3,pitch-2),off=(pitch-bw)/2,height=base-top;
  // The 2 px gaps between layers belong to each day's own stack. The scale makes the tallest stack, gaps included, over all days
  // exactly as high as the dashed line.
  let scale=0;
  if(max>0){const fits=total.map((v,i)=>v>0?(height-(ui.stack?Math.max(0,ser.filter(x=>(x.v[i]||0)>0).length-1)*2:0))/v:Infinity);scale=ui.stack?Math.min(...fits):height/max;}
+ const hourOf=i=>instants?.[i]!=null?new Date(instants[i]).getHours():i,labelled=new Map();
+ // Labels sit under the slot centre: every day at 7 days, every 7th at 30 days, 00/06/12/18 for Today. The last one is the current day / hour.
+ if(hourly)for(let i=0;i<n;i++)if(hourOf(i)%6===0)labelled.set(i,p2(hourOf(i)));
+
+ if(!hourly&&n<=7)for(let i=0;i<n;i++)labelled.set(i,i===n-1?t('mfd.todayAxis'):wd(daysBefore(d.now,n-1-i),ui));
+ if(!hourly&&n>7)for(let i=n-1;i>=0;i-=7)labelled.set(i,i===n-1?t('mfd.todayAxis'):mmdd(daysBefore(d.now,n-1-i)));
+ const curIdx=hourly?(instants?n-1:new Date(d.now).getHours()):n-1;
  let body='';
  for(let i=0;i<n;i++){
   const at=instants?.[i], stamp=hourly?(at!=null?new Date(at).toLocaleTimeString(ui.lang,{hour:'2-digit',minute:'2-digit',hour12:false,timeZoneName:'shortOffset'}):`${String(i).padStart(2,'0')}:00`):md(daysBefore(d.now,n-1-i),ui);
@@ -103,21 +120,22 @@ export function overviewBars(d,ui,list){
   let y=base;
   const active=ser.filter(x=>(x.v[i]||0)>0),last=active.at(-1);
   const rects=ser.map((x,j)=>{const value=x.v[i];if(!(value>0))return '';const bh=value*scale;
-   const xx=ui.stack?i*pitch+1:i*pitch+1+j*bw/Math.max(1,ser.length),ww=ui.stack?bw:Math.max(.2,bw/Math.max(1,ser.length)-.5);
+   const xx=ui.stack?i*pitch+off:i*pitch+off+j*bw/Math.max(1,ser.length),ww=ui.stack?bw:Math.max(.2,bw/Math.max(1,ser.length)-.5);
    const yy=ui.stack?y-bh:base-value*scale; if(ui.stack)y=yy-2;
    const h=ui.stack?bh:value*scale,rad=ui.stack&&x!==last?0:Math.min(1.5,h/2,ww/2);
    // Only top corners are rounded. Small values retain their true height.
    const path=`M${xx},${yy+h}V${yy+rad}Q${xx},${yy} ${xx+rad},${yy}H${xx+ww-rad}Q${xx+ww},${yy} ${xx+ww},${yy+rad}V${yy+h}Z`;
    return `<path class="ov-bar" data-sub="${esc(x.a.id)}" data-value="${value}" d="${path}" fill="${x.fill}"/>`;
   }).join('');
-  // A recorded day that cost nothing keeps a 3 px base; a day before the record has nothing.
-  const stub=per.length&&!active.length?`<rect class="ov-stub" x="${i*pitch+1}" y="${base-3}" width="${bw}" height="3"/>`:'';
-  body+=`<g class="ov-bucket${i===n-1?' ov-last':''}" data-hour="${hourly?i:''}" data-total="${total[i]}" data-tip="${tip(lines)}"><rect class="ov-hit" x="${i*pitch}" y="0" width="${pitch}" height="${base}"/>${rects}${stub}</g>`;
+  // A recorded day that cost nothing (or a day without sessions after the record started) keeps a 3 px base; a day before the record has nothing.
+  const dayEnd=hourly?0:daysBefore(startOfDay(d.now),n-1-i)+864e5,afterStart=!hourly&&d.recordStart!=null&&dayEnd>d.recordStart,stub=(afterStart||per.length)&&!active.length?`<rect class="ov-stub" x="${i*pitch+off}" y="${base-3}" width="${bw}" height="3"/>`:'';
+  body+=`<g class="ov-bucket${i===n-1?' ov-last':''}" data-hour="${hourly?i:''}" data-total="${total[i]}" data-tip="${tip(lines)}"><rect class="ov-hit" x="${i*pitch}" y="0" width="${pitch}" height="${H}"/>${rects}${stub}</g>`;
  }
- // The two ends, and the middle only at 30 days; the one dashed line carries the highest value (no other scale).
- const ticks=hourly?[[0,'0'],[n-1,`${n}h`]]:n>=30?[[0,`−${n-1}d`],[Math.floor(n/2),`−${n-1-Math.floor(n/2)}d`],[n-1,t('mfd.todayAxis')]]:[[0,`−${n-1}d`],[n-1,t('mfd.todayAxis')]];
+ // The one dashed line carries the highest value (no other scale). Axis labels: clamped to the chart edges, today's in ink.
+ const ticks=[...labelled].sort((p,q)=>p[0]-q[0]).map(([i,label])=>{const cx=(i+.5)*pitch,half=textWidth(label)/2,edge=cx-half<0?'start':cx+half>W?'end':'middle';
+  return `<text class="ov-ax${i===curIdx?' cur':''}" x="${edge==='start'?0:edge==='end'?W:cx}" y="${H-2}" text-anchor="${edge}">${esc(label)}</text>${!hourly&&n>7?`<path class="ov-tick" d="M${cx} ${base}v3"/>`:''}`;}).join('');
  return `<svg class="ov-chart" data-mode="${ui.stack?'stack':'split'}" data-buckets="${n}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${t(hourly?'mfd.ovHourAria':'mfd.ovChartAria',{d:n})}">
- ${max>0?`<path class="ov-grid" d="M0 ${top}H${W}"/><text class="ov-max" x="${W}" y="${top-3}" text-anchor="end">${esc(usd(max))}</text>`:''}<path class="ov-base" d="M0 ${base+.5}H${W}"/>${body}${ticks.map(([i,label])=>`<text class="ov-ax" x="${i===0?0:i===n-1?W:(i+.5)*pitch}" y="${H-2}" text-anchor="${i===0?'start':i===n-1?'end':'middle'}">${esc(label)}</text>`).join('')}</svg>`;
+ ${max>0?`<path class="ov-grid" d="M0 ${top}H${W}"/><text class="ov-max" x="${W}" y="${top-3}" text-anchor="end">${esc(usd(max))}</text>`:''}<path class="ov-base" d="M0 ${base+.5}H${W}"/>${body}${ticks}</svg>`;
 }
 const importNote=(imp,v)=>imp>0&&imp<v?` · ${t('mfd.importedPart',{v:tok(imp)})}`:imp>0&&imp>=v?` · ${t('mfd.importedDay')}`:'';
 
@@ -182,8 +200,11 @@ function heatmap(d, ui) {
     if (x.band) return `<rect class="hm nohour s${x.step}" x="${lab + x.col * (cw + gap)}" y="${top + x.row * (ch + gap)}" width="${cw}" height="${ch}" rx="1.2" data-tip="${tip([`${day} · ${t('mfd.heatDay')}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`), t('mfd.heatDayNote')])}"/>`;
     return `<rect class="hm s${x.step} ${x.col === g.cols - 1 && x.from <= nowHour && nowHour < x.to ? 'today' : ''}" x="${lab + x.col * (cw + gap)}" y="${top + x.row * (ch + gap)}" width="${cw}" height="${ch}" rx="1.2" data-tip="${tip([`${day} ${hours}`, ...x.per.map(p => `${p.a.short} ${tok(p.v)}`)])}"/>`;
   }).join('');
-  const label = (i, anchor) => `<text class="hm-m" x="${lab + i * (cw + gap) + (anchor === 'end' ? cw : 0)}" y="9" text-anchor="${anchor}">${esc(g.today ? `${p2(i)}h` : md(g.days[i], ui))}</text>`;
-  const marks = g.today ? [0, 6, 12, 18].map(i => label(i, 'start')) : g.cols > 1 ? [label(0, 'start'), label(g.cols - 1, 'end')] : [label(0, 'start')];
+  // D536 R3: the same column labels as the bars: every weekday at 7 days, every 7th date at 30, 00/06/12/18 for Today.
+  const labelText = i => g.today ? p2(i) : i === g.cols - 1 ? t('mfd.todayAxis') : g.cols <= 7 ? wd(g.days[i], ui) : mmdd(g.days[i]);
+  const labelAt = g.today ? [0, 6, 12, 18].filter(i => i < g.cols) : g.cols <= 7 ? g.days.map((_, i) => i) : g.days.map((_, i) => i).filter(i => (g.cols - 1 - i) % 7 === 0);
+  const marks = labelAt.map(i => { const text = labelText(i), cx = lab + i * (cw + gap) + cw / 2, half = textWidth(text) / 2, edge = cx - half < 0 ? 'start' : cx + half > W ? 'end' : 'middle';
+    return `<text class="hm-m${i === g.cols - 1 ? ' cur' : ''}" x="${edge === 'start' ? 0 : edge === 'end' ? W : cx}" y="9" text-anchor="${edge}">${esc(text)}</text>`; });
   const bands = g.today ? '' : Array.from({length: g.rows}, (_, r) => `<text class="hm-m" x="0" y="${top + r * (ch + gap) + ch / 2 + 3}">${p2(r * BAND)}</text>`).join('');
   return `<svg class="ov-heat ${colour ? 'vendor' : ''}" style="left:${x0}px;top:${y0}px;${colour ? `--hv:${colour}` : ''}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${t(g.today ? 'mfd.heatAriaToday' : 'mfd.heatAria', {d: g.cols})}">${marks.join('')}${bands}${rects}</svg>`;
 }
@@ -201,28 +222,29 @@ export const overview = {
     ui.chart === 'grid' ? null : {id:'stack',a:{value:'stack', text:t('mfd.oStack'),on:ui.stack},b:{value:'split', text:t('mfd.oSplit'),on:!ui.stack}},
     null],
   render(d, ui) {
-    // The alert budget follows the measured page body (V1-FINAL §13) but keeps the chart at 55% of it: two or three lines
-    // at most, the rest behind "+N ▸" (alertBudget). The chart takes the rest of the height (data-fill).
-    const max = alertBudget(fill(ui, 'page', {w: 330, h: 190}).h);
-    const alerts = alertList(d, {max}), accounts = accountsIn(d, ui);
+    // D536: four fixed regions. R1 the alert slot (30 px, always there; one line on a short cockpit, V1-FINAL §13), R2 the totals
+    // row, R3 the chart (the only flexible region, data-fill), R4 the foot the deck adds. Every state keeps the regions in place.
+    const short = fill(ui, 'page', {w: 330, h: 190}).h - 12 < 140;
+    const alerts = alertSlot(d, {short}), accounts = accountsIn(d, ui);
     const list = series(d, ui), costs = costSeries(d, ui);
     const todays = accounts.map(a => a.todayTokens), todayKnown = todays.length > 0 && todays.every(Number.isFinite);
+    const ghost = '<div class="ov-ghost" aria-hidden="true"></div>', box = inner => `<div class="mfd-fill ov-state">${inner}</div>`;
     // First read: nothing recorded, no reading yet. A placeholder block stands where the totals will be.
     if (accounts.length && accounts.every(a => a.state === 'loading' || a.state === 'none') && !list.length && !todayKnown)
-      return `${alerts}<div class="ov-top ov-skel" aria-busy="true"><i></i></div>`;
-    // No usage record: the alert rows stay, and three lines say why the rest is empty.
+      return `${alerts}<div class="ov-top ov-skel" aria-busy="true"><i></i></div>${box('')}`;
+    // No usage record: the alert rows stay, and three lines say why the rest is empty (in the chart region only).
     // D390 (macrevb-1212-2): the lit Grid key says its own hourly empty state, never the Bars message about future daily bars.
     if (!list.length && !todayKnown && ui.chart === 'grid')
-      return `${alerts}<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>`;
+      return `${alerts}${ghost}<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>`;
     if (!list.length && !todayKnown)
-      return `${alerts}<div class="mp-empty ov-empty"><b>${t('mfd.ovNoRecord1')}</b><span>${t('mfd.ovNoRecord2')}</span><span>${t('mfd.ovNoRecord3')}</span></div>`;
-    const row = totals(d, ui, list, costs);
+      return `${alerts}${ghost}${box(`<div class="mp-empty ov-empty"><b>${t('mfd.ovNoRecord1')}</b><span>${t('mfd.ovNoRecord2')}</span><span>${t('mfd.ovNoRecord3')}</span></div>`)}`;
+    const row = totals(d, ui, list, costs) || ghost;
     // Bars exist only with ≈cost for the selected subscriptions and range. The line under them says how much of that use had
     // no public price and so is not counted.
     const c = rangeCost(costs, ui), share = c?.unpricedShare;
     const instants = d.cost?.hourly?.[0]?.instants, ids = new Set(costs.map(x => x.a.id));
     const bars = c?.usd != null && (ui.days !== 24 || (d.cost.hourly || []).some(h => ids.has(h.accountId) && h.values.some((v, i) => v != null && !(instants?.[i] < startOfDay(d.now)))));
-    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, costs)}</div>` : '')
+    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, costs)}</div>` : box(`<p class="ov-noprice">${t('mfd.ovNoPrice')}</p>`))
       + (share > 0 ? `<p class="ov-note">${t('mfd.ovUnpriced', {p: share < .01 ? '<1' : Math.round(share * 100)})}</p>` : '');
     return `${alerts}${row}${chart}`;
   },

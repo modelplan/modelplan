@@ -21,6 +21,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
+// CodexImportDirs are the Codex stores the import reads under CODEX_HOME; diagnostics detect the same list.
+var CodexImportDirs = []string{"sessions", "archived_sessions"}
+
 // The history importer reads the Claude Code and Codex logs written before the live observers
 // started, so a later slice can fill charts and the effort suggestion from day one (the cockpit's 7- and 30-day views read it back through speed.PerfView.ImportedRows). It reads what the live
 // parsers read (timestamps, token counts, model, effort, speed mode) and nothing else: never a
@@ -443,7 +446,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	jobs := []*importJob{
 		{source: "claude-code", root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude},
 		// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
-		{source: "codex", root: o.Codex, dirs: []string{"sessions", "archived_sessions"}, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex},
+		{source: "codex", root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex},
 	}
 	if Off() {
 		for _, j := range jobs {

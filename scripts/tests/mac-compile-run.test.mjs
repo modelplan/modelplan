@@ -20,6 +20,31 @@ const run = (d, extra) => spawnSync("bash", [runSh, path.join(d, "plan.tsv"), pa
 const seedDir = (d) => path.join(d, "seed");
 const pkgSeed = (d) => path.join(seedDir(d), "desktop_native_Pkg");
 
+function setupTests(mode, out) {
+  const d = setup();
+  fs.writeFileSync(path.join(d, "bin", "swift"), `#!/bin/bash\nif [ "$1" = --version ]; then echo "Swift 6.0"; exit 0; fi\nfor a in "$@"; do case $a in --scratch-path) n=1;; *) [ "\${n:-}" = 1 ] && { mkdir -p "$a"; n=0; };; esac; done\n${out}\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(d, "plan.tsv"), `desktop/native/Pkg\tdesktop_native_Pkg\t${mode}\tSomeTests\tNone\n`);
+  return d;
+}
+
+test("a filter or skip row that ran no test is COMPILE fail; one that ran a test passes", () => {
+  for (const mode of ["filter", "skip"]) {
+    let r = run(setupTests(mode, "true"));
+    assert.notEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /COMPILE fail/);
+    assert.match(r.stdout, /pass 0 \/ fail 0 \(no tests ran\)/);
+    r = run(setupTests(mode, "[ \"$1\" = test ] && echo \"Test Case 'A.b' passed (0.1 seconds)\""));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /COMPILE ok/);
+  }
+});
+
+test("build-tests mode with no tests stays ok", () => {
+  const r = run(setup());
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /COMPILE ok/);
+});
+
 test("a trusted run publishes the seed; a PR run clones it and never writes it", () => {
   const d = setup();
   let r = run(d, { SEED_ROOT: seedDir(d), SEED_WRITE: "1" });
@@ -220,7 +245,7 @@ test("one build compiles product and test targets; swift test then runs with --s
   for (const [mode, filter, skip, expectTest] of [["filter", "ATests|BTests", "Never", ["--filter", "ATests|BTests", "--skip", "Never"]], ["skip", "-", "Never", ["--skip", "Never"]], ["build-tests", "-", "None", null]]) {
     const d = setup();
     fs.writeFileSync(path.join(d, "plan.tsv"), `desktop/native/Pkg\tdesktop_native_Pkg\t${mode}\t${filter}\t${skip}\n`);
-    fs.writeFileSync(path.join(d, "bin", "swift"), `#!/bin/bash\nif [ "$1" = --version ]; then echo s; exit 0; fi\necho "$*" >> "${d}/calls"\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(d, "bin", "swift"), `#!/bin/bash\nif [ "$1" = --version ]; then echo s; exit 0; fi\necho "$*" >> "${d}/calls"\n[ "$1" = test ] && echo "Test Case 'A.b' passed (0.1 seconds)"\nexit 0\n`, { mode: 0o755 });
     const r = run(d);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const calls = fs.readFileSync(path.join(d, "calls"), "utf8").trim().split("\n");
