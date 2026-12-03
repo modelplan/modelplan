@@ -100,7 +100,7 @@ async function main(argv) {
   if (!argv.includes("--offline") && portTouch(prPaths(files))) {
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
     const get = async (url) => {
-      const r = await fetch(url, { headers: { accept: "application/vnd.github+json", "user-agent": "modelplan-check-pr-body", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+      const r = await fetch(url, { headers: { accept: "application/vnd.github+json", "user-agent": "modelplan-check-pr-body", ...(token && new URL(url).origin === "https://api.github.com" ? { authorization: `Bearer ${token}` } : {}) } });
       if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`);
     };
     portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});

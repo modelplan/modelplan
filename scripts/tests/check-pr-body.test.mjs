@@ -218,6 +218,20 @@ test("CLI: an absent citation fails, an unreachable or skipped verification is U
   } finally { found.close(); gone.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("CLI: the GitHub token is never sent to an alternate API origin (macrevb-1449-5)", async () => {
+  const dir = repo(true);
+  const seen = [];
+  const s = createServer((req, res) => { seen.push(req.headers.authorization ?? null); res.end("{}"); });
+  await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
+  try {
+    writeFileSync(join(dir, "body.md"), `${GOOD}\nSupersedes: D12 by D13`);
+    const r = await run(dir, ["--body-file", join(dir, "body.md"), "--base", "main"], { MODELPLAN_CHECK_API: `http://127.0.0.1:${s.address().port}`, GITHUB_TOKEN: "canary-token", GH_TOKEN: "canary-token" });
+    assert.equal(r.status, 0, r.out + r.err);
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen.filter(Boolean), []);
+  } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("CLI: before the D493 rollout commit is in HEAD the decision-test rules do not apply, as in the gate", async () => {
   const dir = repo(false);
   const found = await serve(200);
