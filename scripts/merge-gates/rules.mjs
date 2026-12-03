@@ -1086,13 +1086,46 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 // can still be queued on the single GUI Mac while the list says otherwise (2026-11-15 incident: #803 and others merged
 // with that job queued). So every check run of a counted queue run must also be completed and green; it is read
 // per job, not through the run. Fail closed: failed, cancelled or timed-out jobs fail the group; unfinished ones keep
-// it pending, but past GROUP_WAIT_MS (85 min by default) since the group's first run started it fails with a timeout, so it never hangs.
+// it pending. Timeouts never count time spent waiting for a runner against a job's running time (2026-12-03: #1457 and #1392
+// were failed after 85 min while hosted macOS jobs were still queued): a job that has RUNNING past GROUP_WAIT_MS (85 min by
+// default, from the job's own started_at) fails the group, and a job that has been QUEUED past QUEUED_WAIT_MS (170 min) fails
+// it too, so a job that never gets a runner still ends in bounded time. The status text names the rule that fired.
 // Note: the timeout is only checked when the gate is evaluated (any workflow_run completion or dispatch); a group
 // with no further event is dropped by the queue's own check_response_timeout (follow-up #989).
 // A workflow_run of desktop completing re-evaluates the group (merge-gates.yml), so no polling is needed.
-// Coupling: the repository ruleset's merge-queue check_response_timeout is 90 min; GitHub drops a group after that, so
-// this default (85 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES.
+// Coupling: the repository ruleset's merge-queue check_response_timeout is 180 min; GitHub drops a group after that, so
+// the queued cap (170 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES
+// (running cap) and QUEUED_WAIT_MINUTES (queued cap).
 export const GROUP_WAIT_MS = (Number(process.env.GROUP_WAIT_MINUTES) > 0 ? Number(process.env.GROUP_WAIT_MINUTES) : 85) * 60 * 1000;
+export const QUEUED_WAIT_MS = (Number(process.env.QUEUED_WAIT_MINUTES) > 0 ? Number(process.env.QUEUED_WAIT_MINUTES) : 170) * 60 * 1000;
+const mins = (ms) => Math.round(ms / 60000);
+// The first timeout rule that fired for the unfinished jobs of one queue commit, or null. Running time is measured from
+// each job's own started_at; a queued job (GitHub sets its started_at to the time it was queued) is only held to the queued cap.
+export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now()) {
+  const counted = latestRuns(queueRuns, queueRunScope(repo));
+  const suites = new Map(counted.map((r) => [r.check_suite_id, r]).filter(([id]) => id != null));
+  const seen = new Set();
+  const t = (x) => Date.parse(x);
+  const fired = [];
+  for (const c of queueCheckRuns) {
+    const run = suites.get(c.check_suite?.id);
+    if (!run || c.status === "completed") continue;
+    seen.add(c.check_suite.id);
+    const since = t(c.started_at ?? run.created_at);
+    if (!Number.isFinite(since)) continue;
+    if (c.status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${c.name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
+    else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${c.name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  }
+  for (const r of counted) {
+    if (r.status === "completed" || seen.has(r.check_suite_id)) continue;
+    // no job list for this run: queued runs get the queued cap, started runs the running cap
+    const queued = r.status !== "in_progress";
+    const since = t(queued ? r.created_at : (r.run_started_at ?? r.created_at));
+    const cap = queued ? QUEUED_WAIT_MS : GROUP_WAIT_MS;
+    if (Number.isFinite(since) && now - since > cap) fired.push(`${queued ? "queued" : "running"} cap: run ${r.name} ${queued ? "queued" : "running"} ${mins(now - since)} min (cap ${mins(cap)} min)`);
+  }
+  return fired.length ? fired.join("; ") : null;
+}
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false } = {}) {
@@ -1288,8 +1321,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
   if (ci.state === PENDING) {
+    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now);
+    if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
+    // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
+    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
   }
   return ci;
 }
