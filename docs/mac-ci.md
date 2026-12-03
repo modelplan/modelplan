@@ -397,7 +397,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   `native-headless` skip. `trusted-mac.yml` is unchanged: a branch dispatch by the owner account is already admitted to
   the GUI Macs and is the only run that narrows the share. A PR branch whose `desktop.yml` predates this has no `sha`
   input (the dispatch is rejected): merge `main` into it first.
-- **Gate.** `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
+- **Gate (no longer required, D547).** Owner decision D547 (2026-12-03) dropped the PR-stage GUI run: a PR head is never held for a PR GUI run (no `waiting for PR GUI run`), and native GUI test classes run only in the merge queue, where the group tail's GUI leg stays required and the D488 coverage rules are unchanged. The manual `sha=` dispatch above still works (label `needs-pr-gui`); a failed bound run is shown in the status as an info note only. The rest of this item describes the judgement `prGuiState` still makes for that note. Formerly (D481): `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
   under `main`'s map (plus the head's map when the PR changes it), the newest `desktop` dispatch run titled
   `desktop PR GUI #<n> @ <head>`, at that head on the PR's branch in this repository and dispatched by the owner account,
   must have succeeded with `gui-scope` green, a GUI leg that ran green, and records that cover every class required now.
