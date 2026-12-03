@@ -192,7 +192,8 @@ export function compareKeys(d, ui, args, {back = ''} = {}) {
   const fast = s?.tier
     ? `<button class="ok soft vk-fast" data-mfd="fast" data-mat="part" aria-pressed="${s.trialFast}" aria-label="${esc(t('mfd.kFastAria', {on: t(s.trialFast ? 'mfd.fastOn' : 'mfd.fastOff')}))}"><span class="ok-l"><i class="vk-g" aria-hidden="true">${bolt()}</i><span class="vk-n">${t('mfd.kFast')}</span><b class="${s.trialFast ? '' : 'on'}">${t('mfd.fastOff')}</b><i class="ok-sep" aria-hidden="true"></i><b class="${s.trialFast ? 'on' : ''}">${t('mfd.fastOn')}</b></span></button>`
     : `<span class="ok soft off vk-fast" data-mat="part" aria-hidden="true"></span>`;
-  return `<div class="mfd-ok mfd-vk" role="toolbar" aria-label="${esc(t('mfd.vkAria'))}"><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span>${fast}</div>`;
+  // D536: three caps like every page (no back key on the strip, D405): empty, empty, fast on the right.
+  return `<div class="mfd-ok mfd-vk" role="toolbar" aria-label="${esc(t('mfd.vkAria'))}"><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span><span class="ok soft off vk-pad" data-mat="part" aria-hidden="true"></span>${fast}</div>`;
 }
 const cmpClick = (act, val, ui, d, args) => {
   if (act === 'try') return {trial: {...args, trial: val}};

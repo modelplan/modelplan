@@ -29,7 +29,7 @@
 .ok{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--row-h,18px);padding:0 6px;border-radius:4px;
   background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);cursor:pointer}
 .ok-l{display:flex;align-items:center;min-width:0;font:500 10px/1 var(--f-silk);letter-spacing:0;white-space:nowrap}
-.ok-l b{position:relative;font-weight:500;color:var(--silk-dim);white-space:nowrap}
+.ok-l b{position:relative;font-weight:500;color:var(--ink-key);white-space:nowrap}
 .ok-l b.on{color:var(--silk-hi)}
 .ok-l b.on::after{content:"";position:absolute;left:20%;right:20%;bottom:-4px;height:2px;border-radius:1px;background:var(--key-led-on);box-shadow:var(--key-led-glow)}
 .ok-sep{flex:none;width:1px;height:9px;margin:0 7px;background:var(--silk-dim);opacity:.55}
@@ -45,7 +45,6 @@
 .mfd-page.is-view{padding-top:22px}
 .mfd-fill{position:relative;flex:1 1 0!important;min-height:0;overflow:hidden}
 .mfd-fill>svg:first-child{position:absolute;left:0;top:0;overflow:visible}
-.pg-overview .ov-chart{max-width:100%;max-height:calc(100% - 2px)}
 .mfd-back{position:absolute;left:6px;top:4px;z-index:2;padding:1px 4px;border-radius:3px;font:10px/14px var(--f-lcd);color:var(--muted);white-space:nowrap}
 .mfd-back:hover,.mfd-back:focus-visible{color:var(--text);background:var(--lcd-ghost)}
 .mfd-page .sp{flex:1}
@@ -67,12 +66,18 @@
 .mfd-alerts li.al-go{cursor:pointer}.mfd-alerts li.al-go:hover span{text-decoration:underline}
 .mfd-alerts.all{border:0;gap:4px;overflow-y:auto;flex:1 1 0!important;min-height:0;align-content:start}
 .mfd-alerts.all li span{white-space:normal}
-.al-red{color:var(--red)}.al-amber{color:var(--amber)}.al-blue{color:var(--blue)}
+.al-red{color:var(--st-crit-text)}.al-amber{color:var(--amber)}.al-blue{color:var(--blue)}
 /* D519: the run-out segment of an alert sentence is red TEXT (#ff5f5f); the reset segment stays neutral. */
 .mfd-alerts .al-out{color:var(--st-crit-text)}.mfd-alerts .al-reset{color:var(--lcd-muted)}
 .al-more{grid-template-columns:1fr!important}
 .al-more button{justify-self:start;padding:0;font:10px/1.3 var(--f-lcd);color:var(--muted)}.al-more button:hover{color:var(--text)}
-.mfd-alerts.ack{}
+/* Keep the acknowledged row's accent in its own severity. */
+#cockpit .mfd-alerts.all li.al-mark.al-red{background:color-mix(in srgb,var(--st-low) 16%,transparent)}
+#cockpit .mfd-alerts.all li.al-mark.al-red.al-flash{animation-name:cockpit-red-alert-row-flash}
+@keyframes cockpit-red-alert-row-flash{
+  from{background:color-mix(in srgb,var(--st-low) 36%,transparent)}
+  to{background:color-mix(in srgb,var(--st-low) 16%,transparent)}
+}
 
 .ov-top{display:flex;align-items:flex-end;gap:5px}
 .ov-top em{font:10px/1 var(--f-lcd);color:var(--muted)}
@@ -285,7 +290,7 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .ss dt{color:var(--muted);font-size:10px}.ss dd{margin:0}.ss dd.gold,.ss .gold{color:var(--gold)}
 
 
-#cockpit .mfd-src{outline:1.5px solid color-mix(in srgb,var(--silk-hi) 80%,transparent);outline-offset:2px}
+#cockpit .mfd-src:not(.caution){outline:1.5px solid color-mix(in srgb,var(--silk-hi) 80%,transparent);outline-offset:2px}
 #cockpit .ck-tape .mfd-src{outline:none;background:color-mix(in srgb,var(--lcd-ink) 12%,transparent);box-shadow:inset 2px 0 0 var(--lcd-ink)}
 #cockpit .fd-strip.mfd-src{outline:none;box-shadow:var(--bezel),0 0 0 2px var(--blue),0 0 8px color-mix(in srgb,var(--blue) 40%,transparent)}
 #cockpit .hud.mfd-src{outline:1.5px solid color-mix(in srgb,var(--lcd-ink) 70%,transparent);outline-offset:0}
@@ -311,7 +316,6 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .sp-w.stale:has(.v.lv-low){opacity:1}
 
 
-.mfd-ok.mfd-vk{grid-template-columns:1fr 1fr}
 /* WP-13 (V1-FINAL 8.3, 8.4): the Models usage list and the Where project rows. Each row's background bar is as long as
    its share; the lists scroll when the cockpit is short (CKP-MFD-68). Appended as one block. */
 .md-h,.wd-h{font:10px/15px var(--f-lcd);color:var(--muted);border-bottom:1px solid var(--lcd-rule);flex:none}
@@ -375,11 +379,40 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .wu-t{font:400 12px/1 var(--f-lcd);color:var(--text);text-align:right}
 .wu-bar{position:absolute;left:0;bottom:0;height:2px;width:var(--p,0%);background:var(--v,color-mix(in srgb,var(--lcd-ink) 60%,transparent));pointer-events:none}
 .wu-bucket .wd-n{color:var(--muted)}
-.wu-cut{flex:none;margin:2px 0 0;font:9.5px/13px var(--f-lcd);color:var(--muted)}
+.wu-cut{flex:none;margin:2px 0 0;font:10px/13px var(--f-lcd);color:var(--muted)}
 .wu-run{font-weight:400;color:var(--teal,var(--lcd-ink));margin-right:3px}
 .wd.wu-s{min-height:30px}
 .wu-s .wd-n{display:flex;flex-direction:column;line-height:13px}
-.wu-meta{font-size:9.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.wu-l1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wu-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wu-review .wd-n em{font-style:normal;margin-left:4px}
 .wu-other{color:var(--muted)}
 .wu-back{flex:none;align-self:flex-start;font:10px/15px var(--f-lcd);color:var(--text);background:none;border:0;padding:0;cursor:pointer}
+
+/* D536 (b8-owner-46): 总览 in four fixed regions. R1 alert slot 30 · R2 totals 22 · R3 chart (flex) · R4 foot 12, so the chart's
+   baseline and the totals row never move with the alert count, the range or the state. The shared label column is 44 px. */
+.mfd-page.pg-overview{--sp-lbl:44px;gap:0}
+.mfd-alerts.ov-alerts{box-sizing:border-box;height:30px;padding:0 0 3px;gap:0;grid-template-rows:13px 13px;overflow:hidden}
+.mfd-alerts.ov-alerts.short{height:17px;grid-template-rows:13px}
+.mfd-alerts.ov-alerts li{grid-template-columns:10px minmax(0,1fr) auto;gap:0 3px;font:10px/13px var(--f-lcd);min-width:0}
+.mfd-alerts.ov-alerts li.ov-none{display:block;color:var(--lcd-muted)}
+.ov-alerts .ov-more{padding:0 0 0 6px;border:0;background:none;font:10px/13px var(--f-lcd);color:var(--lcd-muted);cursor:pointer;white-space:nowrap}
+.ov-alerts .ov-more:hover,.ov-alerts .ov-more:focus-visible{color:var(--lcd-ink)}
+.mfd-page.pg-overview .ov-top{margin-top:5px;height:22px;display:grid;grid-template-columns:minmax(var(--sp-lbl),auto) auto auto auto minmax(0,1fr) minmax(0,auto);column-gap:6px;align-items:baseline}
+.pg-overview .ov-top .ov-per{min-width:0;overflow:hidden}
+.pg-overview .ov-top>*{font:10px/22px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
+.pg-overview .ov-top .ov-total{font:600 20px/22px var(--f-lcd);font-variant-numeric:tabular-nums;color:var(--lcd-ink)}
+.pg-overview .ov-top .ov-unit{margin-left:-3px}
+.pg-overview .ov-top .ov-usd,.pg-overview .ov-top .ov-per em{font:500 11px/22px var(--f-lcd);font-style:normal;color:var(--lcd-ink-2,#c6ced7)}
+.pg-overview .ov-top .ov-per i{font-style:normal}
+.mfd-page.pg-overview .ov-ghost{margin-top:5px;height:22px;visibility:hidden}
+.pg-overview .ov-top.ov-skel i{width:96px;height:18px;align-self:center}
+.pg-overview .mfd-fill[data-fill="ov"],.pg-overview .ov-state{margin-top:4px;flex:1 1 0;min-height:56px}
+.pg-overview .ov-state{display:flex;align-items:center;justify-content:center}
+.pg-overview .ov-noprice{margin:0;font:10px/12px var(--f-lcd);color:var(--lcd-muted);text-align:center}
+.ov-chart .ov-bar{fill-opacity:.72}.ov-chart .ov-last .ov-bar{fill-opacity:1}
+.ov-chart .ov-stub{fill:var(--lcd-muted);opacity:.5}.ov-chart .ov-last .ov-stub{fill:var(--lcd-ink);opacity:.6}
+.ov-chart .ov-tick{stroke:var(--lcd-rule);stroke-width:1;fill:none}
+.ov-chart text.ov-ax.cur,.ov-heat text.hm-m.cur{fill:var(--lcd-ink);font-weight:600}
+.mfd-page.pg-overview .ov-foot{margin-top:3px;height:12px;padding-bottom:0;align-items:center}
+.pg-overview .ov-foot .ov-note,.pg-overview .ov-foot .eng-upd{font:10px/12px var(--f-lcd)}

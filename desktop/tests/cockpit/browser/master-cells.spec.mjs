@@ -55,7 +55,7 @@ for(const [locale,cols,l1,est,lasts] of [
   const weekly=cell(page,0,'second');
   await expect(weekly.locator('.ql1')).toHaveText(l1);await expect(weekly.locator('.ql2')).toHaveText(est);
   await expect(weekly.locator('.ql2')).toHaveClass(/\bcrit\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
-  const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-muted)');expect(ink,'the reset line is never coloured').toBe(muted);
+  const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-ink-2)');expect(ink,'the reset line is never coloured').toBe(muted);
   const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-crit-text)');expect(red,'D519: the run-out estimate is always red text (#ff5f5f)').toBe(low);
   const five=cell(page,0,'first');
   await expect(five.locator('.ql2')).toHaveCount(0);// D522: a window that lasts to its reset has an empty line 2
