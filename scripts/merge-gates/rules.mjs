@@ -1062,8 +1062,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
   // D547 (owner 2026-12-03): the PR head is never held for a PR GUI run; a failed one that exists is reported as a note only.
-  if (guiMapError) notes.push(guiMapError);
-  if (gui?.state === FAILURE) notes.push(gui.why);
+  // macrevb-1451-2: the required text comes first in the status and the info last; the GUI advisory leads the info so the
+  // 140-character cut drops other notes before it.
+  if (gui?.state === FAILURE) notes.unshift(gui.why);
+  if (guiMapError) notes.unshift(guiMapError);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
   // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file

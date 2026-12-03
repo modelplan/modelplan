@@ -1997,11 +1997,19 @@ test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never b
   for (const [why, read] of bad) {
     const { maps, error } = await GM.advisoryMaps(read);
     assert.deepEqual(maps, [], why);
-    assert.match(error, /GUI map unreadable \(advisory, D547\)/, why);
+    assert.equal(error, "PR GUI map unreadable (advisory, D547)", why);
     const r = evalGate({ maps, guiMapError: error });
     assert.equal(r.state, R.SUCCESS, why);
     assert.match(r.why, /GUI map unreadable/, why);
   }
+  // macrevb-1451-3: a filesystem error with a path in its message yields only the fixed text.
+  const fs = await GM.advisoryMaps(async () => { throw Object.assign(new Error("ENOENT: no such file or directory, open '/home/runner/work/secret-acct/map.json'"), { code: "ENOENT" }); });
+  assert.equal(fs.error, "PR GUI map unreadable (advisory, D547)");
+  assert.doesNotMatch(evalGate({ maps: fs.maps, guiMapError: fs.error }).why, /runner|ENOENT|secret/);
+  // macrevb-1451-2: required text first, the GUI advisory leads the info, so a long earlier note cannot push it out.
+  const long = evalGate({ runs: [...greenCi, guiRun("failure")], comments: [comment(v("merge", H, "macrev2"))] });
+  assert.match(R.description(long.why), /info: PR GUI run failure/);
+  assert.ok(long.why.indexOf("info:") < long.why.indexOf("PR GUI run failure"));
   const ok = await GM.advisoryMaps(async () => [guiMap]);
   assert.equal(ok.error, null);
   assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
