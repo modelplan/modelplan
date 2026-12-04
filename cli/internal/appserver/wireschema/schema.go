@@ -71,8 +71,10 @@ func Generate(root string) ([]byte, error) {
 	// spelling of generic instantiations.
 	roots := map[string]reflect.Type{
 		"PluginInstallParams":      reflect.TypeFor[wire.PluginInstallParams](),
-		"ReaderKeyParams":         reflect.TypeFor[wire.ReaderKeyParams](),
-		"ReaderKeyResult":         reflect.TypeFor[wire.ReaderKeyResult](),
+		"ReaderKeyParams":          reflect.TypeFor[wire.ReaderKeyParams](),
+		"ReaderKeyResult":          reflect.TypeFor[wire.ReaderKeyResult](),
+		"CopilotLoginParams":       reflect.TypeFor[wire.CopilotLoginParams](),
+		"CopilotLoginResult":       reflect.TypeFor[wire.CopilotLoginResult](),
 		"HistoryImportStartParams": reflect.TypeFor[wire.HistoryImportStartParams](),
 		"HistoryImportStatus":      reflect.TypeFor[wire.HistoryImportStatus](),
 		"PublicationResult":        reflect.TypeFor[wire.PublicationResult](),
@@ -171,7 +173,7 @@ func Generate(root string) ([]byte, error) {
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
-	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "copilotlogin/start": "CopilotLoginParams", "copilotlogin/poll": "CopilotLoginParams", "copilotlogin/cancel": "CopilotLoginParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
 		props := object{"jsonrpc": object{"const": wire.JSONRPC}, "method": object{"const": method}, "id": object{"$ref": "#/$defs/RequestID"}}
@@ -191,7 +193,7 @@ func Generate(root string) ([]byte, error) {
 	}
 	b.defs["Request"] = object{"oneOf": incoming}
 	envelopes := []any{}
-	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus"} {
+	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "CopilotLoginResult", "HistoryImportStatus"} {
 		env := b.schema(reflect.TypeFor[wire.Envelope[wire.Empty]](), false).(object)
 		env["properties"].(object)["data"] = object{"$ref": "#/$defs/" + name}
 		b.defs[name+"Envelope"] = env

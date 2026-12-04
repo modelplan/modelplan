@@ -2742,6 +2742,111 @@
       ],
       "type": "object"
     },
+    "CopilotLoginParams": {
+      "additionalProperties": false,
+      "properties": {
+        "loginId": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      "required": [
+        "loginId"
+      ],
+      "type": "object"
+    },
+    "CopilotLoginResult": {
+      "additionalProperties": false,
+      "properties": {
+        "accessToken": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "expiresIn": {
+          "maximum": 900,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "interval": {
+          "maximum": 60,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "loginId": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "started",
+            "pending",
+            "slow_down",
+            "ok",
+            "denied",
+            "expired",
+            "canceled",
+            "failed",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "schemaVersion": {
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "userCode": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "verificationUri": {
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "outcome",
+        "loginId",
+        "userCode",
+        "verificationUri",
+        "expiresIn",
+        "interval",
+        "accessToken"
+      ],
+      "type": "object"
+    },
+    "CopilotLoginResultEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "consentGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/CopilotLoginResult"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "storeEpoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "storeEpoch",
+        "consentGeneration",
+        "data"
+      ],
+      "type": "object"
+    },
     "CredentialRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4873,6 +4978,78 @@
               "const": "2.0"
             },
             "method": {
+              "const": "copilotlogin/cancel"
+            },
+            "params": {
+              "$ref": "#/$defs/CopilotLoginParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "copilotlogin/poll"
+            },
+            "params": {
+              "$ref": "#/$defs/CopilotLoginParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "copilotlogin/start"
+            },
+            "params": {
+              "$ref": "#/$defs/CopilotLoginParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "credentials/result"
             },
             "params": {
@@ -5578,6 +5755,9 @@
                 },
                 {
                   "$ref": "#/$defs/ReaderKeyResultEnvelope"
+                },
+                {
+                  "$ref": "#/$defs/CopilotLoginResultEnvelope"
                 },
                 {
                   "$ref": "#/$defs/HistoryImportStatusEnvelope"

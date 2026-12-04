@@ -222,6 +222,21 @@ const (
 	ForecastNoBasis      ForecastBasis = "none"
 )
 
+// CopilotLoginOutcome is the one fixed word a copilotlogin/* call answers with (D563).
+type CopilotLoginOutcome string
+
+const (
+	CopilotLoginStarted     CopilotLoginOutcome = "started"
+	CopilotLoginPending     CopilotLoginOutcome = "pending"
+	CopilotLoginSlowDown    CopilotLoginOutcome = "slow_down"
+	CopilotLoginOK          CopilotLoginOutcome = "ok"
+	CopilotLoginDenied      CopilotLoginOutcome = "denied"
+	CopilotLoginExpired     CopilotLoginOutcome = "expired"
+	CopilotLoginCanceled    CopilotLoginOutcome = "canceled"
+	CopilotLoginFailed      CopilotLoginOutcome = "failed"
+	CopilotLoginUnavailable CopilotLoginOutcome = "unavailable"
+)
+
 // ReaderKeyProvider names a provider that takes a user-entered key (D90).
 type ReaderKeyProvider string
 

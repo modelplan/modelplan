@@ -21,7 +21,10 @@ import (
 // wire contract (github/copilot-sdk, 538675843887643ce471c874a3a9870ebda3f6f4).
 // Authentication stays with the installed runtime. No session, turn, login, token import,
 // credential-file read/write, or inferred entitlement is needed.
-var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+// D563: Managed is the opt-in GitHub device sign-in (copilot_device.go). While its grant stands it is
+// this provider's only route; without it the runtime route below runs as before.
+var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot,
+	Managed: collectCopilotDevice, Profiles: copilotDeviceProfiles}
 
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {

@@ -29,6 +29,27 @@ func (b *CredentialBroker) Paths(a consent.Admission) quota.Paths {
 	}
 	grants := map[string]quota.ReaderGrant{}
 	for provider, g := range p.ReaderAccess.Grants {
+		if provider == "copilot" && g.SavedLogin {
+			// D563: the device sign-in's token is the app's own Keychain item. One background
+			// operation per read; nothing is held after it.
+			g.Credential = func(ctx context.Context) ([]byte, string) {
+				if b.Request == nil || b.Offline || b.ReadOnly || !copilotCredentialAdmission(a) {
+					return nil, "app_required"
+				}
+				result, err := b.Request(ctx, CredentialNeed{Provider: "copilot", Scope: consent.ScopeCopilotAccountUsageDeviceLogin})
+				defer func() { result.AccessToken = nil }()
+				if err != nil {
+					if ctx.Err() != nil {
+						return nil, "timeout"
+					}
+					return nil, "unavailable"
+				}
+				if !validCredential(result) || !copilotCredentialCurrent(a) {
+					return nil, "unavailable"
+				}
+				return zcodeCredentialValue(result)
+			}
+		}
 		if provider == "claude" {
 			g.Credential = func(ctx context.Context) ([]byte, string) {
 				if b.Request == nil || b.Offline || b.ReadOnly || !credentialAdmission(a) {
@@ -88,6 +109,13 @@ func zcodeCredentialValue(result wire.CredentialResult) ([]byte, string) {
 		return []byte(*result.AccessToken), ""
 	}
 	return nil, string(result.Outcome)
+}
+func copilotCredentialAdmission(a consent.Admission) bool {
+	return a.ScopeKeychainStatus(consent.ScopeCopilotAccountUsageDeviceLogin) == "allowed"
+}
+func copilotCredentialCurrent(a consent.Admission) bool {
+	current := consent.Capture()
+	return current.Fence() == a.Fence() && copilotCredentialAdmission(current)
 }
 func zcodeCredentialAdmission(a consent.Admission) bool {
 	return a.ScopeKeychainStatus(consent.ScopeZaiAccountUsageSavedLogin) == "allowed"

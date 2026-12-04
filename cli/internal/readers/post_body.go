@@ -88,6 +88,10 @@ func validPOSTBody(kind string, b []byte) bool {
 		return ok && validProject(top["project"])
 	case "gemini_refresh":
 		return validGeminiRefresh(b)
+	case "copilot_device_code":
+		return validCopilotDeviceCode(b)
+	case "copilot_device_token":
+		return validCopilotDeviceToken(b)
 	}
 	return false
 }
@@ -131,4 +135,47 @@ func validGeminiRefresh(b []byte) bool {
 	}
 	return values.Get("grant_type") == "refresh_token" && values.Get("client_id") == GeminiCLIClientID &&
 		values.Get("client_secret") == GeminiCLIClientSecret && len(values.Get("refresh_token")) <= 2048 && refreshToken.MatchString(values.Get("refresh_token"))
+}
+
+// D563: Copilot's GitHub device sign-in. The route ids are not consent scopes; they pin the two
+// user-started sign-in requests, each sent through its own one-request transport.
+const (
+	CopilotDeviceCodeRoute  = "copilot.account_usage.device_login.code"
+	CopilotDeviceTokenRoute = "copilot.account_usage.device_login.token"
+)
+
+// CopilotDeviceClientID is the public OAuth client of GitHub's Copilot editor plugin, the one
+// CodexBar (CopilotDeviceFlow.swift), Pulse (GitHubDeviceLogin.swift) and Token Monitor
+// (deviceFlow.js) drive. It is not a secret. GitHub's consent page therefore names
+// "GitHub Copilot Plugin", not ModelPlan (owner decision D563). CopilotDeviceScope is the
+// narrowest scope the quota endpoint answers for.
+const (
+	CopilotDeviceClientID = "Iv1.b507a08c87ecfe98"
+	CopilotDeviceScope    = "read:user"
+)
+
+var copilotDeviceCode = regexp.MustCompile(`^[A-Za-z0-9._-]{8,256}$`)
+
+// validCopilotDeviceCode accepts exactly client_id and scope, each once, with the pinned values.
+func validCopilotDeviceCode(b []byte) bool {
+	values, err := url.ParseQuery(string(b))
+	if err != nil || len(values) != 2 || len(values["client_id"]) != 1 || len(values["scope"]) != 1 {
+		return false
+	}
+	return values.Get("client_id") == CopilotDeviceClientID && values.Get("scope") == CopilotDeviceScope
+}
+
+// validCopilotDeviceToken accepts exactly the three device-grant fields, each once.
+func validCopilotDeviceToken(b []byte) bool {
+	values, err := url.ParseQuery(string(b))
+	if err != nil || len(values) != 3 {
+		return false
+	}
+	for _, name := range []string{"client_id", "device_code", "grant_type"} {
+		if len(values[name]) != 1 {
+			return false
+		}
+	}
+	return values.Get("client_id") == CopilotDeviceClientID && values.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" &&
+		copilotDeviceCode.MatchString(values.Get("device_code"))
 }

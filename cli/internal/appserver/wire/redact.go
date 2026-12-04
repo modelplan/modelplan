@@ -12,3 +12,9 @@ func (CredentialResult) LogValue() slog.Value { return slog.StringValue("Credent
 func (ReaderKeyParams) String() string       { return "ReaderKeyParams{redacted}" }
 func (ReaderKeyParams) GoString() string     { return "ReaderKeyParams{redacted}" }
 func (ReaderKeyParams) LogValue() slog.Value { return slog.StringValue("ReaderKeyParams{redacted}") }
+
+func (CopilotLoginResult) String() string   { return "CopilotLoginResult{redacted}" }
+func (CopilotLoginResult) GoString() string { return "CopilotLoginResult{redacted}" }
+func (CopilotLoginResult) LogValue() slog.Value {
+	return slog.StringValue("CopilotLoginResult{redacted}")
+}
