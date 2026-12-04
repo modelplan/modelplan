@@ -11,7 +11,7 @@ test("a 403 read error carries the rate-limit headers and nothing else from the 
   }));
   const gh = client({ token: "t", repo: "o/r" });
   await assert.rejects(gh.get("/pulls/1"), (error) => {
-    assert.match(error.message, /^GET \/pulls\/1: HTTP 403 .*API rate limit exceeded/);
+    assert.match(error.message, /^GET \/pulls\/1: HTTP 403 rate limit exceeded/);
     assert.match(error.message, /\[x-ratelimit-remaining=0 x-ratelimit-used=5000 x-ratelimit-resource=core retry-after=60\]$/);
     assert.doesNotMatch(error.message, /secret/);
     return true;
