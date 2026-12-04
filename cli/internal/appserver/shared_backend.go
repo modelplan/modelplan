@@ -56,6 +56,10 @@ type SharedConfig struct {
 	Offline, ReadOnly bool
 }
 
+// SetPublicationChanged registers fn to run when the watcher sees the shared publication state file change
+// (another client synced or cleared a backoff). It must not block.
+func (b *SharedBackend) SetPublicationChanged(fn func()) { b.publicationChanged.Store(&fn) }
+
 func (b *SharedBackend) now() time.Time {
 	if b.config.now != nil {
 		return b.config.now()
@@ -86,6 +90,9 @@ type SharedBackend struct {
 	// scheduler's one-use memory callback and are never persisted here.
 	CredentialSink  CredentialReceiver
 	RefreshDeadline func(string) (time.Time, bool, bool)
+
+	// publicationChanged wakes the app's publication scheduler (see SetPublicationChanged).
+	publicationChanged atomic.Pointer[func()]
 }
 
 func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
@@ -610,6 +617,9 @@ func (b *SharedBackend) codexLocalStamps(admission consent.Admission, ticket log
 	return stamps
 }
 
+// stateFileStamp is the index of the cache's state.json in watchedStamps.
+const stateFileStamp = 1
+
 // watchedStamps is the metadata of every file whose change makes a new snapshot: the consent
 // store, the reader state, the local file, the observed captures and the permitted Codex rollouts.
 func watchedStamps(paths quota.Paths, codexStamps []localFileStamp) []fileStamp {
@@ -797,6 +807,13 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
+	// The first sample has no earlier stamp to compare: a write between the scheduler's read and this tick would
+	// otherwise be taken as the baseline, so the first sample wakes once.
+	if len(current) > stateFileStamp && (len(w.last) <= stateFileStamp || w.last[stateFileStamp] != current[stateFileStamp]) {
+		if fn := b.publicationChanged.Load(); fn != nil {
+			(*fn)()
+		}
+	}
 	if due || !reflect.DeepEqual(w.last, current) {
 		w.last = current
 		b.notify()
