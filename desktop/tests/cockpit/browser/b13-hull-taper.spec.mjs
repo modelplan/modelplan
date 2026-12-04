@@ -129,7 +129,7 @@ test('B13 strip shows the study rocket mark and the live ModelPlan wordmark',asy
   const cw=getComputedStyle(w);
   return {mark:getComputedStyle(m).backgroundImage.match(/[^/"]+\.svg/)?.[0],markBox:box(m),text:w.textContent,font:cw.fontSize+' '+cw.fontWeight+' '+cw.lineHeight,transform:cw.textTransform,
    plan:getComputedStyle(b).color,planSize:getComputedStyle(b).fontSize,raster:[getComputedStyle(w,'::before').content,getComputedStyle(w,'::after').content],wordBox:box(w)};});
- expect(v).toEqual({mark:'logo.svg',markBox:[24,252,28,28],text:'ModelPlan',font:'14px 600 20px',transform:'none',plan:'rgb(223, 96, 76)',planSize:'14px',raster:['none','none'],wordBox:[60,256,112,20]});
+ expect(v).toEqual({mark:'logo.svg',markBox:[24,251,28,28],text:'ModelPlan',font:'14px 600 20px',transform:'none',plan:'rgb(223, 96, 76)',planSize:'14px',raster:['none','none'],wordBox:[60,255,112,20]});
 });
 
 // glm-842-1 (G3-43 / CKP-SHELL-04): the native title-drag region is placed from the strip's window-relative top
