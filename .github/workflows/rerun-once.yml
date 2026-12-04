@@ -13,7 +13,7 @@ on:
     types: [completed]
 permissions:
   contents: read
-  actions: write
+  actions: write   # rerun-failed-jobs and the merge-gates workflow_dispatch
   checks: read
 concurrency:
   group: rerun-once-${{ github.event.workflow_run.id }}
@@ -22,7 +22,7 @@ jobs:
   rerun:
     if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20   # a declined or failed retry waits out the 10-minute gate window, then dispatches one re-evaluation
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

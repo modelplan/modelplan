@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { INFRA, classifyJob, countLine, main, planRerun } from "../rerun-once.mjs";
+import { INFRA, classifyJob, countLine, expireWake, main, planRerun } from "../rerun-once.mjs";
 import { RERUN_GRACE_MS, ciState, rerunPending } from "../merge-gates/rules.mjs";
 import { createServer } from "node:http";
 import { client } from "../merge-gates/github.mjs";
@@ -133,4 +133,35 @@ test("github client: an empty success body (201 with no content) is accepted, a 
     assert.deepEqual(await gh.post("/obj", {}), {});
     assert.deepEqual(await gh.get("/x"), { a: 1 });
   } finally { srv.close(); }
+});
+
+// macrev2-1480-5: no indefinite pending when no retry starts.
+const failRun = (o = {}) => wrun({ event: "merge_group", head_sha: "b".repeat(40), updated_at: "2026-12-03T12:00:00Z", ...o });
+const nowAt = (iso) => () => Date.parse(iso);
+test("main: the planner declines (no failed job records): waits out the window, then dispatches one merge-gates re-evaluation of the group", async () => {
+  const gh = fakeGh([failRun()], []);
+  const slept = [];
+  await main(env, { gh, readLog: async () => "", sleep: async (ms) => { slept.push(ms); }, now: nowAt("2026-12-03T12:01:00Z") });
+  assert.deepEqual(gh.posts.filter((p) => p.includes("rerun-failed-jobs")), []);
+  assert.equal(slept.length, 1); assert.equal(slept[0], RERUN_GRACE_MS + 5000 - 60000, "waits until the grace deadline");
+  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+});
+test("expireWake: the dispatch names the group sha (merge_group) or the PR; nothing to name = no dispatch", async () => {
+  const bodies = []; const gh = { async post(p, b) { bodies.push([p, b]); return null; } };
+  const io = { sleep: async () => {}, now: nowAt("2026-12-03T13:00:00Z") };
+  assert.equal(await expireWake(gh, failRun(), io), true);
+  assert.deepEqual(bodies[0], ["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { group_sha: "b".repeat(40) } }]);
+  assert.equal(await expireWake(gh, failRun({ event: "pull_request", pull_requests: [{ number: 12 }] }), io), true);
+  assert.deepEqual(bodies[1][1], { ref: "main", inputs: { pr: "12" } });
+  assert.equal(await expireWake(gh, failRun({ event: "pull_request", pull_requests: [] }), io), false);
+  assert.equal(bodies.length, 2);
+});
+test("main: a failed rerun request also schedules the re-evaluation (and still fails the job); a started retry dispatches nothing", async () => {
+  const gh = fakeGh([failRun(), failRun()], fj); const real = gh.post;
+  gh.post = async (p) => { gh.posts.push(p); if (p.includes("rerun-failed-jobs")) throw new Error("HTTP 502"); return null; };
+  await assert.rejects(main(env, { gh, readLog: async () => "", sleep: async () => {}, now: nowAt("2026-12-03T12:11:00Z") }), /502/);
+  assert.deepEqual(gh.posts, ["/actions/runs/9/rerun-failed-jobs", "/actions/workflows/merge-gates.yml/dispatches"]);
+  const ok = fakeGh([failRun(), failRun()], fj);
+  await main(env, { gh: ok, readLog: async () => "", sleep: async () => { throw new Error("must not wait"); } });
+  assert.deepEqual(ok.posts, ["/actions/runs/9/rerun-failed-jobs"]);
 });

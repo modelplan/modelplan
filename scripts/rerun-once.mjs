@@ -9,7 +9,7 @@
 // Trust boundary: main's scripts only (the workflow checks out main, no PR code); the run, its jobs, annotations and
 // logs are read through the API as data. Pure decisions live in classifyJob and planRerun; main() does the API calls.
 import { client } from "./merge-gates/github.mjs";
-import { QUEUE_WORKFLOWS } from "./merge-gates/rules.mjs";
+import { QUEUE_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
 import { appendFileSync } from "node:fs";
 
 // Only the tail of a job log is read (the failure is at the end).
@@ -59,6 +59,22 @@ async function logTail(gh, id) {
   } catch { return ""; }
 }
 
+const defaultSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+// macrev2-1480-5: while the retry window is open the gate publishes pending (rules.mjs rerunPending), and only a completing retry wakes it. When no
+// retry starts (the planner declined, or the rerun request failed) nothing would wake it at the deadline, so this worker waits out the window and
+// dispatches ONE re-evaluation of the merge group (or PR), which then finds the failure terminal.
+export async function expireWake(gh, run, io = {}) {
+  const wait = Date.parse(run.updated_at ?? "") + RERUN_GRACE_MS + 5000 - (io.now ?? Date.now)();
+  if (wait > 0) await (io.sleep ?? defaultSleep)(wait);
+  const pr = run.pull_requests?.[0]?.number;
+  const inputs = run.event === "merge_group" ? { group_sha: run.head_sha } : pr ? { pr: String(pr) } : null;
+  if (!inputs) { console.log(`rerun-once: run ${run.id}: no merge group or PR to re-evaluate`); return false; }
+  await gh.post("/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs });
+  console.log(`rerun-once: run ${run.id}: no retry started; one gate re-evaluation dispatched after the retry window`);
+  return true;
+}
+
 export async function main(env, io = {}) {
   const repo = env.GITHUB_REPOSITORY, runId = env.RUN_ID;
   if (!/^\d+$/.test(runId ?? "")) { console.log(`::error::rerun-once: bad run id '${runId}'`); process.exit(1); }
@@ -81,7 +97,7 @@ export async function main(env, io = {}) {
   const line = countLine(run, d.classes);
   console.log(`${line}: ${d.rerun ? "rerun failed jobs" : "none"} (${d.why})`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
-  if (!d.rerun) return;
+  if (!d.rerun) return expireWake(gh, run, io);
   const infra = Object.entries(d.classes).filter(([k]) => k.startsWith("infra:")).map(([k, n]) => `${k}=${n}`);
   if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
   // macrevc-1480-2: the reads above take a while; re-read the run right before the write and send nothing unless it is still the failed first attempt
@@ -90,6 +106,11 @@ export async function main(env, io = {}) {
     console.log(`rerun-once: run ${runId} is now ${again.status}/${again.conclusion} attempt ${again.run_attempt}: no rerun sent`);
     return;
   }
-  await gh.post(`/actions/runs/${runId}/rerun-failed-jobs`, {});
+  try { await gh.post(`/actions/runs/${runId}/rerun-failed-jobs`, {}); }
+  catch (e) {
+    console.log(`::warning title=rerun-once::rerun request failed (${e.message}); re-evaluating the gate after the retry window`);
+    await expireWake(gh, run, io);
+    throw e;
+  }
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);
