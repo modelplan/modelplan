@@ -201,8 +201,7 @@ function decisionTestsApply(headSha) {
   try {
     if (decisionTestsSince === undefined) {
       G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
-      const out = G.git(cwd, ["log", MAIN, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
-      decisionTestsSince = out.at(-1) ?? null;
+      decisionTestsSince = G.decisionTestsIntroduction(cwd, MAIN);
     }
     const apply = !!decisionTestsSince && G.ensure(cwd, headSha) && G.isAncestor(cwd, decisionTestsSince, headSha);
     log({ decisionTests: apply, since: decisionTestsSince });
