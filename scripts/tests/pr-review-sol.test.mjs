@@ -9,6 +9,7 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
+import * as C from "../merge-gates/codex.mjs";
 import { PR_REVIEW_SOL_PATH, prReviewSolProblems, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1484,4 +1485,113 @@ test("D428 prDelta (macrevb-1245-4): a file or edit the repair removed after a m
     assert.ok(d.includes("existing.txt") && d.includes("risky edit"), "the reverted edit to an existing file is visible");
     assert.ok(d.length < 2000, `still small: ${d.length}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+// ---- WP4b: official Codex review for routine heads; the workflow reviewer only on the Codex fallback ----
+const CXBOT = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
+const cxDone = (sha) => ({ user: CXBOT, created_at: at(), updated_at: at(), body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->` });
+
+test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the fallback marker or a dispatch says otherwise", () => {
+  const d = (o = {}) => S.decideSol({ pr: pr(), files: t1n, items: R.feed(o.comments ?? []), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+  assert.equal(d({ codex: false }).review, true, "mode off: unchanged");
+  assert.equal(d().review, false);
+  assert.match(d().why, /official Codex review decides it/);
+  assert.equal(d({ dispatched: true }).review, true, "a dispatch (owner or fallback) reviews");
+  const mark = comment(`CODEX-FALLBACK: timeout @ ${H}`);
+  assert.equal(d({ comments: [mark] }).review, true, "after the fallback marker");
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: quota @ ${H}`)] }).review, true);
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${OLD}`)] }).review, false, "an older head's marker");
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${H}`, { login: "x", id: 9 })] }).review, false, "an untrusted marker");
+  // D520 risk path (IMPORTANT): the Sol review runs as before.
+  assert.equal(d({ files: t1 }).review, true);
+  assert.equal(d({ files: t2 }).review, true);
+});
+
+test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  const req = { user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) };
+  assert.deepEqual(next([]), { action: "request", reason: "no request for this head" });
+  assert.equal(next([], { ciGreen: false }).action, "none", "only after the PR-stage checks are green");
+  assert.equal(next([], { routine: false }).action, "none", "risk paths keep Sol");
+  assert.equal(next([], { pr: pr({ draft: true }) }).action, "none");
+  assert.equal(next([], { pr: pr({ user: { login: "x", id: 3 } }) }).action, "none");
+  assert.equal(next([cxDone(H)]).action, "none", "Codex already reviewed this head (the on-open review)");
+  assert.equal(next([cxDone(OLD)]).action, "request", "an older head's review asks again for the new head");
+  assert.equal(next([req]).action, "none", "requested 10 minutes ago: wait");
+  assert.equal(next([{ ...req, body: C.requestBody(OLD) }]).action, "request", "a request for an older head does not count");
+  assert.equal(next([{ ...req, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts");
+  assert.deepEqual(next([req], { now: T0 + 21 * 60000 }), { action: "fallback", reason: "timeout" });
+  const quota = { user: CXBOT, created_at: "2026-12-04T00:52:00Z", body: "You have reached your Codex usage limits for code reviews. Try again later." };
+  assert.deepEqual(next([req, quota]), { action: "fallback", reason: "quota" });
+  assert.equal(next([req, { ...quota, created_at: "2026-12-04T00:40:00Z" }]).action, "none", "a quota reply before this request is old news");
+  assert.equal(next([req, { ...quota, user: { ...CXBOT, id: 2 } }]).action, "none", "a look-alike's quota text");
+  assert.equal(next([req, comment(`CODEX-FALLBACK: quota @ ${H}`)], { now: T0 + 3600000 }).action, "none", "one fallback per head");
+  assert.equal(next([req], { now: T0 + 3600000, reviewed: true }).action, "none", "a workflow verdict already settled the head");
+  assert.match(C.fallbackBody("quota", H), new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
+  assert.match(C.requestBody(H), /^@codex review\n/);
+});
+
+test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "codex-request-"));
+  const repo = "modelplan/modelplan";
+  const TOKEN = "github_pat_testtoken0123456789";
+  const state = { comments: [], dispatched: [], files: t1n, ci: "success" };
+  const server = createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    res.setHeader("content-type", "application/json");
+    const send = (x) => res.end(JSON.stringify(x));
+    if (u === "/user") return send(ME);
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+    if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
+    if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (u === `/repos/${repo}/pulls`) return send([{ number: 7, ...pr() }]);
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci }] });
+    let b = ""; req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      res.statusCode = 404; res.end("{}");
+    });
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const run = (env = {}) => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: TOKEN, CODEX_NOW: "2026-12-04T01:00:00Z", ...env } });
+    let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    let r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 1);
+    assert.equal(state.comments[0].body, C.requestBody(H));
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(state.comments.length, 1, "at most one request per head");
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: OLD });
+    assert.equal(state.comments.length, 1, "a ci completion for an older head does nothing");
+    r = await run({ CODEX_NOW: "2026-12-04T01:30:00Z" });   // the sweep, 40 minutes after the request
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 2);
+    assert.match(state.comments[1].body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }]);
+    r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
+    assert.equal(state.dispatched.length, 1, "one fallback per head");
+    assert.ok(!r.log.includes(TOKEN));
+    // A risk-path PR is never asked or fallen back here (Sol path).
+    state.comments = []; state.files = t1;
+    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(state.comments.length, 0);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
+  const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
+  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", dispatched: env\.EVENT === "workflow_dispatch", comments/);
 });
