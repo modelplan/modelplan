@@ -1,0 +1,250 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "oauth-outage-no-runtime",
+  "route": "codex.oauth",
+  "report": "D563 selector check (CodexBar shouldFallback: no fallback on 5xx, network or decode errors, to avoid starting app-server on transient errors): a chatgpt.com outage keeps the last good reading and starts no runtime",
+  "clock": "2026-12-04T13:35:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914), codex tool: the auth source keeps key names and value types only (never a token), the sessions source keeps the rate_limits structure with times as offsets from the clock. Synthetic selector case; same shapes as b9-owner-105-alpha-rpc.",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "codex",
+      "files": [
+        {
+          "source": "auth",
+          "output": "codex/auth.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "tokens",
+              "kind": "struct"
+            },
+            {
+              "name": "access_token",
+              "kind": "struct"
+            },
+            {
+              "name": "refresh_token",
+              "kind": "struct"
+            },
+            {
+              "name": "id_token",
+              "kind": "struct"
+            },
+            {
+              "name": "account_id",
+              "kind": "struct"
+            },
+            {
+              "name": "last_refresh",
+              "kind": "time"
+            },
+            {
+              "name": "OPENAI_API_KEY",
+              "kind": "struct"
+            }
+          ]
+        },
+        {
+          "source": "sessions",
+          "output": "codex/sessions.jsonl",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "payload",
+              "kind": "struct"
+            },
+            {
+              "name": "rate_limits",
+              "kind": "struct"
+            },
+            {
+              "name": "primary",
+              "kind": "struct"
+            },
+            {
+              "name": "secondary",
+              "kind": "struct"
+            },
+            {
+              "name": "used_percent",
+              "kind": "struct"
+            },
+            {
+              "name": "window_minutes",
+              "kind": "struct"
+            },
+            {
+              "name": "resets_at",
+              "kind": "time"
+            },
+            {
+              "name": "plan_type",
+              "kind": "enum"
+            }
+          ]
+        }
+      ]
+    },
+    "shapes": {
+      "auth": {
+        "OPENAI_API_KEY": null,
+        "tokens": {
+          "access_token": "<string>",
+          "refresh_token": "<string>",
+          "id_token": "<string>",
+          "account_id": "<string>"
+        },
+        "last_refresh": "-3600s"
+      },
+      "sessions": {
+        "timestamp": "-54000s",
+        "type": "event_msg",
+        "payload": {
+          "type": "token_count",
+          "rate_limits": {
+            "plan_type": "pro",
+            "primary": {
+              "used_percent": 61,
+              "window_minutes": 300,
+              "resets_at": "-43200s"
+            },
+            "secondary": {
+              "used_percent": 38,
+              "window_minutes": 10080,
+              "resets_at": "345600s"
+            }
+          }
+        }
+      }
+    }
+  },
+  "synthetic": {
+    "note": "auth.json signed in; the first read succeeds, the second gets 503",
+    "files": {
+      "auth": {
+        "OPENAI_API_KEY": null,
+        "tokens": {
+          "access_token": "<jwt exp=240h>",
+          "refresh_token": "refresh-sig-REPLAY-TOKEN-CANARY",
+          "id_token": "<jwt email>",
+          "account_id": "acct-canary-id"
+        },
+        "last_refresh": "2026-12-04T12:35:00Z"
+      },
+      "sessions": {
+        "timestamp": "2026-12-03T22:35:00Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "token_count",
+          "rate_limits": {
+            "limit_id": "codex",
+            "plan_type": "pro",
+            "primary": {
+              "used_percent": 61,
+              "window_minutes": 300,
+              "resets_at": 1796348100
+            },
+            "secondary": {
+              "used_percent": 38,
+              "window_minutes": 10080,
+              "resets_at": 1796736900
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "wham/usage": {
+        "user_id": "user-canary-id",
+        "account_id": "acct-canary-id",
+        "email": "someone@example.com",
+        "plan_type": "pro",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 22,
+            "limit_window_seconds": 18000,
+            "reset_after_seconds": 9000,
+            "reset_at": 1796400300
+          },
+          "secondary_window": {
+            "used_percent": 43,
+            "limit_window_seconds": 604800,
+            "reset_after_seconds": 345600,
+            "reset_at": 1796736900
+          }
+        }
+      }
+    },
+    "appServer": {
+      "version": "0.171.0-alpha.13.2",
+      "initialize": "{\"id\":1,\"result\":{\"userAgent\":\"codex_cli_rs/0.171.0-alpha.13.2\"}}",
+      "rateLimits": "{\"id\":2,\"result\":{\"rateLimitsByLimitId\":{\"codex\":{\"limitId\":\"codex\",\"planType\":\"pro\",\"primary\":{\"usedPercent\":24,\"windowDurationMins\":300,\"resetsAt\":1796400300},\"secondary\":{\"usedPercent\":44,\"windowDurationMins\":10080,\"resetsAt\":1796736900}}}}}"
+    }
+  },
+  "steps": [
+    {
+      "id": "good",
+      "do": "refresh",
+      "status": 200,
+      "at": "0m"
+    },
+    {
+      "id": "outage",
+      "do": "refresh",
+      "status": 503,
+      "at": "6m",
+      "show": "7m"
+    }
+  ],
+  "expect": [
+    {
+      "id": "good-by-saved-signin",
+      "step": "good",
+      "check": "route",
+      "want": {
+        "route": "oauth"
+      },
+      "failsUntil": "modelplan/modelplan#1493",
+      "why": "main reads by app-server only"
+    },
+    {
+      "id": "outage-starts-no-runtime",
+      "step": "outage",
+      "check": "runtime_reads",
+      "want": {
+        "total": 0
+      },
+      "failsUntil": "modelplan/modelplan#1493",
+      "why": "main asks the app-server on every read"
+    },
+    {
+      "id": "outage-keeps-last-good",
+      "step": "outage",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "retained"
+        ]
+      },
+      "failsUntil": "modelplan/modelplan#1493",
+      "why": "on main the app-server answers, so the row is current, not the retained OAuth reading"
+    },
+    {
+      "id": "no-token-on-screen-or-disk",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "sig-REPLAY-TOKEN-CANARY",
+          "refresh-sig",
+          "acct-canary-id",
+          "user-canary-id",
+          "someone@example.com"
+        ]
+      },
+      "step": "outage"
+    }
+  ]
+}
