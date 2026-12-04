@@ -25,6 +25,11 @@ export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch"]);
 
+// The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
+export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
+export const GATES_APP_SECRETS = Object.freeze({ "app-id": "${{ secrets.GATES_APP_ID }}", "private-key": "${{ secrets.GATES_APP_PRIVATE_KEY }}" });
+const GATES_APP_SECRET_LINES = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
+
 export function mergeGatesProblems(text) {
   const problems = [];
   const parsed = parseWorkflowYaml(text);
@@ -37,7 +42,8 @@ export function mergeGatesProblems(text) {
     if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
-    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (!/^    environment: merge-gates$/m.test(text)) problems.push("merge-gates.yml runs in the merge-gates environment");
     return problems;
   }
   const doc = parsed.doc;
@@ -53,7 +59,16 @@ export function mergeGatesProblems(text) {
   }
   // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
   // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
-  const usesSecrets = strings(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
+  if (!jobs.some((job) => job?.environment === "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
+  // The App-token step's two inputs are exempt only when the step is the pinned action and the values are exactly the two secrets.
+  const exempt = new Set();
+  for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+    if (typeof step?.uses === "string" && GATES_APP_ACTION.test(step.uses) && step.with && typeof step.with === "object") {
+      for (const [k, v] of Object.entries(step.with)) if (GATES_APP_SECRETS[k] === v) exempt.add(step.with);
+    }
+  }
+  const strings2 = (v) => (v && typeof v === "object" && !Array.isArray(v) && exempt.has(v) ? Object.entries(v).filter(([k, x]) => GATES_APP_SECRETS[k] !== x).flatMap(([, x]) => strings(x)) : typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings2) : v && typeof v === "object" ? Object.values(v).flatMap(strings2) : []);
+  const usesSecrets = strings2(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
   const inherits = jobs.some((job) => job && typeof job === "object" && Object.hasOwn(job, "secrets") && (typeof job.secrets === "string" || job.secrets !== null && typeof job.secrets === "object"));
   if (usesSecrets || inherits) problems.push("merge-gates.yml may not use secrets");
   return problems;

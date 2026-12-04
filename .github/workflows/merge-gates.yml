@@ -127,6 +127,9 @@ jobs:
     # See docs/mac-ci.md.
     runs-on: ${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # Dedicated GitHub App (modelplan-gates, owner 2026-12-04): the shared github.token's installation budget (1000/h) was
+    # exhausted by the gate's own reads (403). The environment's deployment policy admits main only; it holds the two App secrets.
+    environment: merge-gates
     steps:
       # D547 probe guard, before anything runs: a probe is valid only from main (a probe from another ref would run hosted and could
       # look like owner-runner health). On main, the current evaluator ignores pr and group_sha for a probe (evaluate.mjs); a
@@ -152,9 +155,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
+      # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
+      - id: gates_app
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GATES_APP_ID }}
+          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}
+      - name: Report token source
+        run: |
+          if [ -n "${{ steps.gates_app.outputs.token }}" ]; then echo "merge-gates token: modelplan-gates App"; else echo "::warning::modelplan-gates App token not minted; falling back to github.token"; fi
       - run: node scripts/merge-gates/evaluate.mjs
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
