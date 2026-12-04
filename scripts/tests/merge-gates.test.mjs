@@ -2879,3 +2879,12 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
     assert.equal(plain.code, 0, plain.out); assert.deepEqual(calls, []);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN", () => {
+  const env = G.gitEnv({ GITHUB_TOKEN: "canary-a", GH_TOKEN: "canary-b", PATH: process.env.PATH });
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.GH_TOKEN, undefined);
+  assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
+  process.env.GITHUB_TOKEN = "canary-a";
+  try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
+});

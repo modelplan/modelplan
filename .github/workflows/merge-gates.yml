@@ -163,9 +163,13 @@ jobs:
         with:
           app-id: ${{ secrets.GATES_APP_ID }}
           private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}
-      - name: Report token source
-        run: |
-          if [ -n "${{ steps.gates_app.outputs.token }}" ]; then echo "merge-gates token: modelplan-gates App"; else echo "::warning::modelplan-gates App token not minted; falling back to github.token"; fi
+      # Constant messages keyed on the step's outcome, so the token itself is never rendered into a script.
+      - name: Report token source (App)
+        if: ${{ steps.gates_app.outcome == 'success' }}
+        run: 'echo "merge-gates token source - modelplan-gates App"'
+      - name: Report token source (fallback)
+        if: ${{ steps.gates_app.outcome != 'success' }}
+        run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
       - run: node scripts/merge-gates/evaluate.mjs
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}

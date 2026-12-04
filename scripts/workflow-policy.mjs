@@ -44,6 +44,10 @@ export function mergeGatesProblems(text) {
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
     if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
     if (!/^    environment: merge-gates$/m.test(text)) problems.push("merge-gates.yml runs in the merge-gates environment");
+    const appUses = text.split("\n").filter((l) => /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/.test(l));
+    if (appUses.some((l) => !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+    if (text.split("\n").some((l) => GATES_APP_SECRET_LINES.test(l)) && !appUses.length) problems.push("merge-gates.yml may read the gates App secrets only in the pinned actions/create-github-app-token step");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
     return problems;
   }
   const doc = parsed.doc;
@@ -59,7 +63,16 @@ export function mergeGatesProblems(text) {
   }
   // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
   // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
-  if (!jobs.some((job) => job?.environment === "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
+  const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
+  const mintJobs = jobs.filter((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses)));
+  if (!mintJobs.length || mintJobs.some((job) => job.environment !== "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
+  if (mintJobs.some((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses) && !GATES_APP_ACTION.test(s.uses)))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+  // The minted token (steps.gates_app.outputs) is consumed only as the evaluator step's GITHUB_TOKEN, never in a script or another step.
+  for (const job of jobs) for (const s of stepsOf(job)) {
+    const hits = strings(s).filter((v) => /gates_app\.outputs/.test(v));
+    const ok = s.run === "node scripts/merge-gates/evaluate.mjs" && s.env?.GITHUB_TOKEN === "${{ steps.gates_app.outputs.token || github.token }}" && hits.length === 1;
+    if (hits.length && !ok) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+  }
   // The App-token step's two inputs are exempt only when the step is the pinned action and the values are exactly the two secrets.
   const exempt = new Set();
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
