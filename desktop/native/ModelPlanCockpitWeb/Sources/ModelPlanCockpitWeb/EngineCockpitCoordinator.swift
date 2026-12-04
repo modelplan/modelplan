@@ -252,7 +252,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private func capCachedReply() {
     guard let last = lastReply else { return }
     let bytes = (try? JSONEncoder().encode(last.data).count) ?? Int.max
-    CockpitTimingLog.record("cache bytes=\(bytes) limit=\(replyCacheLimit)")
+    CockpitTimingLog.record("prewarm cache bytes=\(bytes) limit=\(replyCacheLimit)")
     guard bytes <= replyCacheLimit else { uncachedDelivery = last.delivery; lastReply = nil; return }
     cachedReplyBytes = bytes
   }
