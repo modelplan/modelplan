@@ -845,7 +845,7 @@
       },
       "custom": [
         {
-          "behaviour": "a model label is an id-table or display-name match or a provider-name form; free text and the word unknown become gemini-internal-model",
+          "behaviour": "a model label is an id-table or display-name match or a provider-name form; free text and the word unknown become Antigravity",
           "gap": "privacy",
           "reason": "ccusage passes unmapped display text through; model text is free vendor text (D541)",
           "ours": "cli/internal/localusage/antigravity_usage.go:592"

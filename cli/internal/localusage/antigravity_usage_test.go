@@ -661,10 +661,18 @@ func TestReview3bOpaqueNumericModelLabel(t *testing.T) {
 	}})
 	agGrant(t, true)
 	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
-	want := map[string]int64{agDefaultModel: 1 + 2 + 4, "gemini-2.5-flash-lite": 8, "gemini-2.5-pro": 16, "gemini-3.7-pro": 32}
+	if agDefaultModel != "Antigravity" || agSafeModel("gemini-internal-model") != "Antigravity" || agSafeModel("Antigravity") != "Antigravity" {
+		t.Fatalf("fallback label is %q", agDefaultModel)
+	}
+	want := map[string]int64{"Antigravity": 1 + 2 + 4, "gemini-2.5-flash-lite": 8, "gemini-2.5-pro": 16, "gemini-3.7-pro": 32}
 	for _, row := range r.Rows {
 		if n64(row.Input) != want[row.Model] {
 			t.Fatalf("model %q input %d, want %v", row.Model, n64(row.Input), want)
+		}
+	}
+	for _, row := range ProductionHistory(home, cache, antigravityTool, true, testNow).Rows {
+		if _, ok := want[row.Model]; !ok {
+			t.Fatalf("read-only projection model %q", row.Model)
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(cache, "observed", "*"))
@@ -673,6 +681,9 @@ func TestReview3bOpaqueNumericModelLabel(t *testing.T) {
 	for _, f := range files {
 		b, _ := os.ReadFile(f)
 		text += string(b)
+	}
+	if !strings.Contains(text, `"Antigravity"`) || strings.Contains(text, "gemini-internal-model") {
+		t.Fatalf("fallback literal missing from cache or snapshot: %s", text)
 	}
 	for _, bad := range []string{"4815162342", "free-text", "acme"} {
 		if strings.Contains(text, bad) {

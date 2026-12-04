@@ -46,7 +46,7 @@ upstream source or data is vendored.
   the primary attempt is dropped; distinct retries stay.
 - Timestamp order: the record's own, then a known one for the same identity, then the
   trajectory's. A record with none is dropped and the result is `partial`.
-- Model names (D541): the id table and display names are mapped to provider names (`gemini-3-pro`, `gemini-3.8-flash-high`, ...); a provider-name form (`gemini-...`, `claude-...`, `gpt-...`) or an unresolved placeholder name is kept. Free text, paths and the word `unknown` never become a label: they fall back to the id's name or `gemini-internal-model`. Cached labels are re-validated on read.
+- Model names (D541): the id table and display names are mapped to provider names (`gemini-3-pro`, `gemini-3.8-flash-high`, ...); a provider-name form (`gemini-...`, `claude-...`, `gpt-...`) or an unresolved placeholder name is kept. Free text, paths and the word `unknown` never become a label: they fall back to the id's name or `Antigravity`. Cached labels are re-validated on read.
 
 ## Privacy
 

@@ -37,7 +37,7 @@ const (
 	agMaxEvents    = 200000
 	agMaxSessions  = 20000
 	agDeadline     = 10 * time.Second
-	agDefaultModel = "gemini-internal-model"
+	agDefaultModel = "Antigravity"
 )
 
 // The independent places the Antigravity IDE, CLI and variants keep conversations
