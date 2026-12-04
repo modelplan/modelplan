@@ -165,3 +165,15 @@ test("main: a failed rerun request also schedules the re-evaluation (and still f
   await main(env, { gh: ok, readLog: async () => "", sleep: async () => { throw new Error("must not wait"); } });
   assert.deepEqual(ok.posts, ["/actions/runs/9/rerun-failed-jobs"]);
 });
+
+test("main: a rejected jobs lookup (HTTP 403) or log read still schedules the expiry re-evaluation, then fails the job", async () => {
+  const gh = fakeGh([failRun()], fj); const get = gh.get;
+  gh.get = async (p) => { if (p.includes("/jobs")) throw new Error("GET /jobs: HTTP 403 rate limit"); return get(p); };
+  const slept = [];
+  await assert.rejects(main(env, { gh, sleep: async (ms) => { slept.push(ms); }, now: nowAt("2026-12-03T12:01:00Z") }), /403/);
+  assert.equal(slept.length, 1);
+  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+  const gh2 = fakeGh([failRun()], fj);
+  await assert.rejects(main(env, { gh: gh2, readLog: async () => { throw new Error("log 403"); }, sleep: async () => {}, now: nowAt("2026-12-03T12:01:00Z") }), /log 403/);
+  assert.deepEqual(gh2.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+});

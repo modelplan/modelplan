@@ -84,33 +84,40 @@ export async function main(env, io = {}) {
     console.log(`rerun-once: run ${runId}: ${run.path} ${run.status}/${run.conclusion} attempt ${run.run_attempt}: nothing to do`);
     return;
   }
-  const all = (await gh.get(`/actions/runs/${runId}/jobs?per_page=100`)).jobs ?? [];
-  const failed = all.filter((j) => FAILED.has(j.conclusion));
-  const jobs = [];
-  for (const job of failed) {
-    let annotations = [];
-    try { annotations = (await gh.get(`/check-runs/${job.id}/annotations?per_page=50`)) ?? []; } catch { /* the log may still say it */ }
-    const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-rerun-once", authorization: `Bearer ${env.GH_TOKEN}` };
-    jobs.push({ job, annotations, log: io.readLog ? await io.readLog(job.id) : await logTail({ repo, headers }, job.id) });
-  }
-  const d = planRerun({ run, jobs });
-  const line = countLine(run, d.classes);
-  console.log(`${line}: ${d.rerun ? "rerun failed jobs" : "none"} (${d.why})`);
-  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
-  if (!d.rerun) return expireWake(gh, run, io);
-  const infra = Object.entries(d.classes).filter(([k]) => k.startsWith("infra:")).map(([k, n]) => `${k}=${n}`);
-  if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
-  // macrevc-1480-2: the reads above take a while; re-read the run right before the write and send nothing unless it is still the failed first attempt
-  const again = await gh.get(`/actions/runs/${runId}`);
-  if (again.run_attempt !== 1 || again.status !== "completed" || again.conclusion !== "failure") {
-    console.log(`rerun-once: run ${runId} is now ${again.status}/${again.conclusion} attempt ${again.run_attempt}: no rerun sent`);
-    return;
-  }
-  try { await gh.post(`/actions/runs/${runId}/rerun-failed-jobs`, {}); }
-  catch (e) {
-    console.log(`::warning title=rerun-once::rerun request failed (${e.message}); re-evaluating the gate after the retry window`);
+  // macrev2-1480-5: ANY error before a retry is confirmed started (jobs lookup, annotations, plan, the rerun request itself) still schedules the single
+  // expiry re-evaluation; only a started retry (its completion wakes the gate) or a run that already moved on needs none.
+  let expire = false;
+  try {
+    attempt: {
+    const all = (await gh.get(`/actions/runs/${runId}/jobs?per_page=100`)).jobs ?? [];
+    const failed = all.filter((j) => FAILED.has(j.conclusion));
+    const jobs = [];
+    for (const job of failed) {
+      let annotations = [];
+      try { annotations = (await gh.get(`/check-runs/${job.id}/annotations?per_page=50`)) ?? []; } catch { /* the log may still say it */ }
+      const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-rerun-once", authorization: `Bearer ${env.GH_TOKEN}` };
+      jobs.push({ job, annotations, log: io.readLog ? await io.readLog(job.id) : await logTail({ repo, headers }, job.id) });
+    }
+    const d = planRerun({ run, jobs });
+    const line = countLine(run, d.classes);
+    console.log(`${line}: ${d.rerun ? "rerun failed jobs" : "none"} (${d.why})`);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+    if (!d.rerun) { expire = true; break attempt; }
+    const infra = Object.entries(d.classes).filter(([k]) => k.startsWith("infra:")).map(([k, n]) => `${k}=${n}`);
+    if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
+    // macrevc-1480-2: the reads above take a while; re-read the run right before the write and send nothing unless it is still the failed first attempt
+    const again = await gh.get(`/actions/runs/${runId}`);
+    if (again.run_attempt !== 1 || again.status !== "completed" || again.conclusion !== "failure") {
+      console.log(`rerun-once: run ${runId} is now ${again.status}/${again.conclusion} attempt ${again.run_attempt}: no rerun sent`);
+      break attempt;
+    }
+    await gh.post(`/actions/runs/${runId}/rerun-failed-jobs`, {});
+    }
+  } catch (e) {
+    console.log(`::warning title=rerun-once::${e.message}; re-evaluating the gate after the retry window`);
     await expireWake(gh, run, io);
     throw e;
   }
+  if (expire) return expireWake(gh, run, io);
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);
