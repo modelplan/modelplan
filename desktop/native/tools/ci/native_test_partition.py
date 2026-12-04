@@ -254,6 +254,12 @@ def parse_only(value: str | None) -> list[str] | None:
     return [] if value == "none" else sorted(set(value.split(",")))
 
 
+def hosted_only_skips(pkg: dict) -> list[str]:
+    """--skip arguments for the manifest's hostedOnly tests (exact ids, anchored)."""
+    module = pkg["testModule"]
+    return [a for h in pkg.get("hostedOnly", []) for a in ("--skip", "^" + re.escape(f"{module}.{h}") + "$")]
+
+
 def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only: list[str]) -> tuple[list[str], list[str], dict]:
     """Keep the leg's own share of the selected classes (D169). Tests of other modules in the leg stay.
 
@@ -268,6 +274,8 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     if not keep:
         return [], [], summary
     narrowed = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    if summary.get("hostedOnlyUnrun"):
+        narrowed += hosted_only_skips(pkg)
     if names:
         narrowed += ["--filter", class_regex(module, names)]
     for other in others:
@@ -305,7 +313,17 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     if hosted_disabled:
         if leg == "hosted-gui":
             raise PartitionError("the hosted GUI leg is disabled in the manifest (hostedGuiLeg); it plans no tests")
-        return args + ["--skip", selector], expected_gui, {**summary, "hosted-gui": 0, "owner-gui": len(expected_gui)}
+        # hostedOnly tests (a status-item placement test that only runs on a hosted Mac) are never selected on the owner Mac,
+        # where they could only skip and certify green without running. They stay assigned to the hosted leg, which is off:
+        # the plan names them as unrun so that gap is explicit, and the partition stays complete (owner + headless + hostedOnly).
+        hosted_only = pkg.get("hostedOnly", [])
+        absent = [h for h in hosted_only if f"{module}.{h}" not in set(suite)]
+        if absent:
+            raise PartitionError("hostedOnly tests absent from the listed suite: " + ", ".join(absent))
+        unrun = [i for i in expected_gui if i.split(".", 1)[1] in hosted_only]
+        owner_share = [i for i in expected_gui if i not in unrun]
+        return (args + ["--skip", selector] + hosted_only_skips(pkg), owner_share,
+                {**summary, "hosted-gui": 0, "owner-gui": len(owner_share), "hostedOnlyUnrun": unrun})
     owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":

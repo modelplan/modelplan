@@ -173,6 +173,42 @@ class OwnerGuiTests(unittest.TestCase):
         # without the switch the owner leg still runs only the ownerGui classes
         self.assertEqual(partition.plan(OWNER, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
 
+    def test_hosted_only_tests_are_never_selected_on_the_owner_leg_and_the_partition_stays_complete(self):
+        """Review macrevb-1485-6 round 2: a hosted-only test would only skip on the owner Mac and certify green unrun."""
+        pkg = {**OWNER, "hostedOnly": ["Window/testHostedOnly"]}
+        args, owner, summary = partition.plan(pkg, LISTED, "owner-gui", hosted_disabled=True)
+        _, headless, _ = partition.plan(pkg, LISTED, "headless")
+        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC"])
+        self.assertEqual(summary["hostedOnlyUnrun"], ["Mod.Window/testHostedOnly"])
+        self.assertIn(r"^Mod\.Window/testHostedOnly$", args)
+        suite = [i for i in LISTED if "GeneratedPortTests" not in i]
+        self.assertEqual(sorted(owner + headless + summary["hostedOnlyUnrun"]), sorted(suite), "owner + headless + hostedOnly = the suite")
+        # a narrowed run keeps the exclusion in its arguments
+        nargs, nowner, _ = partition.plan(pkg, LISTED, "owner-gui", only=["Window"], hosted_disabled=True)
+        self.assertEqual(nowner, ["Mod.Window/testC"])
+        self.assertIn(r"^Mod\.Window/testHostedOnly$", nargs)
+        # executing or skipping it on the owner leg is an error, never an accepted skip
+        ok = log([("Mod.FastLater/testB", "passed"), ("Mod.Window/testC", "passed")])
+        self.assertEqual([], partition.verify(pkg, owner, ok, "owner-gui"))
+        skipped = ok + "\n" + log([("Mod.Window/testHostedOnly", "skipped")])
+        self.assertTrue(any("testHostedOnly" in e for e in partition.verify(pkg, owner, skipped, "owner-gui")))
+        # a missing hostedOnly test is a stale manifest; with the hosted leg on, the list changes nothing
+        with self.assertRaises(partition.PartitionError):
+            partition.plan({**OWNER, "hostedOnly": ["Window/testGone"]}, LISTED, "owner-gui", hosted_disabled=True)
+        self.assertEqual(partition.plan(pkg, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+
+    def test_the_repository_manifest_names_its_hosted_only_test_and_keeps_it_off_the_owner_leg(self):
+        pkg = MANIFEST["packages"]["app-integration"]
+        self.assertEqual(pkg["hostedOnly"], ["U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame"])
+        module = pkg["testModule"]
+        listed = [f"{module}.Fast/testA", f"{module}.U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame",
+                  f"{module}.U6StatusItemFrameTests/testOther"]
+        pkg2 = {**pkg, "headless": ["Fast"]}
+        args, owner, summary = partition.plan(pkg2, listed, "owner-gui", hosted_disabled=True)
+        self.assertNotIn(listed[1], owner)
+        self.assertIn(listed[1], summary["hostedOnlyUnrun"])
+        self.assertIn(listed[2], owner)
+
     def test_a_disabled_hosted_leg_plans_nothing_and_a_narrowed_run_keeps_the_hosted_classes(self):
         with self.assertRaises(partition.PartitionError):
             partition.plan(OWNER, LISTED, "hosted-gui", hosted_disabled=True)

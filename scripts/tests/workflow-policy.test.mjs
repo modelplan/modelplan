@@ -1256,10 +1256,12 @@ test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports 
   assert.match(step.env.GUI_STEP_BUDGET_S, /2700.*900/);
   assert.match(step.run, /deadline=\$\(\(GUI_STEP_BUDGET_S - 90 - SECONDS\)\)/, "derived from the budget");
   assert.doesNotMatch(step.run, /deadline=120/, "no fixed floor that can outlast the Actions budget");
-  assert.match(step.run, /gui-watchdog\.pl "\$deadline" swift test/, "the watchdog stops the whole process group");
-  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung and was stopped after/);
-  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung before its tests started/, "a spent budget is reported before a run that cannot finish");
-  assert.doesNotMatch(step.run.slice(step.run.indexOf("deadline=$(")), /::error|exit 1/, "the GUI step itself never fails for a hang: the log upload and the report step follow");
+  assert.match(step.run, /gui-watchdog\.pl "\$deadline" "\$@"/, "the watchdog stops the whole process group");
+  for (const cmd of ['guarded "build"', 'guarded "test listing"', 'guarded "test run"']) assert.ok(step.run.includes(cmd), `${cmd} runs under the watchdog`);
+  assert.doesNotMatch(step.run.replace(/guarded\(\)[\s\S]*?\n        }\n/, ""), /^\s*swift (build|test)/m, "no swift command of the step runs outside the watchdog");
+  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung in its \$label and was stopped after/);
+  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung before its \$label started/, "a spent budget is reported before a command that cannot finish");
+  assert.doesNotMatch(step.run.slice(step.run.indexOf("guarded() {"), step.run.indexOf('guarded "build"')), /::error|exit 1/, "the GUI step itself never fails for a hang: the log upload and the report step follow");
   const report = steps.find((s) => /^Infrastructure: GUI leg hang/.test(s.name));
   assert.ok(steps.indexOf(report) > steps.indexOf(step) + 1, "the report comes after the log upload");
   assert.match(report.if, /!cancelled\(\)/);
@@ -1281,7 +1283,7 @@ test("the repository manifest disables the hosted GUI leg exactly as the workflo
 
 // Replay of the real step script with stub swift/python3 (macrevc-1485-1/-4): the hang paths end cleanly with GUI_LEG_HANG
 // recorded (the next steps upload the log and report the infrastructure failure), a real test failure keeps its own status.
-function replayGuiStep({ budget, swiftTest, minRun }) {
+function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", swiftList = "exit 0", minRun }) {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8"));
   if (!parsed.doc) return null;
   const step = parsed.doc.jobs.native.steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
@@ -1289,7 +1291,7 @@ function replayGuiStep({ budget, swiftTest, minRun }) {
   try {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "swift"), `#!/bin/bash\nif [ "$1" = test ] && [ "$2" != list ]; then echo "Test Case started"; ${swiftTest}; fi\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "swift"), `#!/bin/bash\nif [ "$1" = build ]; then echo "Compiling"; ${swiftBuild}; fi\nif [ "$1" = test ] && [ "$2" = list ]; then echo "Mod.Cls/testA"; ${swiftList}; fi\nif [ "$1" = test ] && [ "$2" != list ]; then echo "Test Case started"; ${swiftTest}; fi\nexit 0\n`, { mode: 0o755 });
     fs.writeFileSync(path.join(bin, "python3"), `#!/bin/bash\nif [ "$2" = plan ]; then for a in "$@"; do [ "$prev" = --args ] && echo --skip > "$a"; prev=$a; done; fi\nif [ "$2" = verify ]; then echo verified >> ${dir}/calls; fi\nexit 0\n`, { mode: 0o755 });
     const script = path.join(dir, "step.sh");
     fs.writeFileSync(script, step.run);
@@ -1298,11 +1300,12 @@ function replayGuiStep({ budget, swiftTest, minRun }) {
     const started = Date.now();
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", script], {
       cwd: root, encoding: "utf8", timeout: 60000,
-      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), LEG: "owner-gui", GUI_ONLY: "full", GUI_STEP_BUDGET_S: String(budget), ...(minRun ? { GUI_MIN_RUN_S: String(minRun) } : {}) },
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_STEP_SUMMARY: path.join(dir, "summary"), LEG: "owner-gui", GUI_ONLY: "full", GUI_STEP_BUDGET_S: String(budget), ...(minRun ? { GUI_MIN_RUN_S: String(minRun) } : {}) },
     });
     const calls = fs.existsSync(path.join(dir, "calls")) ? fs.readFileSync(path.join(dir, "calls"), "utf8") : "";
     return { status: r.status, out: r.stdout + r.stderr, env: fs.readFileSync(path.join(dir, "env"), "utf8"), calls, seconds: (Date.now() - started) / 1000,
-      log: fs.existsSync(path.join(dir, "app-integration-owner-gui.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.log"), "utf8") : "" };
+      log: fs.existsSync(path.join(dir, "app-integration-owner-gui.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.log"), "utf8") : "",
+      prep: fs.existsSync(path.join(dir, "app-integration-owner-gui.prep.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.prep.log"), "utf8") : "" };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -1310,7 +1313,7 @@ test("replay: a hung test run ends the step cleanly with the hang recorded and t
   const r = replayGuiStep({ budget: 100, swiftTest: "sleep 300", minRun: 1 });
   if (!r) return;
   assert.equal(r.status, 0, r.out);
-  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung and was stopped after \d+s/m);
+  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its test run and was stopped after \d+s/m);
   assert.match(r.log, /Test Case started/, "the log up to the hang is kept");
   assert.equal(r.calls, "", "the share check is not run on a hung leg");
   assert.ok(r.seconds < 30, `stopped at the derived deadline, took ${r.seconds}s`);
@@ -1320,7 +1323,7 @@ test("replay: a late start with almost no budget left is reported up front inste
   const r = replayGuiStep({ budget: 95, swiftTest: "sleep 300" });
   if (!r) return;
   assert.equal(r.status, 0, r.out);
-  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung before its tests started/m);
+  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung before its build started/m);
   assert.doesNotMatch(r.log, /Test Case started/);
 });
 
@@ -1333,4 +1336,26 @@ test("replay controls: a real test failure keeps its status and records no hang;
   assert.equal(passed.status, 0, passed.out);
   assert.equal(passed.env, "");
   assert.match(passed.calls, /verified/);
+});
+
+test("replay: a hung build or a hung test listing is stopped at the derived deadline with its output kept (macrevc-1485-1)", () => {
+  const build = replayGuiStep({ budget: 100, swiftBuild: "sleep 300", minRun: 1 });
+  if (!build) return;
+  assert.equal(build.status, 0, build.out);
+  assert.match(build.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its build and was stopped after \d+s/m);
+  assert.match(build.prep, /Compiling/, "the build output up to the hang is kept for the artifact");
+  assert.equal(build.log, "", "no tests started");
+  assert.ok(build.seconds < 30, `took ${build.seconds}s`);
+  const list = replayGuiStep({ budget: 100, swiftList: "sleep 300", minRun: 1 });
+  assert.equal(list.status, 0, list.out);
+  assert.match(list.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its test listing and was stopped after \d+s/m);
+  assert.equal(list.calls, "");
+  assert.ok(list.seconds < 30, `took ${list.seconds}s`);
+});
+
+test("replay controls: a failing build keeps its status, no hang is recorded", () => {
+  const r = replayGuiStep({ budget: 600, swiftBuild: "exit 2" });
+  if (!r) return;
+  assert.equal(r.status, 2, r.out);
+  assert.equal(r.env, "");
 });

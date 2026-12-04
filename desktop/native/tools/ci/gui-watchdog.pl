@@ -7,6 +7,7 @@
 # every copy of the output pipe, so a downstream `tee` ends with it. Used by the trusted-mac GUI leg step.
 use strict;
 use warnings;
+no warnings 'exec';
 use POSIX qw(setsid);
 
 my $deadline = shift @ARGV;

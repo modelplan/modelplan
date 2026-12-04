@@ -145,9 +145,39 @@ jobs:
         pkg=desktop/native/ModelPlanAppIntegration
         scratch="$RUNNER_TEMP/app-integration-tests"
         partition=desktop/native/tools/ci/native_test_partition.py
-        swift build --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --build-tests
-        swift test list --package-path "$pkg" --scratch-path "$scratch" --skip-build > "$RUNNER_TEMP/app-integration-list.txt"
-        python3 "$partition" plan --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --args "$RUNNER_TEMP/app-integration-args.txt"
+        prep_log="$RUNNER_TEMP/app-integration-$LEG.prep.log"
+        # Budget guard (macrevc-1485-1): EVERY swift command of this step (build, listing, tests) runs under
+        # gui-watchdog.pl with what is left of the step budget (SECONDS counts from the start of this step) minus a 90 s
+        # margin for stopping it, the share check and the log upload. A stall in any of them is stopped (process group
+        # included, status 142) and recorded as GUI_LEG_HANG before the Actions cutoff; the step then ends cleanly so the
+        # log upload runs and the next step reports it as infrastructure. When the budget is already spent there is no
+        # time to start the next command: that is reported the same way. Any other status is the real result.
+        guarded() { # guarded <label> <log file or -> <command...>: sets status; stops the step cleanly on a hang
+          local label=$1 log=$2; shift 2
+          deadline=$((GUI_STEP_BUDGET_S - 90 - SECONDS))
+          if [ "$deadline" -lt "${GUI_MIN_RUN_S:-60}" ]; then
+            echo "GUI_LEG_HANG=the $LEG GUI leg hung before its $label started: the step used ${SECONDS}s of its ${GUI_STEP_BUDGET_S}s budget" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          set +e
+          if [ "$log" = - ]; then
+            perl desktop/native/tools/ci/gui-watchdog.pl "$deadline" "$@"
+            status=$?
+          else
+            perl desktop/native/tools/ci/gui-watchdog.pl "$deadline" "$@" 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+          fi
+          set -e
+          if [ "$status" -eq 142 ]; then
+            echo "GUI_LEG_HANG=the $LEG GUI leg hung in its $label and was stopped after ${deadline}s (the gui-leg-log artifact holds the output up to the hang)" >> "$GITHUB_ENV"
+            exit 0
+          fi
+        }
+        guarded "build" "$prep_log" swift build --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --build-tests
+        [ "$status" -eq 0 ] || exit "$status"
+        guarded "test listing" - swift test list --package-path "$pkg" --scratch-path "$scratch" --skip-build > "$RUNNER_TEMP/app-integration-list.txt" 2>> "$prep_log"
+        [ "$status" -eq 0 ] || exit "$status"
+        python3 "$partition" plan --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --args "$RUNNER_TEMP/app-integration-args.txt" | tee -a "$GITHUB_STEP_SUMMARY"
         if [ ! -s "$RUNNER_TEMP/app-integration-args.txt" ]; then
           # Only a narrowed share can be empty: the full share always has arguments.
           [ "$GUI_ONLY" != full ] || { echo "::error::the full GUI share planned no tests"; exit 1; }
@@ -156,26 +186,7 @@ jobs:
         fi
         selection=()
         while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/app-integration-args.txt"
-        # Budget guard (macrevc-1485-1). The deadline is derived from the step budget: what is left of it (SECONDS counts from
-        # the start of this step) minus a 90 s margin for stopping the run, the share check and the log upload, so the
-        # infrastructure report always comes before the Actions cutoff. When the build and the listing already used the
-        # budget there is no time to run tests: that is reported the same way instead of starting a run that cannot finish.
-        deadline=$((GUI_STEP_BUDGET_S - 90 - SECONDS))
-        if [ "$deadline" -lt "${GUI_MIN_RUN_S:-60}" ]; then
-          echo "GUI_LEG_HANG=the $LEG GUI leg hung before its tests started: build and listing used ${SECONDS}s of the ${GUI_STEP_BUDGET_S}s step budget" >> "$GITHUB_ENV"
-          exit 0
-        fi
-        # gui-watchdog.pl runs swift test in its own process group and stops the whole group (xctest included) at the
-        # deadline, status 142; any other status is the real test result and is never reported as infrastructure.
-        set +e
-        perl desktop/native/tools/ci/gui-watchdog.pl "$deadline" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
-        status=${PIPESTATUS[0]}
-        set -e
-        if [ "$status" -eq 142 ]; then
-          # Reported by the next-but-one step, so this step ends cleanly and the log upload between them runs.
-          echo "GUI_LEG_HANG=the $LEG GUI leg hung and was stopped after ${deadline}s (the gui-leg-log artifact ends at the last test that ran)" >> "$GITHUB_ENV"
-          exit 0
-        fi
+        guarded "test run" "$RUNNER_TEMP/app-integration-$LEG.log" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}"
         [ "$status" -eq 0 ] || exit "$status"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
         python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log"

@@ -37,6 +37,9 @@
       "packagePath": "desktop/native/ModelPlanAppIntegration",
       "testModule": "ModelPlanAppIntegrationTests",
       "testSources": "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests",
+      "hostedOnly": [
+        "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame"
+      ],
       "preexistingSkip": [
         "GeneratedConsentPortTests"
       ],
