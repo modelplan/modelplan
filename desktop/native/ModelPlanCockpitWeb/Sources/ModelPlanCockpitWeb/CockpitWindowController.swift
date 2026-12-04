@@ -1445,6 +1445,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #endif
     return window.isKeyWindow && NSApp.isActive
   }
+  /// b9-owner-81: the panel is the key window of the active app (a covered or background detached cockpit is not).
+  public var isInFront: Bool { guard let window, shown, closeTask == nil, !ending else { return false }; return windowIsKey(window) }
   private var applicationIsActive: Bool {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationApplicationActive { return verificationApplicationActive() }
