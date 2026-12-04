@@ -78,7 +78,8 @@ const accountingMax = 64 << 20
 
 func loadAccounting(cache string) (accountingLedger, bool) {
 	l := accountingLedger{Version: 1, Files: map[string]usageFile{}}
-	f, err := os.Open(accountingPath(cache))
+	path := accountingPath(cache)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return l, true
 	}
@@ -86,6 +87,12 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 		return l, false
 	}
 	defer f.Close()
+	info, statErr := f.Stat()
+	if statErr == nil {
+		if m, ok := accountingMemo.get(path, info); ok {
+			return m, true
+		}
+	}
 	idlework.Open()
 	idlework.Decode()
 	z, err := gzip.NewReader(idlework.Reader(f))
@@ -96,6 +103,9 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 	b, err := io.ReadAll(io.LimitReader(z, accountingMax+1))
 	if err != nil || len(b) > accountingMax || json.Unmarshal(b, &l) != nil || l.Version != 1 || l.Files == nil {
 		return accountingLedger{}, false
+	}
+	if statErr == nil {
+		accountingMemo.put(path, info, l)
 	}
 	return l, true
 }
@@ -123,7 +133,16 @@ func saveAccounting(cache string, l accountingLedger) error {
 	if err := z.Close(); err != nil {
 		return err
 	}
-	return write(accountingPath(cache), b.Bytes())
+	path := accountingPath(cache)
+	info, err := writeInfo(path, b.Bytes())
+	if err != nil {
+		accountingMemo.forget()
+		return err
+	}
+	// The next load of this very file (same inode, size and time) is served from memory. The
+	// stored copy is what decoding the file would give: times are put in their decoded form.
+	accountingMemo.put(path, info, canonicalAccounting(l))
+	return nil
 }
 func usageHash(parts ...any) string {
 	h := sha256.Sum256([]byte(fmt.Sprint(parts...)))

@@ -22,6 +22,7 @@ import {INITIAL_RANGE,nextCockpitRange,type CockpitRange} from './range.js';
 import {mountPluginHost,pluginHostOf,type PluginReports} from './plugin-host.js';
 import {newsClock,drawnNews,newsMark,renderedMarks} from './news-clock.js';
 import {mountHoverCards} from './hover-card.js';
+import {expireSessionActivity,nextSessionActivityDeadline} from './session-activity.js';
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -229,7 +230,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   if(key==='empty'){const open=element('button',ht(locale,'host.emptyOpen'),'ec-empty-open');bilingual(open,ht('en','host.emptyOpen'),ht('zh-CN','host.emptyOpen'));open.type='button';open.setAttribute('aria-label',ht(locale,'host.emptyOpen'));open.onclick=e=>{if(e.isTrusted)action('openSettingsSubscriptions');};const box=element('div',undefined,'ec-empty-box');box.append(line,open);frame.engine.replaceChildren(box);}
   else frame.engine.replaceChildren(line);frame.hud.replaceChildren();if(!keepDeck){deck.clear(key==='empty');tape.clear();}};
  function nextDeadline(data:WireCockpitData,now:number):number|null {
-  let next=Infinity;
+  let next=nextSessionActivityDeadline(data,now);
   for(const row of data.projection.rows)for(const account of row.accounts)if(account.valueState==='current')for(const w of account.windows){
    if(!w.current||w.remainingPercent===null||w.validUntil===null)continue;
    const at=Date.parse(w.validUntil);if(Number.isFinite(at)&&at>now)next=Math.min(next,at);
@@ -292,7 +293,10 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  }
  const noteAfterInput=()=>{if(noteNews(Math.max(lastRenderedAt,Date.now()),true))root.dispatchEvent(new CustomEvent('cockpit-deadline'));};
  root.addEventListener('click',noteAfterInput);window.addEventListener('keyup',noteAfterInput);
- function refreshDeadlines(now:number){if(!lastData||disposed)return;lastRenderedAt=now;preserveFocus(()=>{refreshEngine?.(now);deck.refresh(now);tape.refresh(now);syncCaution(lastData!,now);plugins.tick(now);});noteNews(now,openLook);}
+ function refreshDeadlines(now:number){
+  if(!lastData||disposed)return;
+  if(expireSessionActivity(lastData,now)!==lastData){renderData(lastReceived??lastData,now);return;}
+  lastRenderedAt=now;preserveFocus(()=>{refreshEngine?.(now);deck.refresh(now);tape.refresh(now);syncCaution(lastData!,now);plugins.tick(now);});noteNews(now,openLook);}
  // Recovery contract: a render is transactional. If it throws, the last rendered data is painted again (or the page
  // returns to its waiting state when there was none) and the error goes back to the bridge, which refuses the display
  // and keeps the page. Whether that repaint succeeds or fails, the whole cockpit view is
@@ -332,6 +336,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   const held=heldHistory&&data.history?.coverage==='unavailable'&&now-heldHistory.at>=0&&now-heldHistory.at<HISTORY_HOLD_MS?heldHistory:null;
   const nextHeld=data.history?.coverage==='local-history'?{history:data.history,at:now}:held;
   const received=data;
+  data=expireSessionActivity(data,now);
   if(held)data={...data,history:held.history};
   const previous=lastData,previousAt=lastRenderedAt,restore=snapshot(),restoreDeck=deck.checkpoint();
   try{renderInto(data,now);heldHistory=nextHeld;lastReceived=received;showingHeld=!!held;}

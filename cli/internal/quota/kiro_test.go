@@ -167,6 +167,28 @@ func TestParseKiroServiceDialect(t *testing.T) {
 	}
 }
 
+// A CLI that rejects --agent-engine exits with a usage error on stderr: the row names that, not "too old".
+func TestKiroRejectedEngineFlagIsNotTooOld(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kiro-cli")
+	script := "#!/bin/sh\necho \"error: unexpected argument '--agent-engine' found\" >&2\nexit 2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "rpc_error" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
+		t.Fatalf("%+v", e)
+	}
+	if kiroReason("bad --agent-engine value") == "Kiro CLI is too old for its usage call; update it" {
+		t.Fatal("agent-engine still labelled too old")
+	}
+	if kiroReason("Method not found") != "Kiro CLI is too old for its usage call; update it" {
+		t.Fatal("a missing method is still too old")
+	}
+}
+
 // macrev2-1369-3: a CLI that closes its stdin after initialize settles as closed, not other.
 func TestKiroClosedAfterInitialize(t *testing.T) {
 	isolateHome(t)

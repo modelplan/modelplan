@@ -1,0 +1,1 @@
+Kimi Code usage history now appears: its per-session wire logs under ~/.kimi-code (or KIMI_DATA_DIR) are read like the legacy Kimi CLI logs, under the same local-history consent, and a request found in both stores is counted once.

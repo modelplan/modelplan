@@ -187,11 +187,16 @@ func TestActivityRequiresExactUnambiguousSessionBinding(t *testing.T) {
 		os.Chtimes(p, now, now)
 		logs = append(logs, LiveLog{Path: p, Source: "codex"})
 	}
-	b := []ActivityBinding{{Source: "codex", Key: fileKey(logs[0].Path), SubscriptionRef: "aaaaaaaaaaaaaaaa", Verified: true}, {Source: "codex", Key: fileKey(logs[1].Path), SubscriptionRef: "bbbbbbbbbbbbbbbb", Verified: true}}
+	b := []ActivityBinding{{Source: "codex", Key: fileKey(logs[0].Path), SubscriptionRef: "aaaaaaaaaaaaaaaa", SessionRef: "dddddddddddddddd", Verified: true}, {Source: "codex", Key: fileKey(logs[1].Path), SubscriptionRef: "bbbbbbbbbbbbbbbb", Verified: true}}
 	o := NewActivityObserver()
 	got := o.Observe(context.Background(), logs, b, now)
 	if len(got) != 2 || got[0].SubscriptionRef == got[1].SubscriptionRef {
 		t.Fatalf("accounts collapsed: %+v", got)
+	}
+	for _, v := range got {
+		if v.SubscriptionRef == "aaaaaaaaaaaaaaaa" && v.SessionRef != "dddddddddddddddd" {
+			t.Fatalf("activity did not retain the history session's reference: %+v", v)
+		}
 	}
 	b[0].NotBefore = now.Add(time.Second)
 	got = o.Observe(context.Background(), logs, b, now)

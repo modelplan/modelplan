@@ -316,6 +316,30 @@ func TestNativeOpenCodeGoRefresh(t *testing.T) {
 	t.Fatalf("report = %+v", r)
 }
 
+func TestOpenCodeGoEntitlementErrorIsQuietNoPlan(t *testing.T) {
+	isolateHome(t)
+	for name, c := range map[string]struct{ body, code string }{
+		"entitlement": {`{"error":{"type":"EntitlementError","message":"no Go plan"}}`, "no_plan"},
+		"plain 403":   {`<html>blocked by proxy</html>`, "http_403"},
+		"other type":  {`{"error":{"type":"Forbidden"}}`, "http_403"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(403)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			defer srv.Close()
+			oldClient := nativeClient
+			nativeClient = readerFixtureClient(t, srv, "opencode.ai")
+			defer func() { nativeClient = oldClient }()
+			e := fetchOpenCodeGo(context.Background(), nativeClient, "global", "test-key", time.Now())
+			if e.Status == "ok" || e.ErrorCode != c.code {
+				t.Fatalf("entry = %+v", e)
+			}
+		})
+	}
+}
+
 // b8-owner-26: OpenCode Go found only in OpenCode's own key store has no OPENCODE_API_KEY, so it is never
 // read. Its status must carry the no_key code (not a bare "missing"), or the row says "Reading…" forever.
 func TestNativeOpenCodeGoWithoutKeySettlesAsNoKey(t *testing.T) {

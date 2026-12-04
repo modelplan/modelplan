@@ -223,7 +223,46 @@ func TestAppServerCodexActivityReachesTheAccountRow(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitForActivity(t, binary, "codex", "tool")
+	client := waitForActivity(t, binary, "codex", "tool")
+	checkTurn := func(phase, want string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			reply := client.call("cockpit/query", map[string]any{})
+			var envelope wire.Envelope[wire.CockpitData]
+			if err := json.Unmarshal(reply["result"], &envelope); err != nil {
+				t.Fatal(err)
+			}
+			data := envelope.Data
+			for _, row := range data.Projection.Rows {
+				if row.ID != "codex" {
+					continue
+				}
+				for _, account := range row.Accounts {
+					for _, a := range account.Activity {
+						if string(a.Phase) != phase || data.Details == nil {
+							continue
+						}
+						for _, session := range data.Details.Sessions {
+							if session.SessionRef == a.SessionRef && session.SubscriptionRef != nil &&
+								*session.SubscriptionRef == a.SubscriptionRef && session.State == want {
+								return
+							}
+						}
+					}
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Fatalf("Codex cockpit did not display the account activity as %s", want)
+	}
+	checkTurn("tool", "running")
+	ended := time.Now().UTC().Format(time.RFC3339Nano)
+	complete := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete"}}`+"\n", ended)
+	if err := os.WriteFile(rollout, []byte(lines+complete), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkTurn("finished", "idle")
 }
 
 // ZCode: its ledger has no account, so a turn binds to the configured key's recorded reading.

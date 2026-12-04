@@ -34,6 +34,7 @@ register('host', {
   unknownModel: ['line', '未知模型', 'Unknown model'],
   unlistedModel: ['lcd', '未收录', 'Not listed'],
   noSessions: ['line', '现在没有会话在跑', 'No sessions running now'],
+  noSessionsHint: ['line', '开始会话后会出现在这里', 'Sessions show up here'], // E2: the empty strip says what fills it
   sessionElapsed: ['aria', '已运行 {d}', 'Elapsed {d}'],
   sessionTokens: ['aria', '{n} token', '{n} tokens'],
   workingNow: ['lcd', '正在用', 'working now'],
@@ -89,6 +90,7 @@ register('host', {
   helpNote15: ['prose', '会话记录：运行中的在前，按一行查看详情。', 'Session record: running sessions come first; press a row for details.'],
   helpNote16: ['prose', '喷口光：表示这个订阅正在用，不表示额度告警。', 'Glow: this subscription is working now; it does not mean an alert.'],
   helpNote17: ['prose', '灯 = 有会话在跑', 'Lamp = a session is running'],
+  helpNote18: ['prose', '点点 = 时间进度', 'Dots = time'],
   idleHead: ['line', '现在没有会话在跑 · 最近', 'Nothing running · recent'],
   alStale: ['alert', '{s} · 上次读数', '{s} · Last reading'],
   alStaleAge: ['alert', '{s} · 上次读数 {age}前', '{s} · Last reading {age} ago'],
