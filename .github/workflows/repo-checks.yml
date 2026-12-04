@@ -112,6 +112,9 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: PR-body checker parity with the gate"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/check-pr-body.test.mjs
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
