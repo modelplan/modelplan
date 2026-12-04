@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { stepRunHash, stepTimeoutProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1181,4 +1182,38 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
     [text.replace("persist-credentials: false", "persist-credentials: true"), "on that checkout"],
   ];
   for (const [fixture, expected] of cases) assert.ok(workflowProblems(fixture, MERGE_GATES_PATH).some((x) => x.includes(expected)), expected);
+});
+
+// CI hang review 2026-12-04: swift test / xcodebuild test steps in macOS jobs need their own timeout-minutes.
+const stepsDoc = (extra, runsOn = "macos-15") => ({ jobs: { a: { "runs-on": runsOn, steps: [{ name: "Tests", run: "swift test --package-path x", ...extra }] } } });
+
+test("a swift test step in a macOS job needs timeout-minutes", () => {
+  assert.equal(stepTimeoutProblems(stepsDoc({}), "w.yml").length, 1);
+  assert.deepEqual(stepTimeoutProblems(stepsDoc({ "timeout-minutes": 15 }), "w.yml"), []);
+  assert.equal(stepTimeoutProblems({ jobs: { a: { "runs-on": "self-hosted", strategy: { matrix: { os: ["macos-latest"] } }, steps: [{ name: "T", run: "xcodebuild -scheme X test" }] } } }, "w.yml").length, 1);
+});
+
+test("swift test list, build-only steps and non-macOS jobs are not flagged", () => {
+  const doc = { jobs: { a: { "runs-on": "macos-15", steps: [{ run: "swift test list --skip-build" }, { run: "swift build --build-tests" }] }, b: { "runs-on": "ubuntu-24.04", steps: [{ run: "swift test" }] } } };
+  assert.deepEqual(stepTimeoutProblems(doc, "w.yml"), []);
+});
+
+test("the baseline spares only an unchanged step: an edited run text needs a timeout", () => {
+  const baseline = { "w.yml::Tests": stepRunHash("swift test --package-path x") };
+  assert.deepEqual(stepTimeoutProblems(stepsDoc({}), "w.yml", baseline), []);
+  const edited = stepsDoc({ run: "swift test --package-path x --jobs 2" });
+  assert.equal(stepTimeoutProblems(edited, "w.yml", baseline).length, 1);
+  assert.equal(stepTimeoutProblems(stepsDoc({ name: "New tests" }), "w.yml", baseline).length, 1);
+});
+
+test("the trusted-mac GUI leg step has a budgeted timeout and reports a hang as infrastructure", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  if (!parsed.doc) return;
+  const step = parsed.doc.jobs.native.steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
+  assert.match(String(step["timeout-minutes"]), /native.*45.*15/);
+  assert.match(step.env.GUI_STEP_BUDGET_S, /2700.*900/);
+  assert.match(step.run, /alarm shift/);
+  assert.match(step.run, /::error title=infrastructure: GUI leg hang::infrastructure:/);
+  assert.deepEqual(stepTimeoutProblems(parsed.doc, ".github/workflows/trusted-mac.yml", {}).filter((p) => /GUI leg/.test(p)), []);
 });

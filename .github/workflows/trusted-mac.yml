@@ -127,6 +127,13 @@ jobs:
         echo "GUI test selection: $scope" | tee -a "$GITHUB_STEP_SUMMARY"
     - name: App integration tests, GUI leg (window-server classes; the rest run in native-headless)
       shell: bash
+      # Measured 2026-12-04 over the last 386 desktop runs: native-owner-gui GUI leg 2.5 to 4.9 min (47 green), the full
+      # `native` GUI leg up to 14.5 min (39 green), native-hosted-gui never green (every real attempt hung 15 to 66 min).
+      # Budget = max(15, 3 x the longest green run): 15 min for the split legs, 45 min for the full `native` share. The
+      # run's own deadline below fires first (60 s earlier) so the log and artifact steps (`!cancelled()`) still run.
+      timeout-minutes: ${{ inputs.task == 'native' && 45 || 15 }}
+      env:
+        GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || 900 }}
       run: |
         pkg=desktop/native/ModelPlanAppIntegration
         scratch="$RUNNER_TEMP/app-integration-tests"
@@ -142,7 +149,20 @@ jobs:
         fi
         selection=()
         while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/app-integration-args.txt"
-        swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
+        # The deadline is what is left of the step budget minus 60 s (SECONDS counts from the start of this step). A hung
+        # XCTest run is killed by SIGALRM (exit 142) and reported as an infrastructure hang, never as a failed test.
+        deadline=$((GUI_STEP_BUDGET_S - 60 - SECONDS))
+        [ "$deadline" -ge 120 ] || deadline=120
+        set +e
+        perl -e 'alarm shift; exec @ARGV' "$deadline" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
+        status=${PIPESTATUS[0]}
+        set -e
+        if [ "$status" -eq 142 ]; then
+          pkill -f xctest || true
+          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung and was stopped after ${deadline}s (the log above ends at the last test that ran); this is a runner/window-server hang, not a test failure; rerun once"
+          exit 1
+        fi
+        [ "$status" -eq 0 ] || exit "$status"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
         python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log"
     - name: Dock native resource and instrument checks (neutral inputs)
