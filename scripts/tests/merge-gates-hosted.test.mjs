@@ -183,7 +183,7 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
   // Any run the gate reads then completes when its required jobs do, and its workflow_run re-evaluates the gate.
   // Callers of trusted-mac.yml keep a pre-merge macOS leg only where the owner's variable routes it to a self-hosted Mac.
   const routed = {
-    "u11-native": `(${Hs.PRE_MERGE_SKIP} || vars.MAC_CI_NONGUI == 'enabled')`,
+    "u11-native": `(github.event_name != 'push' && (github.event_name != 'pull_request' || vars.MAC_CI_NONGUI == 'enabled'))`,
   };
   // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
@@ -364,4 +364,27 @@ test("post-merge report: rows reconcile by workflow path and retired workflows d
   assert.deepEqual(names(P.carryOver([row("app-smoke", DESKTOP), row("app-smoke", ".github/workflows/gone.yml")], [])), ["app-smoke"], "a retired workflow's row is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([row("retired-leg", DESKTOP)], [])), [], "a retired leg is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([{ ...row("app-smoke", undefined), path: undefined }], [{ ...run, name: "desktop" }])), [], "legacy row without path groups by name");
+});
+
+// WP2 review macrev2-1477-1: the routed u11-native caller never starts on a push, even with MAC_CI_NONGUI=enabled (the pinned callee
+// falls back to hosted macos-15 for a non-owner actor), while merge_group and workflow_dispatch still run it.
+test("u11-native caller: a push never starts it, whatever MAC_CI_NONGUI says; merge_group and dispatch still do", () => {
+  const ifLine = (jobBlocks(wfText(".github/workflows/u11-native.yml")).get("native") ?? []).find((l) => /^    if:/.test(l)) ?? "";
+  const term = /\((github\.event_name != 'push' && \(github\.event_name != 'pull_request' \|\| vars\.MAC_CI_NONGUI == 'enabled'\))\)/.exec(ifLine);
+  assert.ok(term, "caller carries the push-first routing term");
+  const ev = (name, v) => { const e = { event_name: name, nongui: v };
+    return e.event_name !== "push" && (e.event_name !== "pull_request" || e.nongui === "enabled"); };
+  for (const v of ["enabled", "", "disabled"]) assert.equal(ev("push", v), false, "push, MAC_CI_NONGUI=" + v);
+  assert.equal(ev("merge_group", ""), true); assert.equal(ev("workflow_dispatch", ""), true);
+  assert.equal(ev("pull_request", "enabled"), true); assert.equal(ev("pull_request", ""), false);
+});
+
+// WP2 review macrev2-1477-2: the evaluator writes the PR's CURRENT head, so every workflow_run of one PR shares one group keyed by the PR
+// number (cancel-in-progress): an older head's completion can never finish after, and overwrite, the live head's newer status.
+test("merge-gates evaluation group keys a PR's runs by PR number before the run's head sha", () => {
+  const text = wfText(".github/workflows/merge-gates.yml");
+  const group = /^ {6}group: (.+)$/m.exec(text)?.[1] ?? "";
+  const iPr = group.indexOf("github.event.workflow_run.pull_requests[0].number"), iSha = group.indexOf("|| github.event.workflow_run.head_sha ||");
+  assert.ok(iPr > 0 && iSha > iPr, "PR number comes before head_sha: " + group);
+  assert.match(text, /^ {6}cancel-in-progress: true$/m);
 });
