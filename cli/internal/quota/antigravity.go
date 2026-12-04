@@ -176,29 +176,49 @@ func antigravityCSRF(s string) bool {
 	}
 	return true
 }
+
+// fetchAntigravity tries every language server this user runs, best first. Antigravity IDE runs
+// two and only one answers: a refusal (401/403) from one is "not me", not a refused account, so the
+// next candidate is asked before anything is reported. Each candidate passes the same loopback
+// verification before any token is sent to it.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:languageServer.
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer)
-	if !ok {
+	var servers []AntigravityServer
+	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
+		servers = []AntigravityServer{s}
+	} else {
+		e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err != nil {
-			e.Error = antigravityNext("not_detected")
-			e.ErrorCode = "runtime_missing"
-			return e
+		if err == nil {
+			servers = antigravityServers(raw)
 		}
-		servers := antigravityServers(raw)
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		if len(servers) != 1 {
-			e.Error = antigravityNext("not_supported_yet")
-			e.ErrorCode = "unsupported_login"
-			return e
-		}
-		s = servers[0]
 	}
+	return fetchAntigravityCandidates(ctx, c, servers, now)
+}
+
+func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []AntigravityServer, now time.Time) codexbarEntry {
+	var first *codexbarEntry
+	for _, s := range servers {
+		got := fetchAntigravityServer(ctx, c, s, now)
+		if got.Status == "ok" {
+			return got
+		}
+		// A failure that came from an answering server says more than "could not verify this one".
+		if first == nil || (first.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login") {
+			g := got
+			first = &g
+		}
+	}
+	return *first
+}
+
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)
@@ -324,11 +344,60 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			return *fail
 		}
 	}
-	b, fail := rpc("GetUserStatus", `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`)
+	b, fail := rpc("GetUserStatus", antigravityStatusBody)
 	if fail != nil {
 		return *fail
 	}
-	return parseAntigravity(b, now)
+	got := parseAntigravity(b, now)
+	if got.Status == "ok" {
+		got.Plan = antigravityPlan(b)
+	}
+	return got
+}
+
+const antigravityStatusBody = `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`
+
+// antigravityPlan: the Google AI tier (userTier.name, "Google AI " dropped) wins; the Codeium plan
+// underneath (planStatus.planInfo.planName) said "Pro" for an Ultra account, so it is the fallback.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:plan(from:).
+func antigravityPlan(b []byte) string {
+	var r struct {
+		UserStatus *struct {
+			Tier *struct {
+				Name string `json:"name"`
+			} `json:"userTier"`
+			PlanStatus *struct {
+				Info *struct {
+					Name string `json:"planName"`
+				} `json:"planInfo"`
+			} `json:"planStatus"`
+		} `json:"userStatus"`
+	}
+	if json.Unmarshal(b, &r) != nil || r.UserStatus == nil {
+		return ""
+	}
+	clean := func(name string) string {
+		name = strings.TrimSpace(name)
+		for _, prefix := range []string{"Google AI ", "Google One AI "} {
+			if len(name) > len(prefix) && strings.HasPrefix(name, prefix) {
+				name = name[len(prefix):]
+				break
+			}
+		}
+		if !labelRe.MatchString(name) {
+			return ""
+		}
+		return name
+	}
+	if r.UserStatus.Tier != nil {
+		if n := clean(r.UserStatus.Tier.Name); n != "" {
+			return n
+		}
+	}
+	if r.UserStatus.PlanStatus != nil && r.UserStatus.PlanStatus.Info != nil {
+		return clean(r.UserStatus.PlanStatus.Info.Name)
+	}
+	return ""
 }
 
 type antigravityRawKey struct{}
@@ -368,7 +437,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	out := map[string][]byte{}
 	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
 	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
-		out[method] = append([]byte(nil), body...)
+		if _, seen := out[method]; !seen { // several candidates: keep the first answer per method
+			out[method] = append([]byte(nil), body...)
+		}
 	}))
 	e := fetchAntigravity(ctx, nil, "", "", now)
 	if len(out) == 0 {
@@ -691,4 +762,3 @@ func antigravityEffortVariant(label, slug string) string {
 	}
 	return slug + "-" + level
 }
-
