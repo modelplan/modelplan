@@ -188,7 +188,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	r.NextStep = antigravityNext(r.Availability)
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
-		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels}
+		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
 		for _, w := range s.Good.Windows {
 			if w.ResetsAt == nil || w.ResetsAt.After(now) {
 				a.Windows = append(a.Windows, w)
@@ -291,6 +291,14 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	}
 	antigravityAttempts.Store(cache, now)
 	e := fetchAntigravity(ctx, nil, "local", "", now)
+	// D563: the standalone agy CLI only when no language server produced figures, and only on a refresh
+	// the user asked for (never the background poll). Its failure keeps the language server's reason
+	// (Pulse@7e248229 AntigravityCLIUsage.swift:weigh).
+	if e.Status != "ok" && IsManualRefresh(ctx) && ctx.Err() == nil {
+		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
+			e = got
+		}
+	}
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}

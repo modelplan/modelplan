@@ -363,6 +363,31 @@
       }
     },
     {
+      "id": "antigravity.agy_cli",
+      "reader": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "Token Monitor",
+        "Pulse",
+        "CodexBar"
+      ],
+      "note": "D563 (owner 2026-12-04): standalone agy usage --json, 1.5.22+ only, on a refresh the user asked for when no language server produced figures; replay pending a real agy 1.5.22 capture",
+      "summary": "agy usage --json with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/antigravity/cliQuota.js",
+            "covers": "findAgy, runAgy, readAntigravityCliQuota (version gate, usage --json), parseCliUsage (SUCCESS, num_turns 0, no conversation id)"
+          }
+        ]
+      }
+    },
+    {
       "id": "antigravity.language_server",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",

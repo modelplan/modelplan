@@ -446,7 +446,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if e.Status == "ok" && e.Admission == nil {
 			e.Admission = state.CaptureStamp(captureScope(p, x.Provider, false))
 		}
+		agyCLI := x.Provider == "antigravity" && e.Source == "cli" // D563: kept for the label only
 		e.Provider, e.Source = x.Provider, "api"
+		if agyCLI {
+			e.Source = "cli"
+		}
 		if x.Provider == "kimi" || x.Provider == "minimax" {
 			e.Region, e.KeyEnv = x.Region, x.KeyEnv
 		}
@@ -734,7 +738,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
-					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true}
+					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true, sourceDetail: nativeSourceDetail(x.Provider, e)}
 				pruneReaderWindows(&account, now)
 				if len(account.Windows) > 0 {
 					r.Accounts = append(r.Accounts, account)
@@ -755,10 +759,19 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				basis = "cursor-auth"
 			}
 			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels,
-				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now)})
+				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		r.Sources = append(r.Sources, st)
 	}
+}
+
+// nativeSourceDetail: an Antigravity reading the agy CLI answered (D563) is labelled "cli"; the route (and with it
+// the account's identity in every surface) stays runtime_rpc.
+func nativeSourceDetail(provider string, e codexbarEntry) string {
+	if provider == "antigravity" && e.Source == "cli" {
+		return "cli"
+	}
+	return ""
 }
 
 func nativeIdentityBasis(x Selection) string {

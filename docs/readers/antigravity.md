@@ -22,7 +22,8 @@
 | --- | --- | --- | --- | --- | --- |
 | Already-running verified language server | R, loopback HTTP | runtime; transient local CSRF nonce | Undocumented local RPC | Runtime's inner network/auth/storage effects unknown | Selected, with listener binding; review incomplete |
 | Extra quota-summary / alternate port probing | R | runtime | Different RPCs or ambiguous peer | Extra calls or nonce to wrong process | Rejected |
-| Launch `agy`, OAuth HTTP, browser or Keychain fallback | R / H / S | runtime / O / C | Different capabilities | Startup refresh, prompt, logs or credential extraction risk | Excluded |
+| Standalone `agy usage --json` (D563, 2026-12-04) | R | runtime (the CLI's own saved login) | Vendor subcommand since agy 1.5.22 | Starts the CLI's runtime incl. the user's MCP servers (vendor issue google-antigravity/antigravity-cli#2169); network call | Selected as fallback: only on a refresh the user asked for, only when no language server produced figures, only agy >= 1.5.22 (no legacy `-p /usage`), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, do-nothing `open`/`xdg-open` first on PATH and as `BROWSER`, 3 s version / 20 s usage, process group and tagged descendants stopped, reply used only with `num_turns` 0 and no conversation id. Reference: Token Monitor@9c63e554 `cliQuota.js`; Pulse@7e248229 `AntigravityCLIUsage.swift`; CodexBar@a26ca57b `runPrintUsage` |
+| OAuth HTTP, browser or Keychain fallback | H / S | O / C | Different capabilities | Credential extraction risk | Excluded |
 
 ## Incidents and pitfalls
 
