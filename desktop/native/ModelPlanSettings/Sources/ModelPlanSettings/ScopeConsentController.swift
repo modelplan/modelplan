@@ -23,7 +23,11 @@ public enum ScopeToolBlock: Sendable, Equatable { case notSignedIn, unsupportedL
 enum ZCodeSavedLogin { static let scope = "zai.account_usage.saved_login" }
 /// b9-owner-105 (owner 2026-12-04, revising D35): reading Codex's saved sign-in is its own opt-in extension of the
 /// Codex runtime scope; an older runtime-only allow never covers it (macrev2-1493-1).
-enum CodexSavedLogin { static let scope = "codex.account_usage.saved_login" }
+enum CodexSavedLogin {
+    static let scope = "codex.account_usage.saved_login"
+    /// Shown verbatim in both languages: the file read and the only host the sign-in is sent to.
+    static let authFile = "~/.codex/auth.json", host = "chatgpt.com"
+}
 /// G3-45: one detected tool on the first-run page. Built from accepted facts only.
 public struct FirstRunTool: Sendable, Equatable {
     public let tool: String

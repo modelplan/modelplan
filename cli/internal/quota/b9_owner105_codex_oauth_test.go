@@ -594,3 +594,73 @@ func TestCodexOAuthCustomProviderWithOpenAIAuthKeepsToTheRuntime(t *testing.T) {
 		}
 	}
 }
+
+// macrev2-1493-6: revoking or forgetting codex.account_usage.saved_login withdraws the reading it
+// produced (Forget erases it), through the normal grant and cleanup entry points; the runtime scope
+// still captures a fresh reading afterwards.
+func TestCodexSavedLoginRevokeAndForgetWithdrawTheReading(t *testing.T) {
+	for _, forget := range []bool{false, true} {
+		name := "revoke"
+		if forget {
+			name = "forget"
+		}
+		t.Run(name, func(t *testing.T) {
+			home, srv, bin, calls := codexOAuthFixture(t)
+			writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			if s := loadAccount(cache); s.Route != "oauth" || s.Admission == nil || s.Admission.Scope != consent.ScopeCodexAccountUsageSavedLogin {
+				t.Fatalf("saved-sign-in reading not stamped with its scope: %+v", s.Admission)
+			}
+			r := Report{}
+			applyAccount(&r, cache, acctNow)
+			if len(r.Accounts) != 1 {
+				t.Fatalf("accounts before = %d", len(r.Accounts))
+			}
+			s, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := consent.Grant{RequestID: "withdraw-" + name, ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+			if forget {
+				request.Deny, request.Forget = nil, []string{consent.ScopeCodexAccountUsageSavedLogin}
+			}
+			hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error { return EraseScope(Paths{Cache: cache}, scope, forget) }}
+			receipt, err := consent.ApplyGrant(consent.Path(), request, hooks)
+			if err != nil || len(receipt.CleanupPending) != 0 {
+				t.Fatalf("withdraw: %v %+v", err, receipt)
+			}
+			r = Report{}
+			applyAccount(&r, cache, acctNow)
+			if len(r.Accounts) != 0 {
+				t.Fatalf("the withdrawn reading is still shown: %+v", r.Accounts)
+			}
+			if CodexRuntimeAvailable(cache, consent.Capture(), acctNow) {
+				t.Fatal("the withdrawn reading still counts as a live runtime reading")
+			}
+			if forget {
+				if _, err := os.Stat(accountPath(cache)); !os.IsNotExist(err) {
+					t.Fatalf("Forget left the saved-sign-in reading on disk: %v", err)
+				}
+			}
+			// The runtime scope still reads: a fresh RPC capture is shown.
+			n := srv.count()
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if srv.count() != n {
+				t.Fatal("saved sign-in used after it was withdrawn")
+			}
+			if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "account/rateLimits/read") {
+				t.Fatalf("the runtime was not asked: %q", b)
+			}
+			r = Report{}
+			applyAccount(&r, cache, acctNow.Add(10*time.Minute))
+			if s := loadAccount(cache); len(r.Accounts) != 1 || s.Route != "app-server" || s.Admission.Scope != consent.ScopeCodexRuntimeUsage {
+				t.Fatalf("runtime reading not shown: %d %+v", len(r.Accounts), s.Admission)
+			}
+		})
+	}
+}

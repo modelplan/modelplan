@@ -128,6 +128,41 @@ const (
 	codexModelsKeep = 7 * 24 * time.Hour
 )
 
+// codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
+// that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
+// runtime scope it extends; a revoke of either withdraws it. Others need the runtime scope.
+func codexCaptureAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
+	if stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+		runtime := *stamp
+		runtime.Scope = consent.ScopeCodexRuntimeUsage
+		return state.CaptureAllowed(stamp, consent.ScopeCodexAccountUsageSavedLogin) && state.CaptureAllowed(&runtime, consent.ScopeCodexRuntimeUsage)
+	}
+	return state.CaptureAllowed(stamp, consent.ScopeCodexRuntimeUsage)
+}
+
+// forgetCodexSavedLoginReading (macrev2-1493-6) erases what the saved-sign-in scope produced: the
+// snapshot when it is a saved-sign-in reading, or the retained saved-sign-in reading inside a later
+// failed one. Runtime readings stay. The caller holds the reader lock.
+func forgetCodexSavedLoginReading(cache string) error {
+	s := loadAccount(cache)
+	if s == nil {
+		return nil
+	}
+	own := func(x *accountSnap) bool {
+		return x != nil && (x.Route == "oauth" || x.Admission != nil && x.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin)
+	}
+	switch {
+	case own(s):
+		if err := os.Remove(accountPath(cache)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	case own(s.Good):
+		s.Good = nil
+		return save(cache, s)
+	}
+	return nil
+}
+
 // codexModelsSource: the snapshot that holds the last model list, the failed snapshot itself
 // (codexCarryModels) or, for one written before that, its retained reading.
 func codexModelsSource(previous *accountSnap) *accountSnap {
@@ -441,7 +476,7 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 		return false
 	}
 	s := loadAccount(cache)
-	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !admission.State().CaptureAllowed(s.Admission, consent.ScopeCodexRuntimeUsage) {
+	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !codexCaptureAllowed(admission.State(), s.Admission) {
 		return false
 	}
 	for _, window := range s.Windows {
@@ -613,7 +648,13 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	shortcut := false
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
-		s.Admission = state.CaptureStamp(consent.ScopeCodexRuntimeUsage)
+		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
+		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
+		scope := consent.ScopeCodexRuntimeUsage
+		if s.Route == "oauth" {
+			scope = consent.ScopeCodexAccountUsageSavedLogin
+		}
+		s.Admission = state.CaptureStamp(scope)
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
@@ -1193,7 +1234,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		return
 	}
 	s := loadAccount(cache)
-	if s != nil && !admission.State().CaptureAllowed(s.Admission, consent.ScopeCodexRuntimeUsage) {
+	if s != nil && !codexCaptureAllowed(admission.State(), s.Admission) {
 		return
 	}
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
@@ -1204,7 +1245,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	var failed *accountSnap
 	if s != nil && s.Status != "ok" && s.Good != nil && !s.ObservedAt.After(now.Add(5*time.Minute)) &&
 		!s.Good.ObservedAt.After(now) && now.Sub(s.Good.ObservedAt) <= accountKeep &&
-		admission.State().CaptureAllowed(s.Good.Admission, consent.ScopeCodexRuntimeUsage) {
+		codexCaptureAllowed(admission.State(), s.Good.Admission) {
 		failed, s = s, s.Good
 	}
 	// failureSource names the failed refresh; shown says whether the retained windows are the ones shown.

@@ -590,8 +590,8 @@ import ModelPlanWire
     static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded)",
                                               "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）")
     /// b9-owner-105: the D35-revised wording for Codex's saved sign-in (own checkbox, off until ticked).
-    static let codexSavedLoginTitle = SettingsText("Codex \u{00B7} Read Codex's saved sign-in (~/.codex/auth.json, read-only) to ask chatgpt.com for usage and reset cards; never refreshed, stored or sent elsewhere",
-                                                   "Codex \u{00B7} 读取 Codex 已保存的登录（~/.codex/auth.json，只读）向 chatgpt.com 查询用量和重置卡；不刷新、不保存、不发往别处")
+    static let codexSavedLoginTitle = SettingsText("Codex \u{00B7} Read Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) to ask \(CodexSavedLogin.host) for usage and banked resets; never refreshed, stored or sent elsewhere",
+                                                   "Codex \u{00B7} 读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读）向 \(CodexSavedLogin.host) 查询用量和额外重置次数；不刷新、不保存、不发往别处")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
