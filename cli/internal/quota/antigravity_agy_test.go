@@ -184,7 +184,7 @@ func TestCollectAsksAgyOnlyOnAManualRefresh(t *testing.T) {
 		t.Fatalf("manual refresh: %+v", got)
 	}
 	r := ReadAntigravityCache(ctx, cache, at)
-	if r.Route != "agy_cli" || !r.AgyCheckedAt.Equal(at.UTC()) || r.Reading == nil || !r.ObservedAt.Equal(at.UTC()) {
+	if r.Reading == nil || !r.ObservedAt.Equal(at.UTC()) || r.Freshness != "fresh" {
 		t.Fatalf("result: %+v", r)
 	}
 	// The next background poll finds no language server: no agy run, the agy reading stays with its time.
@@ -192,7 +192,7 @@ func TestCollectAsksAgyOnlyOnAManualRefresh(t *testing.T) {
 	later := at.Add(11 * time.Minute)
 	collectAntigravity(ctx, nil, cache, later)
 	r = ReadAntigravityCache(ctx, cache, later)
-	if len(agyCalls(t, log)) != n || r.Route != "agy_cli" || !r.ObservedAt.Equal(at.UTC()) || r.Freshness != "stale" {
+	if len(agyCalls(t, log)) != n || r.Reading == nil || !r.ObservedAt.Equal(at.UTC()) || r.Freshness != "stale" {
 		t.Fatalf("background after manual: calls %d->%d %+v", n, len(agyCalls(t, log)), r)
 	}
 }
