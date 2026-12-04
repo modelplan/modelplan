@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { INFRA, classifyJob, countLine, planRerun } from "../rerun-once.mjs";
+import { INFRA, classifyJob, countLine, main, planRerun } from "../rerun-once.mjs";
+import { RERUN_GRACE_MS, ciState, rerunPending } from "../merge-gates/rules.mjs";
+import { createServer } from "node:http";
+import { client } from "../merge-gates/github.mjs";
 import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
@@ -12,10 +15,13 @@ const cls = (o) => classifyJob({ job: ran, ...o });
 
 test("classifyJob: GitHub API 403 and 502 are infrastructure", () => {
   assert.equal(cls({ log: "fatal: unable to access 'https://github.com/x/y.git/': The requested URL returned error: 502" }), "infra:http-502");
-  assert.equal(cls({ log: "RequestError [HttpError]: Server Error 502" }), "infra:http-502");
   assert.equal(cls({ log: "HttpError: Resource not accessible 403 https://api.github.com/repos/a/b" }), "infra:http-403");
-  assert.equal(cls({ log: "Error: API rate limit exceeded for installation" }), "infra:http-403");
-  assert.equal(cls({ log: "502 Bad Gateway" }), "infra:http-502");
+  assert.equal(cls({ log: "GET https://api.github.com/repos/a/b/pulls: 502 Bad Gateway" }), "infra:http-502");
+  assert.equal(cls({ log: "Error: API rate limit exceeded for installation, see https://docs.github.com/rest" }), "infra:http-403");
+  // macrevc-1480-3: a non-GitHub service's HTTP error is a test failure, not GitHub infrastructure
+  assert.equal(cls({ log: "urllib.error.HTTPError: HTTP Error 403: Forbidden (fixture-service.local)" }), "test");
+  assert.equal(cls({ log: "RequestError [HttpError]: Server Error 502" }), "test");
+  assert.equal(cls({ log: "502 Bad Gateway" }), "test");
 });
 
 test("classifyJob: a lost or never-assigned runner is infrastructure", () => {
@@ -77,4 +83,54 @@ test("workflow: required names match the queue set; main only, one attempt, mini
   assert.match(text, /actions: write/);
   assert.doesNotMatch(text, /secrets\./);
   assert.doesNotMatch(text, /pull_request/);
+});
+
+// macrevc-1480-2: the worker re-reads the run right before the write.
+const fakeGh = (runs, jobs) => { const posts = []; let reads = 0; return { posts, get reads() { return reads; }, async get(p) {
+  if (/\/actions\/runs\/9$/.test(p)) return runs[Math.min(reads++, runs.length - 1)];
+  if (p.includes("/jobs")) return { jobs };
+  return []; }, async post(p) { posts.push(p); return null; } }; };
+const wrun = (o = {}) => ({ id: 9, path: ".github/workflows/ci.yml", status: "completed", conclusion: "failure", run_attempt: 1, head_sha: "a".repeat(40), ...o });
+const fj = [{ id: 5, conclusion: "failure", runner_id: 3, runner_name: "r", steps: [{ status: "completed", conclusion: "failure" }] }];
+const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RUN_ID: "9", GH_TOKEN: "x" };
+
+test("main: an unambiguous attempt-1 failure sends exactly one rerun request", async () => {
+  const gh = fakeGh([wrun()], fj);
+  await main(env, { gh, readLog: async () => "" });
+  assert.deepEqual(gh.posts, ["/actions/runs/9/rerun-failed-jobs"]);
+});
+
+test("main: the run advancing to a completed attempt 2 between the read and the write sends nothing", async () => {
+  const gh = fakeGh([wrun(), wrun({ run_attempt: 2 })], fj);
+  await main(env, { gh, readLog: async () => "" });
+  assert.deepEqual(gh.posts, []);
+  const gh2 = fakeGh([wrun(), wrun({ status: "in_progress", conclusion: null })], fj);
+  await main(env, { gh: gh2, readLog: async () => "" });
+  assert.deepEqual(gh2.posts, []);
+});
+
+// macrevc-1480-1: the gate must not publish the terminal failure while the one retry is pending.
+const NOWMS = Date.parse("2026-12-03T12:00:00Z");
+const crun = (o = {}) => ({ id: 1, name: "ci", path: ".github/workflows/ci.yml", status: "completed", conclusion: "failure", run_attempt: 1, head_sha: "a".repeat(40), head_branch: "gh-readonly-queue/main/pr-1-x", event: "merge_group", created_at: "2026-12-03T11:50:00Z", updated_at: "2026-12-03T11:58:00Z", ...o });
+test("ciState: a required first-attempt failure stays pending for the retry window, then fails; attempt 2 failure and cancellation fail at once", () => {
+  assert.equal(ciState([crun()], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).state, "pending");
+  assert.match(ciState([crun()], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).why, /retry pending/);
+  assert.equal(ciState([crun({ updated_at: "2026-12-03T11:40:00Z" })], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).state, "failure", "no retry came within the grace");
+  assert.equal(ciState([crun({ run_attempt: 2 })], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).state, "failure");
+  assert.equal(ciState([crun({ conclusion: "cancelled" })], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).state, "failure");
+  assert.equal(ciState([crun({ path: ".github/workflows/pr-review.yml", name: "pr review" })], [], { required: [], now: NOWMS }).state, "failure", "not a required workflow");
+  assert.equal(ciState([crun({ conclusion: "success", run_attempt: 2 })], [], { required: [".github/workflows/ci.yml"], now: NOWMS }).state, "success", "attempt 2 passed");
+  assert.equal(rerunPending(crun({ updated_at: new Date(NOWMS + 5000).toISOString() }), NOWMS), false, "a future timestamp is not trusted");
+  assert.ok(RERUN_GRACE_MS > 0);
+});
+
+test("github client: an empty success body (201 with no content) is accepted, a JSON body still parses", async () => {
+  const srv = createServer((q, r) => { if (q.url.endsWith("/empty")) { r.statusCode = 201; r.end(); } else if (q.url.endsWith("/obj")) { r.setHeader("content-type", "application/json"); r.end("{}"); } else { r.setHeader("content-type", "application/json"); r.end('{"a":1}'); } });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    const gh = client({ token: "x", repo: "o/r", api: `http://127.0.0.1:${srv.address().port}` });
+    assert.equal(await gh.post("/empty", {}), null);
+    assert.deepEqual(await gh.post("/obj", {}), {});
+    assert.deepEqual(await gh.get("/x"), { a: 1 });
+  } finally { srv.close(); }
 });

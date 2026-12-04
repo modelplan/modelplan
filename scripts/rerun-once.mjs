@@ -20,8 +20,9 @@ const FAILED = new Set(["failure", "timed_out"]);
 export const INFRA = Object.freeze([
   { kind: "runner-not-assigned", re: /(?:was not acquired by runner|no runner matching the specified labels|never assigned to a runner|runner (?:did not|failed to) (?:pick up|acquire))/i },
   { kind: "runner-lost", re: /(?:lost communication with the server|runner has received a shutdown signal|runner is shutting down|hosted runner[^\n]{0,60}lost)/i },
-  { kind: "http-403", re: /(?:the requested url returned error: 403|(?:api\.github\.com|github\.com)[^\n]{0,200}\b403\b|\b403\b[^\n]{0,80}(?:api\.github\.com|github\.com)|httperror[^\n]{0,80}\b403\b|api rate limit exceeded|secondary rate limit)/i },
-  { kind: "http-502", re: /(?:the requested url returned error: 502|(?:api\.github\.com|github\.com)[^\n]{0,200}\b502\b|\b502\b[^\n]{0,80}(?:api\.github\.com|github\.com)|httperror[^\n]{0,80}\b502\b|502 bad gateway)/i },
+  // GitHub provenance is required (macrevc-1480-3): the status code must sit on the same line as a GitHub host, or be GitHub's own rate-limit text.
+  { kind: "http-403", re: /(?:(?:api\.github\.com|github\.com|githubusercontent\.com)[^\n]{0,200}\b403\b|\b403\b[^\n]{0,120}(?:api\.github\.com|github\.com|githubusercontent\.com)|(?:api|secondary) rate limit exceeded[^\n]{0,200}github|github[^\n]{0,200}(?:api|secondary) rate limit)/i },
+  { kind: "http-502", re: /(?:(?:api\.github\.com|github\.com|githubusercontent\.com)[^\n]{0,200}\b502\b|\b502\b[^\n]{0,120}(?:api\.github\.com|github\.com|githubusercontent\.com))/i },
 ]);
 
 // One failed job. job: REST job; annotations: its check-run annotations (messages); log: the log tail ("" when unread).
@@ -58,10 +59,10 @@ async function logTail(gh, id) {
   } catch { return ""; }
 }
 
-async function main(env) {
+export async function main(env, io = {}) {
   const repo = env.GITHUB_REPOSITORY, runId = env.RUN_ID;
   if (!/^\d+$/.test(runId ?? "")) { console.log(`::error::rerun-once: bad run id '${runId}'`); process.exit(1); }
-  const gh = client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
+  const gh = io.gh ?? client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const run = await gh.get(`/actions/runs/${runId}`);
   if (!QUEUE_WORKFLOWS.includes(run.path) || run.run_attempt !== 1 || run.conclusion !== "failure") {
     console.log(`rerun-once: run ${runId}: ${run.path} ${run.status}/${run.conclusion} attempt ${run.run_attempt}: nothing to do`);
@@ -74,7 +75,7 @@ async function main(env) {
     let annotations = [];
     try { annotations = (await gh.get(`/check-runs/${job.id}/annotations?per_page=50`)) ?? []; } catch { /* the log may still say it */ }
     const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-rerun-once", authorization: `Bearer ${env.GH_TOKEN}` };
-    jobs.push({ job, annotations, log: await logTail({ repo, headers }, job.id) });
+    jobs.push({ job, annotations, log: io.readLog ? await io.readLog(job.id) : await logTail({ repo, headers }, job.id) });
   }
   const d = planRerun({ run, jobs });
   const line = countLine(run, d.classes);
@@ -83,6 +84,12 @@ async function main(env) {
   if (!d.rerun) return;
   const infra = Object.entries(d.classes).filter(([k]) => k.startsWith("infra:")).map(([k, n]) => `${k}=${n}`);
   if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
+  // macrevc-1480-2: the reads above take a while; re-read the run right before the write and send nothing unless it is still the failed first attempt
+  const again = await gh.get(`/actions/runs/${runId}`);
+  if (again.run_attempt !== 1 || again.status !== "completed" || again.conclusion !== "failure") {
+    console.log(`rerun-once: run ${runId} is now ${again.status}/${again.conclusion} attempt ${again.run_attempt}: no rerun sent`);
+    return;
+  }
   await gh.post(`/actions/runs/${runId}/rerun-failed-jobs`, {});
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);
