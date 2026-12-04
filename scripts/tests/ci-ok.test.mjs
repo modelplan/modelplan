@@ -394,7 +394,7 @@ test("macrevc-1488-3: a read error on a later completion never publishes a pendi
 });
 
 // macrevb-1500-2: the group dispatch (and every mac-ok pass) must read the newer Jobs record before the timeout rule can fail a stale queued Checks record.
-test("macrevb-1500-2: mac-ok reads the desktop Jobs before judging, so a stale queued Checks record is pending, not a timeout failure", () => {
+function macJobsReplay(jobOver) {
   const dir = mkdtempSync(join(tmpdir(), "ci-ok-j-"));
   const origin = join(dir, "origin.git"), work = join(dir, "work");
   git(dir, "init", "-q", "--bare", "-b", "main", origin);
@@ -410,10 +410,22 @@ test("macrevb-1500-2: mac-ok reads the desktop Jobs before judging, so a stale q
     "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q1 } }] },
     "/actions/runs": { body: { workflow_runs: [desktop] } },
     ["/commits/" + q1 + "/check-runs"]: { body: { check_runs: [{ id: 55, name: "native", status: "queued", conclusion: null, started_at: ago(172), check_suite: { id: 5 } }] } },
-    "/actions/runs/9/jobs": { body: { jobs: [{ id: 55, run_id: 9, name: "native", status: "in_progress", started_at: ago(1), created_at: ago(172) }] } },
+    "/actions/runs/9/jobs": { body: { jobs: [{ id: 55, run_id: 9, name: "native", status: "in_progress", started_at: ago(1), created_at: ago(172), ...jobOver(ago) }] } },
   };
-  const r = runCiOk("mac-ok", "workflow_dispatch", { inputs: { group_sha: q1, pr: "" } }, routes, { repoDir: work });
+  return runCiOk("mac-ok", "workflow_dispatch", { inputs: { group_sha: q1, pr: "" } }, routes, { repoDir: work });
+}
+test("macrevb-1500-2: mac-ok reads the desktop Jobs before judging, so a stale queued Checks record is pending, not a timeout failure", () => {
+  const r = macJobsReplay(() => ({}));
   assert.ok(r.published.length >= 1, r.out);
   assert.match(r.out, /mac-ok pending/, r.out);
   assert.doesNotMatch(r.out, /timed out|queued cap/, r.out);
+});
+// The newer Jobs record still decides: a job it shows running past the running cap keeps the failure.
+test("macrevb-1500-2: when the newer Jobs record still shows the job past its running cap, mac-ok stays failed", () => {
+  const r = macJobsReplay((ago) => ({ started_at: ago(100) }));
+  assert.match(r.out, /mac-ok failure/, r.out);
+  assert.match(r.out, /running cap: native running 100 min/, r.out);
+  // and a job the Jobs record still shows queued past the queued cap fails too
+  const q = macJobsReplay((ago) => ({ status: "queued", started_at: ago(172), created_at: ago(172) }));
+  assert.match(q.out, /mac-ok failure[\s\S]*queued cap: native queued 172 min/, q.out);
 });
