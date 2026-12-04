@@ -59,6 +59,30 @@ export function mergeGatesProblems(text) {
   return problems;
 }
 
+// WP5 auto-merge on approval (process review 2026-12-03). It writes merge state with the owner's token, so: it starts
+// only from events that run main's definition (workflow_run after merge-gates, schedule, workflow_dispatch), on a
+// GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
+// once, only in the step that runs scripts/auto-merge/arm.mjs.
+export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
+export const AUTO_MERGE_TRIGGERS = Object.freeze(["workflow_run", "schedule", "workflow_dispatch"]);
+export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
+export function autoMergeProblems(text) {
+  const problems = [];
+  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from workflow_run, schedule and workflow_dispatch");
+  if (!/^ {4}workflows: \[merge-gates\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("auto-merge-on-approval.yml's workflow_run follows only merge-gates");
+  if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
+  if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
+    problems.push("auto-merge-on-approval.yml checks out main only, without credentials");
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.join(",") !== "PR_REVIEW_COMMENT_TOKEN") problems.push("auto-merge-on-approval.yml names only secrets.PR_REVIEW_COMMENT_TOKEN, once");
+  const holders = jobBlocks(text).flatMap((j) => stepBlocks(j.lines)).filter((s) => s.some((l) => l.includes("secrets.")));
+  if (holders.length !== 1 || holders[0].filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== AUTO_MERGE_RUN)
+    problems.push("the author token may be used only by the step that runs scripts/auto-merge/arm.mjs");
+  return problems;
+}
+
 export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
 
 export function prReviewProblems(text) {
@@ -473,6 +497,7 @@ export function workflowProblems(text, path = "") {
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
+  if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
