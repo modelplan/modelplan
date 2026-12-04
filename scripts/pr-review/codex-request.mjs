@@ -52,13 +52,15 @@ async function one(n, triggerSha = "") {
     if (w.action !== "none") {
       if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
       if (w.action === "rerequest") {
-        await gh.post(`/issues/${n}/comments`, { body: requestNote(w.lane, head, w.url) });
-        // A workflow lane answers a dispatch, not a comment.
+        // AUD-07: a workflow lane answers a dispatch, not a comment, and the request note is what later sweeps read as "asked": it is
+        // posted only after the dispatch was accepted, so a failed dispatch leaves nothing behind and the next sweep asks again.
         if (/^\(gh[a-z]+\)$/.test(w.lane)) await dispatchReviewer(n);
+        await gh.post(`/issues/${n}/comments`, { body: requestNote(w.lane, head, w.url) });
         say(`#${n} @ ${head.slice(0, 8)}: ${w.lane} review has no verdict; asked once for a verdict-only reply`);
       } else {
-        await gh.post(`/issues/${n}/comments`, { body: fallbackNote(w.lane, head, runUrl) });
+        // AUD-07: the marker is the proof that the fallback happened (verdictWatch stops on it), so it follows the accepted dispatch.
         await dispatchReviewer(n);
+        await gh.post(`/issues/${n}/comments`, { body: fallbackNote(w.lane, head, runUrl) });
         say(`#${n} @ ${head.slice(0, 8)}: no verdict from ${w.lane} 30 min after the request; fallback reviewer dispatched`);
       }
       return;
@@ -74,8 +76,10 @@ async function one(n, triggerSha = "") {
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
-  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
+  // AUD-07: same order as above: the CODEX-FALLBACK marker (codexNext stops on it) is posted only after the dispatch was accepted. If the
+  // marker post then fails, the next sweep dispatches once more, which only repeats a review of the same head.
   await dispatchReviewer(n);
+  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
 }
 

@@ -343,6 +343,29 @@ test("macrevc-1488-1: a lower queue entry finishing last refreshes the groups ab
   assert.deepEqual(upper.heads, [q2], upper.out);
 });
 
+// AUD-03: the retry-expiry wake (rerun-once.mjs) dispatches ci-ok with one queue commit or one PR; the verdict is published like a workflow_run's.
+test("AUD-03: a workflow_dispatch with group_sha judges and publishes that group and the groups above it; pr judges that PR; no input judges nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-d-"));
+  const origin = join(dir, "origin.git"), work = join(dir, "work");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "clone", "-q", origin, work);
+  git(work, "config", "user.email", "t@example.com"); git(work, "config", "user.name", "t");
+  const tree = git(work, "hash-object", "-t", "tree", "-w", "--stdin");
+  const commit = (msg, ...parents) => git(work, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", msg);
+  const m0 = commit("main"), p1 = commit("pr1", m0), p2 = commit("pr2", m0);
+  const q1 = commit("queue 1", m0, p1), q2 = commit("queue 2", q1, p2);
+  git(work, "push", "-q", "origin", m0 + ":refs/heads/main");
+  const routes = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
+  const d = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: q1, pr: "" } }, routes, { repoDir: work });
+  assert.deepEqual([...new Set(d.heads)].sort(), [q1, q2].sort(), d.out);
+  const none = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: "", pr: "" } }, routes, { repoDir: work });
+  assert.deepEqual(none.published, []);
+  assert.match(none.out, /judges nothing/);
+  // a malformed input is never used as a path or a sha
+  const bad = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: "../x", pr: "7/../8" } }, routes, { repoDir: work });
+  assert.deepEqual(bad.published, []);
+});
+
 test("macrevc-1488-2: a mac-compile completion refreshes the exact current PR head; a superseded head is skipped", () => {
   const OLD = "b".repeat(40);
   const pr = (sha, state = "open") => ({ number: 7, state, user: ME, head: { sha, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } });
