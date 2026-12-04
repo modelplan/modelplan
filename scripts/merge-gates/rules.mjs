@@ -779,6 +779,25 @@ export function portProblem(pr, paths, refs = null) {
   return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }
 
+// ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
+// The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
+// gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
+// pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
+export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
+  const paths = prPaths(files);
+  const port = portProblem(pr, paths, portRefs);
+  const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  const advisory = [];
+  const refNote = referenceProblem(pr, paths, false);
+  if (refNote) advisory.push(refNote);
+  const scen = parseScenarios(pr.body ?? "");
+  if (scen.malformed) advisory.push(scen.malformed);
+  const fails = [port?.fail, decision].filter(Boolean);
+  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
+}
+
 // ---- Trains ----
 // A train lands many PRs under one Scenarios line, and only that line is checked for evidence, so a member's
 // scenario missing from it would land unaccounted for (#650 dropped seven). evaluate.mjs reads members only for
@@ -1023,20 +1042,17 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const port = portProblem(pr, paths, portRefs);
-  const refNote = referenceProblem(pr, paths, false);
-  if (refNote) notes.push(refNote);
+  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
+  for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
-  if (port?.fail) return res(FAILURE, say(port.fail), extra);
-  const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
-  if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
+  if (body.fail) return res(FAILURE, say(body.fail), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
-  if (port?.pending) return res(PENDING, say(port.pending), extra);
+  if (body.pending) return res(PENDING, say(body.pending), extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
