@@ -1683,3 +1683,16 @@ test("macrevb-1478-1: the main-only gate must be required (not mentioned) and ev
   assert.equal(requiresMainGate(`if: x && (${G})`), false, "a parenthesised gate is not a top-level conjunct");
   assert.equal(requiresMainGate(`if: 'a || b' == x && ${G}`), true, "|| inside a string literal is not an operator");
 });
+
+test("macrevb-1478-1: a status function in any letter case cannot let a pr-review job run after its main-gated dependency skipped", () => {
+  const G = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+  const head = "name: x\non:\n  schedule:\n    - cron: '0 * * * *'\n  workflow_dispatch:\npermissions: {}\njobs:\n";
+  const co = "    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n        with:\n          ref: main\n          persist-credentials: false\n";
+  const wf = (cond) => head + `  gate:\n    if: ${G}\n    runs-on: ubuntu-24.04\n${co}  a:\n    needs: gate\n    if: ${cond}\n    runs-on: ubuntu-24.04\n    environment: pr-review\n${co}`;
+  const p = ".github/workflows/x.yml";
+  for (const cond of ["always()", "Always()", "ALWAYS()", "aLwAyS()", "failure()", "Failure()", "CANCELLED()", "Success() || true", "always () && needs.gate.outputs.pr != ''", "needs.gate.outputs.pr != '' && !Cancelled()"])
+    assert.ok(workflowProblems(wf(cond), p).some((x) => x.includes("without requiring the main-only gate")), cond);
+  assert.deepEqual(workflowProblems(wf("needs.gate.outputs.pr != ''"), p), [], "inherited gate without a status function");
+  // The real inherited-gate workflow stays accepted.
+  assert.deepEqual(workflowProblems(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8"), PR_REVIEW_SOL_PATH), []);
+});

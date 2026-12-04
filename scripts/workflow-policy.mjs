@@ -181,7 +181,8 @@ export function reviewerCredentialProblems(text, path = "") {
   // condition (no top-level ||), or the job is disabled (${{ false }}). A job that inherits the gate from the job it needs must not
   // run when that job was skipped: no status function (always(), failure(), cancelled(), success() widening) in its own condition.
   const gated = (j) => requiresMainGate(ifText(j));
-  const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/;
+  // GitHub matches status-function names case-insensitively (always(), Always(), ALWAYS()), so this does too.
+  const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/i;
   for (const j of envJobs) {
     const need = /^ {4}needs: ([\w-]+)\s*$/.exec(j.lines.find((l) => /^ {4}needs:/.test(l)) ?? "")?.[1];
     const parent = need ? jobBlocks(text).find((x) => x.name === need) : null;
