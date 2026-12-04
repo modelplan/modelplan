@@ -28,6 +28,7 @@ func CheckAdmission(scope string) error {
 		consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeClaudeAccountUsageSavedLogin,
 		consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey,
+		consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, // D529: same single GET as the key scope
 		consent.ScopeGrokAccountUsageSavedLogin, consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeGeminiAccountUsageTokenRefresh:
 		return nil
