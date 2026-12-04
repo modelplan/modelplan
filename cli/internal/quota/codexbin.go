@@ -185,6 +185,30 @@ type codexProtocolError struct{ error }
 
 func (e codexProtocolError) Unwrap() error { return e.error }
 
+// codexRateReadError marks an account/rateLimits/read that failed with a JSON-RPC error no class
+// above recognised (rpc_error). Alone it is the account's or the provider's, whichever CLI asks;
+// from a prerelease CLI build (0.171.0-alpha.*) it may be that build, so one other CLI is tried
+// (codexPrereleaseRead). b9-owner-105: the owner's app carried 0.171.0-alpha.13.2 and every read
+// failed with rpc_error for a day.
+type codexRateReadError struct{ error }
+
+func (e codexRateReadError) Unwrap() error { return e.error }
+
+// codexPrerelease reports whether a "codex --version" answer names a prerelease build (alpha,
+// beta, rc): the semver tail after the patch number.
+func codexPrerelease(version string) bool {
+	m := codexVersionPattern.FindStringSubmatch(version)
+	return m != nil && m[4] != ""
+}
+
+// codexPrereleaseRead: err is an unclassified rate-limit read failure of a prerelease CLI.
+func codexPrereleaseRead(ctx context.Context, cache, codex string, err error) bool {
+	if err == nil || !errors.As(err, new(codexRateReadError)) {
+		return false
+	}
+	return codexPrerelease(codexMemoLoad(cache).versionAt(ctx, codex, codexClock()))
+}
+
 func (m *codexMemo) appKey(ctx context.Context, p string) string {
 	return codexFileKey(p) + "|" + m.versionAt(ctx, p, codexClock())
 }
