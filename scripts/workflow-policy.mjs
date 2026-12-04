@@ -72,6 +72,12 @@ export function autoMergeProblems(text) {
   if (!/^ {4}workflows: \[merge-gates\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("auto-merge-on-approval.yml's workflow_run follows only merge-gates");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
+  // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, after a
+  // successful non-queue gate run, and a manual run only by the owner account.
+  const cond = jobBlocks(text).map((j) => j.lines.join("\n")).join("\n");
+  for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
+    "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
+    if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
     problems.push("auto-merge-on-approval.yml checks out main only, without credentials");

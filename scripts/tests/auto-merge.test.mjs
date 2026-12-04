@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { decide, parseSwitch, queueHold, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
-import { ARM, DISARM, ENQUEUE, run } from "../auto-merge/arm.mjs";
+import { decide, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
 import { autoMergeProblems, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
 
 const REPO = "modelplan/modelplan";
@@ -202,4 +202,74 @@ test("the workflow keeps its trust boundary", () => {
   // the job starts only while the switch is set, on main's definition, after a successful non-queue gate run
   for (const s of ["vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.ref == 'refs/heads/main'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
     assert.ok(text.includes(s), s);
+});
+
+// ---- review round 1 (macrev2 @59e0dd1e) ----
+test("a malformed or missing selector never widens to a repo-wide sweep", async () => {
+  for (const more of [{ PR: "abc" }, { PR: "7 8" }, { PR: "-1" }, { PR: "0" }, { PR: "", GITHUB_EVENT_NAME: "workflow_dispatch" }, { PR: "", FORCE: "true" }]) {
+    const gh = fakeGh([pr()]);
+    const r = await run(env("on", more), { gh, out: quiet, now: NOW });
+    assert.equal(r.failed, 1, JSON.stringify(more));
+    assert.deepEqual(gh.calls, [], JSON.stringify(more));
+  }
+  // the schedule and workflow_run runs carry no selector and do sweep
+  const gh = fakeGh([pr()]);
+  assert.equal((await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, out: quiet, now: NOW })).acted.length, 1);
+});
+
+test("the clean-status fallback re-reads the PR: a hold label that arrived meanwhile stops the enqueue", async () => {
+  const held = pr({ labels: ["hold"] });
+  let reads = 0;
+  const base = fakeGh([pr()], { armError: "graphql: Pull request is in clean status" });
+  const gh = { ...base, graphql: async (q, v) => (v?.number !== undefined && ++reads === 2 ? (base.calls.push(["ONE", v.number]), { repository: { pullRequest: held } }) : base.graphql(q, v)) };
+  const r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.deepEqual(r.acted, []);
+  assert.equal(base.calls.some((c) => c[0] === "ENQUEUE"), false);
+});
+
+test("a required check bound to an integration is met only by that app's check run", () => {
+  const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "linux-ok", integration_id: 15368 }, { context: "modelplan-gates" }] } }];
+  assert.deepEqual(requiredChecks(rules), [{ context: "linux-ok", integrationId: 15368 }, { context: "modelplan-gates", integrationId: null }]);
+  const req = requiredChecks(rules);
+  const run = (appId, conclusion = "SUCCESS") => ({ __typename: "CheckRun", name: "linux-ok", status: "COMPLETED", conclusion, startedAt: "2026-12-04T10:00:00Z", checkSuite: { app: { databaseId: appId } } });
+  assert.equal(requiredNotGreen([gate(), run(15368)], req), null);
+  assert.match(requiredNotGreen([gate(), run(999)], req), /has not reported/);
+  assert.match(requiredNotGreen([gate(), { __typename: "StatusContext", context: "linux-ok", state: "SUCCESS" }], req), /has not reported/);
+  assert.match(requiredNotGreen([gate(), run(999), run(15368, "FAILURE")], req), /failure/);
+});
+
+test("a queue removal holds only the head it removed (keyed by SHA, not by date)", () => {
+  const at = (ms, reason, oid) => ({ createdAt: new Date(NOW - ms).toISOString(), reason, ...(oid ? { beforeCommit: { oid } } : {}) });
+  // a manual removal of the previous head, made after the new head's commit date, does not hold the new head
+  assert.equal(decide(pr({ removals: [at(60_000, "manual", H2)] }), ctx()).action, "arm");
+  assert.match(decide(pr({ removals: [at(60_000, "manual", H)] }), ctx()).why, /by hand/);
+  assert.equal(decide(pr({ removals: [at(60_000, "failed_checks", H2), at(120_000, "failed_checks", H2)] }), ctx()).action, "arm");
+  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3, "failed_checks", H), at(RETRY_AFTER_MS * 2, "failed_checks", H)] }), ctx()).why, /2 times/);
+});
+
+test("the workflow condition keeps its main-ref guard", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"]) {
+    assert.ok(text.includes(s), s);
+    const bad = autoMergeProblems(text.replace(s, "true"));
+    assert.ok(bad.some((p) => /job condition/.test(p)), s);
+  }
+});
+
+test("upstream error text never reaches the log: only fixed codes", async () => {
+  const evil = "graphql: ::error::forged\nHTTP 500 ghp_SECRET123 Resource not accessible";
+  const lines = [];
+  const gh = fakeGh([pr()], { armError: evil });
+  const r = await run(env("on"), { gh, out: (l) => lines.push(l), now: NOW });
+  assert.equal(r.failed, 1);
+  const log = lines.join("\n");
+  assert.doesNotMatch(log, /forged|ghp_|SECRET/);
+  assert.match(log, /#7: arm failed \(no_rights\)/);
+  assert.equal(errorCode(new Error("POST graphql: HTTP 502 <html>x")), "http_502");
+  assert.equal(errorCode(new Error('graphql: [{"message":"weird ::notice::"}]')), "graphql_error");
+  assert.equal(errorCode(new Error("boom")), "error");
+  const odd = fakeGh([pr({ removals: [{ createdAt: new Date(NOW - 1000).toISOString(), reason: "x\n::error::pwn" }] })]);
+  const out2 = [];
+  await run(env("on", { PR: "7" }), { gh: odd, out: (l) => out2.push(l), now: NOW });
+  assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
 });

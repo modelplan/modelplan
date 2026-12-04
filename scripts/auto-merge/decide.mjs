@@ -36,23 +36,36 @@ export function inScope(sw, number) {
 
 // GET /repos/{repo}/rules/branches/main -> the contexts the active rulesets require. Empty means unknown: never arm.
 export function requiredContexts(rules) {
-  const out = new Set();
+  return [...new Set(requiredChecks(rules).map((c) => c.context))].sort();
+}
+
+// The same rules as {context, integrationId} (integrationId null = any source). A requirement bound to an integration
+// is met only by a check run of that app: a commit status or another app's run of the same name does not count.
+export function requiredChecks(rules) {
+  const out = new Map();
   for (const r of Array.isArray(rules) ? rules : []) {
     if (r?.type !== "required_status_checks") continue;
-    for (const c of r.parameters?.required_status_checks ?? []) if (c?.context) out.add(String(c.context));
+    for (const c of r.parameters?.required_status_checks ?? []) {
+      if (!c?.context) continue;
+      const integrationId = c.integration_id == null ? null : Number(c.integration_id);
+      out.set(`${c.context}|${integrationId}`, { context: String(c.context), integrationId });
+    }
   }
-  return [...out].sort();
+  return [...out.values()].sort((a, b) => a.context.localeCompare(b.context) || String(a.integrationId).localeCompare(String(b.integrationId)));
 }
 
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 // contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state} and CheckRun {name,
 // status, conclusion, startedAt}). Every required context must be present and passing; the newest check run of a name
 // decides, like GitHub. Returns null when green, else the first reason.
+// required: names, or {context, integrationId} from requiredChecks.
 export function requiredNotGreen(contexts, required) {
   if (!required.length) return "the main ruleset names no required check (unreadable?)";
-  for (const name of required) {
-    const statuses = (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name);
-    const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name)
+  for (const req of required) {
+    const name = typeof req === "string" ? req : req.context;
+    const appId = typeof req === "string" ? null : req.integrationId ?? null;
+    const statuses = appId === null ? (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name) : [];
+    const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name && (appId === null || Number(c.checkSuite?.app?.databaseId) === appId))
       .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;
     if (statuses.some((s) => s.state !== "SUCCESS")) return `${name} is ${statuses.find((s) => s.state !== "SUCCESS").state.toLowerCase()}`;
@@ -63,16 +76,20 @@ export function requiredNotGreen(contexts, required) {
 
 // Merge-queue removals since the head commit was made (a removal before it belonged to an older head). committedDate
 // can only be earlier than the push, so a removal of the previous head may be counted: that holds, never arms.
-export function queueHold(removals, headCommittedAt, now, force = false) {
+// A removal that names the head it removed (beforeCommit) counts only for that exact head; one that does not name it
+// falls back to the date rule.
+export function queueHold(removals, headCommittedAt, now, force = false, head = null) {
   if (force) return null;
   const since = Date.parse(headCommittedAt ?? "");
-  const mine = (removals ?? []).filter((r) => r && r.reason !== "merged" && !(Date.parse(r.createdAt) < since))
+  const safe = (v) => (/^[a-z_]+$/.test(String(v)) ? String(v) : "unknown");
+  const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
+  const mine = (removals ?? []).filter((r) => r && r.reason !== "merged" && belongs(r))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
   if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
-  if (wait > 0) return `removed from the merge queue (${mine.at(-1).reason}); one retry in ${Math.ceil(wait / 60000)} min`;
+  if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
   return null;
 }
 
@@ -103,7 +120,7 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
-  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force);
+  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
   if (held) return none(held);
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };
 }

@@ -61,5 +61,6 @@ jobs:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AUTO_MERGE_ON_APPROVAL: ${{ vars.AUTO_MERGE_ON_APPROVAL }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}
