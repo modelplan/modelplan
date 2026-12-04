@@ -200,6 +200,7 @@ func windowValidUntil(account Account, window Window) *time.Time {
 
 func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 	result := []Window{}
+	others, other := otherModelCount(raw), 0
 	for _, v := range raw {
 		scope, ok := modelScope(v.ModelIDs)
 		if !ok {
@@ -209,6 +210,10 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		key := limitKey(v.Limit)
 		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
 		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
+		if isOtherModel(v, scope, key) {
+			other++
+			label = otherModelLabel(other, others)
+		}
 		mode := ResetModeUnknown
 		switch v.ResetMode {
 		case "fixed":

@@ -32,6 +32,12 @@ register('alert', {
   causePermission: ['alert', '需要授权', 'needs permission'],
   causeInstall: ['alert', '未安装', 'not installed'],
   causeNotRunning: ['alert', '未运行', 'not running'],
+  // G8 (owner 50, A24): causes that are not a sign-in; the native table (AlertSentence.swift) holds the same words.
+  causeUnsupported: ['alert', '不支持此登录方式', 'sign-in type not supported'],
+  causeRestart: ['alert', '需要重启', 'restart needed'],
+  causeRetired: ['alert', '已停止支持', 'no longer supported'],
+  causeMigrate: ['alert', '请改用 Antigravity', 'use Antigravity'],
+  causeIncompatible: ['alert', '版本不兼容', 'incompatible version'],
   causeUpdate: ['alert', '需要更新', 'update needed'],
   causeNetwork: ['alert', '网络问题', 'network problem'],
   openSettings: ['alert', '去设置 ›', 'Open Settings ›'],
