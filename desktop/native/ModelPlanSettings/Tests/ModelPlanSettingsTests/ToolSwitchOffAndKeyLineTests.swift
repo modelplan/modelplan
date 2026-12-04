@@ -10,7 +10,7 @@ import ModelPlanWire
 /// 2: switching a tool off in Settings refused only the paths detected at that moment, so an allowed path that was
 ///    undetected then (an absent OpenCode Go key) resumed reading against the user's Off once it came back.
 /// 3: with a found OpenCode Go subscription and the engine's key_missing row, Settings hid the only line saying why
-///    no quota is shown (the reader takes the key only from OPENCODE_API_KEY; D230 never reads the saved key).
+///    no quota is shown (D529: the saved key is read only after its own consent; until then OPENCODE_API_KEY or an entered key).
 @MainActor final class ToolSwitchOffAndKeyLineTests: XCTestCase {
     private typealias Path = (scope: String, tool: String, route: String, state: String, detected: Bool, defaultCheck: Bool)
     private func controller(_ engine: ScopeConsentTestClient = ScopeConsentTestClient()) -> ScopeConsentController {
@@ -139,10 +139,10 @@ import ModelPlanWire
         let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
         let status = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "scope.settings.status.opencodego" } as? NSTextField,
                                    "the row says why no OpenCode Go quota is shown")
-        XCTAssertTrue(status.stringValue.hasPrefix("An OpenCode Go sign-in was found"), status.stringValue)
+        XCTAssertTrue(status.stringValue.hasPrefix("An OpenCode Go key was found in OpenCode"), status.stringValue)
         XCTAssertTrue(status.stringValue.contains("OPENCODE_API_KEY"), status.stringValue)
         let chinese = try XCTUnwrap(SettingsScopeConsentView.keyMissingLine(tool)).chinese
-        XCTAssertTrue(chinese.hasPrefix("找到了 OpenCode Go 登录"), chinese)
+        XCTAssertTrue(chinese.hasPrefix("在 OpenCode 里找到了 OpenCode Go 密钥"), chinese)
         let noSubscription = FirstRunTool(tool: "opencodego", scopes: ["opencodego.local_history"], routes: [.localLog], block: nil,
                                           promptsKeychain: false, keyMissing: true)
         XCTAssertTrue(try XCTUnwrap(SettingsScopeConsentView.keyMissingLine(noSubscription)).english.hasPrefix("No OpenCode Go subscription key was found"))
