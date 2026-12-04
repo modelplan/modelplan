@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// Supersedes: D165 by D535 (ckp-mfd-33-effort-share.spec.mjs: ability as a share of Max became one absolute chart; the retired "CKP-MFD-52 + D165" tests).
+// Supersedes: D177 by D535 (b7-effort-page.test.mjs "D177(3)" relative change: now the cost/ability change figures and gauges of this screen).
 // Owner build 13 (CKP-MFD, study views.js round D1): trying an effort on a fader shows "Effort · <model>" (v1 final; was "Compare · <model>") on the
 // MFD (effort screen v2): the cost and ability change figures with their gauges, the reading line, the absolute chart, the effort keys, the
 // website links and the fast key. The built page through its normal bridge; synthetic profile only.

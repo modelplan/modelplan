@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// Supersedes: D165 by D535 (ckp-mfd-33-effort-share.spec.mjs: ability as a share of Max became one absolute chart; the retired "CKP-MFD-52 + D165" tests).
+// Supersedes: D177 by D535 (b7-effort-page.test.mjs "D177(3)" relative change: now the cost/ability change figures and gauges of this screen).
 // Effort screen v2 (handoff effort-screen-v2, owner-approved 2026-12-02; D516, D519, D535; CKP-MFD-33, CKP-MFD-50..54, CKP-FAD-18).
 // The right-hand big screen of a fader trial: the Sol 6.1 scenario of the handoff (running at High, ★ Med) through the built page.
 // High -> trial Med reads cost -34 % and ability -7 %, the gauges ~36 % -> 23 % and ~90 % -> 84 % of Max, the chart readout 39.8 / $0.248;
