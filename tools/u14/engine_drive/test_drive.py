@@ -357,10 +357,11 @@ class DriveTests(unittest.TestCase):
             self.assertEqual(get.call_count, 2)
         entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
         self.assertTrue((entry / asset).is_file() and (entry / 'checksums.txt').is_file())
-        with patch.object(release, 'resolve_commit') as resolve, patch.object(release, 'download') as get:
+        with patch.object(release, 'resolve_commit') as resolve, \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums) as get:
             self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'two', cache), 'cache-hit')
             resolve.assert_not_called()
-            get.assert_not_called()
+            self.assertEqual([c.args[1] for c in get.call_args_list], ['checksums.txt'])  # only the small checksum file
         self.assertEqual((self.root / 'two' / 'modelplan').read_bytes(), b'bytes')
         # another commit for the same tag is a different key
         with patch.object(release, 'resolve_commit', return_value='c' * 40), \
@@ -378,8 +379,26 @@ class DriveTests(unittest.TestCase):
         with patch.object(release, 'resolve_commit', return_value='b' * 40), \
                 patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
             self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
-            self.assertEqual(get.call_count, 2)
+            self.assertEqual(get.call_count, 3)  # fresh checksums for the hit attempt, then the full refetch
         self.assertEqual((entry / asset).read_bytes(), packed)
+
+    def test_cache_with_replaced_archive_and_checksums_is_rejected(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        entry.mkdir(parents=True)
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            item = tarfile.TarInfo('modelplan')
+            item.size = 4
+            archive.addfile(item, io.BytesIO(b'evil'))
+        fake = stream.getvalue()
+        (entry / asset).write_bytes(fake)
+        (entry / 'checksums.txt').write_bytes((release.sha(fake) + '  ' + asset + '\n').encode())  # consistent with the archive
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed):
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+        self.assertEqual((self.root / 'one' / 'modelplan').read_bytes(), b'bytes')  # never the cached bytes
 
     def test_refused_github_read_records_rate_limit_headers(self):
         headers = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Resource': 'core', 'Retry-After': '60', 'Set-Cookie': 'secret'}
@@ -390,8 +409,9 @@ class DriveTests(unittest.TestCase):
                 release.resolve_commit('v0.5.47')
         text = str(caught.exception)
         for part in ('github-api-http-error', 'HTTP 403', 'x-ratelimit-remaining=0', 'x-ratelimit-resource=core', 'retry-after=60',
-                     'API rate limit exceeded'):
+                     'category=primary-rate-limit'):
             self.assertIn(part, text)
+        self.assertNotIn('API rate limit exceeded', text)
         self.assertNotIn('secret', text)
         download = release.urllib.error.HTTPError('https://github.com/x', 429, 'Too Many', {'Retry-After': '5'}, io.BytesIO(b''))
         with patch.object(release.urllib.request, 'urlopen', side_effect=download):

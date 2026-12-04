@@ -130,14 +130,15 @@ def fetch(tag, commit, output, cache_dir=None):
     asset = asset_name()
     names = [('checksums.txt', 65536), (asset, 100 << 20)]
     # One entry per (tag, commit, platform asset): the pinned commit was resolved when the entry was filled, so a
-    # hit needs no API read; finish() re-checks the archive against checksums.txt and the extracted binary every time.
+    # hit needs no API read. The cached archive is trusted only against a checksums.txt downloaded from the release
+    # on this use (small, not an API read); the cached checksums.txt is never used, so replacing both cached files fails.
     entry = Path(cache_dir) / f'{tag}-{commit}-{asset}' if cache_dir else None
     if entry is not None and entry.is_dir() and all((entry / n).is_file() and not (entry / n).is_symlink()
                                                      and (entry / n).stat().st_size <= lim for n, lim in names):
         output.mkdir(mode=0o700)  # exclusive: never overwrite another task's artifact
         try:
-            for name, _ in names:
-                shutil.copyfile(entry / name, output / name)
+            (output / 'checksums.txt').write_bytes(download(tag, 'checksums.txt', 65536))
+            shutil.copyfile(entry / asset, output / asset)
             finish(output, tag, commit, asset)
             return 'cache-hit'
         except (OSError, ValueError, tarfile.TarError):

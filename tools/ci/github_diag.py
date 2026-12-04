@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Rate-limit diagnostics for CI reads of GitHub (WP2): tell primary exhaustion, a secondary limit and a permission 403 apart.
 
-Only whitelisted response headers and a short single-line message are kept; never a token, URL query or body dump.
+Only whitelisted response headers, a numeric status and a fixed category are kept; upstream message text is never copied.
 """
 import json
 import re
@@ -16,10 +16,31 @@ def note(headers, message='', status=None):
     lowered = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
     parts = ['HTTP ' + str(status)] if status is not None else []
     parts += [f'{name}={re.sub(r"[^A-Za-z0-9._:/-]", "", lowered[name])[:40]}' for name in RATE_HEADERS if name in lowered]
-    message = re.sub(r'\s+', ' ', str(message or '')).strip()[:200]
-    if message:
-        parts.append('message=' + message)
+    text = str(message or '')
+    if status is None:  # gh prints "HTTP 403" in its stderr; keep only the number
+        found = re.search(r'HTTP (\d{3})\b', text)
+        if found:
+            parts.insert(0, 'HTTP ' + found.group(1))
+    category = category_of(text)
+    if category:
+        parts.append('category=' + category)
     return ' '.join(parts)
+
+
+def category_of(message):
+    """A stable refusal category from upstream text. The text itself is never copied: it may carry sensitive values."""
+    text = re.sub(r'\s+', ' ', str(message or '')).lower()
+    if not text.strip():
+        return ''
+    if 'secondary' in text or 'abuse' in text:
+        return 'secondary-rate-limit'
+    if 'rate limit' in text:
+        return 'primary-rate-limit'
+    if 'not accessible' in text or 'forbidden' in text or 'permission' in text or 'bad credentials' in text or 'requires authentication' in text:
+        return 'permission'
+    if 'not found' in text:
+        return 'not-found'
+    return 'refused'
 
 
 def parse_include(raw):

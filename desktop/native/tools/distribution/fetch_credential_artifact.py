@@ -134,10 +134,15 @@ def unpack(archive, destination):
                 output.write(file.read(entry))
 
 
-def new_output(output):
+def check_output(output):
     output = Path(output).absolute()
     if '\n' in str(output) or '\r' in str(output) or output.resolve() != output or output.exists():
         raise FetchFailure('use-new-unlinked-artifact-output')
+    return output
+
+
+def new_output(output):
+    output = check_output(output)
     output.mkdir(parents=True)
     return output
 
@@ -163,7 +168,11 @@ def cache_entry(cache_dir, pin):
 
 
 def from_cache(entry, output, pin):
-    """The cached archive and its provenance, or None. Never trusted: verify_archive re-checks the pin digest."""
+    """The receipt for a cached archive, or None. The archive is re-checked against the pin by verify_archive.
+
+    The receipt holds only what is verified on this use (the pin and the digest check). The cached provenance
+    record is never published: its source commit and any extra fields are unverified claims.
+    """
     archive, record = entry / 'download.zip', entry / 'provenance.json'
     if not entry.is_dir() or any(p.is_symlink() or not p.is_file() for p in (archive, record)):
         return None
@@ -174,7 +183,7 @@ def from_cache(entry, output, pin):
         return None
     new_output(output)
     shutil.copyfile(archive, Path(output) / 'download.zip')
-    return provenance
+    return {**pin, 'repository': REPOSITORY, 'artifactSource': 'cache'}
 
 
 def store_cache(entry, output, provenance):
@@ -194,6 +203,7 @@ def store_cache(entry, output, provenance):
 def acquire(output, *, pin_path=DEFAULT_PIN, github=None, cache_dir=None):
     pin = approval(Path(pin_path))  # No network or build is possible without reviewed inputs.
     entry = cache_entry(cache_dir, pin)
+    check_output(output)  # refuse an existing output before any cache or network work; its contents are never touched
     if entry is not None:
         try:
             provenance = from_cache(entry, output, pin)
@@ -202,7 +212,7 @@ def acquire(output, *, pin_path=DEFAULT_PIN, github=None, cache_dir=None):
         except (OSError, ValueError, zipfile.BadZipFile):
             # A corrupt or mismatching entry is dropped; the fetch below starts again on a fresh output.
             shutil.rmtree(entry, ignore_errors=True)
-            shutil.rmtree(Path(output).absolute(), ignore_errors=True)
+            shutil.rmtree(Path(output).absolute(), ignore_errors=True)  # check_output proved it did not exist, so it is ours
     github = github or GitHub()
     prefix = f'repos/{REPOSITORY}/actions/runs/{pin["runID"]}'
     run = github.api(prefix)
