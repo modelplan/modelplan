@@ -77,6 +77,8 @@ jobs:
     #   first line; 'VERIFIED:' below matches it) and DESIGN
     #   under a "Design-conformance review" first line, so this matches the marker anywhere, not only at the start.
     #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well.
+    #   WP4b: the official Codex app's summary comment (its codex-review-state line, edited in place when a review completes)
+    #   re-evaluates too; codex.mjs checks the author's login, id and type itself.
     #   contains() ignores case, a superset of the rules' case-sensitive markers. Any other comment cannot change
     #   the result, and every later event re-reads all comments anyway.
     # - workflow_run: PR and merge-queue runs only (main pushes carry no gate). A skipped probe is a review
@@ -93,7 +95,9 @@ jobs:
     # A skipped run posts nothing: the required `modelplan-gates` status is a commit status this job writes, so
     # skipping leaves the head's last evaluated state (or no status, which blocks), never a pass.
     if: >-
-      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
+      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      && contains(github.event.comment.body, 'codex-review-state'))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
       || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
       || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
@@ -154,3 +158,5 @@ jobs:
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
+          # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).
+          CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
