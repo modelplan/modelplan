@@ -256,6 +256,18 @@ test("the workflow condition keeps its main-ref guard", () => {
   }
 });
 
+test("the condition is read from the parsed job if:, not from inactive text", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  const m = text.match(/^    if: >-\n(?:      .*\n)+/m);
+  assert.ok(m, "job if: block");
+  const needles = "github.repository == 'modelplan/modelplan' github.ref == 'refs/heads/main' vars.AUTO_MERGE_ON_APPROVAL != 'off' github.event.workflow_run.conclusion == 'success' github.event.workflow_run.event != 'merge_group' github.actor_id == '11829005'";
+  // if: removed, the expressions kept in a comment
+  assert.ok(autoMergeProblems(text.replace(m[0], "    # " + needles + "\n")).some((p) => /job condition/.test(p)));
+  // if: removed, the expressions kept in a step name
+  const named = text.replace(m[0], "").replace(/^( +)- name: (.*)$/m, (_, i, n) => i + "- name: " + JSON.stringify(n + " " + needles));
+  assert.ok(autoMergeProblems(named).some((p) => /job condition/.test(p)));
+});
+
 test("upstream error text never reaches the log: only fixed codes", async () => {
   const evil = "graphql: ::error::forged\nHTTP 500 ghp_SECRET123 Resource not accessible";
   const lines = [];

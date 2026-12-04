@@ -74,7 +74,17 @@ export function autoMergeProblems(text) {
   if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, after a
   // successful non-queue gate run, and a manual run only by the owner account.
-  const cond = jobBlocks(text).map((j) => j.lines.join("\n")).join("\n");
+  // Read the parsed job-level if: of the token-bearing job, never the job text (a comment or step name could hold the needles).
+  let cond;
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("auto-merge-on-approval.yml requires a valid parsed YAML document");
+  if (parsed.unavailable || parsed.error) cond = jobBlocks(text).map((j) => j.lines.filter((l) => /^ {4}if:/.test(l)).join("\n")).join("\n");
+  else {
+    const jobs = parsed.doc?.jobs && typeof parsed.doc.jobs === "object" && !Array.isArray(parsed.doc.jobs) ? Object.values(parsed.doc.jobs) : [];
+    const bearing = jobs.filter((job) => job && typeof job === "object" && strings(job).some((s) => s.includes("secrets.")));
+    if (bearing.length !== 1) problems.push("auto-merge-on-approval.yml has exactly one token-bearing job");
+    cond = bearing.length === 1 && typeof bearing[0].if === "string" ? bearing[0].if : "";
+  }
   for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
     "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
     if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
