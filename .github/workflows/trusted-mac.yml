@@ -161,9 +161,9 @@ jobs:
         # infrastructure report always comes before the Actions cutoff. When the build and the listing already used the
         # budget there is no time to run tests: that is reported the same way instead of starting a run that cannot finish.
         deadline=$((GUI_STEP_BUDGET_S - 90 - SECONDS))
-        if [ "$deadline" -lt 60 ]; then
-          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung before its tests started: build and listing used ${SECONDS}s of the ${GUI_STEP_BUDGET_S}s step budget; this is a runner hang, not a test failure; rerun once"
-          exit 1
+        if [ "$deadline" -lt "${GUI_MIN_RUN_S:-60}" ]; then
+          echo "GUI_LEG_HANG=the $LEG GUI leg hung before its tests started: build and listing used ${SECONDS}s of the ${GUI_STEP_BUDGET_S}s step budget" >> "$GITHUB_ENV"
+          exit 0
         fi
         # gui-watchdog.pl runs swift test in its own process group and stops the whole group (xctest included) at the
         # deadline, status 142; any other status is the real test result and is never reported as infrastructure.
@@ -172,8 +172,9 @@ jobs:
         status=${PIPESTATUS[0]}
         set -e
         if [ "$status" -eq 142 ]; then
-          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung and was stopped after ${deadline}s (the uploaded gui-leg-log artifact ends at the last test that ran); this is a runner/window-server hang, not a test failure; rerun once"
-          exit 1
+          # Reported by the next-but-one step, so this step ends cleanly and the log upload between them runs.
+          echo "GUI_LEG_HANG=the $LEG GUI leg hung and was stopped after ${deadline}s (the gui-leg-log artifact ends at the last test that ran)" >> "$GITHUB_ENV"
+          exit 0
         fi
         [ "$status" -eq 0 ] || exit "$status"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
@@ -186,6 +187,13 @@ jobs:
         path: ${{ runner.temp }}/app-integration-*.log
         if-no-files-found: ignore
         retention-days: 3
+    # A hang is a runner/window-server problem, not a test result. It fails the run here, in a step whose name the dispatch
+    # retry consumer (ci-dispatch.sh) recognises: a run whose only failed step is this one is rerun once.
+    - name: "Infrastructure: GUI leg hang (rerun once)"
+      if: ${{ !cancelled() && env.GUI_LEG_HANG != '' }}
+      run: |
+        echo "::error title=infrastructure: GUI leg hang::infrastructure: $GUI_LEG_HANG; this is a runner hang, not a test failure; rerun once"
+        exit 1
     - name: Dock native resource and instrument checks (neutral inputs)
       if: ${{ !cancelled() && inputs.task != 'native-owner-gui' }}
       run: swift run --package-path desktop/native --skip-build ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"
