@@ -12,7 +12,7 @@
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
 //   none of which can be found, is pending. P2/P3 findings never block.
-import { eligibleLanes, isShadowLane, isTrusted } from "./rules.mjs";
+import { GLM_LANE, SOL_LANES, TERRA_LANES, eligibleLanes, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
@@ -113,7 +113,10 @@ const requestedAt = (comments, sha) => comments.filter((c) => isTrusted(c.user) 
 // from any non-shadow lane stops the gate; a merge counts only from a lane eligible at this tier and class (Terra is advice on tier 2, D482).
 export function reviewSettled(lanes, tier, cls, glmTiers) {
   const eligible = eligibleLanes(tier, glmTiers, cls);
-  return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" || eligible.includes(lane)));
+  // macrevb-1500-1: a block settles it only from a lane the gate lets block (rules.mjs blockers: Sol, Terra, an unnamed lane, and (ghglm) where it counts);
+  // an advisory lane such as (sonnet) is ignored by the gate, so it must not suppress the request or the overdue fallback.
+  const blocks = (lane) => [...SOL_LANES, ...TERRA_LANES, "(unnamed)"].includes(lane) || (lane === GLM_LANE && eligible.includes(GLM_LANE));
+  return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
 export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {

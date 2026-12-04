@@ -1781,6 +1781,12 @@ test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; c
   assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 1, NORMAL, []), true, "Terra admits tier 1");
   assert.equal(C.reviewSettled(lanes(["(macrev2)", "merge"]), 2, NORMAL, []), true, "Sol admits tier 2");
   assert.equal(C.reviewSettled(lanes(["(macrevc)", "block"]), 2, NORMAL, []), true, "a Terra block still stops the gate");
+  // macrevb-1500-1: an advisory lane's block is ignored by the gate, so it cannot settle the review; a counting lane's block still does
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 2, NORMAL, []), false, "advisory (sonnet) block");
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 1, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, IMPORTANT, []), false, "(ghglm) cannot block an IMPORTANT head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, NORMAL, []), true);
+  assert.equal(C.reviewSettled(lanes(["(unnamed)", "block"]), 2, NORMAL, []), true);
   assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, NORMAL, []), true, "(ghglm) decides a NORMAL head");
   assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, IMPORTANT, []), false, "but not an IMPORTANT one");
   assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
