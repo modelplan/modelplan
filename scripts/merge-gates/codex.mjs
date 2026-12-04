@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+// WP4b (process reset, owner 2026-12-03): the official Codex GitHub review as the review verdict for routine (NORMAL) tiers.
+// Pure functions, no I/O: evaluate.mjs feeds the gate, scripts/pr-review/codex-request.mjs the request/fallback workflow.
+//
+// What counts (fail closed; silence never passes):
+// - Author: the official Codex app's bot user, checked by login, numeric user id and type (verified on #1479, comment
+//   7397236267: chatgpt-codex-connector[bot], user id 199175422, app id 1144995). A look-alike or renamed account never counts.
+// - Completion evidence: Codex's own summary comment ("<!-- codex-pull-request-review-summary -->"), whose
+//   "<!-- codex-review-state:v1 {json} -->" line names code_review.commit_sha and status. It must name the CURRENT head and
+//   status "completed"; a review of an older head, a running review or an unreadable state is pending.
+// - Findings: Codex's inline review comments, severity "[P0]".."[P3]" (AGENTS.md "Review guidelines") or its "![P1 Badge]"
+//   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
+//   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
+//   none of which can be found, is pending. P2/P3 findings never block.
+import { isTrusted } from "./rules.mjs";
+
+export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
+export const CODEX_LANE = "(codex)";
+export const CODEX_WAIT_MS = 30 * 60 * 1000;
+export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
+
+const SHA = /^[0-9a-f]{40}$/;
+const SUMMARY_MARK = "<!-- codex-pull-request-review-summary -->";
+const STATE_RE = /<!-- codex-review-state:v1 (\{[\s\S]*?\}) -->/;
+const when = (c) => String(c?.updated_at ?? c?.created_at ?? "");
+
+// The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, unresolved }.
+export function codexState(comments = []) {
+  const mine = comments.filter((c) => isCodexBot(c.user) && String(c.body ?? "").includes(SUMMARY_MARK));
+  if (!mine.length) return null;
+  const c = [...mine].sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0)).at(-1);
+  const m = STATE_RE.exec(String(c.body ?? ""));
+  let s;
+  try { s = m ? JSON.parse(m[1]) : null; } catch { s = null; }
+  const cr = s?.code_review;
+  if (!cr || typeof cr !== "object") return { unreadable: true, at: when(c) };
+  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
+}
+
+// Severity of one finding: "P0".."P3", or null when none can be read.
+export function findingSeverity(body) {
+  const m = /\[(P[0-3])\]|!\[(P[0-3]) Badge\]|\bbadge\/(P[0-3])-/i.exec(String(body ?? ""));
+  return m ? (m[1] ?? m[2] ?? m[3]).toUpperCase() : null;
+}
+
+// comments: REST issue comments; reviewComments: REST pull review comments (/pulls/{n}/comments); threads: review threads as
+// [{ resolved, firstCommentId }] (GraphQL), or null when they could not be read. Returns { state: pass|block|pending, why }.
+export function codexReview({ comments = [], reviewComments = [], threads = [], head }) {
+  const pending = (why) => ({ state: "pending", why });
+  if (!SHA.test(String(head ?? ""))) return pending("no head");
+  const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
+  let open = findings;
+  if (findings.length) {
+    if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
+    const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
+    open = findings.filter((c) => !resolved.has(c.id));
+  }
+  const sev = open.map((c) => ({ id: c.id, sev: findingSeverity(c.body) }));
+  const hard = sev.filter((s) => s.sev === "P0" || s.sev === "P1");
+  if (hard.length) return { state: "block", why: `Codex ${hard[0].sev} finding open (${hard.length})` };
+  if (sev.some((s) => s.sev === null)) return pending("a Codex finding has no readable severity");
+  const st = codexState(comments);
+  if (!st) return pending("no Codex review");
+  if (st.unreadable) return pending("Codex review state unreadable");
+  if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
+  if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
+  if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
+  if (st.unresolved && !open.length) return pending("Codex reports unresolved findings that cannot be read");
+  return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
+}
+
+// The I/O half for evaluate.mjs: reads the review comments and their threads through `gh` (github.mjs client) and judges them.
+// macrev2-1483-4: Codex is an optional input, so ANY failure here (the review-comments read, the thread read, a malformed
+// answer) yields a pending result; it never throws, so the evaluator still publishes the head's ordinary gate result (an
+// IMPORTANT head's Sol verdict decides as before; a routine head without another counting verdict stays pending).
+export async function readCodex({ gh, repo, number, comments, head, log = () => {} }) {
+  let reviewComments;
+  try { reviewComments = await gh.all(`/pulls/${number}/comments`); }
+  catch (e) {
+    log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
+    return { state: "pending", why: "Codex findings unreadable" };
+  }
+  let threads = null;
+  try {
+    const [owner, name] = String(repo).split("/");
+    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{databaseId}}}}}}}";
+    const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
+    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
+  } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
+  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head }); }
+  catch { return { state: "pending", why: "Codex records unreadable" }; }
+}
+
+// A Codex reply saying its quota or usage limit is out, posted at or after `since` (ISO time).
+const QUOTA_RE = /usage limit|quota|rate[ -]?limit|limit (?:has been |was )?reached|reached (?:your|the|its) (?:\w+ )?limit|out of credits|credits? (?:are |is )?(?:exhausted|depleted|used up)/i;
+export function codexQuota(comments = [], since = "") {
+  return comments.some((c) => isCodexBot(c.user) && when(c) >= since && !String(c.body ?? "").includes(SUMMARY_MARK) && QUOTA_RE.test(String(c.body ?? "")));
+}
+
+// The trusted account's "@codex review" request for one head, and the fallback marker the request workflow posts.
+export const requestMark = (sha) => `<!-- codex-review-request: ${sha} -->`;
+export const requestBody = (sha) => `@codex review\n\n${requestMark(sha)}`;
+export const FALLBACK_RE = /^CODEX-FALLBACK: (timeout|quota) @ ([0-9a-f]{40})\s*$/m;
+export const fallbackBody = (reason, sha, runUrl = "") =>
+  `CODEX-FALLBACK: ${reason} @ ${sha}\n\nNo usable Codex review for this head (${reason === "quota" ? "Codex reported its quota or usage limit" : "none within 30 minutes of the request"}); the workflow reviewer (GLM routing) reviews it instead.${runUrl ? `\nRun: ${runUrl}` : ""}`;
+export const fallbackMarked = (comments = [], sha) => comments.some((c) => isTrusted(c.user) && FALLBACK_RE.exec(String(c.body ?? ""))?.[2] === sha);
+const requestedAt = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort()[0] ?? null;
+
+// What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
+// passed at the head (the PR-stage checks the review waits for); reviewed: a counting workflow VERDICT already exists at the
+// head. Returns { action: none|request|fallback, reason }. At most one request and one fallback per head.
+export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+  const none = (reason) => ({ action: "none", reason });
+  const head = String(pr?.head?.sha ?? "");
+  if (!SHA.test(head)) return none("no head");
+  if (pr.state !== "open" || pr.draft) return none("not an open ready PR");
+  if (!isTrusted(pr.user) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
+  if (!routine) return none("not a routine tier (Sol path or no review needed)");
+  if (!ciGreen) return none("ci has not passed at this head");
+  if (fallbackMarked(comments, head)) return none("fallback already taken for this head");
+  if (reviewed) return none("a workflow verdict already exists at this head");
+  const st = codexState(comments);
+  if (st && !st.unreadable && st.sha === head && st.status === "completed") return none("Codex reviewed this head");
+  const asked = requestedAt(comments, head);
+  if (!asked) return { action: "request", reason: "no request for this head" };
+  if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };
+  if (now - Date.parse(asked) > waitMs) return { action: "fallback", reason: "timeout" };
+  return none("waiting for Codex");
+}
