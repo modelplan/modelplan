@@ -5,6 +5,9 @@
 # usage limit is out, it posts one CODEX-FALLBACK marker and dispatches pr-review-sol.yml, whose GLM routing reviews the head.
 # Only routine (NORMAL tier-1/2) heads; D520 risk paths keep the Sol review. modelplan-gates reads Codex's own records
 # (scripts/merge-gates/codex.mjs). Off unless vars.CODEX_REVIEW_MODE is "on".
+# Verdict watch (owner 2026-12-04, vars.VERDICT_WATCH_MODE "on"): a review at the head that carries no machine-readable verdict
+# (no VERDICT line) gets one verdict-only re-request to its lane; still none 30 minutes later, one VERDICT-FALLBACK note and a
+# dispatch of pr-review-sol.yml (GLM routing on a routine head, Sol on a D520 risk head). scripts/merge-gates/review-watch.mjs.
 #
 # Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; main's scripts only (checkout of main, no
 # PR code), the PR is read through the API. The owner's comment token (pr-review environment, main only) is used only by the
@@ -24,7 +27,7 @@ concurrency:
 jobs:
   request:
     if: >-
-      vars.CODEX_REVIEW_MODE == 'on' &&
+      (vars.CODEX_REVIEW_MODE == 'on' || vars.VERDICT_WATCH_MODE == 'on') &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'pull_request' &&
@@ -52,4 +55,6 @@ jobs:
           PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          VERDICT_WATCH_MODE: ${{ vars.VERDICT_WATCH_MODE }}
         run: node scripts/pr-review/codex-request.mjs

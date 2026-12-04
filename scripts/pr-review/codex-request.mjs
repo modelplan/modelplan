@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-// codex-review.yml: the ready-when-green Codex request and its fallback (WP4b). The official Codex app reviews a PR by itself
+// codex-review.yml: the ready-when-green Codex request and its fallback (WP4b, vars.CODEX_REVIEW_MODE), and the verdict watch
+// (review-watch.mjs, vars.VERDICT_WATCH_MODE): a review at the head with no machine-readable verdict gets one verdict-only
+// re-request, then after 30 minutes one VERDICT-FALLBACK note and a dispatch of the workflow reviewer. The official Codex app reviews a PR by itself
 // only when it is opened, so for every later head this asks once with "@codex review" after ci.yml passed there; if no Codex
 // review of the head arrives within 30 minutes of the request, or Codex answers that its quota/usage limit is out, it posts
 // one "CODEX-FALLBACK: timeout|quota @ <head>" marker and dispatches pr-review-sol.yml, whose GLM routing then reviews the head.
@@ -14,6 +16,7 @@ import { client } from "../merge-gates/github.mjs";
 import { feed, isShadowLane, isTrusted, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
 import { codexNext, fallbackBody, requestBody } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
+import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
 const env = process.env;
 const repo = env.GITHUB_REPOSITORY;
@@ -26,6 +29,9 @@ const me = await gh.get(`${api}/user`);
 if (!isTrusted(me)) fail("the comment token does not belong to the trusted account");
 const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
+const codexOn = env.CODEX_REVIEW_MODE === "on";
+const watchOn = env.VERDICT_WATCH_MODE === "on";
+const dispatchReviewer = (n) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n) } });
 
 async function one(n, triggerSha = "") {
   const pr = await gh.get(`/pulls/${n}`);
@@ -40,6 +46,25 @@ async function one(n, triggerSha = "") {
     const last = runs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
     ciGreen = !!last && last.status === "completed" && last.conclusion === "success";
   }
+  // Verdict watch (every tier and class): a review at this head without a machine-readable verdict.
+  if (watchOn) {
+    const w = verdictWatch({ pr, comments, items, now });
+    if (w.action !== "none") {
+      if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
+      if (w.action === "rerequest") {
+        await gh.post(`/issues/${n}/comments`, { body: requestNote(w.lane, head, w.url) });
+        // A workflow lane answers a dispatch, not a comment.
+        if (/^\(gh[a-z]+\)$/.test(w.lane)) await dispatchReviewer(n);
+        say(`#${n} @ ${head.slice(0, 8)}: ${w.lane} review has no verdict; asked once for a verdict-only reply`);
+      } else {
+        await gh.post(`/issues/${n}/comments`, { body: fallbackNote(w.lane, head, runUrl) });
+        await dispatchReviewer(n);
+        say(`#${n} @ ${head.slice(0, 8)}: no verdict from ${w.lane} 30 min after the request; fallback reviewer dispatched`);
+      }
+      return;
+    }
+  }
+  if (!codexOn) return;
   const reviewed = [...verdicts(items, head, [])].some(([l]) => !isShadowLane(l) && l !== "(codex)");
   const next = codexNext({ pr, comments, routine: cls === "normal" && (tier === 1 || tier === 2), ciGreen, reviewed, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
@@ -50,7 +75,7 @@ async function one(n, triggerSha = "") {
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
   await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
-  await gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n) } });
+  await dispatchReviewer(n);
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
 }
 

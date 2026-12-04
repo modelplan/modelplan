@@ -7,6 +7,7 @@ import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, n
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
+import { watchFallbackMarked } from "../merge-gates/review-watch.mjs";
 
 export const SOL_LANE = "ghsol";
 export const SOL_SHADOW_LANE = "ghsolshadow";
@@ -106,7 +107,9 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
   // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
   // workflow) or on a dispatch. IMPORTANT heads (D520 risk paths) keep the Sol review; tier 0 keeps its advisory GLM review.
-  if (codex && cls === NORMAL && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !outside)
+  // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
+  const watchFallback = watchFallbackMarked(comments, head);
+  if (codex && cls === NORMAL && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.
@@ -135,7 +138,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (lane === SOL_LANE && tier !== 0 && !outside) {
     // Counting mode spends no tokens when another lane owns or already settled this head.
     if (sticky && !eligible.includes(sticky)) return skip(`the assigned reviewer ${sticky} cannot review tier ${tier}`);
-    if (sticky && !ownCounting.includes(sticky)) return skip(`the assigned reviewer is ${sticky}`);
+    if (sticky && !ownCounting.includes(sticky) && !watchFallback) return skip(`the assigned reviewer is ${sticky}`);
     if (!force && !sticky && atHead.some(settles)) return skip("a counting verdict already exists at this head");
   }
   // Shadow runs mirror what counting would do, so the comparison is fair. A workflow assignment never narrows the provider
