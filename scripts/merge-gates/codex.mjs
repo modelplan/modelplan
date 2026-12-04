@@ -12,7 +12,7 @@
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
 //   none of which can be found, is pending. P2/P3 findings never block.
-import { isTrusted } from "./rules.mjs";
+import { eligibleLanes, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
@@ -109,7 +109,14 @@ const requestedAt = (comments, sha) => comments.filter((c) => isTrusted(c.user) 
 // What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
 // passed at the head (the PR-stage checks the review waits for); reviewed: a counting workflow VERDICT already exists at the
 // head. Returns { action: none|request|fallback, reason }. At most one request and one fallback per head.
-export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+// AUD-06: does one of the head's verdicts (Map lane -> merge|block, rules.mjs verdicts) settle the review the way the merge gate counts it? A block
+// from any non-shadow lane stops the gate; a merge counts only from a lane eligible at this tier and class (Terra is advice on tier 2, D482).
+export function reviewSettled(lanes, tier, cls, glmTiers) {
+  const eligible = eligibleLanes(tier, glmTiers, cls);
+  return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" || eligible.includes(lane)));
+}
+
+export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -120,7 +127,9 @@ export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = fals
   if (fallbackMarked(comments, head)) return none("fallback already taken for this head");
   if (reviewed) return none("a workflow verdict already exists at this head");
   const st = codexState(comments);
-  if (st && !st.unreadable && st.sha === head && st.status === "completed") return none("Codex reviewed this head");
+  // AUD-04: "completed" alone is not a review the gate can use (unresolved findings it cannot read, no severity); then the normal request/fallback
+  // clock applies, so the GLM fallback stays eligible. codexUsable comes from the shared evaluator (codexReview via readCodex).
+  if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
   const asked = requestedAt(comments, head);
   if (!asked) return { action: "request", reason: "no request for this head" };
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };

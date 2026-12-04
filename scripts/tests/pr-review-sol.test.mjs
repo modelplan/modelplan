@@ -1756,3 +1756,35 @@ for (const mode of ["codex", "watch"]) {
     } finally { server.close(); }
   });
 }
+
+// AUD-04: a completed Codex summary that the gate cannot turn into a pass or block must not end the fallback clock.
+test("AUD-04: a completed but unusable Codex review keeps the request/fallback path open; a usable one still suppresses it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const req = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const unresolved = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
+  assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  assert.equal(next([unresolved, req], { codexUsable: false }).action, "fallback", "40 minutes after the request, GLM takes it");
+  assert.equal(next([unresolved], { codexUsable: false }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
+  assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
+  assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodex\(\{ gh, repo, number: n, comments, head/);
+});
+
+// AUD-06: only a verdict the gate counts at this tier and class settles the review.
+test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; counting verdicts and any block do", () => {
+  const lanes = (...pairs) => new Map(pairs);
+  const NORMAL = "normal", IMPORTANT = "important";
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 2, NORMAL, R.DEFAULT_GLM_TIERS ?? []), false, "Terra is advice on tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 1, NORMAL, []), true, "Terra admits tier 1");
+  assert.equal(C.reviewSettled(lanes(["(macrev2)", "merge"]), 2, NORMAL, []), true, "Sol admits tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "block"]), 2, NORMAL, []), true, "a Terra block still stops the gate");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, NORMAL, []), true, "(ghglm) decides a NORMAL head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, IMPORTANT, []), false, "but not an IMPORTANT one");
+  assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
+  assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
+});

@@ -13,8 +13,8 @@
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { feed, isShadowLane, isTrusted, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
-import { codexNext, fallbackBody, requestBody } from "../merge-gates/codex.mjs";
+import { feed, isTrusted, parseGlmTiers, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
+import { codexNext, codexState, fallbackBody, readCodex, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -67,8 +67,13 @@ async function one(n, triggerSha = "") {
     }
   }
   if (!codexOn) return;
-  const reviewed = [...verdicts(items, head, [])].some(([l]) => !isShadowLane(l) && l !== "(codex)");
-  const next = codexNext({ pr, comments, routine: cls === "normal" && (tier === 1 || tier === 2), ciGreen, reviewed, now });
+  // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
+  const reviewed = reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
+  const st = codexState(comments);
+  const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
+  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, log: (x) => console.log(JSON.stringify(x)) })).state);
+  const next = codexNext({ pr, comments, routine: cls === "normal" && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.
   if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
