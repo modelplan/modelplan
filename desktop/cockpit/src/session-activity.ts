@@ -24,9 +24,32 @@ function workingDeadlines(data:WireCockpitData):Map<string,number> {
 const sessionKey=(s:Pick<WireCockpitSession,'subscriptionRef'|'sessionRef'>)=>
  s.subscriptionRef+'\u0000'+s.sessionRef;
 
+type Account=WireCockpitData['projection']['rows'][number]['accounts'][number];
+
+// b9-owner-80: the Quota Widget ring spins from the account's own verified activity, with no session binding. The
+// nozzle and lamp read the same verdict: the latest end among this account's live turns, or null when none is live.
+// The Dock's admission rules: a current reading, a verified binding to this very subscription, a record that is not
+// in the future, and a turn still inside its expiry (a finished turn holds for one two-second observer interval).
+export function accountWorkingUntil(account:Pick<Account,'subscriptionRef'|'valueState'|'activity'>,now:number):number|null {
+ if(!account.subscriptionRef||account.valueState!=='current')return null;
+ let until:number|null=null;
+ for(const a of account.activity??[]){
+  if(!a.bindingVerified||a.subscriptionRef!==account.subscriptionRef)continue;
+  const recorded=Date.parse(a.recordAt),expiry=Date.parse(a.expiresAt);
+  if(!Number.isFinite(recorded)||!Number.isFinite(expiry)||recorded>now)continue;
+  const end=a.phase==='finished'?Math.min(expiry,recorded+2000):expiry;
+  if(end>now&&(until===null||end>until))until=end;
+ }
+ return until;
+}
+
 export function nextSessionActivityDeadline(data:WireCockpitData,now:number):number {
  const until=workingDeadlines(data);
  let next=Infinity;
+ for(const row of data.projection.rows)for(const account of row.accounts){
+  const end=accountWorkingUntil(account,now);
+  if(end!==null)next=Math.min(next,end);
+ }
  for(const s of data.details?.sessions??[]){
   if(s.state!=='running')continue;
   const end=until.get(sessionKey(s));
