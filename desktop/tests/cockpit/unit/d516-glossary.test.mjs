@@ -72,3 +72,25 @@ test('D516 glossary: native sources use none of the retired variants',async()=>{
   s.split('\n').forEach((line,i)=>{if(/^\s*(\/\/|\*)/.test(line))return;const code=line.replace(/\s\/\/ .*$/,'');for(const rx of BAN)if(rx.test(code))hits.push(f+':'+(i+1)+' '+rx);});}
  assert.deepEqual(hits,[]);
 });
+
+// macrevc-1400-2: the legend says "red dash", so every run-out mark must be drawn in the red status token, not amber.
+test('D516 review: calendar run-out marks are red, as the legend says',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const css=readFileSync(new URL('../../../cockpit/web/cockpit.css',import.meta.url),'utf8');
+ const rule=sel=>css.split('\n').filter(l=>l.includes(sel));
+ for(const sel of ['.cal-page .lg-run{','.cal-page .ag-run::before','.cal-page .ag-run span','.cal-page .w7-run::before','.cal-page .w7-run span','.cal-page .mo-dash{']){
+  const lines=rule(sel);assert.ok(lines.length,sel);
+  for(const l of lines){const body=l.slice(l.indexOf(sel));const decl=body.slice(0,body.indexOf('}')+1);assert.match(decl,/var\(--st-low\)/,sel+' must be red');assert.doesNotMatch(decl,/--st-mid/,sel+' must not be amber');}
+ }
+ for(const lang of ['zh-CN','en'])assert.match(tables[lang]['cal.legend'],lang==='en'?/red dash/:/红虚线/);
+});
+
+// macrevc-1400-5: the overview section holds notices; "Alert" stays the lamp / severity word.
+test('D516 review: native overview names its list Notices, not Alerts',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const src=readFileSync(new URL('../../../native/ModelPlanInstruments/Sources/ModelPlanInstruments/NeutralOverviewRecipe.swift',import.meta.url),'utf8').split('\n').filter(l=>!/^\s*\/\//.test(l)).join('\n');
+ assert.doesNotMatch(src,/"Alerts"|\) alerts ›|"Alert"/);
+ assert.match(src,/"Notices"/);assert.match(src,/\) notices ›/);assert.match(src,/"提醒"/);
+ // the guard must still allow the lamp wording
+ assert.doesNotMatch('Alert on',/"Alerts"|\) alerts ›/);
+});

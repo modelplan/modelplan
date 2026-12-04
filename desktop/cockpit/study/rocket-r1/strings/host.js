@@ -4,7 +4,7 @@
 import {register} from '../i18n.js';
 
 register('host', {
-  lastReading: ['lcd', '读数过期', 'Stale'],
+  observedAt: ['lcd', '观测时间', 'Observed'],
   dataUnavailable: ['line', '无数据', 'No data'],
   onThisMac: ['lcd', '本机记录', 'On this Mac'],
   lastKnownReading: ['line', '读数过期', 'Stale'],
@@ -24,7 +24,7 @@ register('host', {
   hudChartLabel: ['aria', '各推荐档位的能力与成本', 'Ability against cost at each recommended effort'],
   lastSeenSessions: ['line', '最近会话', 'Last sessions'],
   sessionRecordingOff: ['line', '会话记录已关闭', 'Session recording off'],
-  sessionDataUnavailable: ['line', '还没有会话', 'No sessions yet'],
+  sessionDataUnavailable: ['line', '会话无数据', 'No session data'],
   running: ['silk', '运行中', 'Running'],
   lastSeen: ['lcd', '最近会话', 'Last session'],
   sessionRate: ['line', '会话速度 ', 'Session speed '],
