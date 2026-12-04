@@ -361,7 +361,7 @@ struct StatusNoticePresentation {
         let readers: [SettingsReaderDiagnostic] = composition.accountMembers.members.compactMap { member in
             guard let row = admitted[member.id] else { return nil }
             return .init(name: .init(member.name(english: true), member.name(english: false)),
-                         source: row.sourceName.isEmpty ? nil : .init(EngineDockContentProvider.sourceName(member.account.route, english: true), EngineDockContentProvider.sourceName(member.account.route, english: false)),
+                         source: row.sourceName.isEmpty ? nil : .init(EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: true), EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: false)),
                          lastRead: row.originalObservedAt, nextRefresh: nil)
         }
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the

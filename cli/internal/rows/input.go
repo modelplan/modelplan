@@ -110,7 +110,9 @@ type FailureInput struct {
 type AccountInput struct {
 	ResetCards *ResetCards
 	// Route is the reviewed read path; never infer it from provider text.
-	Route           Route
+	Route Route
+	// SourceDetail labels a finer lane of Route (display only, never identity).
+	SourceDetail    SourceDetail
 	ToolID          string
 	DeclaredPlanID  string
 	ProfileKey      string
