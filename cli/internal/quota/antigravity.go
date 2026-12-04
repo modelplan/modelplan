@@ -278,8 +278,8 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			conn.Close()
 			return nil, err
 		}
-		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwner(dialCtx, s, la.Port)) {
-			conn.Close() // send no bytes, hence no token, to a socket the pid does not own
+		if la, ok := conn.LocalAddr().(*net.TCPAddr); !ok || !antigravitySocketOwner(dialCtx, s, la.Port) {
+			conn.Close() // send no bytes, hence no token, to a socket the pid does not own (hub and legacy alike)
 			return nil, errors.New("Antigravity socket owner unverified")
 		}
 		return conn, nil
