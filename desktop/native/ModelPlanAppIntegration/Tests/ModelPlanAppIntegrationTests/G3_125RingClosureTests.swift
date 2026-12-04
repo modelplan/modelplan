@@ -42,7 +42,7 @@ import ModelPlanDock
             "bodyPolygon": [], "fixedLayers": [], "stations": [station],
             "palette": [
                 "case": ink(0, 0, 0), "track": ink(0.25, 0.25, 0.25), "normal": ink(0, 1, 0),
-                "warning": ink(1, 1, 0), "critical": ink(1, 0, 0), "unknown": ink(0.5, 0.5, 0.5),
+                "warning": ink(0, 1, 0), "critical": ink(0, 1, 0), "unknown": ink(0.5, 0.5, 0.5),
                 "notch": ink(0, 0, 0), "text": ink(1, 1, 1), "alias": ink(1, 1, 1)
             ],
             "text": ["size": 10, "weight": 400], "aliasText": ["size": 10, "weight": 400]
@@ -63,7 +63,8 @@ import ModelPlanDock
             let y = Int((bounds.height - (centre.y + sin(angle) * radius)) * CGFloat(scale))
             let offset = y * image.bytesPerRow + x * 4
             XCTAssertLessThan(offset + 3, bytes.count)
-            // Normal quota is deliberately pure green; the track and case are achromatic.
+            // Every status ink (normal, warning, critical) is pure green here, so a 3 % ring (critical) still counts;
+            // the track and case are achromatic.
             if Int(bytes[offset + 1]) > Int(bytes[offset]) + 60,
                Int(bytes[offset + 1]) > Int(bytes[offset + 2]) + 60 {
                 coloured += 1
