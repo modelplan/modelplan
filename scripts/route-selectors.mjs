@@ -11,7 +11,8 @@
 //                                                       bodyHash (pin integrity; fails on mismatch), then compares with upstream.
 //   node scripts/route-selectors.mjs --upstream [--json] fetches each pinned function at the reference's default branch and reports
 //                                                       unchanged / changed / moved / missing per provider, and lists our recorded
-//                                                       deviations. Exit 10 when any selector changed upstream, 0 otherwise.
+//                                                       deviations. Exit 10 when any selector changed upstream, 11 when
+//                                                       some pinned file could not be fetched (retry), 0 otherwise.
 //                                                       Run weekly (coordinator cron) and on any pin or privacy change (repo-checks).
 //   node scripts/route-selectors.mjs --pin <provider>   after review: move that provider's pins to the default branch head
 //                                                       (commit, lines, bodyHash), rewriting routes.registry.json.
@@ -194,25 +195,28 @@ function pick(hits, symbol) {
   return { at: hits[0] };
 }
 
+// Normalizes a body for hashing: comments dropped, string literals kept byte for byte, and outside them each run of
+// whitespace collapsed to one newline when it holds a line break (a line break can change meaning: JavaScript's automatic
+// semicolons, Swift statements) or to one space otherwise. So re-indenting, blank lines and comments do not count as a
+// change, while a changed literal (even its spacing) or a moved line break does (macrevb-1503-3).
 export function normalize(text, lang) {
-  return maskComments(text, lang).replace(/\s+/g, " ").trim();
-}
-
-// Drops comments only (strings stay: a changed URL or header is a change).
-function maskComments(text, lang) {
-  let out = "";
+  const parts = [];
+  let code = "";
+  const flush = () => { if (code) parts.push(code.replace(/[^\S\n]*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")); code = ""; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i], n = text[i + 1];
     const e = skipLexeme(text, i, lang);
     if (e >= 0) {
-      const isComment = c === "/" && (n === "/" || n === "*");
-      out += isComment ? " " : text.slice(i, e);
+      if (c === "/" && (n === "/" || n === "*")) code += " ";
+      else if (lang === "js" && c === "/") code += text.slice(i, e); // a regex literal is code
+      else { flush(); parts.push(text.slice(i, e)); }
       i = e - 1;
       continue;
     }
-    out += c;
+    code += c;
   }
-  return out;
+  flush();
+  return parts.join("").trim();
 }
 
 // extract(src, path, symbol) -> {lines: "a-b", body, bodyHash} or {error}.
@@ -337,7 +341,8 @@ export async function verifyPins(registry, get) {
 export async function upstreamReport(registry, get) {
   const rows = await Promise.all(pins(registry).map(async (p) => ({ ...p, result: await comparePin(p, "HEAD", get) })));
   const deviations = (registry.selections ?? []).flatMap((s) => (s.deviations ?? []).map((d) => ({ provider: s.provider, ...d })));
-  return { rows, deviations, changed: rows.some((r) => r.result.state !== "unchanged" && r.result.state !== "error") };
+  // incomplete: some pinned file could not be fetched (network, rate limit, 5xx); not drift, retry later (macrevb-1503-4).
+  return { rows, deviations, changed: rows.some((r) => r.result.state !== "unchanged" && r.result.state !== "error"), incomplete: rows.some((r) => r.result.state === "error") };
 }
 
 export function formatReport(rep) {
@@ -394,7 +399,8 @@ async function main(argv) {
   if (has("--upstream")) {
     const rep = await upstreamReport(registry);
     console.log(has("--json") ? JSON.stringify(rep, null, 2) : formatReport(rep));
-    return rep.changed ? 10 : 0;
+    // 10: a selector changed (work); 11: the comparison is incomplete (fetch failures; retry); 0: all unchanged.
+    return rep.changed ? 10 : rep.incomplete ? 11 : 0;
   }
   if (has("--pin")) {
     await repin(registry, arg("--pin"), globalThis.fetch);

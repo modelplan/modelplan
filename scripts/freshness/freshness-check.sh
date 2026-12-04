@@ -7,9 +7,10 @@
 # What it records (one JSON file per run in $FRESHNESS_OUT): the time, the trigger, ModelPlan's version, each watched
 # vendor app's bundle version and each vendor CLI's size and modification time, and the output of
 # "modelplan doctor readers --json" (fixed state words, reading ages and failure codes; that output is built to be shared and
-# carries no account, e-mail, token or path). It never opens a credential file and never starts a vendor tool itself: the
-# nightly run reads ModelPlan's cached state only; the upgrade run adds --refresh, which performs the same admitted reads
-# the app performs on its own schedule. scripts/freshness/evaluate.mjs reads the records and raises the alerts.
+# carries no account, e-mail, token or path). Both runs read ModelPlan's cached state only: no --refresh, so no credential
+# file is opened, no Keychain prompt can appear and no vendor runtime is started (macrevb-1503-1); after an upgrade the app's
+# own next scheduled read shows whether the new version still reads, and the next record carries it.
+# scripts/freshness/evaluate.mjs reads the records and raises the alerts.
 set -u
 trigger=${1:-nightly}
 case $trigger in nightly|upgrade) ;; *) echo "usage: freshness-check.sh nightly|upgrade" >&2; exit 2 ;; esac
@@ -62,11 +63,7 @@ if [ -z "$bin" ] || [ ! -x "$bin" ]; then
   version=absent
 else
   version=$(clean "$("$bin" --version 2>/dev/null | head -1)")
-  if [ "$trigger" = upgrade ]; then
-    doctor=$("$bin" doctor readers --json --refresh 2>/dev/null)
-  else
-    doctor=$("$bin" doctor readers --json 2>/dev/null)
-  fi
+  doctor=$("$bin" doctor readers --json 2>/dev/null)
   doctor=$(printf '%s' "$doctor" | tr '\n' ' ')
   case $doctor in "{"*"}"*) ;; *) doctor='{"error":"doctor_failed"}' ;; esac
 fi

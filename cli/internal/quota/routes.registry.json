@@ -911,13 +911,13 @@
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "symbol": "resolveStrategies",
             "lines": "152-174",
-            "bodyHash": "sha256:c1449127ab1b4a2b7c8b0791e199fdaa9e2d767779d6769f3e3f092b029730b2"
+            "bodyHash": "sha256:2fece8262b384c469cb7073d169ffd456ebc1e9fa523df43b4bad5650a345954"
           },
           {
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "symbol": "CodexOAuthFetchStrategy.shouldFallback",
             "lines": "492-529",
-            "bodyHash": "sha256:87593a960d7a889a056af888349f1af0f55825d5253e98c8c89bee33da5637bb"
+            "bodyHash": "sha256:3c87419173f0d1abc392d0a81200bfe5a7ff73a9ec2666e35282bb78d43282c3"
           }
         ]
       },
@@ -932,7 +932,7 @@
               "path": "Sources/Pulse/Providers/CodexUsageService.swift",
               "symbol": "fetch(source:",
               "lines": "22-37",
-              "bodyHash": "sha256:060e14613d2ef20a7b10ff3e19096ae002ad41ef07ff0c15d06f579951549dc9"
+              "bodyHash": "sha256:ae378ca82642ad57e02875332739cdccade91eab6e79781bb55c7de1522c15ce"
             }
           ]
         },
@@ -946,7 +946,7 @@
               "path": "src/shared/providers/codex/limits.js",
               "symbol": "readCodexUsageOrRpc",
               "lines": "1213-1279",
-              "bodyHash": "sha256:791dc911854f292f2e9698664177dc8efd306281fc051b70e5a52357062bfe03"
+              "bodyHash": "sha256:504ea30adf7d1a71d4aebc8e2163b31851320daac122b61d65ad13e3400ddfb5"
             }
           ]
         }
@@ -1011,7 +1011,7 @@
             "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
             "symbol": "fetch(source:",
             "lines": "43-114",
-            "bodyHash": "sha256:cc889f82803b58b80219a6fb354e7f35ad626a01b4e9b5612ba38fd4b34ef09c"
+            "bodyHash": "sha256:7b677b7d64c8a43ffdc1aafdaee45c98dbbe58912de57572000938a2099e7d35"
           }
         ]
       },
@@ -1026,7 +1026,7 @@
               "path": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
               "symbol": "resolveStrategies",
               "lines": "292-351",
-              "bodyHash": "sha256:0c648df2a52b5510415457f07da6c9ab187cc7b596455dbd39a2c050a158e7ee"
+              "bodyHash": "sha256:a2958daecb9a9177d7e825b98295727bcf96ef6a9e20eef1e3de18347b5bee9c"
             }
           ]
         },
@@ -1040,7 +1040,7 @@
               "path": "src/shared/providers/claude/limits.js",
               "symbol": "fetchClaudeLimits",
               "lines": "1492-1572",
-              "bodyHash": "sha256:e258aaab96f679185029f68f641f01899b5a4ea3451c15a0e593d677580ac304"
+              "bodyHash": "sha256:cc53c1b30c023a49d795a88f7ace6c1910c981e97fb336f84cfe8079c6c39d30"
             }
           ]
         }
@@ -1106,7 +1106,7 @@
             "path": "src/shared/providers/zai/limits.js",
             "symbol": "fetchZaiLimits",
             "lines": "320-518",
-            "bodyHash": "sha256:8735cc0d975ce95b8f943c6a85b435dbceb1f70a71e59a99a4a58c6bd1c6ddf1"
+            "bodyHash": "sha256:bd70f48eb68980682b2e52b969969e689044fb7ff74b7172abfa44af777fa85d"
           }
         ]
       },
@@ -1121,7 +1121,7 @@
               "path": "Sources/Pulse/Providers/ZaiUsageService.swift",
               "symbol": "fetch",
               "lines": "63-116",
-              "bodyHash": "sha256:c9298092e2d604e268d507ab2fab5ce4d8ac5c1212fbbfaab00eded9c3ef64db"
+              "bodyHash": "sha256:284a8715aa311ffaaaf2b358c62d071d56762e111f702b792f9c823b05469341"
             }
           ]
         },
@@ -1135,7 +1135,7 @@
               "path": "Sources/CodexBarCore/Providers/Zai/ZaiProviderDescriptor.swift",
               "symbol": "resolveStrategies",
               "lines": "136-188",
-              "bodyHash": "sha256:e36c0e4182a127f216335b64bc67b13aca5eaeb3f81cc578f49352fb2b9244eb"
+              "bodyHash": "sha256:9c5ebdf1e4ed7f3b46c6c5ee6cde0e8f2a09f1151b6b6bc389fcfde361fedc7a"
             }
           ]
         }
@@ -1200,7 +1200,7 @@
             "path": "src/shared/providers/antigravity/limits.js",
             "symbol": "fetchAntigravityLimits",
             "lines": "162-297",
-            "bodyHash": "sha256:f15cd88a3a5a7c8530c4323a3fc2980af2447b2a7ee5dd3572bb3cf6350c2d0e"
+            "bodyHash": "sha256:2e03f3d00e89cd5582b73beb27696552032f2209408ddb7a7189e33d1a980cbd"
           }
         ]
       },
@@ -1215,7 +1215,7 @@
               "path": "Sources/Pulse/Providers/AntigravityUsageService.swift",
               "symbol": "fetch(source:",
               "lines": "49-67",
-              "bodyHash": "sha256:613e5b260b012b94803328a443e4dd3e8d85dee53a793d3068fb65cf198f3dff"
+              "bodyHash": "sha256:f0a4e36b05d5e6be8b757383c27a4dfbe8ef5e6bf318c0ceb8ee90f3aba94e1c"
             }
           ]
         },
@@ -1229,7 +1229,7 @@
               "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityProviderDescriptor.swift",
               "symbol": "resolveStrategies",
               "lines": "220-242",
-              "bodyHash": "sha256:01f92b76ac7c4281441b3499d8818fc0ad408f600db9b64221e0337a8f3f2905"
+              "bodyHash": "sha256:cd281044b2527af2cf69ac6e08aa88d3bcdb4f4c853c20bb06791e47c5380e11"
             }
           ]
         }
@@ -1287,7 +1287,7 @@
             "path": "Sources/Pulse/Providers/CursorUsageService.swift",
             "symbol": "fetch",
             "lines": "30-94",
-            "bodyHash": "sha256:f7a054cdc9fe9d993505fca74df0793551cf2c6f3a8d1368005a77bd41617364"
+            "bodyHash": "sha256:e7b9fe73a99f3fb472c2d026e1fb58f24fe6ca7ab50cecdcea7d2b16d4f8078b"
           }
         ]
       },
@@ -1364,7 +1364,7 @@
               "path": "Sources/Pulse/Providers/CopilotUsageService.swift",
               "symbol": "fetch",
               "lines": "19-60",
-              "bodyHash": "sha256:03dfeefcef3ad50dfa6f8e542b6cbf085b0eafb5d1b6c6eff457db4b0c1a81df"
+              "bodyHash": "sha256:19afbbdf3dd353919f2ffd4e15a8b2981cbb5542f7d5dc2fb8c4552673ef15e0"
             }
           ]
         }
@@ -1414,7 +1414,7 @@
             "path": "Sources/CodexBarCore/Providers/Gemini/GeminiProviderDescriptor.swift",
             "symbol": "resolveStrategies",
             "lines": "77-89",
-            "bodyHash": "sha256:7146e13e95674d5c6515ca1a41b82211893271aa908b1788956b85460e660770"
+            "bodyHash": "sha256:7df43a457b2371c476eff8694af8d0824a7a2b96742df07f3ce047e13d814770"
           }
         ]
       },
@@ -1429,7 +1429,7 @@
               "path": "Sources/Pulse/Providers/Profiled/GeminiUsageService.swift",
               "symbol": "fetch",
               "lines": "42-93",
-              "bodyHash": "sha256:ea6c64f8e4a40de2490990cd52d9fc26f5921c1dd29c43c0f7ab70e7248f01d7"
+              "bodyHash": "sha256:7118dab9c7427c5457554079eb4bf37648c2b571ef3ca1c99cce760bdf98199b"
             }
           ]
         }
@@ -1480,13 +1480,13 @@
             "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
             "symbol": "resolveStrategies",
             "lines": "152-163",
-            "bodyHash": "sha256:c4af7f79a6633c39283da273ce643bca140f014ebe7892dd8f5e94e7a92d2aa2"
+            "bodyHash": "sha256:8e1fde2a76a6470cde961c18700455fb48582c3d67973d750003055477dc0055"
           },
           {
             "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
             "symbol": "KimiCodeAPIFallbackPolicy.shouldFallback",
             "lines": "299-312",
-            "bodyHash": "sha256:ae69a6c75ff078e60d5dd10014e2e3d23302969c7611d761ad796b40adcb3c4a"
+            "bodyHash": "sha256:45fbe14c2af7c8c6551457b6b626b237f3cce4d3679e37838aa69cad91546bcd"
           }
         ]
       },
@@ -1501,7 +1501,7 @@
               "path": "Sources/Pulse/Providers/KimiCodeUsageService.swift",
               "symbol": "fetch",
               "lines": "30-68",
-              "bodyHash": "sha256:286e93c7fd3695885caa0e8124d73e5c16fef12effc175d4b415dea499d6f0f0"
+              "bodyHash": "sha256:ba0535b80b862178ff1dd6663649307d85451291f77ef25fb9642768092620ba"
             }
           ]
         }
@@ -1552,13 +1552,13 @@
             "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
             "symbol": "resolveStrategies",
             "lines": "129-152",
-            "bodyHash": "sha256:ab098d5c6b1776c9c2ace138032aeedbcd843f2c117f7a4fa7476d321b50897c"
+            "bodyHash": "sha256:93accf56f7ef16998b09197e77e656de34e59b3ded874ebdf6b57af31d9b4bbd"
           },
           {
             "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
             "symbol": "MiniMaxAPIFetchStrategy.shouldFallback",
             "lines": "182-192",
-            "bodyHash": "sha256:79c185fbe65907934a5e615ec29d5a3d43e45a3855759987a8fd2edeea9a383c"
+            "bodyHash": "sha256:4441de68efc2d30bd44c343af6a28ea96e40688e548c493b9880f14e641de6b1"
           }
         ]
       },
@@ -1573,7 +1573,7 @@
               "path": "Sources/Pulse/Providers/MiniMaxUsageService.swift",
               "symbol": "fetch",
               "lines": "31-35",
-              "bodyHash": "sha256:cdb125ea81a899e72d9d40e40dfdb04a00cabcc1d82eb0c1998efbc766f9fcd0"
+              "bodyHash": "sha256:63931e22fe9fd981cff4ce345f1156a44c183a8d52bfe9d236e35219e725d60f"
             }
           ]
         }
@@ -1627,7 +1627,7 @@
             "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoProviderDescriptor.swift",
             "symbol": "resolveStrategies",
             "lines": "140-159",
-            "bodyHash": "sha256:6e4accd7bbe883fb0451e22340516971cdc556696b21199eff702b56cc09adef"
+            "bodyHash": "sha256:d0a7aa52f24deb6dbbb27dcc5337123f5e4c10d06a85e438c2e83b46299727fe"
           }
         ]
       },
@@ -1642,7 +1642,7 @@
               "path": "Sources/Pulse/Providers/OpenCodeGoUsageService.swift",
               "symbol": "fetch(source:",
               "lines": "28-54",
-              "bodyHash": "sha256:4695114408be3d7fdffab9b05eead5eecee779a0333b008b2462c5e7ded9a35e"
+              "bodyHash": "sha256:a4ab3f20291ce3b8fab7646349953c947443d25f420a5affb8e07a54fe47fdff"
             }
           ]
         }
@@ -1691,7 +1691,7 @@
             "path": "Sources/Pulse/Providers/KiroUsageService.swift",
             "symbol": "fetch",
             "lines": "13-46",
-            "bodyHash": "sha256:627ce6dc8bd6f3d3e3184e4314b889d7339b101ab8c6111ff245686b5b866363"
+            "bodyHash": "sha256:5701b1b05f507f3050a30afdd73565d856e0f0ddd085efd7609e7dcacd47c6eb"
           }
         ]
       },
@@ -1754,7 +1754,7 @@
             "path": "Sources/Pulse/Providers/GrokUsageService.swift",
             "symbol": "fetch()",
             "lines": "36-45",
-            "bodyHash": "sha256:e96b4c32b85338daca7e8ea1f02d712a820f1463996587afd349f6708f3d6751"
+            "bodyHash": "sha256:c55f71d494aea0a28155cbe962473d13a010e8f03d30368dd88d7067ce2f29ed"
           }
         ]
       },
@@ -1769,7 +1769,7 @@
               "path": "Sources/CodexBarCore/Providers/Grok/GrokProviderDescriptor.swift",
               "symbol": "resolveStrategies",
               "lines": "123-143",
-              "bodyHash": "sha256:8a0aec1039994552110977918d27f0ece654451a44cdecb29cfa13a9f4e4eb13"
+              "bodyHash": "sha256:f7f9011c40211abbaf8bb17509436180d065eb2dc1f100041b18e03ae387c6e0"
             }
           ]
         }

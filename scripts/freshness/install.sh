@@ -3,7 +3,7 @@
 # D507 amendment (owner 2026-12-04, row D563): installs the owner-Mac freshness check as two launchd agents for the
 # current user (no sudo, nothing outside ~/Library and the chosen record folder):
 #   ai.modelplan.dev.freshness          nightly at --hour (local time), reads ModelPlan's cached state
-#   ai.modelplan.dev.freshness-upgrade  when a watched vendor app or CLI changes (WatchPaths), reads once with --refresh
+#   ai.modelplan.dev.freshness-upgrade  when a watched vendor app or CLI changes (WatchPaths), records the same cached state
 #
 #   sh scripts/freshness/install.sh --out <dir> [--modelplan <path>] [--hour 4]   install or update
 #   sh scripts/freshness/install.sh --uninstall                                   remove both agents
@@ -44,6 +44,17 @@ case $hour in [0-9]|1[0-9]|2[0-3]) ;; *) echo "install.sh: --hour 0-23" >&2; exi
 if [ -z "$bin" ] && [ -x /Applications/ModelPlan.app/Contents/MacOS/modelplan ]; then bin=/Applications/ModelPlan.app/Contents/MacOS/modelplan; fi
 [ -n "$bin" ] || { echo "install.sh: modelplan CLI not found; pass --modelplan <path>" >&2; exit 2; }
 
+# launchd's PATH: the directories where the watched CLIs were found now, then the usual system ones, so the agent
+# fingerprints the same CLI files it watches (macrevb-1503-2).
+agent_path() {
+  dirs=""
+  for c in codex claude kiro-cli copilot gemini agy grok; do
+    p=$(command -v "$c" 2>/dev/null || true)
+    case $p in /*) d=$(dirname "$p"); case ":$dirs:" in *":$d:"*) ;; *) dirs="$dirs$d:" ;; esac ;; esac
+  done
+  printf '%s/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin' "$dirs"
+}
+
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
 # The vendor files whose change means an upgrade: app bundle Info.plists, and the CLIs resolved now (their real file).
@@ -78,7 +89,7 @@ plist() { # plist nightly|upgrade
   <dict>
     <key>MODELPLAN_BIN</key><string>$(xml "$bin")</string>
     <key>FRESHNESS_OUT</key><string>$(xml "$out")</string>
-    <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$(xml "$(agent_path)")</string>
   </dict>
 EOF
   if [ "$1" = nightly ]; then

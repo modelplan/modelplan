@@ -70,7 +70,7 @@ test("freshness-check.sh: one record with the doctor output, cleaned vendor valu
   assert.equal(loadRecords(out).length, 1);
   // The nightly run reads the cache only; nothing else is asked of the CLI.
   assert.deepEqual(readFileSync(join(dir, "calls"), "utf8").trim().split("\n"), ["--version", "doctor readers --json"]);
-  // An upgrade trigger with no vendor change records nothing; after a change it refreshes once.
+  // An upgrade trigger with no vendor change records nothing; after a change it records the cached state once.
   execFileSync("/bin/sh", [check, "upgrade"], { env });
   assert.equal(readdirSync(out).length, 1);
   writeFileSync(join(apps, "Codex.app", "Contents", "Info.plist"), "<plist><!-- changed --></plist>");
@@ -78,9 +78,35 @@ test("freshness-check.sh: one record with the doctor output, cleaned vendor valu
   files = readdirSync(out).sort();
   assert.equal(files.length, 2);
   assert.match(files[1], /-upgrade\.json$/);
-  assert.match(readFileSync(join(dir, "calls"), "utf8"), /doctor readers --json --refresh/);
+  // macrevb-1503-1: neither run refreshes, so no credential file, Keychain prompt or vendor runtime is reached.
+  assert.deepEqual(readFileSync(join(dir, "calls"), "utf8").trim().split("\n"), ["--version", "doctor readers --json", "--version", "doctor readers --json"]);
+  assert.doesNotMatch(readFileSync(check, "utf8").replace(/^#.*$/gm, ""), /--refresh/);
   // The script never names a credential store.
-  assert.doesNotMatch(readFileSync(check, "utf8"), /auth\.json|credentials|Keychain|security find|oauth_creds|state\.vscdb/i);
+  assert.doesNotMatch(readFileSync(check, "utf8").replace(/^\s*#.*$/gm, ""), /auth\.json|credentials|Keychain|security find|oauth_creds|state\.vscdb/i);
+});
+
+test("macrevb-1503-2: a CLI found only on the install-time PATH is fingerprinted under the agent's PATH, so its upgrade is recorded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fresh-path-"));
+  const only = join(dir, "only-at-install"), out = join(dir, "out"), state = join(dir, "state");
+  mkdirSync(only);
+  const cli = join(only, "codex");
+  writeFileSync(cli, "#!/bin/sh\nexit 0\n");
+  chmodSync(cli, 0o755);
+  const bin = join(dir, "modelplan");
+  writeFileSync(bin, "#!/bin/sh\n[ \"$1\" = --version ] && { echo 1; exit 0; }\necho '{\"readers\":[]}'\n");
+  chmodSync(bin, 0o755);
+  const plist = execFileSync("/bin/sh", [install, "--print-plist", "upgrade", "--out", out, "--modelplan", bin],
+    { env: { ...process.env, HOME: dir, PATH: only + ":" + process.env.PATH }, encoding: "utf8" });
+  assert.ok(plist.includes("<string>" + cli + "</string>"), "the installer watches the CLI");
+  const agentPath = plist.match(/<key>PATH<\/key><string>([^<]*)<\/string>/)[1];
+  assert.ok(agentPath.split(":").includes(only), "the agent's PATH reaches it");
+  // The collector under launchd's environment: baseline, then the watched file changes.
+  const env = { HOME: dir, PATH: agentPath, MODELPLAN_BIN: bin, FRESHNESS_OUT: out, FRESHNESS_STATE: state, FRESHNESS_APPS: "Codex", FRESHNESS_APPS_DIR: join(dir, "Applications"), FRESHNESS_CLIS: "codex" };
+  execFileSync("/bin/sh", [check, "nightly"], { env });
+  assert.match(JSON.parse(readFileSync(join(out, readdirSync(out)[0]), "utf8")).vendors["cli:codex"], /^\d+-\d+$/);
+  writeFileSync(cli, "#!/bin/sh\n# a newer build\nexit 0\n");
+  execFileSync("/bin/sh", [check, "upgrade"], { env });
+  assert.equal(readdirSync(out).filter((x) => x.endsWith("-upgrade.json")).length, 1, "the upgrade is recorded");
 });
 
 test("install.sh --print-plist: nightly calendar agent and upgrade WatchPaths agent, values escaped, nothing installed", () => {

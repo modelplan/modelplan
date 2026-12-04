@@ -82,6 +82,16 @@ test("the hash ignores comments and layout, not code or strings", () => {
   assert.match(h(base), /^sha256:[0-9a-f]{64}$/);
 });
 
+test("macrevb-1503-3: a literal's spacing and a meaningful line break change the hash; indentation and comments do not", () => {
+  const h = (s, p = "f.js", sym = "f") => extract(s, p, sym).bodyHash;
+  assert.notEqual(h('function f() {\n  return "a b"\n}\n'), h('function f() {\n  return "a  b"\n}\n'), "spacing inside a literal");
+  assert.notEqual(h('func f() {\n  let u = "x y"\n}\n', "f.swift"), h('func f() {\n  let u = "x\ty"\n}\n', "f.swift"));
+  // JavaScript: "return x" and "return" + newline + "x" behave differently (automatic semicolon).
+  const one = "function f() {\n  return x\n}\n", two = "function f() {\n  return\n  x\n}\n";
+  assert.notEqual(h(one), h(two));
+  assert.equal(h(one), h("function f() {\n\n\t\treturn x   // why\n  /* note */\n}\n"), "re-indenting, blank lines and comments stay equal");
+});
+
 test("the registry and reference-map agree, and every pin is well formed", () => {
   const reg = loadRegistry();
   assert.deepEqual(checkOffline(reg, loadReferenceMap()), []);
@@ -124,6 +134,11 @@ test("upstream comparison: unchanged, changed, moved and missing, and the report
   assert.equal(same.changed, false);
   const moved = await upstreamReport(reg, fakeGet({ "o/r/HEAD/x.go": src.replace("1", "2") }));
   assert.equal(moved.changed, true);
+  assert.equal(moved.incomplete, false);
+  // macrevb-1503-4: a fetch failure makes the comparison incomplete, not drift.
+  const outage = await upstreamReport(reg, async () => ({ status: 503, ok: false, text: async () => "" }));
+  assert.equal(outage.changed, false);
+  assert.equal(outage.incomplete, true);
   const text = formatReport(moved);
   assert.match(text, /CHANGED/);
   assert.match(text, /- p: narrower \[D1\] privacy/);
