@@ -24,7 +24,7 @@ const flag = (name) => { const i = argv.indexOf(name); return i < 0 ? null : arg
 const dryRun = argv.includes("--dry-run");
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
-const gh = client({ token: env.GITHUB_TOKEN, repo });
+const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined });
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 const MAIN = "refs/remotes/origin/main";
@@ -204,8 +204,7 @@ function decisionTestsApply(headSha) {
   try {
     if (decisionTestsSince === undefined) {
       G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
-      const out = G.git(cwd, ["log", MAIN, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
-      decisionTestsSince = out.at(-1) ?? null;
+      decisionTestsSince = G.decisionTestsIntroduction(cwd, MAIN);
     }
     const apply = !!decisionTestsSince && G.ensure(cwd, headSha) && G.isAncestor(cwd, decisionTestsSince, headSha);
     log({ decisionTests: apply, since: decisionTestsSince });
@@ -364,13 +363,27 @@ async function admit() {
   if (b && b.remaining < EVENT_RESERVE) throw new RateLimitError(`only ${b.remaining} requests left of the shared budget (reserve ${EVENT_RESERVE} kept for the queue sweep)`, new Date(b.reset * 1000).toISOString());
 }
 
+// D547: a runner probe (workflow_dispatch runner_probe=true, routed to the gates runner whatever MERGE_GATES_RUNNER says) walks the
+// evaluator's own authenticated API path: the same client and job token read one commit status. It posts nothing and honours no pr or
+// group_sha input; the coordinator's gates failover reads its exit code to learn whether the runner can serve again.
+async function runnerProbe() {
+  if (!env.GITHUB_TOKEN) throw new Error("runner probe: no GITHUB_TOKEN");
+  const sha = env.GITHUB_SHA ?? "";
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("runner probe: no GITHUB_SHA");
+  const s = await gh.get(`/commits/${sha}/status`);
+  if (typeof s?.state !== "string") throw new Error("runner probe: unexpected commit status payload");
+  return log({ runnerProbe: "ok", sha: sha.slice(0, 12), state: s.state, probeId: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs?.probe_id ?? "" });
+}
+
 async function fromEvent() {
   const name = env.GITHUB_EVENT_NAME;
   if (name === "schedule") return sweepQueue();
-  await admit();
   const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  // The runner probe posts nothing and must run even on a low budget; a dispatch with no pr or group_sha evaluates nothing.
+  if (name !== "workflow_dispatch" || (String(ev.inputs?.runner_probe) !== "true" && (ev.inputs?.group_sha || ev.inputs?.pr))) await admit();
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
   if (name === "workflow_dispatch") {
+    if (String(ev.inputs?.runner_probe) === "true") return runnerProbe();
     if (ev.inputs?.group_sha) return evaluateGroupAndPost(ev.inputs.group_sha);
     if (ev.inputs?.pr) return evaluatePrAndPost(Number(ev.inputs.pr));
     return null;

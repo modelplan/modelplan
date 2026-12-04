@@ -273,7 +273,7 @@ In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job
 merge queue (GraphQL `mergeQueue` entries: position, state, head commit, PR):
 
 - `merge-gates.yml` judges every group with `main`'s evaluator. Before `main`'s
-  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D488-v1";`
+  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D524-v2";`
   (for example during this change's own rollout, or after a revert), or when that file cannot
   be read, the job outputs `own=true` at once and the GUI leg runs as before. It checks the
   marker again before it uses a cover.
@@ -479,5 +479,8 @@ from another ref stays on `ubuntu-latest`. The evaluator checkout always uses th
 
 Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
 runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable. `scripts/workflow-policy.mjs`
+keeps its original route; start a new evaluation after changing the variable.
+A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
+evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
+group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.

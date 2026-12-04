@@ -17,11 +17,11 @@ export const PR_REVIEW_PATH = ".github/workflows/pr-review.yml";
 export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-review]";
 // The merge gate (owner 2026-12-02). Only merge-gates.yml may name the gates runner, with exactly this line: the owner's
 // Linux ARM64 runner by default, GitHub-hosted when vars.MERGE_GATES_RUNNER is "hosted" or the run is not on main's
-// definition. issue_comment and workflow_run use the default branch's definition; workflow_dispatch uses its selected ref.
+// definition; a workflow_dispatch with runner_probe=true (D547) takes the owner runner whatever the variable says. issue_comment and workflow_run use the default branch's definition; workflow_dispatch uses its selected ref.
 // The evaluator checks out the default branch. The enforced boundary is the runner group, which admits only
 // modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main.
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
-export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
+export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
 
