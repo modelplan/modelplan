@@ -151,4 +151,177 @@ func TestKimiLegacyCacheRebuildsWithoutDoubleCount(t *testing.T) {
 	if got := kimiInputTotal(r); got != 17 {
 		t.Fatalf("upgrade double counted or lost history: %d %+v", got, r.Rows)
 	}
+	// A second request of the same size in the same second must still be added
+	// after the upgrade, without reading the old prefix as new usage.
+	f, err := os.OpenFile(wire, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := f.WriteString(strings.Replace(kimiLegacyRecord(at, 10, 2, 5, 1), `"m"`, `"m2"`, 1))
+	if err := f.Close(); err != nil || writeErr != nil {
+		t.Fatalf("append: %v, close: %v", writeErr, err)
+	}
+	r = RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(2*time.Hour))
+	if got := kimiInputTotal(r); got != 27 {
+		t.Fatalf("upgrade followed by append: got %d, want 27", got)
+	}
+}
+
+func TestKimiLegacyCacheRetainsUncoveredFiles(t *testing.T) {
+	for _, remaining := range []string{"removed", "partial", "rescanned"} {
+		t.Run(remaining, func(t *testing.T) {
+			a := historyTestAccess(t)
+			root, cache := t.TempDir(), t.TempDir()
+			at := testNow.Add(-2 * time.Hour)
+			gone := filepath.Join(root, "grp/gone/wire.jsonl")
+			live := filepath.Join(root, "grp/live/wire.jsonl")
+			fixtureFile(t, gone, kimiLegacyRecord(at, 10, 2, 5, 1))
+			want := int64(10)
+			if remaining != "removed" {
+				fixtureFile(t, live, kimiLegacyRecord(at, 7, 1, 0, 0))
+				want += 7
+			}
+			if r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow); kimiInputTotal(r) != want {
+				t.Fatalf("seed total: got %d, want %d", kimiInputTotal(r), want)
+			}
+			s := historyReadState(cache, "kimi", a)
+			s.KimiDecoder = 0
+			old := s.Entries
+			s.Entries = map[string]historyStored{}
+			var liveID, goneID string
+			for _, entry := range old {
+				s.Entries["legacy-"+entry.File] = entry
+				if *entry.Input == 10 {
+					goneID = "legacy-" + entry.File
+				} else {
+					liveID = "legacy-" + entry.File
+				}
+			}
+			if !historySave(historyPath(cache, "kimi", a), s) {
+				t.Fatal("write legacy cache")
+			}
+			if err := os.Remove(gone); err != nil {
+				t.Fatal(err)
+			}
+			if remaining == "partial" {
+				fixtureFile(t, live, kimiLegacyRecord(at, 7, 1, 0, 0)+"{broken\n")
+			} else if remaining == "rescanned" {
+				fixtureFile(t, live, kimiLegacyRecord(at, 7, 1, 0, 0)+kimiLegacyRecord(at.Add(time.Minute), 3, 1, 0, 0))
+				want += 3
+			}
+			now := testNow.Add(time.Hour)
+			RefreshHistory(context.Background(), "kimi", root, cache, a, now)
+			if got := kimiInputTotal(ReadHistoryCache(cache, "kimi", a, now)); got != want {
+				t.Fatalf("persisted total after migration: got %d, want %d", got, want)
+			}
+			migrated := historyReadState(cache, "kimi", a)
+			if _, kept := migrated.Entries[goneID]; !kept {
+				t.Fatal("removed source's cached turn was replaced")
+			}
+			if _, kept := migrated.Entries[liveID]; liveID != "" && kept != (remaining == "partial") {
+				t.Fatalf("live source's old key kept = %t after %s rescan", kept, remaining)
+			}
+			if remaining == "partial" {
+				fixtureFile(t, live, kimiLegacyRecord(at, 7, 1, 0, 0)+kimiLegacyRecord(at.Add(time.Minute), 3, 1, 0, 0))
+				r := RefreshHistory(context.Background(), "kimi", root, cache, a, now.Add(time.Hour))
+				if got := kimiInputTotal(r); got != 20 {
+					t.Fatalf("replay after repair: got %d, want 20", got)
+				}
+			}
+		})
+	}
+}
+
+func TestKimiSameSecondSameSizeTurnsStayDistinct(t *testing.T) {
+	for _, store := range []string{"legacy", "code"} {
+		t.Run(store, func(t *testing.T) {
+			a := historyTestAccess(t)
+			root, cache := t.TempDir(), t.TempDir()
+			at := testNow.Add(-time.Hour)
+			for _, session := range []string{"session_1", "session_2"} {
+				if store == "legacy" {
+					fixtureFile(t, filepath.Join(root, "wd_proj_abc", session, "wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+				} else {
+					wire := strings.Replace(kimiCodeWire, "session_1", session, 1)
+					fixtureFile(t, filepath.Join(root, wire), kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1))
+				}
+			}
+			r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow)
+			if got := kimiInputTotal(r); got != 20 {
+				t.Fatalf("distinct turns: got %d, want 20", got)
+			}
+		})
+	}
+}
+
+func TestKimiCrossStoreTurnsMatchOneForOne(t *testing.T) {
+	for _, extra := range []string{"legacy", "code"} {
+		t.Run(extra, func(t *testing.T) {
+			a := historyTestAccess(t)
+			legacy, code, cache := t.TempDir(), t.TempDir(), t.TempDir()
+			root := strings.Join([]string{legacy, code}, string(os.PathListSeparator))
+			at := testNow.Add(-time.Hour)
+			line := kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1)
+			fixtureFile(t, filepath.Join(legacy, "grp/ses/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+			fixtureFile(t, filepath.Join(code, kimiCodeWire), line)
+			r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow)
+			if got := kimiInputTotal(r); got != 10 || len(r.Rows) != 1 || r.Rows[0].Model != "k3" {
+				t.Fatalf("one migrated turn: got %d, want 10 attributed to k3: %+v", got, r.Rows)
+			}
+			if extra == "legacy" {
+				fixtureFile(t, filepath.Join(legacy, "grp/other/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+			} else {
+				// Same timestamp, same model, same file, two distinct records.
+				fixtureFile(t, filepath.Join(code, kimiCodeWire), line+line)
+			}
+			r = RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(time.Hour))
+			if got := kimiInputTotal(r); got != 20 {
+				t.Fatalf("one pair and one independent turn: got %d, want 20", got)
+			}
+			var named int64
+			for _, row := range r.Rows {
+				if row.Model == "k3" {
+					named = *row.Input
+				}
+			}
+			want := int64(10)
+			if extra == "code" {
+				want = 20
+			}
+			if named != want {
+				t.Fatalf("Kimi Code model attribution: got %d, want %d", named, want)
+			}
+		})
+	}
+}
+
+func TestKimiVersionOneCachePairsRetainedTurnAcrossStores(t *testing.T) {
+	a := historyTestAccess(t)
+	code, legacy, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	root := strings.Join([]string{code, legacy}, string(os.PathListSeparator))
+	at := testNow.Add(-2 * time.Hour)
+	wire := filepath.Join(code, kimiCodeWire)
+	fixtureFile(t, wire, kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1))
+	if r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow); kimiInputTotal(r) != 10 {
+		t.Fatalf("seed Code cache: %+v", r)
+	}
+	s := historyReadState(cache, "kimi", a)
+	s.KimiDecoder = 1
+	for id, entry := range s.Entries {
+		delete(s.Entries, id)
+		s.Entries["version-one-key"] = historyStored{
+			File: entry.File, At: entry.At, CapturedAt: entry.CapturedAt, Model: entry.Model, HistoryCounts: entry.HistoryCounts,
+		}
+	}
+	if !historySave(historyPath(cache, "kimi", a), s) {
+		t.Fatal("write version-one cache")
+	}
+	if err := os.Remove(wire); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(legacy, "grp/ses/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+	r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(time.Hour))
+	if got := kimiInputTotal(r); got != 10 || len(r.Rows) != 1 || r.Rows[0].Model != "k3" {
+		t.Fatalf("retained Code copy: got %d, want 10 attributed to k3: %+v", got, r.Rows)
+	}
 }

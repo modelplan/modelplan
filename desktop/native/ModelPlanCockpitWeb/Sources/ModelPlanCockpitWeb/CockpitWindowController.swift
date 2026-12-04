@@ -713,7 +713,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var verificationRackMask: CGRect? { (rack.panel?.contentView as? CockpitRackView)?.maskedOut }
     /// b7-owner-15: the rack's hidden-region polygon in its flipped view coordinates.
     public var verificationRackMaskOutline: [CGPoint]? { (rack.panel?.contentView as? CockpitRackView)?.maskedOutline }
-    /// D430/D439/D447: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
+    /// D430/D439/D538: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
     public var verificationBoom: (pose: CockpitDockingBoom.Pose?, clampTarget: CGFloat) { (rack.pose, clampTarget()) }
     /// Every ignition change sent to the page, in order.
     public var verificationIgnition: ((Bool) -> Void)?
@@ -1965,8 +1965,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
           [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
     if let requested = anchor() {
-      // D447: only the real status item's width counts toward the boom's widest width.
-      if icon == requested { CockpitLaunchRack.statusWidths.observe(icon.width) }
       return icon == requested ? icon : nil
     }
     guard let screen = screens().first(where: { $0.visibleFrame == usable }),
@@ -2124,7 +2122,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
-    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.hullBottomInset ?? 0)
+    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.flameOnlyInset ?? 0)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif
@@ -2791,7 +2789,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // The lug is part of the canopy frame: drawn at the attach point only while the cockpit is attached at home (or held
     // there while the clamp releases it). A prewarmed (never shown) page has no rack on screen.
     // D378: under a hidden status item the boom hangs from the menu-bar edge anchor at that anchor's own width, so its
-    // left side stays on the notch's right edge (the widest real status width, D447, is for a visible item).
+    // left side stays on the notch's right edge. D538 sets a fixed width for a visible item.
     let icon = (rackExtension > 0 || clampClosure > 0) && shown ? rackIcon() : nil
     rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, outline: outline, line: line,
                 slide: rackExtension, closure: clampClosure, lugShown: home)

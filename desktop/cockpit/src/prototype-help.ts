@@ -19,6 +19,7 @@ const notes:ReadonlyArray<readonly [string,string]>=[
  ['.lb-other','host.helpNote12'],
  ['.dk-fad','host.helpNote13'],
  ['.fd-indicator','host.helpNote17'],
+ ['.qtime','host.helpNote18'],
  ['.mfd-pk','host.helpNote14'],
  ['.ck-tape','host.helpNote15'],
  ['.ck-base .bz-line','host.helpNote16']
