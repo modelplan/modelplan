@@ -543,7 +543,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let schedule: CockpitArm
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
-         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
+         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },

@@ -208,4 +208,21 @@ import XCTest
     page.open()
     XCTAssertEqual(activations, 1, "already active: nothing more")
   }
+
+  /// b9-owner-81 (owner correction): the cockpit was closed, another app is frontmost, and the menu bar icon opens it:
+  /// the open activates the app before ordering the window front, attached or detached, like the red button's press.
+  func testColdOpenWhileAnotherAppIsActiveActivatesBeforeFront() throws {
+    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
+    for detached in [false, true] {
+      let session = CockpitShellSession(); session.detached = detached
+      let page = try page(session: session, click: nil)
+      var active = false, activations = 0
+      page.verificationApplicationActive = { active }
+      page.verificationActivateApplication = { active = true; activations += 1 }
+      page.prewarm(); detachSyntheticLoad(page)
+      page.open()
+      XCTAssertEqual(activations, 1, "cold open (detached: \(detached)) activates the inactive app")
+      page.discard()
+    }
+  }
 }
