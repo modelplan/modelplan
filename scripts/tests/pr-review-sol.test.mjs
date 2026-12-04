@@ -9,7 +9,7 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
-import { PR_REVIEW_SOL_PATH, prReviewSolProblems, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import { PR_REVIEW_SOL_PATH, prReviewSolProblems, requiresMainGate, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
 import * as A from "../pr-review/app.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1653,4 +1653,33 @@ test("the pr-review environment and the reviewer App credentials stay in main-on
     const p = `.github/workflows/${f}`;
     assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
   }
+});
+
+
+test("macrevb-1478-1: the main-only gate must be required (not mentioned) and every pr-review job uses the plain form", () => {
+  const G = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+  const head = "name: x\non:\n  schedule:\n    - cron: '0 * * * *'\n  workflow_dispatch:\npermissions: {}\njobs:\n";
+  const job = (name, cond, env = "environment: pr-review", extra = "") => `  ${name}:\n${cond === null ? "" : `    if: ${cond}\n`}${extra}    runs-on: ubuntu-24.04\n    ${env}\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n        with:\n          ref: main\n          persist-credentials: false\n`;
+  const control = head + job("a", G);
+  const p = ".github/workflows/x.yml";
+  assert.deepEqual(workflowProblems(control, p), [], "plain main-only control");
+  const bad = [
+    ["mentions but does not require (||)", head + job("a", `(${G}) || true`)],
+    ["mentions but does not require (|| after)", head + job("a", `${G} || github.event_name == 'schedule'`)],
+    ["negated", head + job("a", `!(${G})`)],
+    ["inside a nested or", head + job("a", `(${G} || true) && true`)],
+    ["object form beside a plain job", head + job("a", G) + job("b", G, "environment:\n      name: pr-review")],
+    ["flow form beside a plain job", head + job("a", G) + job("b", G, "environment: { name: pr-review }")],
+    ["quoted beside a plain job", head + job("a", G) + job("b", G, 'environment: "pr-review"')],
+    ["child runs when the gated parent is skipped", head + job("gate", G, "environment: other-env-not-used") .replace("    environment: other-env-not-used\n", "") + job("a", "always()", "environment: pr-review", "    needs: gate\n")],
+  ];
+  for (const [what, text] of bad) assert.ok(workflowProblems(text, p).length > 0, what);
+  // A child that inherits the gate without a status function stays accepted (pr-review-sol.yml's review job).
+  const inherit = head + job("gate", G).replace("    environment: pr-review\n", "") + job("a", "needs.gate.outputs.pr != ''", "environment: pr-review", "    needs: gate\n");
+  assert.deepEqual(reviewerCredentialProblems(inherit, p), []);
+  assert.equal(requiresMainGate(`if: >- (vars.M == 'a' || vars.M == 'b') && ${G} && (x || y)`), true);
+  assert.equal(requiresMainGate("if: ${{ false }}"), true);
+  assert.equal(requiresMainGate(`if: ${G} || x`), false);
+  assert.equal(requiresMainGate(`if: x && (${G})`), false, "a parenthesised gate is not a top-level conjunct");
+  assert.equal(requiresMainGate(`if: 'a || b' == x && ${G}`), true, "|| inside a string literal is not an operator");
 });

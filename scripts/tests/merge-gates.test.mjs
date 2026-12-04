@@ -2725,8 +2725,33 @@ test("WP4: App reviews that are stale, mismatched, non-counting or from anyone e
 
 test("WP4: the probe re-evaluates on the App's review; the probe itself stays logic-free", () => {
   const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
-  assert.match(probe, /github\.event\.review\.user\.login == 'modelplan-reviewer\[bot\]' && contains\(github\.event\.review\.body, 'REVIEWER-APP:'\)/);
   assert.match(probe, /^permissions: \{\}$/m);
   assert.deepEqual(workflowProblems(probe, ".github/workflows/merge-gates-probe.yml"), []);
   assert.deepEqual(R.REVIEWER_APP, { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot", appId: 6050054 });
+});
+
+
+// macrevb-1478-2: the probe's condition, evaluated as GitHub would, signals every App review event (submit, an edit that removes
+// the marker, a dismissal), and the evaluator then drops a withdrawn approval.
+function probeIf(ctx) {
+  const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
+  let expr = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(probe)[1].split("\n").map((l) => l.trim()).join(" ").trim();
+  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\bgithub\./g, "ctx.github.");
+  const contains = (a, b) => String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
+  return new Function("ctx", "contains", `return (${expr});`)(ctx, contains);
+}
+test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
+  const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
+  const body = `REVIEWER-APP: merge @ ${H} (ghsol)\n\nReview record: x`;
+  const submitted = { user: APP_BOT, state: "APPROVED", commit_id: H, body, submitted_at: at() };
+  const edited = { ...submitted, body: "withdrawn" };
+  const dismissed = { ...submitted, state: "DISMISSED" };
+  assert.equal(probeIf(ev(submitted)), true, "submit");
+  assert.equal(probeIf(ev(edited, { body: { from: body } })), true, "edit removing the marker");
+  assert.equal(probeIf(ev(dismissed)), true, "dismissal");
+  assert.equal(probeIf(ev({ ...edited, user: { login: "someone", id: 4 } })), false, "a stranger's review starts no job");
+  assert.equal(probeIf({ github: { event_name: "pull_request", event: {} } }), true);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [submitted] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [edited] }).state, R.PENDING, "the edited review no longer contributes a verdict");
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [dismissed] }).state, R.PENDING);
 });

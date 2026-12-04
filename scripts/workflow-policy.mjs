@@ -106,6 +106,34 @@ const SOL_SECRET_STEPS = Object.freeze({
 export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch", "schedule"]);
 const MAIN_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
 const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/im;
+// The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
+// or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
+export function topConjuncts(cond) {
+  let s = String(cond ?? "").replace(/^if:\s*/, "").replace(/^[>|][-+]?\s*/, "").trim();
+  const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
+  if (wrapped) s = wrapped[1].trim();
+  if (s.includes("${{")) return null;
+  const out = [];
+  let depth = 0, quote = false, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { if (ch === "'") { if (s[i + 1] === "'") i++; else quote = false; } continue; }
+    if (ch === "'") quote = true;
+    else if (ch === "(") depth++;
+    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (depth === 0 && s.startsWith("||", i)) return null;
+    else if (depth === 0 && s.startsWith("&&", i)) { out.push(s.slice(start, i).trim()); start = i + 2; i++; }
+  }
+  if (quote || depth !== 0) return null;
+  out.push(s.slice(start).trim());
+  return out.map((c) => c.replace(/\s+/g, " "));
+}
+export function requiresMainGate(cond) {
+  const c = topConjuncts(cond);
+  if (!c) return false;
+  if (c.length === 1 && c[0] === "false") return true;
+  return MAIN_GATE.split(" && ").every((part) => c.includes(part));
+}
 export function reviewerCredentialProblems(text, path = "") {
   const problems = new Set();
   const dec = decodedVariant(text);
@@ -123,7 +151,24 @@ export function reviewerCredentialProblems(text, path = "") {
   const keys = onKeys(text);
   if (!keys.length || keys.some((k) => !PR_REVIEW_ENV_TRIGGERS.includes(k))) problems.add("a workflow naming the pr-review environment may start only from workflow_run, workflow_dispatch or schedule");
   const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
-  if (!envJobs.length) problems.add("the pr-review environment is named only as a job's plain 'environment: pr-review'");
+  // macrevb-1478-1: EVERY job naming the environment uses the plain form (so the gate checks below see it): no object form
+  // ({name: pr-review} or a name: line), no quoted spelling, in any job, beside a plain one or not.
+  const plain = "the pr-review environment is named only as a job's plain 'environment: pr-review'";
+  if (!envJobs.length) problems.add(plain);
+  for (const t of [text, dec]) if (/^\s*(?:-\s*)?environment\s*:\s*(?:\{|["'])|^\s*(?:-\s*)?environment\s*:\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)
+    && /pr-review/i.test(t)) {
+    // An environment written in any other form, in a file that names pr-review: refused unless the YAML view proves it is not pr-review.
+    const other = [...t.matchAll(/^ {4}environment:(.*)$/gm)].filter((m) => m[1].trim() !== "pr-review");
+    if (other.length || /^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)) problems.add(plain);
+  }
+  if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") {
+    const want = Object.entries(parsed.doc.jobs).filter(([, job]) => {
+      const e = job?.environment;
+      const n = typeof e === "string" ? e : e && typeof e === "object" ? e.name : null;
+      return typeof n === "string" && /pr-review/i.test(n);
+    }).map(([k]) => k).sort().join(",");
+    if (want !== envJobs.map((j) => j.name).sort().join(",")) problems.add(plain);
+  }
   // The job's if: with its continuation lines (a folded >- block), joined; a disabled job (if: ${{ false }}) never runs.
   const ifText = (j) => {
     const i = j.lines.findIndex((l) => /^ {4}if:/.test(l));
@@ -132,11 +177,15 @@ export function reviewerCredentialProblems(text, path = "") {
     for (const l of j.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
     return out.map((l) => l.trim()).join(" ");
   };
-  const gated = (j) => ifText(j).includes(MAIN_GATE) || ifText(j) === "if: ${{ false }}";
+  // macrevb-1478-1: the gate must be REQUIRED, not merely mentioned: both of its comparisons are top-level conjuncts of the job's
+  // condition (no top-level ||), or the job is disabled (${{ false }}). A job that inherits the gate from the job it needs must not
+  // run when that job was skipped: no status function (always(), failure(), cancelled(), success() widening) in its own condition.
+  const gated = (j) => requiresMainGate(ifText(j));
+  const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/;
   for (const j of envJobs) {
     const need = /^ {4}needs: ([\w-]+)\s*$/.exec(j.lines.find((l) => /^ {4}needs:/.test(l)) ?? "")?.[1];
     const parent = need ? jobBlocks(text).find((x) => x.name === need) : null;
-    if (!gated(j) && !(parent && gated(parent))) problems.add(`job ${j.name} uses the pr-review environment without the main-only gate (${MAIN_GATE})`);
+    if (!gated(j) && !(parent && gated(parent) && !STATUS_FN.test(ifText(j)))) problems.add(`job ${j.name} uses the pr-review environment without requiring the main-only gate (${MAIN_GATE})`);
   }
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.add("a workflow naming the pr-review environment checks out main only");
