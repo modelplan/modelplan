@@ -71,7 +71,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || vars.MAC_CI_NONGUI == 'enabled') }}
     # Runs in the pinned trusted-mac.yml (docs/mac-ci.md): the ordinary owner Macs with MAC_CI_NONGUI=enabled,
     # hosted macos-15 otherwise.
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cb9ba0ce14f3baaf4aa4ff65da21795413d41833
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f0f9962dae3afc85bddfa02a374847d7b0230dfa
     with:
       task: u11-native
       os: macos-15
