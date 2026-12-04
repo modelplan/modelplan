@@ -1,0 +1,1 @@
+When Antigravity is not running, a refresh you start yourself now asks the standalone `agy` CLI (1.5.22 or newer) for your quota. It never runs from the background poll, never opens a browser, does not let `agy` update itself, and keeps a reading only if `agy` reports that no conversation was started. The reading says it came from the agy CLI and when you last checked.

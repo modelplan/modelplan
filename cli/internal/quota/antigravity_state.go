@@ -46,6 +46,10 @@ type AntigravityResult struct {
 	ObservedAt    time.Time `json:"observedAt,omitempty"`
 	NextAttemptAt time.Time `json:"nextAttemptAt,omitempty"`
 	Reading       *Account  `json:"reading,omitempty"`
+	// Route: which source produced Reading, "language_server" or "agy_cli" (D563 fallback).
+	Route string `json:"route,omitempty"`
+	// AgyCheckedAt: the last refresh the user asked for that consulted the agy CLI.
+	AgyCheckedAt time.Time `json:"agyCheckedAt,omitempty"`
 }
 type antigravityState struct {
 	ErrorCode       string         `json:"errorCode,omitempty"`
@@ -57,6 +61,7 @@ type antigravityState struct {
 	LoginGeneration string         `json:"loginGeneration,omitempty"`
 	GoodGeneration  string         `json:"goodGeneration,omitempty"`
 	Good            *codexbarEntry `json:"lastGood,omitempty"`
+	AgyCheckedAt    time.Time      `json:"agyCheckedAt,omitempty"`
 }
 
 func antigravityStatePath(cache string) string {
@@ -175,6 +180,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 		r.ErrorCode = ReaderErrorCode(s.ErrorCode)
 	}
 	r.NextAttemptAt = s.NextAt
+	r.AgyCheckedAt = s.AgyCheckedAt
 	// A last-good reading belongs only to its capture generation. Cache-only
 	// requests for a new generation must not expose the preceding login's quota.
 	// Older unbound cache entries remain usable only by the legacy empty scope.
@@ -193,6 +199,10 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 			if w.ResetsAt == nil || w.ResetsAt.After(now) {
 				a.Windows = append(a.Windows, w)
 			}
+		}
+		r.Route = "language_server"
+		if s.Good.Source == "cli" {
+			r.Route = "agy_cli"
 		}
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
@@ -291,6 +301,15 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	}
 	antigravityAttempts.Store(cache, now)
 	e := fetchAntigravity(ctx, nil, "local", "", now)
+	// D563: the standalone agy CLI only when no language server produced figures, and only on a refresh
+	// the user asked for (never the background poll). Its failure keeps the language server's reason
+	// (Pulse@7e248229 AntigravityCLIUsage.swift:weigh).
+	if e.Status != "ok" && IsManualRefresh(ctx) && ctx.Err() == nil {
+		s.AgyCheckedAt = now.UTC()
+		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
+			e = got
+		}
+	}
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
