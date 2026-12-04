@@ -7,7 +7,10 @@
 # required job fails it; anything still undecided at the deadline fails it (scripts/ci-ok/judge.mjs).
 # Shadow: neither check is in the ruleset, modelplan-gates stays, and rules.mjs never waits for or reads these runs.
 # vars.CI_OK_MODE=enforce makes a failing verdict fail the job; otherwise the verdict is an annotation and the job is green.
-# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 50.
+# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout (owner D558): enforcement needs only (a) the canary
+# drills run once on a test branch (a red combined SHA, a cancelled required job, a missing required job and an unexpectedly
+# skipped tail leg each block; an out-of-scope change reports green) and (b) 10 consecutive queue groups where both checks agree
+# with modelplan-gates; then CI_OK_MODE=enforce and both checks join the ruleset beside modelplan-gates.
 # The scripts come from the default branch (like merge-gates.yml), never from the change under test.
 name: ci-ok
 on:

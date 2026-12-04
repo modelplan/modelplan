@@ -2,9 +2,11 @@
 // WP3 shadow evidence: does the pair linux-ok + mac-ok agree with modelplan-gates on the same commit?
 //
 //   node scripts/ci-ok/compare.mjs --sha <sha> [--sha <sha> ...]     given commits (PR heads or merge-group commits)
-//   node scripts/ci-ok/compare.mjs --groups 50                       the newest 50 merge-group commits ci-ok.yml judged
+//   node scripts/ci-ok/compare.mjs --groups [n]                      the newest n (default 10) merge-group commits ci-ok.yml judged
 // Env GITHUB_TOKEN (or GH_TOKEN), GITHUB_REPOSITORY (default modelplan/modelplan). One JSON line per commit, then a
-// summary line; exit 1 when any decided commit disagrees. The verdicts are read from the "ci-ok verdict" annotation of each
+// summary line (with consecutiveAgree: agreeing commits counted from the newest until the first that is not); exit 1 when
+// any decided commit disagrees. Rollout (owner D558): enforcement needs consecutiveAgree >= ENFORCE_AFTER_GROUPS over queue
+// groups plus the canary drills run once on a test branch. The verdicts are read from the "ci-ok verdict" annotation of each
 // check run (shadow mode keeps the check itself green), the gate from the commit's latest modelplan-gates status.
 //
 // modelplan-gates also judges reviews and paperwork, so a gate failure is not always a CI failure. Its description names
@@ -15,6 +17,8 @@ import { pathToFileURL } from "node:url";
 import { parseVerdict, VERDICT_TITLE } from "./judge.mjs";
 
 const CHECK_NAMES = ["linux-ok", "mac-ok"];
+// Owner D558 (minimal shadow): consecutive agreeing queue groups needed before enforcement (was 50).
+export const ENFORCE_AFTER_GROUPS = 10;
 const GATE = "modelplan-gates";
 
 // gate: {state, description} or null; verdicts: {"linux-ok": {state, why} | null, "mac-ok": ...}.
@@ -85,19 +89,21 @@ async function main() {
   let shas = argv.flatMap((a, i) => (a === "--sha" ? [argv[i + 1]] : []));
   const gi = argv.indexOf("--groups");
   if (gi >= 0) {
-    const n = Number(argv[gi + 1]) || 50;
+    const n = Number(argv[gi + 1]) || ENFORCE_AFTER_GROUPS;
     const runs = await api.all("/actions/workflows/ci-ok.yml/runs?event=merge_group&status=completed", "workflow_runs", 20 * n);
     shas = [...new Set(runs.map((r) => r.head_sha))].slice(0, n);
   }
   if (!shas.length || shas.some((s) => !/^[0-9a-f]{40}$/.test(s ?? ""))) { console.error("usage: compare.mjs --sha <40-hex sha> ... | --groups <n>"); process.exit(2); }
   const tally = {};
+  let consecutiveAgree = 0, streak = true;
   for (const sha of shas) {
     const [gate, verdicts] = await Promise.all([gateAt(api, sha), verdictsAt(api, sha)]);
     const c = compareVerdicts(gate, verdicts);
     tally[c.direction] = (tally[c.direction] ?? 0) + 1;
+    if (streak && c.agree === true) consecutiveAgree++; else streak = false;
     console.log(JSON.stringify({ sha, ...c, linux: verdicts["linux-ok"], mac: verdicts["mac-ok"] }));
   }
-  console.log(JSON.stringify({ commits: shas.length, ...tally }));
+  console.log(JSON.stringify({ commits: shas.length, consecutiveAgree, enforceAfter: ENFORCE_AFTER_GROUPS, ready: consecutiveAgree >= ENFORCE_AFTER_GROUPS, ...tally }));
   if (tally.lax || tally.strict) process.exitCode = 1;
 }
 

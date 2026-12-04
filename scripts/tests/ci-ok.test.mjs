@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import { CHECKS, FAILURE, PENDING, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, parseVerdict, requiredQueue, settle, verdictLine } from "../ci-ok/judge.mjs";
-import { compareVerdicts } from "../ci-ok/compare.mjs";
+import { ENFORCE_AFTER_GROUPS, compareVerdicts } from "../ci-ok/compare.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const wfDir = join(root, ".github/workflows");
@@ -208,6 +208,10 @@ test("verdict lines round-trip", () => {
   const line = verdictLine({ check: "mac-ok", state: "failure", sha: G, mode: "shadow", why: "group failed:\nnative" });
   assert.deepEqual(parseVerdict(line), { check: "mac-ok", state: "failure", sha: G, mode: "shadow", why: "group failed: native" });
   assert.equal(parseVerdict("mac-ok success sha=short mode=shadow: x"), null);
+});
+
+test("D558: enforcement follows 10 agreeing queue groups", () => {
+  assert.equal(ENFORCE_AFTER_GROUPS, 10);
 });
 
 test("compareVerdicts separates review-only gate failures from lax and strict disagreements", () => {
