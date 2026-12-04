@@ -88,6 +88,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/workflow-policy.test.mjs
+      - name: "source-policy: auto-merge on approval tests (WP5)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/auto-merge.test.mjs
       - name: "source-policy: mac-compile plan tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-plan.test.mjs
@@ -118,6 +121,9 @@ jobs:
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
+      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/ci-ok.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs
