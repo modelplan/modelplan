@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/readers/readertest"
 )
 
@@ -94,5 +96,31 @@ func TestCopilotLoginCancelAndOffline(t *testing.T) {
 	off := CopilotLoginHandlers(CopilotLoginConfig{Offline: true, Client: &http.Client{Transport: rec}, Admitted: func() bool { return true }})
 	if r := copilotLoginCall(t, off, "copilotlogin/start", ""); r.Outcome != wire.CopilotLoginUnavailable || len(rec.Requests()) != 1 {
 		t.Fatal("offline engine started a sign-in")
+	}
+}
+
+// D563: the broker asks the app for the Copilot token only under the device-login scope's own
+// Keychain choice; without it the reader gets a closed status and no operation is opened.
+func TestCredentialBrokerCopilotNeedsTheDeviceLoginChoice(t *testing.T) {
+	asked := 0
+	b := &CredentialBroker{
+		PathsFor: func(consent.Admission) quota.Paths {
+			return quota.Paths{ReaderAccess: &quota.ReaderAccess{Grants: map[string]quota.ReaderGrant{"copilot": {SavedLogin: true, Generation: "g"}}}}
+		},
+		Request: func(_ context.Context, need CredentialNeed) (wire.CredentialResult, error) {
+			asked++
+			if need.Provider != "copilot" || need.Scope != consent.ScopeCopilotAccountUsageDeviceLogin || need.Interactive {
+				t.Errorf("need %+v", need)
+			}
+			return wire.CredentialResult{}, nil
+		},
+	}
+	p := b.Paths(consent.Admission{})
+	g, ok := p.ReaderAccessGrant("copilot")
+	if !ok || g.Credential == nil {
+		t.Fatal("copilot grant has no credential callback")
+	}
+	if value, status := g.Credential(context.Background()); value != nil || status != "app_required" || asked != 0 {
+		t.Fatalf("token requested without the scope's Keychain choice: %q %d", status, asked)
 	}
 }

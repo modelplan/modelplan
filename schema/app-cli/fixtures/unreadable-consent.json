@@ -53,6 +53,17 @@
     },
     {
       "cleanupPending": false,
+      "defaultCheck": false,
+      "detected": true,
+      "keychain": "unset",
+      "retired": false,
+      "route": "device_login_api",
+      "scope": "copilot.account_usage.device_login",
+      "state": "unset",
+      "tool": "copilot"
+    },
+    {
+      "cleanupPending": false,
       "defaultCheck": true,
       "detected": true,
       "keychain": null,
