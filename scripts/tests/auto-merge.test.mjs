@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { decide, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
+import os from "node:os";
+import path from "node:path";
 import { autoMergeProblems, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
 
 const REPO = "modelplan/modelplan";
@@ -266,6 +268,34 @@ test("the condition is read from the parsed job if:, not from inactive text", ()
   // if: removed, the expressions kept in a step name
   const named = text.replace(m[0], "").replace(/^( +)- name: (.*)$/m, (_, i, n) => i + "- name: " + JSON.stringify(n + " " + needles));
   assert.ok(autoMergeProblems(named).some((p) => /job condition/.test(p)));
+});
+
+// Hosted runner images have no PyYAML: parseWorkflowYaml reports "unavailable" and the text fallback must read the folded if:.
+function withoutPyYaml(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nopyyaml-"));
+  fs.writeFileSync(path.join(dir, "python3"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, REQ: process.env.MODELPLAN_REQUIRE_YAML };
+  process.env.PATH = dir + path.delimiter + saved.PATH;
+  delete process.env.MODELPLAN_REQUIRE_YAML;
+  try { return fn(); } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.REQ !== undefined) process.env.MODELPLAN_REQUIRE_YAML = saved.REQ;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("without PyYAML the real workflow's folded if: still satisfies the condition rule", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  assert.deepEqual(withoutPyYaml(() => autoMergeProblems(text)), []);
+});
+
+test("without PyYAML a removed or weakened condition is still refused", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  const m = text.match(/^    if: >-\n(?:      .*\n)+/m);
+  assert.ok(m, "job if: block");
+  assert.ok(withoutPyYaml(() => autoMergeProblems(text.replace(m[0], ""))).some((p) => /job condition/.test(p)));
+  assert.ok(withoutPyYaml(() => autoMergeProblems(text.replace("github.actor_id == '11829005'", "true"))).some((p) => /actor_id/.test(p)));
+  assert.ok(withoutPyYaml(() => autoMergeProblems(text.replace(m[0], "    # " + m[0].replace(/\n\s*/g, " ") + "\n"))).some((p) => /job condition/.test(p)));
 });
 
 test("upstream error text never reaches the log: only fixed codes", async () => {

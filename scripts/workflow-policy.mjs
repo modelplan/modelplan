@@ -63,6 +63,20 @@ export function mergeGatesProblems(text) {
 // only from events that run main's definition (workflow_run after merge-gates, schedule, workflow_dispatch), on a
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
+// Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
+// continuation line, so a folded or literal block (`if: >-`) or a plain multi-line scalar is read whole. Comments, steps
+// and other keys end the value; a blank line stays inside a block scalar.
+export function jobIfText(lines) {
+  const out = [];
+  let on = false;
+  for (const l of lines) {
+    if (/^ {4}if:/.test(l)) { on = true; out.push(l); continue; }
+    if (!on) continue;
+    if (l.trim() === "" || /^ {5,}\S/.test(l)) { if (!/^\s*#/.test(l)) out.push(l); continue; }
+    on = false;
+  }
+  return out.join("\n");
+}
 export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
 export const AUTO_MERGE_TRIGGERS = Object.freeze(["workflow_run", "schedule", "workflow_dispatch"]);
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
@@ -78,7 +92,7 @@ export function autoMergeProblems(text) {
   let cond;
   const parsed = parseWorkflowYaml(text);
   if (parsed.error) problems.push("auto-merge-on-approval.yml requires a valid parsed YAML document");
-  if (parsed.unavailable || parsed.error) cond = jobBlocks(text).map((j) => j.lines.filter((l) => /^ {4}if:/.test(l)).join("\n")).join("\n");
+  if (parsed.unavailable || parsed.error) cond = jobBlocks(text).map((j) => jobIfText(j.lines)).join("\n");
   else {
     const jobs = parsed.doc?.jobs && typeof parsed.doc.jobs === "object" && !Array.isArray(parsed.doc.jobs) ? Object.values(parsed.doc.jobs) : [];
     const bearing = jobs.filter((job) => job && typeof job === "object" && strings(job).some((s) => s.includes("secrets.")));
