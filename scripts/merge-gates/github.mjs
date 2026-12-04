@@ -23,7 +23,9 @@ export function client({ token, repo, api = "https://api.github.com" }) {
         }
         throw new Error(`${method} ${path}: HTTP ${r.status} ${text}`);
       }
-      return { json: r.status === 204 ? null : await r.json(), link: r.headers.get("link") ?? "" };
+      // An empty body (a 201/202 with no content) is accepted, as 204 is; a non-empty one must be JSON.
+      const text = r.status === 204 ? "" : await r.text();
+      return { json: text.trim() ? JSON.parse(text) : null, link: r.headers.get("link") ?? "" };
     }
   }
   // Immutable reads (a commit by sha, a file at a sha, annotations) are fetched once per process.
