@@ -81,29 +81,45 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
         XCTAssertFalse(line.text.chinese.contains("未登录"))
     }
 
-    /// macrevb-1407-2 ruling: the Settings Antigravity action, from the row's own fix (`rowEntry`) through the Settings
-    /// launcher (`SubscriptionFixLauncher.restart`, what `performFix` runs for `.restartTool`), really quits the running
-    /// app, waits for it to exit and opens it again; an app that is not running is opened; one that will not quit is
-    /// never reopened and the row says so.
-    @MainActor func testRestartActionQuitsAndReopensAntigravity() async throws {
+    /// macrevb-1407-2 ruling, through the production path: the Settings window's Antigravity row shows "Restart Antigravity";
+    /// pressing that row's own button (the action the view runs for `.restartTool`) quits the running app, waits for it to exit
+    /// and opens it again; an app that is not running is opened; one that will not quit is never reopened and the row says so.
+    /// Only the app lookup and the quit/open operations are fakes; disconnecting the `.restartTool` case from the view fails this.
+    func testPressingTheSettingsRestartButtonQuitsAndReopensAntigravity() async throws {
+        let app = URL(fileURLWithPath: "/Applications/Antigravity.app")
+        for (running, exits, expected, notice) in [
+            (true, true, ["running? Antigravity.app", "quit Antigravity.app", "wait 10s", "open Antigravity.app"], nil),
+            (false, true, ["running? Antigravity.app", "open Antigravity.app"], nil),
+            (true, false, ["running? Antigravity.app", "quit Antigravity.app", "wait 10s"], "The app did not quit. Quit it yourself, then open it again."),
+        ] as [(Bool, Bool, [String], String?)] {
+            let controller = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
+                try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                          allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+            }))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            let fake = FakeApp(running: running, exits: exits)
+            view.restartAppURL = { $0 == "antigravity" ? app : nil }
+            view.restartOps = fake.ops
+            let subscription = SettingsSubscription(id: "antigravity", name: .init("Antigravity", "Antigravity"), source: .unavailable,
+                                                    causeCode: "unsupported_login", tool: "antigravity")
+            view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [subscription], orderedIDs: ["antigravity"], hiddenIDs: [], canSave: true))
+            func all(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { all($0) } }
+            let button = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.fix.antigravity" } as? ConnectionButton)
+            XCTAssertEqual(button.title, "Restart Antigravity"); XCTAssertTrue(button.isEnabled)
+            // The view is offscreen and ConnectionButton.pressed ignores clicks without a visible window by design; run the
+            // button's own production action, as the other row tests do.
+            try XCTUnwrap(button.invoke, "the fix has its production action")()
+            for _ in 0..<40 where fake.log.count < expected.count { try await Task.sleep(for: .milliseconds(25)) }
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(fake.log, expected, "running=\(running) exits=\(exits)")
+            if let notice {
+                XCTAssertTrue(all(view).contains { ($0 as? NSTextField)?.stringValue.contains(notice) == true }, "the row shows the notice")
+            }
+        }
+        // The shared table still says what the button is, and the fixture ties it to the app.
         let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "unsupported_login", tool: "antigravity", toolName: "Antigravity"))
         XCTAssertEqual(row.target, .restartTool)
         XCTAssertEqual(row.action, SettingsText("Restart Antigravity", "重启 Antigravity"))
-        let app = URL(fileURLWithPath: "/Applications/Antigravity.app")
-        var fake = FakeApp(running: true, exits: true)
-        var notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
-        XCTAssertNil(notice)
-        XCTAssertEqual(fake.log, ["running? Antigravity.app", "quit Antigravity.app", "wait 10s", "open Antigravity.app"])
-        fake = FakeApp(running: false, exits: true)
-        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
-        XCTAssertNil(notice)
-        XCTAssertEqual(fake.log, ["running? Antigravity.app", "open Antigravity.app"])
-        fake = FakeApp(running: true, exits: false)
-        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: app, ops: fake.ops)
-        XCTAssertEqual(notice?.english, "The app did not quit. Quit it yourself, then open it again.")
-        XCTAssertFalse(fake.log.contains("open Antigravity.app"))
-        notice = await SubscriptionFixLauncher.restart(tool: "antigravity", appURL: .some(nil), ops: FakeApp(running: true, exits: true).ops)
-        XCTAssertEqual(notice?.english, "Could not find the app on this Mac.")
     }
 }
 

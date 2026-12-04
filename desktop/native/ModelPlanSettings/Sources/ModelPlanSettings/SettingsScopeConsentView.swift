@@ -58,6 +58,10 @@ import ModelPlanWire
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
+    /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
+    var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
+    var restartOps: ToolAppRestart.Ops = ToolAppRestart.live
     /// The accepted rows the key entries last refreshed their status for.
     private var keyStatusRowsRevision = 0
     /// D90: the optional manual key area. Set by the app when the engine supports it.
@@ -947,7 +951,7 @@ import ModelPlanWire
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
-        case .restartTool: return SubscriptionFixLauncher.appURL(for: fix.appTool ?? row.tool) != nil
+        case .restartTool: return restartAppURL(fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
     }
@@ -970,8 +974,9 @@ import ModelPlanWire
                 fixNotices[row.id] = .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。"); render()
             }
         case .restartTool:
+            let tool = fix.appTool ?? row.tool
             Task { @MainActor [weak self] in
-                guard let self, let notice = await SubscriptionFixLauncher.restart(tool: fix.appTool ?? row.tool) else { return }
+                guard let self, let notice = await SubscriptionFixLauncher.restart(tool: tool, appURL: .some(self.restartAppURL(tool)), ops: self.restartOps) else { return }
                 self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
