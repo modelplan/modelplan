@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -580,41 +579,31 @@ var agModelTable = map[string]string{
 	"claude 3.5 sonnet": "claude-3-5-sonnet", "claude 3.5 haiku": "claude-3-5-haiku", "claude 3 opus": "claude-3-opus",
 }
 
-// Model labels are an allow-list (macrevb-1442-2): a label is persisted only when it is a value of the
-// id/display table, an unresolved placeholder or id name, or a provider family word followed solely by
-// version numbers and model-tier words. Vendor free text, with or without hyphens, never qualifies and
-// becomes the generic label (D541).
-var agPlaceholderName = regexp.MustCompile(`^(model_placeholder_m[0-9]{1,6}|antigravity-model-[0-9]{1,6})$`)
-var agFamilyWord = regexp.MustCompile(`^(gemini|claude|gpt|gemma|llama|mistral|deepseek|qwen|grok|kimi|glm)$`)
-var agIDWord = regexp.MustCompile(`^([0-9]+(\.[0-9]+)*b?|flash|pro|lite|thinking|preview|high|medium|low|extra|sonnet|opus|haiku|mini|nano|ultra|oss)$`)
-
+// Model labels are an exact-match allow-list (macrevb-1442-2, final ruling): a label is persisted only
+// when it is a value of the id/display table, a table key written as a provider id, or a fixed name from
+// the id switch. There is no grammar or digit-run predicate; everything else becomes the generic label
+// (D541).
 var agKnownLabels = func() map[string]bool {
 	m := map[string]bool{}
-	for _, v := range agModelTable {
+	for k, v := range agModelTable {
 		m[v] = true
+		if !strings.Contains(k, " ") {
+			m[k] = true
+		}
+	}
+	for fam := range agFlashFamilies {
+		for _, e := range []string{"high", "medium", "low"} {
+			m[fam+"-"+e] = true
+		}
+	}
+	for _, id := range []uint64{246, 312, 313, 329, 330, 281, 282, 290, 291, 333, 334, 340, 341, 342} {
+		m[agModelNameFromID(id)] = true
 	}
 	return m
 }()
 
 // agCanonicalLabel reports whether m is on the allow-list.
-func agCanonicalLabel(m string) bool {
-	if len(m) == 0 || len(m) > 64 || strings.Contains(m, "unknown") {
-		return false
-	}
-	if agKnownLabels[m] || agPlaceholderName.MatchString(m) {
-		return true
-	}
-	parts := strings.Split(m, "-")
-	if len(parts) < 2 || !agFamilyWord.MatchString(parts[0]) {
-		return false
-	}
-	for _, p := range parts[1:] {
-		if !agIDWord.MatchString(p) {
-			return false
-		}
-	}
-	return true
-}
+func agCanonicalLabel(m string) bool { return agKnownLabels[m] }
 
 // agNormalizeModel maps a logged model name to the provider's name through the id table and
 // display-name table of ccusage, or accepts a provider-name form. Anything else yields "":
@@ -635,26 +624,10 @@ func agNormalizeModel(raw string) string {
 	if m, ok := agModelTable[base]; ok {
 		return m
 	}
-	if converted := strings.ReplaceAll(base, " ", "-"); agSpacedNameOK(base) && agCanonicalLabel(converted) {
+	if converted := strings.ReplaceAll(base, " ", "-"); agCanonicalLabel(converted) {
 		return converted
 	}
 	return ""
-}
-
-var agDisplayWord = agIDWord
-
-// agSpacedNameOK reports whether a name with spaces is made only of display-name words.
-func agSpacedNameOK(name string) bool {
-	words := strings.Fields(name)
-	if len(words) < 2 {
-		return true
-	}
-	for _, w := range words[1:] {
-		if !agDisplayWord.MatchString(w) {
-			return false
-		}
-	}
-	return true
 }
 
 // agSafeModel re-validates a model label read back from the cache.

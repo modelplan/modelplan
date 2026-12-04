@@ -209,7 +209,7 @@ func TestAntigravityModelIDIsNotInputAndNamesAreProviderNames(t *testing.T) {
 		6: agGenBlob("unknown", &agFix{input: 9, message: "f"}, agBase()+5, nil, nil),
 	}})
 	r := agRead(t, a, path)
-	for model, input := range map[string]int64{"gemini-2.5-pro": 4, "gemini-3.8-flash-high": 5, "antigravity-model-77": 6, "gemini-3.7-flash-high": 7} {
+	for model, input := range map[string]int64{"gemini-2.5-pro": 4, "gemini-3.8-flash-high": 11, "gemini-3.7-flash-high": 7, agDefaultModel: 8 + 9} {
 		if row := agFindRow(r, model); row == nil || n64(row.Input) != input {
 			t.Fatalf("%s: %+v", model, r.Rows)
 		}
@@ -559,7 +559,7 @@ func TestAntigravityModelLabelsAreProviderNamesOnly(t *testing.T) {
 	}})
 	agGrant(t, true)
 	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
-	want := map[string]int64{agDefaultModel: 1 + 2 + 32, "gemini-2.5-pro": 4, "gemini-3.7-pro": 8, "model_placeholder_m999": 16}
+	want := map[string]int64{agDefaultModel: 1 + 2 + 32, "gemini-2.5-pro": 4, "gemini-3.7-pro": 8 + 16}
 	if len(r.Rows) != len(want) {
 		t.Fatalf("%+v", r.Rows)
 	}
@@ -630,7 +630,7 @@ func TestReview61148PrefixedFreeText(t *testing.T) {
 // macrevb-1442-2 (round 3): hyphenated prose and a provider-prefixed word plus a tier word are vendor
 // text, not model names; only the allow-list reaches the cache.
 func TestReview579ProviderShapedMetadata(t *testing.T) {
-	for _, raw := range []string{"gemini-some-free-text", "Gemini-Acme-Corp-Internal", "claude-acme-pro", "gemini-secret-project-pro", "gemini-acmecorp", "gpt-private-notes", "gemini-3-pro-acme", "model_placeholder_mx", "antigravity-model-abc"} {
+	for _, raw := range []string{"gemini-some-free-text", "Gemini-Acme-Corp-Internal", "claude-acme-pro", "gemini-secret-project-pro", "gemini-acmecorp", "gpt-private-notes", "gemini-3-pro-acme", "gemini-123456789012345678901234567890123456789012345678-pro", "Gemini 123456789012345678901234567890 Pro", "gemini-9.9-pro", "model_placeholder_m123456", "antigravity-model-7", "model_placeholder_mx"} {
 		if got := agNormalizeModel(raw); got != "" {
 			t.Fatalf("%q normalised to %q", raw, got)
 		}
@@ -638,9 +638,45 @@ func TestReview579ProviderShapedMetadata(t *testing.T) {
 			t.Fatalf("%q survived the cache check as %q", raw, got)
 		}
 	}
-	for raw, want := range map[string]string{"Gemini 3.7 Pro": "gemini-3.7-pro", "gemini-2.5-flash-lite": "gemini-2.5-flash-lite", "model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium", "model_placeholder_m417": "gemini-4-argon", "model_placeholder_m9999": "model_placeholder_m9999"} {
+	for raw, want := range map[string]string{"Gemini 3.7 Pro": "gemini-3.7-pro", "gemini-2.5-flash-lite": "gemini-2.5-flash-lite", "model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium", "model_placeholder_m417": "gemini-4-argon", "Gemini 2.5 Flash": "gemini-2.5-flash", "gemini-3.7-flash-high": "gemini-3.7-flash-high"} {
 		if got := agNormalizeModel(raw); got != want {
 			t.Fatalf("%q normalised to %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// macrevb-1442-2 (final ruling): an opaque numeric component and both prose variants never reach refresh,
+// cache or projection; a valid id, a display name and a recognised numeric tier survive.
+func TestReview3bOpaqueNumericModelLabel(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: map[int64][]byte{
+		1: agGenBlob("gemini-481516234200000000000000000000000000000000000000-pro", &agFix{input: 1, message: "a"}, agBase(), nil, nil),
+		2: agGenBlob("gemini-some-free-text", &agFix{input: 2, message: "b"}, agBase()+1, nil, nil),
+		3: agGenBlob("claude-acme-pro", &agFix{input: 4, message: "c"}, agBase()+2, nil, nil),
+		4: agGenBlob("Gemini 2.5 Flash Lite", &agFix{input: 8, message: "d"}, agBase()+3, nil, nil),
+		5: agGenBlob("gemini-2.5-pro", &agFix{input: 16, message: "e"}, agBase()+4, nil, nil),
+		6: agGenBlob("Gemini 3.7 Pro", &agFix{input: 32, message: "f"}, agBase()+5, nil, nil),
+	}})
+	agGrant(t, true)
+	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	want := map[string]int64{agDefaultModel: 1 + 2 + 4, "gemini-2.5-flash-lite": 8, "gemini-2.5-pro": 16, "gemini-3.7-pro": 32}
+	for _, row := range r.Rows {
+		if n64(row.Input) != want[row.Model] {
+			t.Fatalf("model %q input %d, want %v", row.Model, n64(row.Input), want)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(cache, "observed", "*"))
+	all, _ := json.Marshal(ProductionHistoriesWithAdmission(home, cache, true, testNow, consent.Capture()))
+	text := string(all)
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		text += string(b)
+	}
+	for _, bad := range []string{"4815162342", "free-text", "acme"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("%q reached the cache or snapshot: %s", bad, text)
 		}
 	}
 }
