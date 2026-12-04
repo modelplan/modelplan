@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
+import * as C from "../merge-gates/codex.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -2673,6 +2674,121 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(src, /await postSettled\(\(\) => groupResult\(groupSha\), \(r\) => post\(groupSha, r\)\)/);
   assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
+});
+
+
+// ---- WP4b: the official Codex review decides routine heads ----
+// Invariant: a routine head passes on Codex only when the official Codex app (login, id, type) completed a review of THIS
+// head and no P0/P1 finding of it is open; anything older, unreadable or silent is pending, and D520 (IMPORTANT) heads still
+// need Sol.
+const CODEX = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
+const cxState = (sha = H, { status = "completed", unresolved = false, user = CODEX } = {}) => ({ user, created_at: at(), updated_at: at(),
+  body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":${sha === null ? "null" : `"${sha}"`},"has_any_findings":${unresolved},"has_unresolved_findings":${typeof unresolved === "boolean" ? unresolved : `"${unresolved}"`},"status":${status === null ? "null" : `"${status}"`}},"security_review":{"commit_sha":null}} -->\n\nCodex Review Summary` });
+let cxId = 100;
+const cxFinding = (sev, { user = CODEX, commit = H } = {}) => ({ id: ++cxId, user, commit_id: commit, original_commit_id: commit, body: sev ? `**<sub><sub>![${sev} Badge](https://img.shields.io/badge/${sev}-orange?style=flat)</sub></sub>  Something is wrong**\n\nDetail.` : "Something might be wrong." });
+const NORMAL_T1 = [file("cli/main.go")];
+
+test("WP4b codexReview: completion at the exact head, by the real app, with no open P0/P1", () => {
+  const review = (o) => C.codexReview({ head: H, threads: [], ...o });
+  assert.deepEqual(review({ comments: [cxState()] }).state, "pass");
+  // The #1479 comment, verbatim shape.
+  const real = { user: CODEX, created_at: "2026-12-04T00:51:41Z", updated_at: "2026-12-04T00:52:38Z", body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${H}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->\n\n<details>` };
+  assert.equal(review({ comments: [real] }).state, "pass");
+  assert.equal(review({ comments: [] }).state, "pending", "silence never passes");
+  assert.match(review({ comments: [cxState(OLD)] }).why, /reviewed bbbbbbbb, not the head/, "a review at an older head");
+  assert.equal(review({ comments: [cxState(OLD)] }).state, "pending");
+  assert.equal(review({ comments: [cxState(H, { status: "in_progress" })] }).state, "pending");
+  assert.equal(review({ comments: [cxState(null)] }).state, "pending");
+  assert.equal(review({ comments: [cxState(H, { unresolved: "maybe" })] }).state, "pending", "unreadable unresolved flag");
+  assert.equal(review({ comments: [{ ...cxState(), body: "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {not json} -->" }] }).state, "pending", "unreadable body");
+  assert.equal(review({ comments: [{ ...cxState(), body: "<!-- codex-pull-request-review-summary -->\nno state" }] }).state, "pending");
+  for (const user of [{ ...CODEX, id: 1 }, { ...CODEX, type: "User" }, { login: "chatgpt-codex-connector", id: 199175422, type: "Bot" }, ME])
+    assert.equal(review({ comments: [cxState(H, { user })] }).state, "pending", JSON.stringify(user));
+  // The newest summary wins: a later review of an older head (after a force-push back) is not this head's.
+  assert.equal(review({ comments: [cxState(H), cxState(OLD)] }).state, "pending");
+});
+
+test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do not; unreadable findings are pending", () => {
+  const review = (o) => C.codexReview({ head: H, comments: [cxState(H, { unresolved: true })], threads: [], ...o });
+  const p1 = cxFinding("P1");
+  assert.equal(review({ reviewComments: [p1] }).state, "block");
+  assert.equal(review({ reviewComments: [cxFinding("P0")] }).state, "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding(null), body: "[P1] input X gives Y" }], threads: [] }).state, "block", "the AGENTS.md [P1] form");
+  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pass");
+  assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
+  assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
+  assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");
+  assert.equal(review({ reviewComments: [] }).state, "pending", "unresolved findings reported but none readable");
+  assert.equal(review({ reviewComments: [p1], threads: null }).state, "pending", "thread state unreadable");
+  // An old head's open P1 stays a blocker (known blockers are preserved until resolved).
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P1", { commit: OLD })], threads: [] }).state, "block");
+  // Replies and other authors' comments are not findings.
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding("P1"), in_reply_to_id: 5 }, cxFinding("P1", { user: ME })], threads: [] }).state, "pass");
+});
+
+test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMPORTANT heads still need Sol", () => {
+  const ev = (codex, files = NORMAL_T1, comments = []) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  const pass = { state: "pass", why: "x" }, block = { state: "block", why: "Codex P1 finding open (1)" }, wait = { state: "pending", why: "no Codex review" };
+  assert.equal(ev(null).state, R.PENDING, "mode off: no verdict, no pass");
+  assert.equal(ev(pass).state, R.SUCCESS);
+  assert.equal(ev(block).state, R.FAILURE);
+  assert.match(ev(block).why, /VERDICT block \(codex\)/);
+  assert.equal(ev(wait).state, R.PENDING);
+  assert.match(ev(wait).why, /codex: no Codex review/);
+  assert.equal(ev(wait, NORMAL_T1, [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "the GLM fallback verdict still lands a routine head");
+  assert.equal(ev(pass, NORMAL_T1, [comment(v("block", H, "ghglm"))]).state, R.FAILURE, "any counting block still blocks");
+  assert.equal(ev(block, NORMAL_T1, [comment(v("merge", H, "ghglm"))]).state, R.FAILURE, "an open Codex P1 blocks over a GLM merge");
+  // D520 risk path (IMPORTANT): Codex alone never admits; its pass is advice, a Sol verdict decides.
+  const risky = [file("cli/internal/setup/oauth_flow.go")];
+  assert.equal(ev(pass, risky).state, R.PENDING);
+  assert.match(ev(pass, risky).why, /codex pass \(advice\)/);
+  assert.equal(ev(pass, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  assert.equal(ev(block, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "on a risk path Codex is advice");
+  // A comment line naming (codex) is never the Codex verdict.
+  assert.equal(ev(null, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
+  assert.equal(ev(wait, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
+  // Tier 0 needs no verdict either way.
+  assert.equal(ev(wait, [file("docs/a.md")]).state, R.SUCCESS);
+});
+
+test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  assert.match(gates, /github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'\n\s+&& contains\(github\.event\.comment\.body, 'codex-review-state'\)/);
+  assert.match(gates, /CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}/);
+  const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
+  // Thread resolution is not an Actions trigger (merge-gates-hosted.test.mjs): it is read at the next evaluation.
+  assert.doesNotMatch(probe, /pull_request_review_thread/);
+  assert.match(probe, /github\.event\.review\.user\.login == 'chatgpt-codex-connector\[bot\]'/);
+  assert.match(probe, /^permissions: \{\}$/m);
+  for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
+  const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
+  assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
+  assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
+  assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
+  assert.deepEqual(C.CODEX_BOT, { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
+});
+
+
+test("macrev2-1483-4: a failed optional Codex read stays pending and never stops the gate result (routine pending, IMPORTANT Sol decides)", async () => {
+  const fail = { all: async () => { throw new Error("GET /pulls/7/comments: HTTP 502"); }, graphql: async () => { throw new Error("no"); } };
+  const logs = [];
+  const codex = await C.readCodex({ gh: fail, repo: "modelplan/modelplan", number: 7, comments: [], head: H, log: (x) => logs.push(x) });
+  assert.deepEqual(codex, { state: "pending", why: "Codex findings unreadable" });
+  assert.ok(logs.some((x) => /HTTP 502/.test(x.codexComments)));
+  const ev = (files, comments) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  assert.equal(ev([file("cli/main.go")], []).state, R.PENDING, "routine head without another counting verdict stays pending for Codex");
+  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "IMPORTANT head: its Sol verdict still decides");
+  assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
+  // Thread read failing alone: findings present -> pending; none -> the summary decides.
+  const half = { all: async () => [], graphql: async () => { throw new Error("graphql down"); } };
+  assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
+  // evaluate.mjs goes through this never-throwing reader.
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, log \}\)/);
+  assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
 // D547: the runner probe. A workflow_dispatch with runner_probe=true takes the gates runner whatever MERGE_GATES_RUNNER says and only walks the
