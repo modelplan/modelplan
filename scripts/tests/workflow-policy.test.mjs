@@ -258,7 +258,7 @@ test("native GUI gets 70 minutes, native-headless a temporary 90, and other trus
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const jobs = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))/gm)];
   const limits = Object.fromEntries(jobs.map(([, name, body]) => [name, Number(/^    timeout-minutes: (\d+)$/m.exec(body)?.[1])]));
-  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-native": 30, probe: 5, "gui-probe": 5 });
+  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, notices: 15, "u11-native": 30, probe: 5, "gui-probe": 5 });
   const xcodeSteps = text.match(/Select Xcode \(26\.6 17F113 on our Macs/g) || [];
   assert.equal(xcodeSteps.length, 2, "both Swift-building jobs pin Xcode 26.6");
   assert.match(text, /version == \(26, 6\) and build == "17F113"/);
@@ -272,7 +272,7 @@ test("native GUI gets 70 minutes, native-headless a temporary 90, and other trus
 test("D94: non-GUI jobs refuse GUI runners unless gui-2 is lent; the V1 host is never lent", () => {
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   assert.deepEqual(guiGuardProblems(reusable), []);
-  assert.deepEqual(NONGUI_JOBS.slice().sort(), ["native-headless", "probe", "sequences", "transport", "u11-native"]);
+  assert.deepEqual(NONGUI_JOBS.slice().sort(), ["native-headless", "notices", "probe", "sequences", "transport", "u11-native"]);
   // The guard as shell: run the step's script for each runner and switch value.
   const script = GUI_LEND_GUARD.split("run: |\n")[1].split("\n").map((l) => l.replace(/^ {8}/, "")).join("\n");
   const run = (name, lend) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, RUNNER_NAME: name, ...(lend === undefined ? {} : { MAC_GUI_LEND: lend }) } }).status;
@@ -1079,7 +1079,7 @@ test("the merge-queue native-headless leg is hosted and a hosted merge-queue run
   assert.match(guard, /Xcode 26\\\.6\$/);
   assert.match(guard, /17F113/);
   // #1436: in the queue native-headless reaches an owner Mac only behind MAC_OWN_FIRST (the caller picks the hosted branch with os macos-hosted).
-  assert.match(TRUSTED_MAC_ROUTE, /vars\.MAC_OWN_FIRST != 'off' && \(inputs\.task == 'transport' \|\| inputs\.task == 'sequences' \|\| inputs\.task == 'native-headless'\) && github\.event_name == 'merge_group'/);
+  assert.match(TRUSTED_MAC_ROUTE, /vars\.MAC_OWN_FIRST != 'off' && \(inputs\.task == 'transport' \|\| inputs\.task == 'sequences' \|\| inputs\.task == 'native-headless' \|\| inputs\.task == 'notices'\) && github\.event_name == 'merge_group'/);
 });
 
 test("the nightly schedule reaches the GUI Mac without the actor gate only from desktop.yml on main with the nightly cron, for the GUI tasks (D169, D193)", () => {
@@ -1126,7 +1126,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["fa01fb82b7624bdfc0fded31df29b6682b186170"]);
+  assert.deepEqual([...pins], ["f68eeaa0df14dc1325325caac47bde99fb5f95c8"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";

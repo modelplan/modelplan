@@ -194,34 +194,57 @@ jobs:
           fi
 
   # The third-party notices macOS leg evaluates the Swift manifests. Ready PRs run it only when a manifest or
-  # the notices inputs changed; main pushes and manual runs always do.
-  notices-macos:
+  # the notices inputs changed; main pushes and manual runs always do. It never starts on a pull_request here (D508 pre-merge skip).
+  # Owner 2026-12-04: in the merge queue it is own-Mac-first like transport, sequences and native-headless (#1436): the pinned
+  # trusted-mac.yml task notices runs on the owner non-GUI Macs when the mac-pool probe says owner, and on hosted macOS otherwise
+  # (probe says hosted or fails, MAC_OWN_FIRST=off, a queued owner job over the fallback minutes: D527). Push and dispatch stay hosted.
+  mac-pool:
     needs: checks
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
-    runs-on: macos-latest
+    if: ${{ github.event_name == 'merge_group' && needs.checks.outputs.notices-mac == 'true' }}
+    runs-on: ubuntu-latest
+    # macrevc-1436-1: the probe is advisory. Every step is continue-on-error with its own timeout, so a checkout, setup or script
+    # failure leaves the output empty (hosted) and the JOB still concludes success: the queue gate reads per-job conclusions, and a
+    # job-level continue-on-error would still report a failed job to it.
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pool: ${{ steps.pick.outputs.pool }}
     steps:
       - uses: actions/checkout@v4
+        continue-on-error: true
+        timeout-minutes: 2
         with:
+          sparse-checkout: scripts/ci-pool
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-node@v4
+        continue-on-error: true
+        timeout-minutes: 2
         with:
-          go-version: '1.24'
-          cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: "third-party notices: Swift manifests, shipped coverage and regression tests"
-        shell: bash
-        run: |
-          scratch=$(mktemp -d "$RUNNER_TEMP/notices.XXXXXX")
-          trap 'rm -rf -- "$scratch"' EXIT
-          export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp"
-          export XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config"
-          export GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod" GOENV=off GOTOOLCHAIN=local
-          export GIT_CONFIG_NOSYSTEM=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
-          mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
-          swift_path=$(xcrun --find swift)
-          export PATH="$(dirname "$swift_path"):$PATH"
-          python3 scripts/third-party-notices.py --swift-manifests
-          python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
+          node-version: "24"
+      - id: pick
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OWNER_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_OWN_FIRST != 'off' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}
+          OWNER_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          LABEL: modelplan-mac-nongui
+          OWNER_VALUE: owner
+          CAPACITY: ${{ vars.MAC_CI_NONGUI_CAPACITY || '2' }}
+          FALLBACK_MINUTES: ${{ vars.MAC_OWN_FIRST_FALLBACK_MINUTES || '20' }}
+          POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+          STATE_MAX_MINUTES: ${{ vars.MAC_OWN_FIRST_STATE_MAX_MINUTES || '10' }}
+          FORCE: ${{ vars.MAC_OWN_FIRST == 'off' && 'hosted' || '' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+        run: node scripts/ci-pool/select.mjs
+
+  notices-macos:
+    name: notices-macos
+    needs: [checks, mac-pool]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f68eeaa0df14dc1325325caac47bde99fb5f95c8
+    with:
+      task: notices
+      os: ${{ github.event_name == 'merge_group' && needs.mac-pool.outputs.pool != 'owner' && 'macos-hosted' || 'macos-latest' }}

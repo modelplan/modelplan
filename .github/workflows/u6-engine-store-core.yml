@@ -116,7 +116,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@fa01fb82b7624bdfc0fded31df29b6682b186170
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f68eeaa0df14dc1325325caac47bde99fb5f95c8
     with:
       task: sequences
       os: ${{ matrix.os == 'macos-15' && needs.mac-pool.outputs.pool == 'owner' && 'macos-latest' || matrix.os }}

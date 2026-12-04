@@ -176,13 +176,15 @@ another group (`coverGuiState`), and a leg already queued on a dead Mac cannot b
 
 The hosted macOS pool allows five concurrent jobs, so a merge group's Mac jobs queued for 40+ minutes while the owner's
 Macs sat idle. In the merge queue only, `transport`, `sequences` and `native-headless` now go to the owner's non-GUI
-Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
+Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free. The macOS leg of the third-party notices check
+(`repo-checks.yml` `notices-macos`, task `notices` of `trusted-mac.yml`, owner 2026-12-04) joins them: it has its own `mac-pool`
+probe in `repo-checks.yml`, hosted macOS on pushes and dispatches, and the same turn-off and fallback rules.
 
-- **Route.** `trusted-mac.yml` admits those three tasks on a `merge_group` run of a `gh-readonly-queue/main/` branch
+- **Route.** `trusted-mac.yml` admits those tasks (`transport`, `sequences`, `native-headless`, `notices`) on a `merge_group` run of a `gh-readonly-queue/main/` branch
   behind `vars.MAC_OWN_FIRST != 'off'`, with the owner identity gate (`guanbear`, repository) and
   `MAC_CI_RUNNER_V2 == 'self-hosted'` unchanged and only the non-GUI label (never the GUI Mac, D94). It was not admitted
   before: this needs the new pin, which the owner adds to the `modelplan-mac` runner group (see "Admission boundary").
-- **Pick.** `u4b-engine-client.yml`, `u6-engine-store-core.yml` and `desktop.yml` each start a hosted-Linux `mac-pool` job in a
+- **Pick.** `u4b-engine-client.yml`, `u6-engine-store-core.yml`, `desktop.yml` and `repo-checks.yml` each start a hosted-Linux `mac-pool` job in a
   merge group (`scripts/ci-pool/select.mjs`, `LABEL=modelplan-mac-nongui`). It answers `owner` only when the owner gate and
   `MAC_CI_RUNNER_V2` match, `MAC_OWN_FIRST` is not `off` and a non-GUI slot is free by job count
   (`MAC_CI_NONGUI_CAPACITY`, default 2) **and** the coordinator's pool script has published a fresh online-runner count in the repository variable
@@ -195,7 +197,7 @@ Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
   or script failure leaves the output empty (hosted) and the job still concludes success. The queue gate reads every job's own
   conclusion, so a job-level `continue-on-error` (which still reports a failed job) is not used; a real failure of a
   verification leg still blocks the group (replay test in `mac-own-first.test.mjs`).
-- **Fallback.** If a job waited more than `MAC_OWN_FIRST_FALLBACK_MINUTES` (default 20) for `modelplan-mac-nongui`, later runs go hosted. Hosted is the direction
+- **Fallback (D527).** If a job waited more than `MAC_OWN_FIRST_FALLBACK_MINUTES` (default 20) for `modelplan-mac-nongui`, later runs go hosted. Hosted is the direction
   that always gets a runner eventually, so no pick can park a group on an owner Mac that does not exist.
 - **os values.** The caller passes `macos-latest` for the owner branch of `native-headless` and `transport`/`sequences`
   and keeps `macos-15` for their hosted leg; `native-headless` uses `macos-hosted` (no clause matches it, so it takes the
@@ -206,7 +208,7 @@ Macs (`modelplan-mac-nongui`) first, and to hosted macOS when none is free.
 - **Turn off.** `gh variable set MAC_OWN_FIRST -R modelplan/modelplan --body off` puts every queue Mac job back on hosted
   from the next group (the route clause and the probe both read it); delete the variable or set another value to turn it on again.
   Pull requests, pushes and dispatches are unchanged: the GUI legs keep their own selector (`gui-pool`).
-- **Pin.** The change is in `trusted-mac.yml` at `fa01fb82b7624bdfc0fded31df29b6682b186170`; every caller uses that one pin, and the PR must be merged with a
+- **Pin.** The change is in `trusted-mac.yml` at `f68eeaa0df14dc1325325caac47bde99fb5f95c8`; every caller uses that one pin, and the PR must be merged with a
   merge commit so the pinned commit stays reachable.
 
 ## Ordinary owner Macs for headless workflows

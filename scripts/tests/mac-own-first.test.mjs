@@ -58,7 +58,7 @@ test("macrevc-1436-2: an owner pool that is unavailable or unverified is hosted,
 
 test("trusted-mac.yml: merge-queue transport, sequences and native-headless take the non-GUI label behind MAC_OWN_FIRST, owner gate unchanged", () => {
   const route = /runs-on: (\$\{\{ .* \}\})\n/.exec(read(".github/workflows/trusted-mac.yml"))[1];
-  const clause = "(vars.MAC_OWN_FIRST != 'off' && (inputs.task == 'transport' || inputs.task == 'sequences' || inputs.task == 'native-headless') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))";
+  const clause = "(vars.MAC_OWN_FIRST != 'off' && (inputs.task == 'transport' || inputs.task == 'sequences' || inputs.task == 'native-headless' || inputs.task == 'notices') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))";
   assert.ok(route.includes(clause));
   assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (vars.MAC_OWN_FIRST != 'off' && github.event_name == 'merge_group'))"));
   // The event clause sits inside the same conjunction as the owner identity gate and MAC_CI_RUNNER_V2.
@@ -75,7 +75,7 @@ test("trusted-mac.yml: merge-queue transport, sequences and native-headless take
 });
 
 test("callers: a mac-pool probe feeds os, hosted unless the pool says owner, one pin everywhere", () => {
-  for (const [file, job, needs] of [["u4b-engine-client.yml", "transport", "queue-scope"], ["u6-engine-store-core.yml", "sequences", "queue-scope"], ["desktop.yml", "native-headless", "[queue-scope, gui-defer]"]]) {
+  for (const [file, job, needs] of [["u4b-engine-client.yml", "transport", "queue-scope"], ["u6-engine-store-core.yml", "sequences", "queue-scope"], ["desktop.yml", "native-headless", "[queue-scope, gui-defer]"], ["repo-checks.yml", "notices-macos", "checks"]]) {
     const text = read(".github/workflows/" + file);
     const pool = jobBody(text, "mac-pool");
     assert.ok(pool.includes("needs: " + needs + "\n"), file);
@@ -104,7 +104,7 @@ test("macrevc-1436-1: a failed mac-pool probe step never gives the queue gate a 
   const run = { id: 1, check_suite_id: 11, path: ".github/workflows/u4b-engine-client.yml", name: "u4b", status: "completed", conclusion: "success", event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-abc", head_repository: { full_name: repo }, created_at: new Date().toISOString() };
   const check = (name, conclusion) => ({ id: name.length, name, status: "completed", conclusion, check_suite: { id: 11 } });
   const jobConclusion = (pool, failing) => stepsOf(pool).some((s, i) => i === failing && !/^ {8}continue-on-error: true$/m.test(s)) ? "failure" : "success";
-  for (const file of ["u4b-engine-client.yml", "u6-engine-store-core.yml", "desktop.yml"]) {
+  for (const file of ["u4b-engine-client.yml", "u6-engine-store-core.yml", "desktop.yml", "repo-checks.yml"]) {
     const pool = jobBody(read(".github/workflows/" + file), "mac-pool");
     for (let step = 0; step < stepsOf(pool).length; step++) {
       const state = R.queueCheckState([run], [check("mac-pool", jobConclusion(pool, step)), check("transport", "success")], repo);
@@ -116,4 +116,38 @@ test("macrevc-1436-1: a failed mac-pool probe step never gives the queue gate a 
     // A real verification failure still blocks the group.
     assert.equal(R.queueCheckState([run], [check("mac-pool", "success"), check("transport", "failure")], repo).state, "failure");
   }
+});
+
+// Owner 2026-12-04: the macOS notices check of repo-checks.yml joins the owner-first routing (task notices of trusted-mac.yml).
+test("notices: repo-checks.yml notices-macos calls the pinned trusted-mac task notices, owner-first in the queue, hosted everywhere else", () => {
+  const checks = read(".github/workflows/repo-checks.yml");
+  const caller = jobBody(checks, "notices-macos");
+  assert.match(caller, /^    needs: \[checks, mac-pool\]$/m);
+  assert.match(caller, /^    name: notices-macos$/m);
+  assert.match(caller, /uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}\n/);
+  assert.match(caller, /task: notices\n/);
+  assert.ok(caller.includes("os: ${{ github.event_name == 'merge_group' && needs.mac-pool.outputs.pool != 'owner' && 'macos-hosted' || 'macos-latest' }}"));
+  // The old guard stays: never on a pull_request, ready or not (D508 pre-merge skip).
+  assert.match(caller, /^    if: .*github\.event_name != 'pull_request' \}\}$/m);
+  assert.doesNotMatch(caller, /runs-on:/, "the pinned workflow decides the runner");
+  const pool = jobBody(checks, "mac-pool");
+  assert.match(pool, /^    if: \$\{\{ github\.event_name == 'merge_group' \&\& needs\.checks\.outputs\.notices-mac == 'true' \}\}$/m);
+  // The reusable job: only the notices task, same route expression as the other queue tasks, non-GUI refusal, scratch trap kept.
+  const reusable = read(".github/workflows/trusted-mac.yml");
+  const job = jobBody(reusable, "notices");
+  assert.match(job, /^    if: \$\{\{ inputs\.task == 'notices' \}\}$/m);
+  assert.match(job, /^    name: notices \(\$\{\{ inputs\.os == 'macos-hosted' && 'macos-latest' \|\| inputs\.os \}\}\)$/m);
+  assert.equal(/runs-on: (\$\{\{ .* \}\})\n/.exec(job)[1], /runs-on: (\$\{\{ .* \}\})\n/.exec(reusable)[1], "one route for every task");
+  assert.match(job, /\*gui\*\) echo "::error::this job must not run on the GUI Mac/);
+  assert.match(job, /trap 'rm -rf -- "\$scratch"' EXIT/);
+  assert.match(job, /python3 scripts\/third-party-notices\.py --swift-manifests/);
+  assert.match(job, /python3 -m unittest discover -s scripts\/tests -p test_third_party_notices\.py -v/);
+});
+
+test("notices: the hosted-leg table names the called job, so the hosted run keeps its exemption and the owner run stays required", async () => {
+  const Hs = await import("../merge-gates/hosted.mjs");
+  const p = ".github/workflows/repo-checks.yml";
+  const hosted = { name: "notices-macos / notices (macos-latest)", status: "completed", conclusion: "failure", runner_group_name: "GitHub Actions", labels: ["macos-latest"] };
+  assert.equal(Hs.isHostedMacLeg(p, hosted), true);
+  assert.equal(Hs.isHostedMacLeg(p, { ...hosted, runner_group_name: "modelplan-mac", labels: ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"] }), false);
 });
