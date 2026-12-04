@@ -1,0 +1,1 @@
+Codex readings recover when the Codex app is a prerelease build: an unrecognised rate-limit error from a 0.x.y-alpha CLI now tries one other installed Codex once, and the "chatgpt authentication required" wording is named as a sign-in problem instead of a generic service error.

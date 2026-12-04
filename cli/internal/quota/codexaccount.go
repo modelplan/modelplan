@@ -286,6 +286,9 @@ func codexRPCErrorCode(message string) string {
 	}
 	switch {
 	case strings.Contains(lower, "codex account authentication required"),
+		// openai/codex rust-v0.171.0-alpha.13 account_processor.rs: an account that does not use
+		// the ChatGPT backend (an API key) gets this wording; CodexBar does not list it.
+		strings.Contains(lower, "chatgpt authentication required to read rate limits"),
 		strings.Contains(lower, "account authentication required to read rate limits"),
 		strings.Contains(lower, "requiresopenaiauth"):
 		return "not_signed_in"
@@ -607,7 +610,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := askCodex(ctx, codex)
-	if err != nil && errors.As(err, new(codexProtocolError)) {
+	if err != nil && (errors.As(err, new(codexProtocolError)) || codexPrereleaseRead(ctx, cache, codex, err)) {
 		if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
 			codex, resp, err = alt, altResp, nil
 		}
@@ -809,6 +812,9 @@ func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
 		snap := rateLimitsFromErrorBody(rpcMessage, time.Now())
 		rpcMessage = ""
 		if snap == nil {
+			if errorCode(err) == "rpc_error" && !errors.As(err, new(codexProtocolError)) {
+				err = codexRateReadError{err}
+			}
 			return nil, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
