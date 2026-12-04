@@ -273,7 +273,7 @@ In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job
 merge queue (GraphQL `mergeQueue` entries: position, state, head commit, PR):
 
 - `merge-gates.yml` judges every group with `main`'s evaluator. Before `main`'s
-  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D488-v1";`
+  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D524-v2";`
   (for example during this change's own rollout, or after a revert), or when that file cannot
   be read, the job outputs `own=true` at once and the GUI leg runs as before. It checks the
   marker again before it uses a cover.
@@ -397,7 +397,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   `native-headless` skip. `trusted-mac.yml` is unchanged: a branch dispatch by the owner account is already admitted to
   the GUI Macs and is the only run that narrows the share. A PR branch whose `desktop.yml` predates this has no `sha`
   input (the dispatch is rejected): merge `main` into it first.
-- **Gate.** `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
+- **Gate (no longer required, D547).** Owner decision D547 (2026-12-03) dropped the PR-stage GUI run: a PR head is never held for a PR GUI run (no `waiting for PR GUI run`), and native GUI test classes run only in the merge queue, where the group tail's GUI leg stays required and the D488 coverage rules are unchanged. The manual `sha=` dispatch above still works (label `needs-pr-gui`); a failed bound run is shown in the status as an info note only. The rest of this item describes the judgement `prGuiState` still makes for that note. Formerly (D481): `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
   under `main`'s map (plus the head's map when the PR changes it), the newest `desktop` dispatch run titled
   `desktop PR GUI #<n> @ <head>`, at that head on the PR's branch in this repository and dispatched by the owner account,
   must have succeeded with `gui-scope` green, a GUI leg that ran green, and records that cover every class required now.
@@ -479,5 +479,8 @@ from another ref stays on `ubuntu-latest`. The evaluator checkout always uses th
 
 Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
 runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable. `scripts/workflow-policy.mjs`
+keeps its original route; start a new evaluation after changing the variable.
+A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
+evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
+group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
