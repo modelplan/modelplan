@@ -9,7 +9,9 @@ export function client({ token, repo, api = "https://api.github.com" }) {
       const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
       if (r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
       if (!r.ok) throw new Error(`${method} ${path}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
-      return { json: r.status === 204 ? null : await r.json(), link: r.headers.get("link") ?? "" };
+      // An empty body (a 201/202 with no content) is accepted, as 204 is; a non-empty one must be JSON.
+      const text = r.status === 204 ? "" : await r.text();
+      return { json: text.trim() ? JSON.parse(text) : null, link: r.headers.get("link") ?? "" };
     }
   }
   const get = async (path) => (await req("GET", path)).json;

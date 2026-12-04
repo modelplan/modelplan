@@ -124,6 +124,9 @@ test('CKP-ENG-12 quota bars have ten segments and only known remaining time has 
  const {send,receive}=await open(page,data);const cell=page.locator('.eng-cols .ec[data-col]').first().locator('.qcell[data-row="first"]');
  await expect(cell.locator('.qbar i')).toHaveCount(10);await expect(cell.locator('.qtime i')).toHaveCount(10);expect(await cell.locator('.qtime i.on').count()).toBeGreaterThanOrEqual(1);
  expect((await cell.locator('.qbar').boundingBox()).width).toBeGreaterThan((await cell.boundingBox()).width-10-16);// the strip's 16 pt text margin is the cell's right edge (D474 §6.1)
+ // D535: one current-position dot (the last lit one) and a hover line with elapsed, used and pace.
+ await expect(cell.locator('.qtime i.cur')).toHaveCount(1);expect(await cell.locator('.qtime i').evaluateAll(els=>els.findIndex(e=>e.classList.contains('cur'))+1)).toBe(await cell.locator('.qtime i.on').count());
+ expect(await cell.getAttribute('data-hc-facts')).toMatch(/(时间已过|Time elapsed) \d+%/);
  window.resetsAt=null;expect(await receive(send('display',{data}))).toBe(true);await expect(cell.locator('.qtime')).toHaveCount(0);
  window.resetsAt='2026-11-04T13:00:00Z';window.role='other';window.durationSeconds=null;window.id='other:unknown:main:main';expect(await receive(send('display',{data}))).toBe(true);
  await expect(page.locator('.eng-cols .ec[data-col]').first().locator('.qcell[data-row="other"] .qtime')).toHaveCount(0);

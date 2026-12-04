@@ -19,12 +19,14 @@ jobs:
   probe:
     # A review changes a gate only through a VERDICT or DESIGN line from the trusted account (rules.mjs reads
     # nothing else from reviews), so any other review starts no job. merge-gates skips a probe run concluded
-    # `skipped`; the evaluator still checks the reviewer's identity itself.
+    # `skipped`; the evaluator still checks the reviewer's identity itself. WP4b: any review by the official Codex app
+    # (its inline findings arrive as a review) signals too; codex.mjs checks login, id and type.
     if: >-
       ${{ github.event_name != 'pull_request_review'
       || (github.event.review.user.login == 'guanbear'
       && (contains(github.event.review.body, 'VERDICT') || contains(github.event.review.body, 'DESIGN:')
-      || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'DESIGN:'))) }}
+      || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'DESIGN:')))
+      || github.event.review.user.login == 'chatgpt-codex-connector[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
