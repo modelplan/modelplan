@@ -115,6 +115,57 @@ type accountSnap struct {
 	// Route: which way this reading came, "oauth" (Codex's saved sign-in, codex_oauth.go) or
 	// "app-server" (Codex's own runtime). A word only, for doctor and the owner's proof.
 	Route string `json:"route,omitempty"`
+	// ModelsAt: when ReportedModels was read; ModelsTriedAt: the last attempt (codexModelsEvery).
+	ModelsAt      *time.Time `json:"modelsAt,omitempty"`
+	ModelsTriedAt *time.Time `json:"modelsTriedAt,omitempty"`
+}
+
+const (
+	// codexModelsEvery: on the saved-sign-in route the model list is asked of the runtime at most
+	// this often (it starts `codex app-server`; the list changes with a plan or a release).
+	codexModelsEvery = 6 * time.Hour
+	// codexModelsKeep: a list read this long ago is still offered while new attempts fail.
+	codexModelsKeep = 7 * 24 * time.Hour
+)
+
+// codexModelsForOAuth fills the model list of a saved-sign-in reading: the last list while it is
+// younger than codexModelsKeep, and a runtime model/list when the last attempt is older than
+// codexModelsEvery. The runtime starts only through the same launch gate as the fallback, and its
+// failure never fails the quota reading.
+func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve func(context.Context) string, now time.Time) {
+	last := previous
+	if last != nil && last.Status != "ok" {
+		last = last.Good
+	}
+	if last != nil && last.ModelsAt != nil && now.Sub(*last.ModelsAt) < codexModelsKeep {
+		s.ReportedModels, s.ModelsAt = last.ReportedModels, last.ModelsAt
+	}
+	if last != nil && last.ModelsAt == nil && last.Route == "app-server" && len(last.ReportedModels) > 0 && now.Sub(last.ObservedAt) < codexModelsKeep {
+		at := last.ObservedAt // an app-server reading from before ModelsAt existed
+		s.ReportedModels, s.ModelsAt = last.ReportedModels, &at
+	}
+	tried := (*time.Time)(nil)
+	if previous != nil {
+		tried = previous.ModelsTriedAt
+		if tried == nil && previous.Good != nil {
+			tried = previous.Good.ModelsTriedAt
+		}
+	}
+	if tried != nil && now.Sub(*tried) < codexModelsEvery && !tried.After(now) {
+		s.ModelsTriedAt = tried
+		return
+	}
+	at := now.UTC()
+	s.ModelsTriedAt = &at
+	codex := resolve(ctx)
+	if codex == "" || codexLaunchRefused(ctx) != nil {
+		return
+	}
+	mctx, cancel := context.WithTimeout(ctx, accountTimeout)
+	defer cancel()
+	if models := askCodexModelsOnly(mctx, codex); len(models) > 0 {
+		s.ReportedModels, s.ModelsAt = models, &at
+	}
 }
 
 // accountFailureRing is how many recent failures the snapshot keeps.
@@ -668,6 +719,15 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	s := snapFrom(resp, now)
 	s.Route = route
 	s.ReportedModels = resp.models
+	if route == "app-server" {
+		at := now.UTC()
+		s.ModelsTriedAt = &at
+		if len(resp.models) > 0 {
+			s.ModelsAt = &at
+		}
+	} else {
+		codexModelsForOAuth(ctx, s, previous, resolve, now)
+	}
 	attachResetCardIdentities(s, resp, cache)
 	if resp.identity != "" {
 		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
@@ -735,17 +795,36 @@ type rlResponse struct {
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
 	models               []string               // model/list: model ids only; empty when unanswered
-	RateLimitResetCredit *struct {
-		AvailableCount *int64 `json:"availableCount"`
-		Credits        []struct {
-			ID        string `json:"id"`
-			Status    string `json:"status"`
-			ExpiresAt *int64 `json:"expiresAt"`
-		} `json:"credits"`
-	} `json:"rateLimitResetCredits"`
+	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
+}
+
+type rlResetCredits struct {
+	AvailableCount *int64          `json:"availableCount"`
+	Credits        []rlResetCredit `json:"credits"`
+}
+
+type rlResetCredit struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	ExpiresAt *int64 `json:"expiresAt"`
 }
 
 func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
+	return askCodexWith(ctx, codex, false)
+}
+
+// askCodexModelsOnly starts the runtime for model/list alone (initialize, initialized, model/list):
+// the saved-sign-in route has no model list (no reference reads one over it), so codexaccount
+// asks the runtime for just that, at most every codexModelsEvery.
+func askCodexModelsOnly(ctx context.Context, codex string) []string {
+	r, err := askCodexWith(ctx, codex, true)
+	if err != nil {
+		return nil
+	}
+	return r.models
+}
+
+func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlResponse, error) {
 	if err := codexLaunchRefused(ctx); err != nil {
 		return nil, err
 	}
@@ -828,6 +907,9 @@ func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
 		return nil, err
 	}
 	_ = send(map[string]any{"jsonrpc": "2.0", "method": "initialized"})
+	if modelsOnly {
+		return &rlResponse{models: askCodexModels(send, wait)}, nil
+	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
 		return nil, codeError("closed", "closed")
 	}

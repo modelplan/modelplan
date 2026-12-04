@@ -41,7 +41,8 @@ import (
 // or unauthorized.
 // Deviations: the request goes only to https://chatgpt.com (a chatgpt_base_url elsewhere hands the
 // read to the runtime instead of sending the token there); a custom model provider and the passive
-// consent mode keep to the runtime; reset-credit details and the model list are not fetched here.
+// consent mode keep to the runtime. No reference reads the model list over the saved sign-in, so it
+// still comes from the runtime, at most every codexModelsEvery (codexaccount.go).
 //
 // The token is read from auth.json for this one request, kept in memory and sent only in the
 // Authorization header of that request, through the reader transport's fixed request set. It is
@@ -49,7 +50,10 @@ import (
 // an error; failures carry fixed words only.
 
 // codexUsageURL: tests point it at a local server through nativeClient.
-var codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
+var (
+	codexUsageURL        = "https://chatgpt.com/backend-api/wham/usage"
+	codexResetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+)
 
 const (
 	// codexRefreshWindow: CodexBar needsRefresh hands a native token to its owner this long before
@@ -237,17 +241,53 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexUsageURL, nil)
+	client := accountReadClient(consent.ScopeCodexRuntimeUsage, nativeClient) // one guard for both stages
+	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
+	if err != nil {
+		return nil, err
+	}
+	main := whamMainSnapshot(body, now)
+	if main == nil {
+		return nil, codeError("schema_changed", "schema_changed")
+	}
+	r := &rlResponse{RateLimitsByLimitID: map[string]*rlSnapshot{"codex": main}}
+	for id, snap := range whamAdditional(body, now) {
+		if _, taken := r.RateLimitsByLimitID[id]; !taken {
+			r.RateLimitsByLimitID[id] = snap
+		}
+	}
+	// Reset cards (CodexBar CodexOAuthFetchStrategy.fetchResetCreditsIfRequested): a second request
+	// on the same host; its failure leaves the cards unknown and never fails the usage reading.
+	if raw, err := codexOAuthGet(ctx, client, codexResetCreditsURL, in, true); err == nil {
+		r.RateLimitResetCredit = codexResetCredits(raw)
+	} else if errors.Is(err, errCodexLaunchRevoked) {
+		return nil, err
+	}
+	if !IdentityOff() {
+		r.identity = in.email
+	}
+	return r, nil
+}
+
+// codexOAuthGet sends one GET with the saved sign-in (CodexBar CodexOAuthUsageFetcher fetchUsage and
+// fetchRateLimitResetCredits; the reset-credit request adds OpenAI-Beta and originator as CodexBar
+// does) and returns the body, or a fixed-code error. 401/403 is a codexHandOff.
+func codexOAuthGet(ctx context.Context, client *http.Client, url string, in *codexSignIn, resetCredits bool) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, codeError("other", "other")
 	}
 	req.Header.Set("Authorization", "Bearer "+in.access)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "modelplan")
+	if resetCredits {
+		req.Header.Set("OpenAI-Beta", "codex-1")
+		req.Header.Set("originator", "Codex Desktop")
+	}
 	if in.account != "" {
 		req.Header.Set("ChatGPT-Account-Id", in.account)
 	}
-	resp, err := accountReadClient(consent.ScopeCodexRuntimeUsage, nativeClient).Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, readers.ErrAdmissionWithdrawn) {
 			return nil, errCodexLaunchRevoked // consent changed mid-read: nothing is recorded
@@ -271,20 +311,51 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if len(body) > nativeMaxBody {
 		return nil, codeError("schema_changed", "schema_changed")
 	}
-	main := whamMainSnapshot(body, now)
-	if main == nil {
-		return nil, codeError("schema_changed", "schema_changed")
+	return body, nil
+}
+
+// codexResetCredits maps wham/rate-limit-reset-credits (CodexBar RateLimitResetCreditsResponse:
+// available_count, credits[].id/status/expires_at as ISO-8601) into the app-server's
+// rateLimitResetCredits shape, so the existing card and identity code reads both routes alike.
+// A malformed answer or a negative count gives nil: the cards stay unknown.
+func codexResetCredits(body []byte) *rlResetCredits {
+	var p struct {
+		AvailableCount *int64 `json:"available_count"`
+		Credits        []struct {
+			ID        string          `json:"id"`
+			Status    string          `json:"status"`
+			ExpiresAt json.RawMessage `json:"expires_at"`
+		} `json:"credits"`
 	}
-	r := &rlResponse{RateLimitsByLimitID: map[string]*rlSnapshot{"codex": main}}
-	for id, snap := range whamAdditional(body, now) {
-		if _, taken := r.RateLimitsByLimitID[id]; !taken {
-			r.RateLimitsByLimitID[id] = snap
+	if json.Unmarshal(body, &p) != nil || p.AvailableCount == nil || *p.AvailableCount < 0 {
+		return nil
+	}
+	out := &rlResetCredits{AvailableCount: p.AvailableCount}
+	for _, c := range p.Credits {
+		var at *int64
+		switch raw := strings.TrimSpace(string(c.ExpiresAt)); {
+		case raw == "" || raw == "null":
+		case strings.HasPrefix(raw, `"`):
+			var s string
+			if json.Unmarshal(c.ExpiresAt, &s) != nil {
+				return nil
+			}
+			t, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				return nil
+			}
+			u := t.Unix()
+			at = &u
+		default:
+			u, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return nil
+			}
+			at = &u
 		}
+		out.Credits = append(out.Credits, rlResetCredit{ID: c.ID, Status: c.Status, ExpiresAt: at})
 	}
-	if !IdentityOff() {
-		r.identity = in.email
-	}
-	return r, nil
+	return out
 }
 
 // whamAdditional reads additional_rate_limits (metered features such as GPT Reserve) element by

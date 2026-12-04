@@ -34,13 +34,28 @@ func codexTestJWT(t *testing.T, claims map[string]any) string {
 }
 
 type codexOAuthServer struct {
-	mu       sync.Mutex
-	requests []*http.Request
-	status   int
-	body     []byte
+	mu          sync.Mutex
+	requests    []*http.Request
+	status      int
+	body        []byte
+	resetStatus int
+	resetBody   []byte
 }
 
 func (s *codexOAuthServer) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.requests) }
+
+// usage: the wham/usage requests only (the reset-card request follows a successful one).
+func (s *codexOAuthServer) usage() []*http.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*http.Request
+	for _, r := range s.requests {
+		if r.URL.Path == "/backend-api/wham/usage" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // codexOAuthFixture: an isolated home with CODEX_HOME, a recorded wham/usage server reached as
 // chatgpt.com, and a fake app-server that records whether it was started.
@@ -56,11 +71,18 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv = &codexOAuthServer{status: 200, body: body}
+	reset, err := os.ReadFile(filepath.Join("testdata", "codex-oauth", "reset-credits.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv = &codexOAuthServer{status: 200, body: body, resetStatus: 200, resetBody: reset}
 	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv.mu.Lock()
 		srv.requests = append(srv.requests, r.Clone(context.Background()))
 		status, b := srv.status, srv.body
+		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+			status, b = srv.resetStatus, srv.resetBody
+		}
 		srv.mu.Unlock()
 		w.WriteHeader(status)
 		_, _ = w.Write(b)
@@ -96,7 +118,7 @@ func codexSignedIn(t *testing.T, exp time.Time) map[string]any {
 // codexNoTokenLeak: no saved token or its signature reaches the cache, and no canary id or e-mail.
 func codexNoTokenLeak(t *testing.T, cache string, errs ...error) {
 	t.Helper()
-	banned := []string{codexTokenCanary, "refresh-", "acct-canary-id", "user-canary-id", "acct-from-jwt", "example.com"}
+	banned := []string{codexTokenCanary, "refresh-", "acct-canary-id", "user-canary-id", "acct-from-jwt", "example.com", "rc-canary"}
 	_ = filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
@@ -129,10 +151,10 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.count() != 1 {
-		t.Fatalf("usage requests = %d", srv.count())
+	if srv.count() != 2 {
+		t.Fatalf("requests = %d", srv.count())
 	}
-	r := srv.requests[0]
+	r, rc := srv.requests[0], srv.requests[1]
 	if r.Method != http.MethodGet || r.URL.Path != "/backend-api/wham/usage" || r.URL.RawQuery != "" {
 		t.Fatalf("request = %s %s", r.Method, r.URL)
 	}
@@ -140,8 +162,14 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 		r.Header.Get("ChatGPT-Account-Id") != "acct-canary-id" || r.Header.Get("Accept") != "application/json" || r.Header.Get("User-Agent") != "modelplan" {
 		t.Fatalf("headers = %v", r.Header)
 	}
-	if b, _ := os.ReadFile(calls); len(b) != 0 {
-		t.Fatalf("the runtime started: %s", b)
+	// CodexBar fetchRateLimitResetCredits: same sign-in, plus OpenAI-Beta and originator.
+	if rc.Method != http.MethodGet || rc.URL.Path != "/backend-api/wham/rate-limit-reset-credits" || rc.Header.Get("Authorization") != r.Header.Get("Authorization") ||
+		rc.Header.Get("OpenAI-Beta") != "codex-1" || rc.Header.Get("Originator") != "Codex Desktop" || rc.Header.Get("ChatGPT-Account-Id") != "acct-canary-id" {
+		t.Fatalf("reset request = %s %v", rc.URL, rc.Header)
+	}
+	// The runtime is asked for the model list only: no rate-limit read, no account read.
+	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
+		t.Fatalf("runtime calls = %q", b)
 	}
 	s := loadAccount(cache)
 	if s.Status != "ok" || s.Route != "oauth" || s.Plan != "pro" || s.CLI != nil {
@@ -157,10 +185,81 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 	if s.Usage == nil || !s.UsageRead {
 		t.Fatalf("usage credits = %+v", s.Usage)
 	}
+	if s.Credits == nil || s.Credits.Count != 2 || len(s.Credits.Expiries) != 2 || !s.Credits.IdentityObserved || len(s.Credits.Items) != 2 {
+		t.Fatalf("reset cards = %+v", s.Credits)
+	}
+	if got := strings.Join(s.ReportedModels, ","); got != "native-a,native-b,native-c" || s.ModelsAt == nil {
+		t.Fatalf("models = %q %v", got, s.ModelsAt)
+	}
 	if len(s.SubscriptionRef) != 16 {
 		t.Fatalf("subscription = %q", s.SubscriptionRef)
 	}
+	rep := Report{}
+	applyAccount(&rep, cache, acctNow)
+	if a := rep.Accounts[0]; a.ResetCards == nil || a.ResetCards.Count == nil || *a.ResetCards.Count != 2 || strings.Join(a.ReportedModels, ",") != "native-a,native-b,native-c" {
+		t.Fatalf("account = %+v", a)
+	}
 	codexNoTokenLeak(t, cache, err)
+
+	// Within codexModelsEvery the runtime is not started again; the list carries over.
+	_ = os.Remove(calls)
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(calls); len(b) != 0 {
+		t.Fatalf("runtime asked again within the interval: %q", b)
+	}
+	if s := loadAccount(cache); s.Route != "oauth" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
+		t.Fatalf("models not carried: %+v", s)
+	}
+	// After it, the list is asked once more.
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(codexModelsEvery+20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
+		t.Fatalf("runtime calls after the interval = %q", b)
+	}
+	codexNoTokenLeak(t, cache)
+}
+
+// A failed reset-card request leaves the cards unknown and the usage reading stands
+// (CodexBar fetchResetCreditsIfRequested returns nil on error).
+func TestCodexOAuthResetCardsFailureKeepsTheReading(t *testing.T) {
+	for name, set := range map[string]func(*codexOAuthServer){
+		"500": func(s *codexOAuthServer) {
+			s.resetStatus, s.resetBody = 500, []byte(`{"detail":"`+codexTokenCanary+`"}`)
+		},
+		"401":       func(s *codexOAuthServer) { s.resetStatus = 401 },
+		"malformed": func(s *codexOAuthServer) { s.resetBody = []byte(`{"available_count":-1,"credits":[]}`) },
+		"bad date": func(s *codexOAuthServer) {
+			s.resetBody = []byte(`{"available_count":1,"credits":[{"id":"rc-canary-x","status":"available","expires_at":"soon"}]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, srv, bin, _ := codexOAuthFixture(t)
+			set(srv)
+			writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+			cache := t.TempDir()
+			err := RefreshCodexAccount(context.Background(), cache, bin, acctNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := loadAccount(cache); s.Status != "ok" || s.Route != "oauth" || s.Credits != nil || len(s.Windows) != 4 {
+				t.Fatalf("snap = %+v", s)
+			}
+			codexNoTokenLeak(t, cache, err)
+		})
+	}
+}
+
+func TestCodexResetCreditsMapping(t *testing.T) {
+	r := codexResetCredits([]byte(`{"available_count":1,"credits":[{"id":"a","status":"available","expires_at":1793299977},{"id":"b","status":"available","expires_at":null}]}`))
+	if r == nil || *r.AvailableCount != 1 || len(r.Credits) != 2 || *r.Credits[0].ExpiresAt != 1793299977 || r.Credits[1].ExpiresAt != nil {
+		t.Fatalf("mapped = %+v", r)
+	}
+	if codexResetCredits([]byte(`{"credits":[]}`)) != nil {
+		t.Fatal("a missing count is not zero")
+	}
 }
 
 // The account header comes from the JWT when auth.json names none, and is left out when neither does.
@@ -172,7 +271,7 @@ func TestCodexOAuthAccountHeader(t *testing.T) {
 	if err := RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.requests[0].Header.Get("ChatGPT-Account-Id"); got != "acct-from-jwt" {
+	if got := srv.usage()[0].Header.Get("ChatGPT-Account-Id"); got != "acct-from-jwt" {
 		t.Fatalf("account header = %q", got)
 	}
 	tokens := auth["tokens"].(map[string]any)
@@ -181,8 +280,10 @@ func TestCodexOAuthAccountHeader(t *testing.T) {
 	if err := RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, present := srv.requests[1].Header["Chatgpt-Account-Id"]; present {
-		t.Fatalf("empty account header sent: %v", srv.requests[1].Header)
+	for _, r := range srv.requests[2:] {
+		if _, present := r.Header["Chatgpt-Account-Id"]; present {
+			t.Fatalf("empty account header sent: %v", r.Header)
+		}
 	}
 }
 
