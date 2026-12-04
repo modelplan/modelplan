@@ -28,6 +28,12 @@ export function ensure(cwd, sha) {
 export const parents = (cwd, sha) => git(cwd, ["rev-list", "--parents", "-n", "1", sha]).trim().split(" ").slice(1);
 export const tree = (cwd, sha) => git(cwd, ["rev-parse", `${sha}^{tree}`]).trim();
 export const isAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { allowFail: true }) !== null;
+// D493 rollout: the commit that first added decision-tests.mjs to mainRef, or null. The decision-test rules judge only heads that
+// contain it; evaluate.mjs and scripts/check-pr-body.mjs both ask here.
+export function decisionTestsIntroduction(cwd, mainRef) {
+  const out = git(cwd, ["log", mainRef, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
+  return out.at(-1) ?? null;
+}
 export const mergeBase = (cwd, a, b) => (git(cwd, ["merge-base", a, b], { allowFail: true }) ?? "").trim() || null;
 
 // The commits reachable from sha that main does not have, as a Set of full ids.
