@@ -22,7 +22,7 @@ import {INITIAL_RANGE,nextCockpitRange,type CockpitRange} from './range.js';
 import {mountPluginHost,pluginHostOf,type PluginReports} from './plugin-host.js';
 import {newsClock,drawnNews,newsMark,renderedMarks} from './news-clock.js';
 import {mountHoverCards} from './hover-card.js';
-import {expireSessionActivity,nextSessionActivityDeadline} from './session-activity.js';
+import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from './session-activity.js';
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -53,7 +53,7 @@ function syncThrust(){const prev=root.dataset.thrust,next=thrustState(ignited,na
  // Review 11-24 #11: the payload as the host sent it, apart from the drawn one (which may carry held history), and whether
  // the drawn one does. A redraw starts from the received payload so the hold keeps its original time; the hold's end is a
  // page deadline, and passing it repaints the received payload.
- let lastReceived:WireCockpitData|null=null,showingHeld=false;
+ let lastReceived:WireCockpitData|null=null,showingHeld=false,workingSig='';
  const holdEnds=()=>showingHeld&&heldHistory?heldHistory.at+HISTORY_HOLD_MS:null;
  // Any entry that carries a new time (a tick, an appearance update, the page becoming active) ends an expired hold at once, so held history is
  // never redrawn past its end (macrevc-1216-2).
@@ -295,7 +295,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  root.addEventListener('click',noteAfterInput);window.addEventListener('keyup',noteAfterInput);
  function refreshDeadlines(now:number){
   if(!lastData||disposed)return;
-  if(expireSessionActivity(lastData,now)!==lastData){renderData(lastReceived??lastData,now);return;}
+  if(expireSessionActivity(lastData,now)!==lastData||workingSignature(lastData,now)!==workingSig){renderData(lastReceived??lastData,now);return;}
   lastRenderedAt=now;preserveFocus(()=>{refreshEngine?.(now);deck.refresh(now);tape.refresh(now);syncCaution(lastData!,now);plugins.tick(now);});noteNews(now,openLook);}
  // Recovery contract: a render is transactional. If it throws, the last rendered data is painted again (or the page
  // returns to its waiting state when there was none) and the error goes back to the bridge, which refuses the display
@@ -339,7 +339,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   data=expireSessionActivity(data,now);
   if(held)data={...data,history:held.history};
   const previous=lastData,previousAt=lastRenderedAt,restore=snapshot(),restoreDeck=deck.checkpoint();
-  try{renderInto(data,now);heldHistory=nextHeld;lastReceived=received;showingHeld=!!held;}
+  try{renderInto(data,now);workingSig=workingSignature(data,now);heldHistory=nextHeld;lastReceived=received;showingHeld=!!held;}
   catch(error){
    if(!restoring&&!disposed){
     restoring=true;

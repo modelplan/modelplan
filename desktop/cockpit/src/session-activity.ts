@@ -24,20 +24,31 @@ function workingDeadlines(data:WireCockpitData):Map<string,number> {
 const sessionKey=(s:Pick<WireCockpitSession,'subscriptionRef'|'sessionRef'>)=>
  s.subscriptionRef+'\u0000'+s.sessionRef;
 
-type Account=WireCockpitData['projection']['rows'][number]['accounts'][number];
+type Row=WireCockpitData['projection']['rows'][number];
+type Account=Row['accounts'][number];
 
 // b9-owner-80: the Quota Widget ring spins from the account's own verified activity, with no session binding. The
 // nozzle and lamp read the same verdict: the latest end among this account's live turns, or null when none is live.
 // The Dock's admission rules: a current reading, a verified binding to this very subscription, a record that is not
 // in the future, and a turn still inside its expiry (a finished turn holds for one two-second observer interval).
-export function accountWorkingUntil(account:Pick<Account,'subscriptionRef'|'valueState'|'activity'>,now:number):number|null {
+// It also follows the widget's freshness rule exactly (EngineDockContentProvider accountCurrent, D521): the row is
+// authorised and fresh, and neither the row's expiresAt nor the account's freshUntil has passed; either of those
+// ends the verdict at that time, so the cockpit clock clears the nozzle and lamp with the widget.
+export function accountWorkingUntil(account:Pick<Account,'subscriptionRef'|'valueState'|'activity'|'freshUntil'>,now:number,row?:Pick<Row,'consent'|'state'|'expiresAt'>):number|null {
  if(!account.subscriptionRef||account.valueState!=='current')return null;
+ let cap=Infinity;
+ if(row){
+  if(row.state!=='fresh'||(row.consent!=='allowed'&&row.consent!=='implicit'&&row.consent!=='not_required'))return null;
+  if(row.expiresAt!==null){const at=Date.parse(row.expiresAt);if(Number.isFinite(at))cap=Math.min(cap,at);}
+ }
+ if(account.freshUntil!==null&&account.freshUntil!==undefined){const at=Date.parse(account.freshUntil);if(Number.isFinite(at))cap=Math.min(cap,at);}
+ if(!(now<cap))return null;
  let until:number|null=null;
  for(const a of account.activity??[]){
   if(!a.bindingVerified||a.subscriptionRef!==account.subscriptionRef)continue;
   const recorded=Date.parse(a.recordAt),expiry=Date.parse(a.expiresAt);
   if(!Number.isFinite(recorded)||!Number.isFinite(expiry)||recorded>now)continue;
-  const end=a.phase==='finished'?Math.min(expiry,recorded+2000):expiry;
+  const end=Math.min(cap,a.phase==='finished'?Math.min(expiry,recorded+2000):expiry);
   if(end>now&&(until===null||end>until))until=end;
  }
  return until;
@@ -51,8 +62,9 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
  const sessions=[...(data.details?.sessions??[]),...(data.details?.recentSessions??[])];
  for(const row of data.projection.rows)for(const account of row.accounts){
   const ref=account.subscriptionRef;
-  if(!ref||accountWorkingUntil(account,now)===null)continue;
-  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref))continue;
+  if(!ref||accountWorkingUntil(account,now,row)===null)continue;
+  // A running session with no identified model ('unknown') lights no fader lamp, so it does not suppress the fallback.
+  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref&&!!s.model&&s.model!=='unknown'))continue;
   let model:string|null=null,latest=-Infinity;
   for(const s of sessions){
    if(s.subscriptionRef!==ref||!s.model||s.model==='unknown')continue;
@@ -66,11 +78,18 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
  return out;
 }
 
+/** The accounts the widget's verdict marks working at `now`: the cockpit re-renders when this changes with the clock. */
+export function workingSignature(data:WireCockpitData,now:number):string {
+ const refs:string[]=[];
+ for(const row of data.projection.rows)for(const account of row.accounts)if(account.subscriptionRef&&accountWorkingUntil(account,now,row)!==null)refs.push(account.subscriptionRef);
+ return refs.sort().join(',');
+}
+
 export function nextSessionActivityDeadline(data:WireCockpitData,now:number):number {
  const until=workingDeadlines(data);
  let next=Infinity;
  for(const row of data.projection.rows)for(const account of row.accounts){
-  const end=accountWorkingUntil(account,now);
+  const end=accountWorkingUntil(account,now,row);
   if(end!==null)next=Math.min(next,end);
  }
  for(const s of data.details?.sessions??[]){

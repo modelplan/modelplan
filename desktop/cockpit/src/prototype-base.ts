@@ -49,11 +49,11 @@ function running(data:WireCockpitData,members:readonly Member[],key:string,now:n
  const live=detail?.sessionCoverage==='local-last-seen'?
   detail.sessions.filter(s=>s.state==='running'&&sessionMemberKey(members,s)===key):[];
  const rates=live.map(s=>s.rate).filter((r):r is number=>typeof r==='number'&&Number.isFinite(r)&&r>=0);
- const account=members.find(m=>m.key===key)?.account;
+ const member=members.find(m=>m.key===key),account=member?.account;
  const activity=account?.activity??[];
  const observedActivity=live.some(s=>s.subscriptionRef===key&&activity.some(a=>
   a.bindingVerified&&a.subscriptionRef===key&&a.sessionRef===s.sessionRef));
- const accountWorks=!!account&&accountWorkingUntil(account,now)!==null;
+ const accountWorks=!!account&&accountWorkingUntil(account,now,member?.row)!==null;
  return {working:live.length>0||accountWorks,observedActivity:observedActivity||accountWorks,rate:rates.length?rates.reduce((a,b)=>a+b,0):null};
 }
 

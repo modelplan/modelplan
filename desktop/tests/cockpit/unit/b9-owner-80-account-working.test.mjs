@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accountWorkingUntil,nextSessionActivityDeadline,workingLampFaders} from '../../../cockpit/.tmp/compiled/src/session-activity.js';
+import {accountWorkingUntil,nextSessionActivityDeadline,workingLampFaders,workingSignature} from '../../../cockpit/.tmp/compiled/src/session-activity.js';
 import {visualFixture} from '../visual-fixture.mjs';
 
 // b9-owner-80: the nozzle burns from the same verified account activity that spins the Quota Widget ring, with
@@ -28,6 +28,7 @@ test('the cockpit clock wakes at the end of an account-only turn',()=>{
  const row=data.projection.rows.find(r=>r.accounts.some(a=>a.subscriptionRef));
  const acct=row.accounts.find(a=>a.subscriptionRef);
  acct.valueState='current';
+ Object.assign(row,{consent:'allowed',state:'fresh',expiresAt:iso(NOW+3600000)});acct.freshUntil=iso(NOW+3600000);
  acct.activity=account([{subscriptionRef:acct.subscriptionRef}]).activity.map(a=>({...a,subscriptionRef:acct.subscriptionRef}));
  data.details={...(data.details??{}),sessions:[],sessionCoverage:'recording-off'};
  assert.equal(nextSessionActivityDeadline(data,NOW),NOW+60000);
@@ -38,6 +39,7 @@ function lampData(sessions,recent){
  const data=structuredClone(visualFixture().data);
  const row=data.projection.rows.find(r=>r.accounts.some(a=>a.subscriptionRef)),acct=row.accounts.find(a=>a.subscriptionRef);
  acct.valueState='current';
+ Object.assign(row,{consent:'allowed',state:'fresh',expiresAt:iso(NOW+3600000)});acct.freshUntil=iso(NOW+3600000);
  acct.activity=account([{}]).activity.map(a=>({...a,subscriptionRef:acct.subscriptionRef}));
  data.details={...(data.details??{}),sessions,recentSessions:recent};
  return {data,ref:acct.subscriptionRef};
@@ -56,4 +58,44 @@ test('lamp: account working, no bound running session',()=>{
  assert.equal(workingLampFaders(bound,NOW,faders).size,0);
  // Not working: nothing.
  assert.equal(workingLampFaders(data,NOW+120000,faders).size,0);
+});
+
+// macrev2 round 1 (#1489 @8d795fdd): the verdict follows the widget's freshness rule, expires its lamp, ignores unknown-model sessions.
+test('-1 the widget freshness rule: freshUntil, row expiry, row state and consent end the verdict',()=>{
+ const row={consent:'allowed',state:'fresh',expiresAt:iso(NOW+30000)};
+ assert.equal(accountWorkingUntil(account([{}],{freshUntil:iso(NOW+40000)}),NOW,row),NOW+30000);
+ assert.equal(accountWorkingUntil(account([{}],{freshUntil:iso(NOW+10000)}),NOW,row),NOW+10000);
+ assert.equal(accountWorkingUntil(account([{}],{freshUntil:iso(NOW-1)}),NOW,row),null);
+ assert.equal(accountWorkingUntil(account([{}]),NOW,{...row,expiresAt:iso(NOW-1)}),null);
+ assert.equal(accountWorkingUntil(account([{}]),NOW,{...row,state:'stale'}),null);
+ assert.equal(accountWorkingUntil(account([{}]),NOW,{...row,consent:'denied'}),null);
+});
+function wired(sessions,over={}){
+ const data=structuredClone(visualFixture().data);
+ const row=data.projection.rows.find(r=>r.accounts.some(a=>a.subscriptionRef)),acct=row.accounts.find(a=>a.subscriptionRef);
+ Object.assign(row,{consent:'allowed',state:'fresh',expiresAt:iso(NOW+3600000)});
+ Object.assign(acct,{valueState:'current',freshUntil:iso(NOW+60000),...over});
+ acct.activity=account([{}]).activity.map(a=>({...a,subscriptionRef:acct.subscriptionRef,expiresAt:iso(NOW+600000)}));
+ data.details={...(data.details??{}),sessions,recentSessions:[]};
+ return {data,ref:acct.subscriptionRef};
+}
+test('-1 nozzle and cockpit clock end with the account freshUntil',()=>{
+ const {data,ref}=wired([]);
+ assert.equal(workingSignature(data,NOW),ref);
+ assert.equal(nextSessionActivityDeadline(data,NOW),NOW+60000);
+ assert.equal(workingSignature(data,NOW+60000),'');
+});
+test('-2 the fallback lamp is gone at the deadline tick (the signature changes, forcing a re-render)',()=>{
+ const {data,ref}=wired([]);
+ const faders=[{id:'m1',accounts:[ref]}];
+ assert.equal(workingLampFaders(data,NOW,faders).size,1);
+ assert.notEqual(workingSignature(data,NOW),workingSignature(data,NOW+61000));
+ assert.equal(workingLampFaders(data,NOW+61000,faders).size,0);
+});
+test('-3 a running session with the unknown model does not suppress the fallback lamp',()=>{
+ const {ref,data:probe}=wired([]);void probe;
+ const run=model=>wired([{state:'running',subscriptionRef:ref,model,sessionRef:'s9',source:'codex',lastObservedAt:iso(NOW)}]).data;
+ const faders=[{id:'m1',accounts:[ref]}];
+ assert.equal(workingLampFaders(run('unknown'),NOW,faders).size,1);
+ assert.equal(workingLampFaders(run('m1'),NOW,faders).size,0);
 });
