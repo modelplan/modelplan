@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
-import { CHECKS, FAILURE, PENDING, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, parseVerdict, requiredQueue, settle, verdictLine } from "../ci-ok/judge.mjs";
+import { CHECKS, FAILURE, PENDING, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, parseVerdict, requiredQueue, verdictLine } from "../ci-ok/judge.mjs";
 import { ENFORCE_AFTER_GROUPS, compareVerdicts, readiness } from "../ci-ok/compare.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -63,6 +63,7 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   const on = onBlock(text);
   assert.match(on, /^ {2}pull_request:/m);
   assert.match(on, /^ {2}merge_group:/m);
+  assert.match(on, /^ {2}workflow_run:/m);
   assert.doesNotMatch(on, /paths/, "scope is decided inside the workflows, never by paths:");
   assert.doesNotMatch(text, /^\s+if:/m, "neither job may be skipped");
   assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok", "mac-ok"]);
@@ -71,6 +72,23 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   assert.match(text, /run\.mjs --check linux-ok/);
   assert.match(text, /run\.mjs --check mac-ok/);
   assert.doesNotMatch(text, /secrets\./);
+});
+
+test("a job never holds a runner while waiting for other checks: single pass, capped at 3 minutes, no polling", () => {
+  const text = readFileSync(join(wfDir, "ci-ok.yml"), "utf8");
+  const caps = [...text.matchAll(/timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(caps.length, 2);
+  for (const c of caps) assert.ok(c <= 3, "timeout-minutes must be at most 3");
+  assert.doesNotMatch(text, /\bsleep\b|\bwhile\b|\buntil\b/, "no shell wait loop in the workflow");
+  for (const f of readdirSync(join(root, "scripts/ci-ok")).filter((n) => n.endsWith(".mjs"))) {
+    const src = readFileSync(join(root, "scripts/ci-ok", f), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+    assert.doesNotMatch(src, /setTimeout|setInterval|\bsleep\b|for \(;;\)|while \(true\)/, f + " must not wait or poll");
+  }
+});
+
+test("the workflow_run list is the merge-gates list without its probe, plus mac-compile (it publishes the status mac-ok needs)", () => {
+  const list = (file) => [...(/workflows:\n((?:\s+- .+\n)+)/.exec(readFileSync(join(wfDir, file), "utf8"))?.[1] ?? "").matchAll(/- (.+)/g)].map((m) => m[1]);
+  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => n !== "merge-gates probe").concat("mac-compile"));
 });
 
 test("the old gate never waits for or reads a ci-ok run", () => {
@@ -132,13 +150,11 @@ test("a cancelled run or a cancelled job blocks its check only", () => {
   assert.match(j.why, /checks cancelled/);
 });
 
-test("a missing required workflow is pending, and a failure at the deadline", () => {
+test("a missing required workflow is pending, and a failure past the queued cap", () => {
   const runs = queue().filter((x) => x.path !== ".github/workflows/u11-cockpit.yml");
   const r = commit("linux", runs);
   assert.equal(r.state, PENDING);
   assert.match(r.why, /u11-cockpit/);
-  assert.equal(settle(r, { now: NOW, deadline: NOW + 1 }).state, PENDING);
-  assert.equal(settle(r, { now: NOW, deadline: NOW }).state, FAILURE);
   // Past the gate's queued cap it fails without waiting for the deadline.
   const late = judgeCommit({ cls: "linux", sha: G, queueRuns: runs, queueCheckRuns: [], repo: REPO, now: T0 + R.QUEUED_WAIT_MS + 60000 });
   assert.equal(late.state, FAILURE);
@@ -273,11 +289,83 @@ test("macrevb-1476-6: API error bodies stay out of logs, the verdict annotation 
   const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", "linux-ok"], {
     encoding: "utf8", timeout: 30000,
     env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(dir, "event.json"),
-      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MAX_MINUTES: "0.002", CI_OK_POLL_SECONDS: "0.02", CI_OK_MODE: "" } });
+      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "" } });
   const summary = readFileSync(join(dir, "summary.md"), "utf8");
   const out = r.stdout + r.stderr;
-  assert.match(out, /::notice title=ci-ok verdict::linux-ok failure sha=a{40} mode=shadow: no decision before the deadline: read error: GET \/actions\/runs: HTTP 403/);
+  assert.match(out, /::notice title=ci-ok verdict::linux-ok pending sha=a{40} mode=shadow: read error: GET \/actions\/runs: HTTP 403/);
   assert.doesNotMatch(out, new RegExp(MARK));
   assert.doesNotMatch(summary, new RegExp(MARK));
   assert.match(summary, /HTTP 403/);
+});
+
+// ---- workflow_run re-evaluation (macrevc-1488-1..3): the real runner against a synthetic Git graph and mocked REST ----
+function runCiOk(check, eventName, event, routes, { repoDir } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-wr-"));
+  const posts = join(dir, "posts.jsonl");
+  writeFileSync(posts, "");
+  writeFileSync(join(dir, "routes.json"), JSON.stringify(routes));
+  writeFileSync(join(dir, "mock.mjs"), `import { appendFileSync, readFileSync } from "node:fs";
+const routes = JSON.parse(readFileSync(${JSON.stringify(join(dir, "routes.json"))}, "utf8"));
+globalThis.fetch = async (url, opts = {}) => {
+  const key = new URL(url).pathname.replace("/repos/${REPO}", "");
+  if (opts.method === "POST") { appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ path: key, body: JSON.parse(opts.body) }) + "\\n"); return new Response("{}", { status: 201 }); }
+  const r = routes[key] ?? { status: 200, body: { workflow_runs: [], check_runs: [], statuses: [], jobs: [] } };
+  return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+};
+`);
+  writeFileSync(join(dir, "event.json"), JSON.stringify(event));
+  writeFileSync(join(dir, "summary.md"), "");
+  const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", check, ...(repoDir ? ["--repo-dir", repoDir] : [])], {
+    encoding: "utf8", timeout: 60000, cwd: repoDir ?? root,
+    env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: join(dir, "event.json"), GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "" } });
+  const published = readFileSync(posts, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  return { out: r.stdout + r.stderr, published, heads: published.map((p) => p.body.head_sha) };
+}
+const git = (cwd, ...args) => { const r = spawnSync("git", args, { cwd, encoding: "utf8" }); if (r.status !== 0) throw new Error(args.join(" ") + ": " + r.stderr); return r.stdout.trim(); };
+
+test("macrevc-1488-1: a lower queue entry finishing last refreshes the groups above it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-q-"));
+  const origin = join(dir, "origin.git"), work = join(dir, "work");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "clone", "-q", origin, work);
+  git(work, "config", "user.email", "t@example.com"); git(work, "config", "user.name", "t");
+  const tree = git(work, "hash-object", "-t", "tree", "-w", "--stdin" ) ;
+  const commit = (msg, ...parents) => git(work, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", msg);
+  const m0 = commit("main"), p1 = commit("pr1", m0), p2 = commit("pr2", m0);
+  const q1 = commit("queue 1", m0, p1), q2 = commit("queue 2", q1, p2);
+  git(work, "push", "-q", "origin", m0 + ":refs/heads/main");
+  const run = (head) => ({ id: 9, name: "ci", path: ".github/workflows/ci.yml", event: "merge_group", head_sha: head, head_branch: "gh-readonly-queue/main/pr-1-" + head, status: "completed", conclusion: "success" });
+  const routes = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
+  const lower = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q1), event: "merge_group" } }, routes, { repoDir: work });
+  assert.deepEqual([...new Set(lower.heads)].sort(), [q1, q2].sort(), lower.out);
+  // The group on top has nothing below to refresh.
+  const upper = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q2), event: "merge_group" } }, routes, { repoDir: work });
+  assert.deepEqual(upper.heads, [q2], upper.out);
+});
+
+test("macrevc-1488-2: a mac-compile completion refreshes the exact current PR head; a superseded head is skipped", () => {
+  const OLD = "b".repeat(40);
+  const pr = (sha, state = "open") => ({ number: 7, state, user: ME, head: { sha, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } });
+  const wr = (title) => ({ workflow_run: { name: "mac-compile", event: "workflow_run", display_title: title, head_sha: M, head_branch: "main", pull_requests: [] } });
+  const files = { "/pulls/7/files": { body: [] } };
+  const bySha = runCiOk("mac-ok", "workflow_run", wr("mac-compile " + H), { ...files, ["/commits/" + H + "/pulls"]: { body: [pr(H)] } });
+  assert.deepEqual(bySha.heads, [H], bySha.out);
+  const byPr = runCiOk("mac-ok", "workflow_run", wr("mac-compile PR #7 @ " + H), { ...files, "/pulls/7": { body: pr(H) } });
+  assert.deepEqual(byPr.heads, [H], byPr.out);
+  const stale = runCiOk("mac-ok", "workflow_run", wr("mac-compile PR #7 @ " + OLD), { ...files, "/pulls/7": { body: pr(H) } });
+  assert.deepEqual(stale.heads, [], stale.out);
+  const none = runCiOk("mac-ok", "workflow_run", wr("mac-compile " + OLD), { ["/commits/" + OLD + "/pulls"]: { body: [pr(H)] } });
+  assert.deepEqual(none.heads, [], none.out);
+});
+
+test("macrevc-1488-3: a read error on a later completion never publishes a pending verdict over the recorded one", () => {
+  const prBody = { number: 7, state: "open", user: ME, head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } };
+  const event = { workflow_run: { name: "ci", event: "pull_request", head_sha: H, head_branch: "feature/x", pull_requests: [{ number: 7 }] } };
+  const routes = { "/pulls/7": { body: prBody }, "/actions/runs": { status: 503, body: {} }, "/pulls/7/files": { body: [] } };
+  const failed = runCiOk("linux-ok", "workflow_run", event, routes);
+  assert.deepEqual(failed.published, [], failed.out);
+  assert.match(failed.out, /::warning title=ci-ok not published::a{40} read error: GET \/actions\/runs: HTTP 503/);
+  // Control: a read that succeeds but is undecided is a real evaluation and is published.
+  const undecided = runCiOk("linux-ok", "workflow_run", event, { "/pulls/7": { body: prBody }, "/pulls/7/files": { body: [] } });
+  assert.equal(undecided.published.length, 1, undecided.out);
 });

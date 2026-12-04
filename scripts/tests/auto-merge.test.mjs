@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+// WP5: auto-merge on approval (scripts/auto-merge/decide.mjs, arm.mjs, .github/workflows/auto-merge-on-approval.yml).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { decide, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
+import { autoMergeProblems, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
+
+const REPO = "modelplan/modelplan";
+const H = "a".repeat(40), H2 = "b".repeat(40);
+const NOW = Date.parse("2026-12-04T12:00:00Z");
+const gate = (state = "SUCCESS") => ({ __typename: "StatusContext", context: "modelplan-gates", state });
+function pr(over = {}) {
+  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = [], ...rest } = over;
+  return {
+    id: "PR_x", number: 7, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, isCrossRepository: false,
+    isInMergeQueue: false, mergeable: "MERGEABLE", reviewDecision: null, headRepository: { nameWithOwner: REPO },
+    author: { login: "guanbear", databaseId: 11829005 }, labels: { nodes: labels.map((name) => ({ name })) }, autoMergeRequest: null,
+    commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts } } } }] },
+    timelineItems: { nodes: removals }, ...rest,
+  };
+}
+const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, ...o });
+const armed = { autoMergeRequest: { enabledAt: "2026-12-04T11:00:00Z", enabledBy: { login: "guanbear" } } };
+
+test("the switch is off unless it says on or canary:<pr>; malformed fails closed", () => {
+  for (const v of [undefined, "", "off", "ON", "canary:", "canary:abc", "on "]) assert.equal(parseSwitch(v).mode, v === "on " ? "on" : "off", String(v));
+  assert.equal(parseSwitch("yes").malformed, "yes");
+  const c = parseSwitch("canary:1480,1481");
+  assert.equal(c.mode, "canary");
+  assert.deepEqual([...c.prs], [1480, 1481]);
+});
+
+test("required checks come from the ruleset; none readable means never arm", () => {
+  const rules = [{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }, { context: "linux-ok", integration_id: 15368 }] } }];
+  assert.deepEqual(requiredContexts(rules), ["linux-ok", "modelplan-gates"]);
+  assert.deepEqual(requiredContexts(null), []);
+  assert.match(decide(pr(), ctx({ required: [] })).why, /names no required check/);
+});
+
+test("an approved, green, trusted PR is armed at its head", () => {
+  assert.deepEqual(decide(pr(), ctx()), { action: "arm", why: `approved and green at ${H.slice(0, 12)}` });
+  assert.equal(decide(pr({ reviewDecision: "APPROVED" }), ctx()).action, "arm");
+});
+
+test("canary arms only the named PR", () => {
+  assert.equal(decide(pr({ number: 7 }), ctx({ sw: parseSwitch("canary:8") })).action, "none");
+  assert.equal(decide(pr({ number: 8 }), ctx({ sw: parseSwitch("canary:8") })).action, "arm");
+  assert.equal(decide(pr(), ctx({ sw: parseSwitch("off") })).action, "none");
+});
+
+test("a stranger's, a fork's or a non-main PR is never armed as the owner (trusted-mac actor rule)", () => {
+  assert.equal(decide(pr({ author: { login: "someone", databaseId: 1 } }), ctx()).action, "none");
+  assert.equal(decide(pr({ author: { login: "guanbear", databaseId: 2 } }), ctx()).action, "none");
+  assert.equal(decide(pr({ isCrossRepository: true }), ctx()).action, "none");
+  assert.equal(decide(pr({ headRepository: { nameWithOwner: "fork/modelplan" } }), ctx()).action, "none");
+  assert.equal(decide(pr({ baseRefName: "release" }), ctx()).action, "none");
+});
+
+test("not green or not approved at the current head: no arm", () => {
+  for (const contexts of [[], [gate("PENDING")], [gate("FAILURE")], [gate("ERROR")], [gate(), gate("FAILURE")]])
+    assert.equal(decide(pr({ contexts }), ctx()).action, "none", JSON.stringify(contexts));
+  assert.equal(decide(pr({ reviewDecision: "CHANGES_REQUESTED" }), ctx()).action, "none");
+  assert.equal(decide(pr({ reviewDecision: "REVIEW_REQUIRED" }), ctx()).action, "none");
+  // a gate on another commit than the head (the rollup belongs to a different commit) is unreadable, never green
+  assert.equal(decide(pr({ commits: { nodes: [{ commit: { oid: H2, statusCheckRollup: { contexts: { nodes: [gate()] } } } }] } }), ctx()).action, "none");
+  // every required context must pass, the newest check run of a name decides
+  const req = ctx({ required: ["modelplan-gates", "linux-ok"] });
+  assert.equal(decide(pr(), req).action, "none");
+  const run = (conclusion, startedAt) => ({ __typename: "CheckRun", name: "linux-ok", status: "COMPLETED", conclusion, startedAt });
+  assert.equal(decide(pr({ contexts: [gate(), run("FAILURE", "2026-12-04T10:00:00Z"), run("SUCCESS", "2026-12-04T11:00:00Z")] }), req).action, "arm");
+  assert.equal(decide(pr({ contexts: [gate(), run("SUCCESS", "2026-12-04T10:00:00Z"), run("FAILURE", "2026-12-04T11:00:00Z")] }), req).action, "none");
+  assert.equal(decide(pr({ contexts: [gate(), run("CANCELLED", "2026-12-04T11:00:00Z")] }), req).action, "none");
+  assert.equal(requiredNotGreen([gate(), { __typename: "CheckRun", name: "linux-ok", status: "IN_PROGRESS", conclusion: null }], ["linux-ok"]), "linux-ok is in_progress");
+});
+
+test("disarm on push: an armed PR whose new head has no passing gate is withdrawn", () => {
+  // after a push the rollup is the new head's, where modelplan-gates has not reported yet
+  assert.deepEqual(decide(pr({ ...armed, headRefOid: H2, contexts: [] }), ctx()).action, "disarm");
+  assert.equal(decide(pr({ ...armed, contexts: [gate("PENDING")] }), ctx()).action, "disarm");
+  assert.equal(decide(pr({ ...armed, reviewDecision: "CHANGES_REQUESTED" }), ctx()).action, "disarm");
+  assert.equal(decide(pr({ ...armed, labels: ["hold"] }), ctx()).action, "disarm");
+  assert.equal(decide(pr({ ...armed, isDraft: true }), ctx()).action, "disarm");
+  // armed and still approved and green: left alone, whoever armed it (J3 beside it, or a person)
+  assert.match(decide(pr(armed), ctx()).why, /already armed by guanbear/);
+});
+
+test("a queued PR, a PR outside the switch and a held PR are never touched or armed", () => {
+  assert.equal(decide(pr({ ...armed, isInMergeQueue: true, labels: ["hold"], contexts: [] }), ctx()).action, "none");
+  assert.equal(decide(pr({ ...armed, contexts: [] }), ctx({ sw: parseSwitch("canary:8") })).action, "none");
+  assert.equal(decide(pr({ labels: ["hold"] }), ctx()).action, "none");
+  assert.equal(decide(pr({ isDraft: true }), ctx()).action, "none");
+  assert.equal(decide(pr({ mergeable: "CONFLICTING" }), ctx()).action, "none");
+  assert.equal(decide(pr({ state: "CLOSED" }), ctx()).action, "none");
+});
+
+test("a head the queue removed is retried once after the wait, then held; a manual removal holds", () => {
+  const at = (ms, reason = "failed_checks") => ({ createdAt: new Date(NOW - ms).toISOString(), reason });
+  assert.equal(decide(pr({ removals: [at(60_000)] }), ctx()).action, "none");
+  assert.equal(decide(pr({ removals: [at(RETRY_AFTER_MS + 1000)] }), ctx()).action, "arm");
+  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3), at(RETRY_AFTER_MS * 2)] }), ctx()).why, /2 times/);
+  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 2, "manual")] }), ctx()).why, /by hand/);
+  // merged entries and removals before the head commit belong to nothing that holds this head
+  assert.equal(decide(pr({ removals: [at(60_000, "merged")] }), ctx()).action, "arm");
+  assert.equal(decide(pr({ committedDate: new Date(NOW - 1000).toISOString(), removals: [at(60_000), at(120_000)] }), ctx()).action, "arm");
+  // force (a dispatch for one PR) re-arms anyway
+  assert.equal(decide(pr({ removals: [at(60_000, "manual")] }), ctx({ force: true })).action, "arm");
+  assert.equal(queueHold([], undefined, NOW), null);
+});
+
+// ---- run(): reads, fresh re-read, mutations ----
+function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    get: async (path) => { calls.push(["GET", path]); return rules; },
+    graphql: async (q, v) => {
+      if (q === ARM) { calls.push(["ARM", v]); if (armError) throw new Error(armError); return {}; }
+      if (q === ENQUEUE) { calls.push(["ENQUEUE", v]); return {}; }
+      if (q === DISARM) { calls.push(["DISARM", v]); return {}; }
+      if (v.number !== undefined) { calls.push(["ONE", v.number]); const p = (fresh ?? prs).find((x) => x.number === v.number); return { repository: { pullRequest: p ?? null } }; }
+      calls.push(["LIST", v.after]);
+      return { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: prs } } };
+    },
+  };
+}
+const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, ...more });
+const quiet = () => {};
+
+test("switch off reads nothing and arms nothing", async () => {
+  const gh = fakeGh([pr()]);
+  assert.deepEqual(await run(env("off"), { gh, out: quiet }), { acted: [], failed: 0 });
+  assert.deepEqual(gh.calls, []);
+});
+
+test("arming names the head it was decided on, after a fresh read", async () => {
+  const gh = fakeGh([pr(), pr({ number: 8, contexts: [] })]);
+  const r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.deepEqual(r.acted.map((a) => [a.number, a.action]), [[7, "arm"]]);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === "ARM"), [["ARM", { id: "PR_x", head: H }]]);
+  assert.ok(gh.calls.findIndex((c) => c[0] === "ONE") < gh.calls.findIndex((c) => c[0] === "ARM"));
+});
+
+test("a push between the list and the arm drops the arm (fresh read decides)", async () => {
+  const gh = fakeGh([pr()], { fresh: [pr({ ...armed, headRefOid: H2, contexts: [] })] });
+  const r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.deepEqual(r.acted, []);
+  assert.equal(gh.calls.some((c) => c[0] === "ARM" || c[0] === "DISARM"), false);
+});
+
+test("an already mergeable PR is queued directly under the same head; other arm errors fail the run", async () => {
+  let gh = fakeGh([pr()], { armError: "graphql: Pull request is in clean status" });
+  let r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.equal(r.failed, 0);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === "ENQUEUE"), [["ENQUEUE", { id: "PR_x", head: H }]]);
+  const lines = [];
+  gh = fakeGh([pr()], { armError: "POST graphql: HTTP 403 Resource not accessible by personal access token" });
+  r = await run(env("on"), { gh, out: (l) => lines.push(l), now: NOW });
+  assert.equal(r.failed, 1);
+  assert.ok(lines.some((l) => /needs Pull requests and Contents write/.test(l)));
+  assert.equal(gh.calls.some((c) => c[0] === "ENQUEUE"), false);
+});
+
+test("an armed PR whose head moved is disarmed", async () => {
+  const moved = pr({ ...armed, headRefOid: H2, contexts: [] });
+  const gh = fakeGh([moved]);
+  const r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.deepEqual(r.acted.map((a) => a.action), ["disarm"]);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === "DISARM"), [["DISARM", { id: "PR_x" }]]);
+});
+
+test("canary reads only the named PRs; a dispatch reads only its PR and may force", async () => {
+  let gh = fakeGh([pr({ number: 8 })]);
+  await run(env("canary:8"), { gh, out: quiet, now: NOW });
+  assert.equal(gh.calls.some((c) => c[0] === "LIST"), false);
+  const removed = pr({ number: 8, removals: [{ createdAt: new Date(NOW - 60_000).toISOString(), reason: "manual" }] });
+  gh = fakeGh([removed]);
+  assert.deepEqual((await run(env("on", { PR: "8" }), { gh, out: quiet, now: NOW })).acted, []);
+  gh = fakeGh([removed]);
+  assert.deepEqual((await run(env("on", { PR: "8", FORCE: "true" }), { gh, out: quiet, now: NOW })).acted.map((a) => a.action), ["arm"]);
+});
+
+test("the workflow keeps its trust boundary", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  assert.deepEqual(autoMergeProblems(text), []);
+  assert.deepEqual(workflowProblems(text, AUTO_MERGE_PATH), []);
+  const bad = [
+    ["  workflow_run:\n", "  pull_request:\n  workflow_run:\n"],
+    ["    workflows: [merge-gates]", "    workflows: [ci]"],
+    ["permissions: {}", "permissions:\n  contents: write"],
+    ["          ref: main", "          ref: ${{ github.event.workflow_run.head_sha }}"],
+    ["          persist-credentials: false", "          persist-credentials: true"],
+    ["          AUTO_MERGE_ON_APPROVAL:", "          OPENAI: ${{ secrets.OPENAI_API_KEY }}\n          AUTO_MERGE_ON_APPROVAL:"],
+    ["        run: node scripts/auto-merge/arm.mjs", "        run: curl -d \"$GH_TOKEN\" example.invalid"],
+    ["    runs-on: ubuntu-24.04", "    runs-on: [self-hosted, Linux]"],
+  ];
+  for (const [from, to] of bad) {
+    assert.ok(text.includes(from), from);
+    assert.ok(autoMergeProblems(text.replace(from, to)).length > 0, to);
+  }
+  // the job starts only while the switch is set, on main's definition, after a successful non-queue gate run
+  for (const s of ["vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.ref == 'refs/heads/main'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
+    assert.ok(text.includes(s), s);
+});
+
+// ---- review round 1 (macrev2 @59e0dd1e) ----
+test("a malformed or missing selector never widens to a repo-wide sweep", async () => {
+  for (const more of [{ PR: "abc" }, { PR: "7 8" }, { PR: "-1" }, { PR: "0" }, { PR: "", GITHUB_EVENT_NAME: "workflow_dispatch" }, { PR: "", FORCE: "true" }]) {
+    const gh = fakeGh([pr()]);
+    const r = await run(env("on", more), { gh, out: quiet, now: NOW });
+    assert.equal(r.failed, 1, JSON.stringify(more));
+    assert.deepEqual(gh.calls, [], JSON.stringify(more));
+  }
+  // the schedule and workflow_run runs carry no selector and do sweep
+  const gh = fakeGh([pr()]);
+  assert.equal((await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, out: quiet, now: NOW })).acted.length, 1);
+});
+
+test("the clean-status fallback re-reads the PR: a hold label that arrived meanwhile stops the enqueue", async () => {
+  const held = pr({ labels: ["hold"] });
+  let reads = 0;
+  const base = fakeGh([pr()], { armError: "graphql: Pull request is in clean status" });
+  const gh = { ...base, graphql: async (q, v) => (v?.number !== undefined && ++reads === 2 ? (base.calls.push(["ONE", v.number]), { repository: { pullRequest: held } }) : base.graphql(q, v)) };
+  const r = await run(env("on"), { gh, out: quiet, now: NOW });
+  assert.deepEqual(r.acted, []);
+  assert.equal(base.calls.some((c) => c[0] === "ENQUEUE"), false);
+});
+
+test("a required check bound to an integration is met only by that app's check run", () => {
+  const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "linux-ok", integration_id: 15368 }, { context: "modelplan-gates" }] } }];
+  assert.deepEqual(requiredChecks(rules), [{ context: "linux-ok", integrationId: 15368 }, { context: "modelplan-gates", integrationId: null }]);
+  const req = requiredChecks(rules);
+  const run = (appId, conclusion = "SUCCESS") => ({ __typename: "CheckRun", name: "linux-ok", status: "COMPLETED", conclusion, startedAt: "2026-12-04T10:00:00Z", checkSuite: { app: { databaseId: appId } } });
+  assert.equal(requiredNotGreen([gate(), run(15368)], req), null);
+  assert.match(requiredNotGreen([gate(), run(999)], req), /has not reported/);
+  assert.match(requiredNotGreen([gate(), { __typename: "StatusContext", context: "linux-ok", state: "SUCCESS" }], req), /has not reported/);
+  assert.match(requiredNotGreen([gate(), run(999), run(15368, "FAILURE")], req), /failure/);
+});
+
+test("a queue removal holds only the head it removed (keyed by SHA, not by date)", () => {
+  const at = (ms, reason, oid) => ({ createdAt: new Date(NOW - ms).toISOString(), reason, ...(oid ? { beforeCommit: { oid } } : {}) });
+  // a manual removal of the previous head, made after the new head's commit date, does not hold the new head
+  assert.equal(decide(pr({ removals: [at(60_000, "manual", H2)] }), ctx()).action, "arm");
+  assert.match(decide(pr({ removals: [at(60_000, "manual", H)] }), ctx()).why, /by hand/);
+  assert.equal(decide(pr({ removals: [at(60_000, "failed_checks", H2), at(120_000, "failed_checks", H2)] }), ctx()).action, "arm");
+  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3, "failed_checks", H), at(RETRY_AFTER_MS * 2, "failed_checks", H)] }), ctx()).why, /2 times/);
+});
+
+test("the workflow condition keeps its main-ref guard", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"]) {
+    assert.ok(text.includes(s), s);
+    const bad = autoMergeProblems(text.replace(s, "true"));
+    assert.ok(bad.some((p) => /job condition/.test(p)), s);
+  }
+});
+
+test("the condition is read from the parsed job if:, not from inactive text", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  const m = text.match(/^    if: >-\n(?:      .*\n)+/m);
+  assert.ok(m, "job if: block");
+  const needles = "github.repository == 'modelplan/modelplan' github.ref == 'refs/heads/main' vars.AUTO_MERGE_ON_APPROVAL != 'off' github.event.workflow_run.conclusion == 'success' github.event.workflow_run.event != 'merge_group' github.actor_id == '11829005'";
+  // if: removed, the expressions kept in a comment
+  assert.ok(autoMergeProblems(text.replace(m[0], "    # " + needles + "\n")).some((p) => /job condition/.test(p)));
+  // if: removed, the expressions kept in a step name
+  const named = text.replace(m[0], "").replace(/^( +)- name: (.*)$/m, (_, i, n) => i + "- name: " + JSON.stringify(n + " " + needles));
+  assert.ok(autoMergeProblems(named).some((p) => /job condition/.test(p)));
+});
+
+test("upstream error text never reaches the log: only fixed codes", async () => {
+  const evil = "graphql: ::error::forged\nHTTP 500 ghp_SECRET123 Resource not accessible";
+  const lines = [];
+  const gh = fakeGh([pr()], { armError: evil });
+  const r = await run(env("on"), { gh, out: (l) => lines.push(l), now: NOW });
+  assert.equal(r.failed, 1);
+  const log = lines.join("\n");
+  assert.doesNotMatch(log, /forged|ghp_|SECRET/);
+  assert.match(log, /#7: arm failed \(no_rights\)/);
+  assert.equal(errorCode(new Error("POST graphql: HTTP 502 <html>x")), "http_502");
+  assert.equal(errorCode(new Error('graphql: [{"message":"weird ::notice::"}]')), "graphql_error");
+  assert.equal(errorCode(new Error("boom")), "error");
+  const odd = fakeGh([pr({ removals: [{ createdAt: new Date(NOW - 1000).toISOString(), reason: "x\n::error::pwn" }] })]);
+  const out2 = [];
+  await run(env("on", { PR: "7" }), { gh: odd, out: (l) => out2.push(l), now: NOW });
+  assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
+});
