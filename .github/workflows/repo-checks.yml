@@ -88,6 +88,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/workflow-policy.test.mjs
+      - name: "source-policy: official-art guard (D527)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/official-art-guard.test.mjs
       - name: "source-policy: mac-compile plan tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-plan.test.mjs
