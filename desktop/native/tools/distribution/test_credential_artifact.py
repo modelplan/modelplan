@@ -220,5 +220,89 @@ class CredentialArtifactTests(unittest.TestCase):
         self.assertEqual(len(text.splitlines()), 2)
 
 
+    # WP2: pinned artifacts are fetched once per approved pin, and a refused read says which limit it was.
+    def cached(self, github, name, cache):
+        return fetch.acquire(self.root / name, pin_path=self.pin, github=github, cache_dir=cache)
+
+    def test_cache_miss_fills_and_hit_makes_no_network_read(self):
+        cache = self.root / 'cache'
+        first = FakeGitHub(self.archive())
+        miss = self.cached(first, 'miss', cache)
+        self.assertEqual(len(first.downloads), 1)
+        entry = cache / ('12345-' + self.sha[:16])
+        self.assertTrue((entry / 'download.zip').is_file() and (entry / 'provenance.json').is_file())
+        second = FakeGitHub(self.archive())
+        hit = self.cached(second, 'hit', cache)
+        self.assertEqual((second.calls, second.downloads), ([], []))
+        self.assertEqual(hit['approval'], miss['approval'])
+        binary = Path(hit['environment']['MODELPLAN_CREDENTIAL_AGENT_ARTIFACT']) / 'modelplan-credential-agent'
+        self.assertEqual(binary.read_bytes(), self.binary)
+
+    def test_cache_hit_still_checks_the_pin_digest_and_refetches(self):
+        cache = self.root / 'cache'
+        self.cached(FakeGitHub(self.archive()), 'fill', cache)
+        entry = cache / ('12345-' + self.sha[:16])
+        other = b'other bytes'
+        (entry / 'download.zip').write_bytes(self.archive(binary=other, descriptor={'sha256': hashlib.sha256(other).hexdigest(), 'bytes': len(other)}))
+        github = FakeGitHub(self.archive())
+        result = self.cached(github, 'again', cache)
+        self.assertEqual(len(github.downloads), 1)  # the poisoned entry was dropped, not trusted
+        binary = Path(result['environment']['MODELPLAN_CREDENTIAL_AGENT_ARTIFACT']) / 'modelplan-credential-agent'
+        self.assertEqual(binary.read_bytes(), self.binary)
+        (entry / 'download.zip').write_bytes(b'not a zip')
+        github = FakeGitHub(self.archive())
+        self.cached(github, 'corrupt', cache)
+        self.assertEqual(len(github.downloads), 1)
+
+    def test_cache_is_keyed_by_the_approved_pin(self):
+        cache = self.root / 'cache'
+        self.cached(FakeGitHub(self.archive()), 'fill', cache)
+        self.pin.write_text(json.dumps({'runID': '12345', 'artifactName': 'approved-u7', 'sha256': '1' * 64}))
+        github = FakeGitHub(self.archive())
+        with self.assertRaisesRegex(fetch.FetchFailure, 'independent-helper-pin-mismatch'):
+            self.cached(github, 'other-pin', cache)
+        self.assertEqual(len(github.downloads), 1)  # a different digest never reuses the old entry
+
+    def refused(self, stdout, stderr=b'gh: HTTP 403'):
+        def run(args, **kwargs):
+            if 'rate_limit' in args:
+                body = b'{"resources":{"core":{"limit":5000,"remaining":0}}}'
+                return subprocess.CompletedProcess(args, 0, b'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 0\r\n\r\n' + body, b'')
+            if stdout is None or '-i' not in args:
+                raise subprocess.CalledProcessError(1, args, stderr=stderr)
+            return subprocess.CompletedProcess(args, 1, stdout, stderr)
+        return run
+
+    def test_refused_metadata_read_records_rate_limit_headers(self):
+        raw = (b'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Used: 1000\r\n'
+               b'X-Ratelimit-Resource: core\r\nRetry-After: 60\r\nAuthorization: secret\r\n\r\n'
+               b'{"message":"API rate limit exceeded"}')
+        with patch.object(fetch.subprocess, 'run', side_effect=self.refused(raw)):
+            with self.assertRaisesRegex(fetch.FetchFailure, '^github-metadata-request-failed$') as caught:
+                fetch.GitHub().api('repos/modelplan/modelplan/actions/runs/1')
+        detail = caught.exception.detail
+        for part in ('HTTP 403', 'x-ratelimit-remaining=0', 'x-ratelimit-used=1000', 'x-ratelimit-resource=core',
+                     'retry-after=60', 'API rate limit exceeded'):
+            self.assertIn(part, detail)
+        self.assertNotIn('secret', detail)
+        self.assertIn('gh: HTTP 403', detail)
+
+    def test_refused_download_records_message_and_remaining_budget(self):
+        with patch.object(fetch.subprocess, 'run', side_effect=self.refused(None, b'gh: HTTP 403 Forbidden')):
+            with self.assertRaisesRegex(fetch.FetchFailure, '^github-artifact-download-failed$') as caught:
+                fetch.GitHub().download('repos/x', self.root / 'zip')
+        self.assertIn('gh: HTTP 403 Forbidden', caught.exception.detail)
+        self.assertIn('core-remaining=0/5000', caught.exception.detail)
+
+    def test_cli_prints_the_detail_after_the_category(self):
+        args = ['fetch', '--pin', str(self.pin), '--output', str(self.root / 'cli-fail')]
+        error = fetch.FetchFailure('github-metadata-request-failed', 'HTTP 403 x-ratelimit-remaining=0')
+        stderr = io.StringIO()
+        with patch.object(sys, 'argv', args), patch.object(fetch, 'acquire', side_effect=error), \
+                contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            fetch.main()
+        self.assertIn('github-metadata-request-failed (HTTP 403 x-ratelimit-remaining=0)', stderr.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

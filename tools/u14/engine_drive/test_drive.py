@@ -337,5 +337,67 @@ class DriveTests(unittest.TestCase):
             release.verify(path)
 
 
+    # WP2: released writers are fetched once per (tag, commit, platform) and a refused API read says which limit it was.
+    def release_files(self):
+        asset = release.asset_name()
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            item = tarfile.TarInfo('modelplan')
+            item.size = 5
+            archive.addfile(item, io.BytesIO(b'bytes'))
+        packed = stream.getvalue()
+        return asset, packed, (release.sha(packed) + '  ' + asset + '\n').encode()
+
+    def test_released_writers_are_cached_per_tag_commit_and_platform(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+            self.assertEqual(get.call_count, 2)
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        self.assertTrue((entry / asset).is_file() and (entry / 'checksums.txt').is_file())
+        with patch.object(release, 'resolve_commit') as resolve, patch.object(release, 'download') as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'two', cache), 'cache-hit')
+            resolve.assert_not_called()
+            get.assert_not_called()
+        self.assertEqual((self.root / 'two' / 'modelplan').read_bytes(), b'bytes')
+        # another commit for the same tag is a different key
+        with patch.object(release, 'resolve_commit', return_value='c' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'c' * 40, self.root / 'three', cache), 'fetched')
+            self.assertEqual(get.call_count, 2)
+
+    def test_corrupt_cache_entry_is_dropped_and_refetched(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        entry.mkdir(parents=True)
+        (entry / asset).write_bytes(packed + b'tampered')
+        (entry / 'checksums.txt').write_bytes(checksums)
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+            self.assertEqual(get.call_count, 2)
+        self.assertEqual((entry / asset).read_bytes(), packed)
+
+    def test_refused_github_read_records_rate_limit_headers(self):
+        headers = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Resource': 'core', 'Retry-After': '60', 'Set-Cookie': 'secret'}
+        error = release.urllib.error.HTTPError('https://api.github.com/x', 403, 'Forbidden', headers,
+                                               io.BytesIO(b'{"message":"API rate limit exceeded"}'))
+        with patch.object(release.urllib.request, 'urlopen', side_effect=error):
+            with self.assertRaises(ValueError) as caught:
+                release.resolve_commit('v0.5.47')
+        text = str(caught.exception)
+        for part in ('github-api-http-error', 'HTTP 403', 'x-ratelimit-remaining=0', 'x-ratelimit-resource=core', 'retry-after=60',
+                     'API rate limit exceeded'):
+            self.assertIn(part, text)
+        self.assertNotIn('secret', text)
+        download = release.urllib.error.HTTPError('https://github.com/x', 429, 'Too Many', {'Retry-After': '5'}, io.BytesIO(b''))
+        with patch.object(release.urllib.request, 'urlopen', side_effect=download):
+            with self.assertRaisesRegex(ValueError, 'release-download-http-error: HTTP 429 retry-after=5'):
+                release.download('v0.5.47', 'checksums.txt', 65536)
+
+
 if __name__ == '__main__':
     unittest.main()
