@@ -56,7 +56,7 @@ on:
         type: string
         default: ""
       runner_probe:
-        description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status, ignores pr and group_sha"
+        description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status; the evaluator on main ignores pr and group_sha, and a probe from another ref is rejected before checkout"
         type: boolean
         default: false
       probe_id:
@@ -125,9 +125,8 @@ jobs:
     timeout-minutes: 5
     steps:
       # D547 probe guard, before anything runs: a probe is valid only from main (a probe from another ref would run hosted and could
-      # look like owner-runner health). Its pr and group_sha are cleared from the event payload before the evaluator runs (see
-      # "Ignore probe selectors" below), so an evaluator on main that predates the probe never sees a gate selector.
-      # macrevb-1456-2, -4.
+      # look like owner-runner health). On main, the current evaluator ignores pr and group_sha for a probe (evaluate.mjs); a
+      # probe from another ref is rejected here, before checkout. macrevb-1456-2, -4.
       - name: Runner probe guard
         if: ${{ inputs.runner_probe == true }}
         run: |
@@ -149,11 +148,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # A probe ignores pr and group_sha (the input description): drop them from the event payload the evaluator reads.
-      - name: Ignore probe selectors
-        if: ${{ inputs.runner_probe == true }}
-        run: |
-          node -e 'const fs=require("fs"),f=process.env.GITHUB_EVENT_PATH,e=JSON.parse(fs.readFileSync(f,"utf8"));delete e.inputs.pr;delete e.inputs.group_sha;fs.writeFileSync(f,JSON.stringify(e))'
       - run: node scripts/merge-gates/evaluate.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
