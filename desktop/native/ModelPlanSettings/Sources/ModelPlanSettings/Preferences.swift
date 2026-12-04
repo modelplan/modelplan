@@ -96,10 +96,12 @@ public struct SettingsPreferences: Codable, Sendable {
     public var transparency: AccessibilityPreference = .system
     public var percentageMode: PercentageMode = .remaining
     public var showPercentages = true
-    public var redBelow = 25
-    /// D22: the choices, highest first. An older saved 16 stays readable, is not rewritten, and acts as the default.
-    public static let redBelowChoices = [40, 30, 25, 20, 15, 10]
-    public var effectiveRedBelow: Int { Self.redBelowChoices.contains(redBelow) ? redBelow : 25 }
+    public var redBelow = QuotaColour.defaultRed
+    public var yellowBelow = QuotaColour.defaultYellow
+    public static let redBelowChoices = QuotaColour.redChoices
+    public var yellowBelowChoices: [Int] { QuotaColour.yellowChoices.filter { $0 > effectiveRedBelow } }
+    public var effectiveRedBelow: Int { QuotaColour.red(redBelow) }
+    public var effectiveYellowBelow: Int { QuotaColour.yellow(yellowBelow, above: effectiveRedBelow) }
     public var sliverAlert = true
     /// D135: the cockpit deck lifts the own-plans filter and the 12-fader cap. Off by default.
     public var showAllModels = false
@@ -142,7 +144,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, sliverAlert, showAllModels
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
@@ -157,7 +159,7 @@ public struct SettingsPreferences: Codable, Sendable {
         theme = try value(.theme, theme); size = try value(.size, size)
         motion = try value(.motion, motion); transparency = try value(.transparency, transparency)
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
-        redBelow = try value(.redBelow, redBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
+        redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
@@ -182,7 +184,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
         guard dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
-              (Self.redBelowChoices + [16]).contains(redBelow), [100, 150, 300].contains(revealMilliseconds),
+              (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,
               openShortcut.isUnassigned || dockShortcut.isUnassigned || openShortcut != dockShortcut,

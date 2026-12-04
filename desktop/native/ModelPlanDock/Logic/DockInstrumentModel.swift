@@ -27,7 +27,7 @@ public struct DockQuotaWindowInput: Sendable {
     public var isGeneral = true
     public var validity: DockWindowValidity = .inheritAggregate
     /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
-    /// decision 2 (D474, C9): the ring is amber only when this falls before the window's reset.
+    /// D539: a run-out before the reset is a warning even above the fixed threshold.
     public var runOutAt: Date?
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
@@ -158,9 +158,9 @@ public enum DockInstrumentProjection {
               let r=w.remainingPercent, r.isFinite, (0...100).contains(r) else {return nil}
         return r
     }
-    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = 25) throws -> DockInstrumentReading {
+    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow)) throws -> DockInstrumentReading {
         guard !input.id.isEmpty, input.windows.allSatisfy({!$0.id.isEmpty}), Set(input.windows.map(\.id)).count==input.windows.count else {throw DockLogicError.invalidCatalogue}
-        guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, (0...100).contains(redBelow) else {throw DockLogicError.invalidTime}
+        guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, yellowBelow.isFinite, (0...100).contains(redBelow), (0...100).contains(yellowBelow) else {throw DockLogicError.invalidTime}
         if let ring = input.pluginRing { return try DockPluginRingProjection.reading(input, ring: ring) }
         func value(_ w: DockQuotaWindowInput) -> Double? { admittedRemaining(w, in: input, now: now) }
         /// DOCK-3.2-50: a retained reading an hour old keeps its number but loses its colour.
@@ -168,15 +168,22 @@ public enum DockInstrumentProjection {
             guard let w, value(w) != nil, case .retained(let observed, _) = w.validity else { return false }
             return DockStaleRule.isDimmed(observedAt: observed, now: now)
         }
-        /// Master spec decision 2 (D474, C9): red at or under the red line (used up included); amber only when the estimate
-        /// runs out before the reset ("will be lost before you can use it"), never for "under 50 %"; otherwise normal.
-        /// A reserve item expiring soon never colours the ring (§4.1 reserve-line scope).
-        func status(_ r: Double?, _ w: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
-            guard let r, !dimmed(w) else{return .unknown}
-            if r <= redBelow { return .critical }
-            if let w, let out = w.runOutAt, out.timeIntervalSinceReferenceDate.isFinite, out > now,
-               w.resetsAt.map({ out < $0 }) ?? true { return .warning }
-            return .normal
+        // D539. Retained readings keep their number but carry no status colour.
+        func status(_ remaining: Double?, _ window: DockQuotaWindowInput?) -> DockQuotaStatus {
+            let fresh = window.map { w in
+                if case .retained = w.validity { return false }
+                return input.dataState == .fresh
+            } ?? false
+            let forecast = window.flatMap(\.runOutAt).map { out in
+                out.timeIntervalSinceReferenceDate.isFinite && out > now
+                    && (window?.resetsAt.map { out < $0 } ?? true)
+            } ?? false
+            switch QuotaColour.classify(remaining: remaining, fresh: fresh, forecast: forecast, red: redBelow, yellow: yellowBelow) {
+            case .none: return .unknown
+            case .normal: return .normal
+            case .warning: return .warning
+            case .critical: return .critical
+            }
         }
         let general=input.windows.filter(\.isGeneral)
         // Match the study's ringWindows ordering by typed window length. Restricted

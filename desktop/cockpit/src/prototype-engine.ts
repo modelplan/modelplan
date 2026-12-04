@@ -4,7 +4,7 @@
 // does not escape again. All non-text substitutions use closed vocabularies.
 import {ht} from './host-text.js';
 import {accountLabel,updatedCopy,accountState} from './account-line.js';
-import {effectiveRedBelow} from './threshold.js';
+import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
 import type {WireCockpitData,WireWindow,WireAccount} from '../generated/wire.js';
 import type {Appearance} from './bridge.js';
 import {INITIAL_RANGE,type CockpitRange} from './range.js';
@@ -70,7 +70,7 @@ function cellState(account:WireAccount,rowState?:Parameters<typeof accountState>
  return failed!==null&&(!Number.isFinite(observed)||failed>observed)?'error-lastgood':state;
 }
 const updatedText=(at:number,now:number,locale:Appearance['locale'])=>{const c=updatedCopy(at,now);return ht(locale,c.key,{n:c.n});};
-export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
+export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE,yellowBelow:()=>number=()=>effectiveYellowBelow(undefined,redBelow())):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
  const members=cockpitMembers(data);if(!members.length)return null;
  const seen=new Map(members.map(x=>[x.key,x]));// D474 §3.1: a page holds as many columns as the language's labels allow (zh 6, en 5; the pseudo-long test locale 4), a
  // string-table number so a language owns its own capacity.
@@ -109,7 +109,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc((account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:news.some(e=>e.status==='confirmed')?'confirmed':news.length?'announced':null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:news.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
  });
  // Owner D38: only red (at or below T) and forecast amber conditions wash a column or light the lamp.
- const items=cautionItems(data,now,redBelow());
+ const items=cautionItems(data,now,redBelow(),yellowBelow());
  const alerts=items.flatMap(x=>lights(x)?[{level:x.level,sub:esc(x.member)}]:[]);
  const level=cautionLevel(items);
  const caution=root.querySelector<HTMLElement>('.ck-lamp .caution');if(caution){caution.classList.toggle('lit',!!level);caution.classList.toggle('red',level==='red');caution.classList.toggle('amber',level==='amber');caution.setAttribute('aria-label',level?(ht(locale,'host.alertActive')):(ht(locale,'host.alertInactive')));}
@@ -138,7 +138,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const measuredColumn=()=>{const cols=host.querySelector<HTMLElement>('.eng-cols'),n=Number(host.querySelector<HTMLElement>('.eng-keys')?.dataset.slots);return cols&&cols.isConnected&&cols.clientWidth>0&&n>0?cols.clientWidth/n:null;};
  let calendar:CalModel|null=null;
  const paint=(time?:number)=>{
-  if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:true,pctMode:showUsed()?'used':'left',redAt:redBelow(),ack:null,lang:locale,now,colWidth};
+  if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:true,pctMode:showUsed()?'used':'left',redAt:redBelow(),yellowAt:yellowBelow(),ack:null,lang:locale,now,colWidth};
   const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
   hideCard();
   plugins?.hold();// D323: a focused drawn plugin control is taken back by its new column

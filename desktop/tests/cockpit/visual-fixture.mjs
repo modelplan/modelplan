@@ -12,7 +12,7 @@ export function visualFixture(){
   const account=row.accounts[0],ref=(index+1).toString(16).padStart(16,'0'),seed=account.windows[0],until='2030-01-01T00:00:00Z';
   account.subscriptionRef=ref;account.accountLocator=ref;account.valueState='current';account.freshUntil=until;
   account.windows=[{...seed,id:'session:18000:main:main',role:'session',durationSeconds:18000,label:{en:'5h',zh:'5小时'},remainingPercent:75,current:true,validUntil:until,resetsAt:null},
-   {...seed,id:'weekly:604800:main:main',role:'weekly',durationSeconds:604800,label:{en:'Weekly',zh:'每周'},remainingPercent:40,current:true,validUntil:until,resetsAt:null}];
+   {...seed,id:'weekly:604800:main:main',role:'weekly',durationSeconds:604800,label:{en:'Weekly',zh:'每周'},remainingPercent:60,current:true,validUntil:until,resetsAt:null}];
   data.subscriptions.push({subscriptionRef:ref,accounts:[{tool:row.id,account:structuredClone(account)}]});
   subscriptions.push({subscriptionRef:ref,resetCounts:[],credits:null,today:[{source:row.id,observedOutputTokens:12000+index*1000,generationTps:42+index,bindingBasis:'source-wide-current-binding'}]});
  }

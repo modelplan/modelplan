@@ -299,7 +299,7 @@ test('redBelow is optional, validated and logged on load and appearance without 
    assert.deepEqual(seen,[expected,expected]);assert.equal(logs.length-before,warn?2:0);
    assert.equal(b.receive(send('appearance',{...appearance,...extra,unknown:true}),source),false);
   }
-  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using default 25.'));
+  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using the default.'));
  }finally{console.warn=original;}
 });
 

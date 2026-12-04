@@ -61,7 +61,7 @@ enum EngineMenuBarTitle {
             let candidates = input.selectedWindowID.map { pin in input.windows.filter { $0.id == pin } } ?? input.windows.filter(\.isGeneral)
             for window in candidates {
                 var scoped = input; scoped.windows = [window]; scoped.selectedWindowID = window.id
-                guard let reading = try? DockInstrumentProjection.evaluate(scoped, now: now, redBelow: line),
+                guard let reading = try? DockInstrumentProjection.evaluate(scoped, now: now, redBelow: line, yellowBelow: Double(preferences.effectiveYellowBelow)),
                       let remaining = reading.remainingPercent else { continue }
                 let status = reading.status
                 if let current = tightest {
