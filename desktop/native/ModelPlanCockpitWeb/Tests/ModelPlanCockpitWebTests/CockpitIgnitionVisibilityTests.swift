@@ -190,6 +190,7 @@ import XCTest
     XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
 
+#if MODELPLAN_TEST_ONLY_SPI
   /// b9-owner-81: opening an already shown detached cockpit while the app is inactive (menu bar icon, card rocket, menu
   /// item) activates the app, so the window comes in front of the other app's windows like the widget's ignition does.
   func testOpenOfShownDetachedCockpitActivatesInactiveApp() throws {
@@ -225,4 +226,5 @@ import XCTest
       page.discard()
     }
   }
+#endif
 }
