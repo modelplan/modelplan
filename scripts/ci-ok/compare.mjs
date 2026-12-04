@@ -2,7 +2,7 @@
 // WP3 shadow evidence: does the pair linux-ok + mac-ok agree with modelplan-gates on the same commit?
 //
 //   node scripts/ci-ok/compare.mjs --sha <sha> [--sha <sha> ...]     given commits (PR heads or merge-group commits)
-//   node scripts/ci-ok/compare.mjs --groups [n]                      the newest n (default 10) merge-group commits ci-ok.yml judged
+//   node scripts/ci-ok/compare.mjs --groups [n]                      the newest n (at least 10) queue commits (ci.yml merge_group runs)
 // Env GITHUB_TOKEN (or GH_TOKEN), GITHUB_REPOSITORY (default modelplan/modelplan). One JSON line per commit, then a
 // summary line (with consecutiveAgree: agreeing commits counted from the newest until the first that is not); exit 1 when
 // any decided commit disagrees. Rollout (owner D558): enforcement needs consecutiveAgree >= ENFORCE_AFTER_GROUPS over queue
@@ -24,17 +24,29 @@ const GATE = "modelplan-gates";
 // gate: {state, description} or null; verdicts: {"linux-ok": {state, why} | null, "mac-ok": ...}.
 // -> {ciOk, gate, agree, direction} where direction is one of: same, review-only (gate failed for a PR-level reason and
 // ci-ok is green: agreement for this comparison), lax (ci-ok green, gate failed on CI), strict (ci-ok failed, gate green),
-// undecided (a verdict or the gate is missing or pending).
-export const CI_CAUSE = /^(group |failed: |timed out)/;
+// undecided (either verdict or the gate is missing or pending: one side alone is never agreement).
+// macrevb-1476-4: in a group the gate prefixes a constituent PR's own result with "#<pr>: ", and that result is CI when it is
+// a ciState reason ("failed: ...", "running: ...", "waiting for ...") or a timeout; only the rest is review or paperwork.
+export const CI_CAUSE = /^(#\d+: )?(group |failed: |timed out|running: |waiting for )/;
 export function compareVerdicts(gate, verdicts) {
   const states = CHECK_NAMES.map((n) => verdicts[n]?.state ?? null);
-  const ciOk = states.includes("failure") ? "failure" : states.every((s) => s === "success") ? "success" : "pending";
+  // Both verdicts must be present and decided before the pair has a state.
+  const ciOk = states.some((s) => s !== "success" && s !== "failure") ? "pending" : states.includes("failure") ? "failure" : "success";
   const g = gate?.state ?? null;
   const out = (direction, agree) => ({ ciOk, gate: g, gateWhy: gate?.description ?? null, agree, direction });
   if (!g || g === "pending" || ciOk === "pending") return out("undecided", null);
   if ((g === "success") === (ciOk === "success")) return out("same", true);
   if (ciOk === "success") return CI_CAUSE.test(gate?.description ?? "") ? out("lax", false) : out("review-only", true);
   return out("strict", false);
+}
+
+// D558 readiness over queue commits ordered newest first (every commit the queue built, not only those ci-ok judged): the
+// count of "same" observations before the first that is anything else. A review-only, undecided (missing verdict, no ci-ok
+// run), lax or strict observation ends the streak, so ready means ten real, complete, consecutive agreements.
+export function readiness(observations) {
+  let consecutiveAgree = 0;
+  for (const o of observations) { if (o?.direction !== "same") break; consecutiveAgree++; }
+  return { consecutiveAgree, enforceAfter: ENFORCE_AFTER_GROUPS, ready: consecutiveAgree >= ENFORCE_AFTER_GROUPS };
 }
 
 // The newest check run per name made by GitHub Actions, and its verdict annotation.
@@ -89,21 +101,22 @@ async function main() {
   let shas = argv.flatMap((a, i) => (a === "--sha" ? [argv[i + 1]] : []));
   const gi = argv.indexOf("--groups");
   if (gi >= 0) {
-    const n = Number(argv[gi + 1]) || ENFORCE_AFTER_GROUPS;
-    const runs = await api.all("/actions/workflows/ci-ok.yml/runs?event=merge_group&status=completed", "workflow_runs", 20 * n);
-    shas = [...new Set(runs.map((r) => r.head_sha))].slice(0, n);
+    const n = Math.max(Number(argv[gi + 1]) || ENFORCE_AFTER_GROUPS, ENFORCE_AFTER_GROUPS);
+    // The sample is every queue commit whose anchor (ci.yml, which runs on every merge_group) finished, newest first, so a
+    // group that ci-ok never judged shows up as undecided and breaks the streak instead of being left out.
+    const runs = await api.all("/actions/workflows/ci.yml/runs?event=merge_group&status=completed", "workflow_runs", 20 * n);
+    shas = [...new Set(runs.sort((a, b) => b.id - a.id).map((r) => r.head_sha))].slice(0, n);
   }
   if (!shas.length || shas.some((s) => !/^[0-9a-f]{40}$/.test(s ?? ""))) { console.error("usage: compare.mjs --sha <40-hex sha> ... | --groups <n>"); process.exit(2); }
-  const tally = {};
-  let consecutiveAgree = 0, streak = true;
+  const tally = {}, observations = [];
   for (const sha of shas) {
     const [gate, verdicts] = await Promise.all([gateAt(api, sha), verdictsAt(api, sha)]);
     const c = compareVerdicts(gate, verdicts);
     tally[c.direction] = (tally[c.direction] ?? 0) + 1;
-    if (streak && c.agree === true) consecutiveAgree++; else streak = false;
+    observations.push(c);
     console.log(JSON.stringify({ sha, ...c, linux: verdicts["linux-ok"], mac: verdicts["mac-ok"] }));
   }
-  console.log(JSON.stringify({ commits: shas.length, consecutiveAgree, enforceAfter: ENFORCE_AFTER_GROUPS, ready: consecutiveAgree >= ENFORCE_AFTER_GROUPS, ...tally }));
+  console.log(JSON.stringify({ commits: shas.length, ...readiness(observations), ...tally }));
   if (tally.lax || tally.strict) process.exitCode = 1;
 }
 

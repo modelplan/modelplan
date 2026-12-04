@@ -8,7 +8,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import { CHECKS, FAILURE, PENDING, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, parseVerdict, requiredQueue, settle, verdictLine } from "../ci-ok/judge.mjs";
-import { ENFORCE_AFTER_GROUPS, compareVerdicts } from "../ci-ok/compare.mjs";
+import { ENFORCE_AFTER_GROUPS, compareVerdicts, readiness } from "../ci-ok/compare.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const root = new URL("../..", import.meta.url).pathname;
 const wfDir = join(root, ".github/workflows");
@@ -226,4 +229,55 @@ test("compareVerdicts separates review-only gate failures from lax and strict di
   assert.equal(compareVerdicts({ state: "success" }, { "linux-ok": bad, "mac-ok": ok }).direction, "strict");
   assert.equal(compareVerdicts({ state: "pending" }, { "linux-ok": ok, "mac-ok": ok }).direction, "undecided");
   assert.equal(compareVerdicts({ state: "success" }, { "linux-ok": ok, "mac-ok": null }).direction, "undecided");
+});
+
+// macrevb-1476-4
+const okV = { state: "success" }, badV = { state: "failure" };
+const both = { "linux-ok": okV, "mac-ok": okV };
+
+test("macrevb-1476-4: a constituent PR's CI failure in a group is CI (lax), a review reason stays review-only", () => {
+  for (const d of ["#12: failed: ci cancelled upstream (timed out or stopped; re-run it)", "#12: running: desktop", "#12: waiting for mac-compile at this head", "#12: timed out (queued cap)"])
+    assert.equal(compareVerdicts({ state: "failure", description: d }, both).direction, "lax", d);
+  assert.equal(compareVerdicts({ state: "failure", description: "#12: VERDICT block (macrevb)" }, both).direction, "review-only");
+  assert.equal(compareVerdicts({ state: "failure", description: "#12: tier 2: needs VERDICT (macrev2) merge" }, both).direction, "review-only");
+});
+
+test("macrevb-1476-4: one verdict alone is never agreement", () => {
+  for (const v of [{ "linux-ok": badV, "mac-ok": null }, { "linux-ok": null, "mac-ok": badV }, { "linux-ok": okV }, { "linux-ok": badV, "mac-ok": { state: "pending" } }])
+    assert.equal(compareVerdicts({ state: "failure", description: "group failed: x" }, v).direction, "undecided");
+  assert.equal(compareVerdicts({ state: "failure", description: "group failed: x" }, { "linux-ok": badV, "mac-ok": okV }).direction, "same");
+});
+
+test("macrevb-1476-4: ready only after ten complete, consecutive agreements", () => {
+  const same = () => compareVerdicts({ state: "success" }, both);
+  const ten = Array.from({ length: 10 }, same);
+  assert.deepEqual(readiness(ten), { consecutiveAgree: 10, enforceAfter: 10, ready: true });
+  const ciFail = compareVerdicts({ state: "failure", description: "#3: failed: ci failure" }, both);
+  const missing = compareVerdicts({ state: "success" }, { "linux-ok": okV, "mac-ok": null });
+  const unobserved = compareVerdicts({ state: "success" }, { "linux-ok": null, "mac-ok": null }); // a queue commit ci-ok never judged
+  const review = compareVerdicts({ state: "failure", description: "#3: VERDICT block (macrevb)" }, both);
+  for (const odd of [ciFail, missing, unobserved, review]) {
+    const seq = [...ten.slice(0, 5), odd, ...ten.slice(0, 5)];
+    assert.equal(readiness(seq).ready, false, odd.direction);
+    assert.equal(readiness(seq).consecutiveAgree, 5);
+  }
+});
+
+// macrevb-1476-6: an API error's free text never reaches shared output.
+test("macrevb-1476-6: API error bodies stay out of logs, the verdict annotation and the summary", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-"));
+  const MARK = "SECRET-MARKER-7f3a";
+  writeFileSync(join(dir, "mock.mjs"), "globalThis.fetch = async () => new Response(" + JSON.stringify(JSON.stringify({ message: MARK })) + ", { status: 403, headers: { 'content-type': 'application/json' } });\n");
+  writeFileSync(join(dir, "event.json"), JSON.stringify({ pull_request: { number: 7, user: ME, head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } } }));
+  writeFileSync(join(dir, "summary.md"), "");
+  const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", "linux-ok"], {
+    encoding: "utf8", timeout: 30000,
+    env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(dir, "event.json"),
+      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MAX_MINUTES: "0.002", CI_OK_POLL_SECONDS: "0.02", CI_OK_MODE: "" } });
+  const summary = readFileSync(join(dir, "summary.md"), "utf8");
+  const out = r.stdout + r.stderr;
+  assert.match(out, /::notice title=ci-ok verdict::linux-ok failure sha=a{40} mode=shadow: no decision before the deadline: read error: GET \/actions\/runs: HTTP 403/);
+  assert.doesNotMatch(out, new RegExp(MARK));
+  assert.doesNotMatch(summary, new RegExp(MARK));
+  assert.match(summary, /HTTP 403/);
 });

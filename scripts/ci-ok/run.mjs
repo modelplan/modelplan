@@ -41,6 +41,13 @@ const API = "https://api.github.com";
 const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-ci-ok" };
 if (env.GITHUB_TOKEN) headers.authorization = "Bearer " + env.GITHUB_TOKEN;
 const etags = new Map();
+// macrevb-1476-6: errors carry only method, endpoint class and HTTP status, never a response body or other free text, because
+// the reason reaches logs, the verdict annotation and the step summary.
+class SafeError extends Error {}
+const endpointClass = (path) => String(path).replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+/, "").split("?")[0]
+  .replace(/[0-9a-f]{40}/g, "{sha}").replace(/\/[0-9]+(?=\/|$)/g, "/{id}");
+// Our own SafeError messages pass; anything else is reduced to its error class.
+const safeReason = (e) => (e instanceof SafeError ? e.message : (e?.name && /^[A-Za-z]+$/.test(e.name) ? e.name : "Error") + " (details withheld)");
 let remaining = null;
 async function req(path) {
   const url = path.startsWith("http") ? path : API + "/repos/" + repo + path;
@@ -51,7 +58,7 @@ async function req(path) {
     if (Number.isFinite(left) && r.headers.has("x-ratelimit-remaining")) remaining = left;
     if (r.status === 304 && cached) return cached;
     if (r.status >= 500 && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
-    if (!r.ok) throw new Error("GET " + path + ": HTTP " + r.status + " " + (await r.text()).slice(0, 200));
+    if (!r.ok) throw new SafeError("GET " + endpointClass(url) + ": HTTP " + r.status);
     const out = { json: await r.json(), link: r.headers.get("link") ?? "" };
     const etag = r.headers.get("etag");
     if (etag) etags.set(url, { ...out, etag });
@@ -74,7 +81,7 @@ async function all(path, key, max = 3000) {
 // The group commit and the queue commits below it down to main, head first (the gate's evaluate.mjs walk).
 function groupCommits(groupSha) {
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", "+refs/heads/main:" + MAIN]);
-  if (!G.ensure(cwd, groupSha)) throw new Error("group commit " + groupSha + " not found");
+  if (!G.ensure(cwd, groupSha)) throw new SafeError("group commit " + groupSha + " not found");
   const out = [];
   let c = groupSha;
   for (let i = 0; i < 10 && !G.isAncestor(cwd, c, MAIN); i++) {
@@ -98,7 +105,7 @@ async function readGuiCover(groupSha, jobs) {
     const [run, runJobs] = await Promise.all([get("/actions/runs/" + record.runId), all("/actions/runs/" + record.runId + "/jobs?filter=latest", "jobs", 500)]);
     const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
     return { record, run, jobs: runJobs, contains };
-  } catch (e) { console.log("cover unreadable: " + String(e).slice(0, 160)); return null; }
+  } catch (e) { console.log("cover unreadable: " + safeReason(e)); return null; }
 }
 
 async function commitResult(sha) {
@@ -176,7 +183,7 @@ for (;;) {
   try { result = await once(); errors = 0; }
   catch (e) {
     errors++;
-    result = { state: PENDING, why: "read error: " + String(e?.message ?? e).split("\n")[0].slice(0, 200) };
+    result = { state: PENDING, why: "read error: " + safeReason(e) };
     if (errors >= MAX_ERRORS) result = { state: FAILURE, why: MAX_ERRORS + " consecutive read errors; last " + result.why };
   }
   result = settle(result, { now: Date.now(), deadline });
