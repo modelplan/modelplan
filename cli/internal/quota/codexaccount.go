@@ -128,15 +128,36 @@ const (
 	codexModelsKeep = 7 * 24 * time.Hour
 )
 
+// codexModelsSource: the snapshot that holds the last model list, the failed snapshot itself
+// (codexCarryModels) or, for one written before that, its retained reading.
+func codexModelsSource(previous *accountSnap) *accountSnap {
+	if previous == nil {
+		return nil
+	}
+	if previous.ModelsAt == nil && previous.ModelsTriedAt == nil && previous.Good != nil {
+		return previous.Good
+	}
+	return previous
+}
+
+// codexCarryModels copies the last model list and its times onto a failed snapshot. A failed
+// snapshot is never shown as a reading, so the list only waits there for the next good read.
+func codexCarryModels(s, previous *accountSnap) {
+	if last := codexModelsSource(previous); last != nil {
+		s.ReportedModels, s.ModelsAt, s.ModelsTriedAt = last.ReportedModels, last.ModelsAt, last.ModelsTriedAt
+		if s.ModelsAt == nil && last.Route == "app-server" && len(last.ReportedModels) > 0 {
+			at := last.ObservedAt
+			s.ModelsAt = &at
+		}
+	}
+}
+
 // codexModelsForOAuth fills the model list of a saved-sign-in reading: the last list while it is
 // younger than codexModelsKeep, and a runtime model/list when the last attempt is older than
 // codexModelsEvery. The runtime starts only through the same launch gate as the fallback, and its
 // failure never fails the quota reading.
 func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve func(context.Context) string, now time.Time) {
-	last := previous
-	if last != nil && last.Status != "ok" {
-		last = last.Good
-	}
+	last := codexModelsSource(previous)
 	if last != nil && last.ModelsAt != nil && now.Sub(*last.ModelsAt) < codexModelsKeep {
 		s.ReportedModels, s.ModelsAt = last.ReportedModels, last.ModelsAt
 	}
@@ -145,11 +166,8 @@ func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve 
 		s.ReportedModels, s.ModelsAt = last.ReportedModels, &at
 	}
 	tried := (*time.Time)(nil)
-	if previous != nil {
-		tried = previous.ModelsTriedAt
-		if tried == nil && previous.Good != nil {
-			tried = previous.Good.ModelsTriedAt
-		}
+	if last != nil {
+		tried = last.ModelsTriedAt
 	}
 	if tried != nil && now.Sub(*tried) < codexModelsEvery && !tried.After(now) {
 		s.ModelsTriedAt = tried
@@ -607,6 +625,9 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			}
 			wait = accountFailureWait(s)
 			s.Good = retainGood(previous, now)
+			// macrev2-1493-3: a failed read keeps the last model list and its times, so a list read
+			// within codexModelsKeep survives a failure that outlives the retained reading.
+			codexCarryModels(s, previous)
 		}
 		book := reserveReaderAttempt
 		if shortcut {
@@ -659,12 +680,14 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	ctx = withCodexLaunchGate(ctx, func() bool { return consent.CurrentFence(state.Fence()) })
 	// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in is read first,
 	// as CodexBar's resolveStrategies orders it ([PAT,] OAuth, CLI); the app-server below is the
-	// fallback for a sign-in it cannot use as it is (codex_oauth.go). The passive mode imports no
-	// credential, so it keeps to the runtime.
+	// fallback for a sign-in it cannot use as it is (codex_oauth.go).
 	var resp *rlResponse
 	err = codexHandOff{"passive"}
 	route := "app-server"
-	if mode == consent.Automatic {
+	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
+	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
+	// mode never allows a credential scope.
+	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(state.Fence()) }), timeout)
 		resp, err = codexOAuthRead(octx, CodexHome(), now)
 		ocancel()
@@ -1085,6 +1108,13 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 			}
 			var t *time.Time
 			if d.ExpiresAt != nil {
+				if *d.ExpiresAt <= 0 || *d.ExpiresAt > maxCardUnix {
+					// macrev2-1493-2: an expiry the snapshot cannot store leaves the cards unknown;
+					// the usage reading itself is still published.
+					s.Credits = nil
+					r.RateLimitResetCredit = nil
+					return s
+				}
 				x := time.Unix(*d.ExpiresAt, 0).UTC()
 				t = &x
 			}
@@ -1093,6 +1123,9 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 	}
 	return s
 }
+
+// maxCardUnix: the last second a snapshot timestamp can hold (9999-12-31T23:59:59Z).
+const maxCardUnix = 253402300799
 
 // Duplicate IDs with conflicting expiries make the set incomplete.
 func attachResetCardIdentities(s *accountSnap, r *rlResponse, cache string) {

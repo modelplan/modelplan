@@ -40,7 +40,7 @@ func compileDefinitions() []ScopeDefinition {
 	var out []ScopeDefinition
 	for _, id := range []string{
 		ScopeOpenCodeV2LocalHistory, ScopeClaudeLocalHistory, ScopeClaudeAccountUsageSavedLogin,
-		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage,
+		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage, ScopeCodexAccountUsageSavedLogin,
 		ScopeCursorLocalHistory, ScopeCursorAccountUsageSavedLogin,
 		ScopeGeminiLocalHistory, ScopeGeminiAccountUsageSavedLogin, ScopeGeminiAccountUsageTokenRefresh,
 		ScopeGrokLocalHistory, ScopeGrokAccountUsageSavedLogin,
@@ -67,6 +67,11 @@ func compileDefinitions() []ScopeDefinition {
 		}
 		if id == ScopeOpenCodeV2LocalHistory {
 			d.DefaultCheck = false
+		}
+		// b9-owner-105: Codex's saved sign-in extends its runtime scope; never pre-selected, never
+		// inherited from the runtime-only allow (macrev2-1493-1), as the Gemini refresh (D232).
+		if id == ScopeCodexAccountUsageSavedLogin {
+			d.Requires, d.DefaultCheck = ScopeCodexRuntimeUsage, false
 		}
 		// The GLM Coding Plan key a user saved in their own tool (ZCode's provider file)
 		// is a standard route, on by default (owner decision 2026-11-06, G3-21).

@@ -21,6 +21,9 @@ public enum ScopeConsentAttempt: Sendable, Equatable { case notSent, rejected, s
 public enum ScopeToolBlock: Sendable, Equatable { case notSignedIn, unsupportedLogin }
 /// D369: ZCode's QR-code / OAuth sign-in scope.
 enum ZCodeSavedLogin { static let scope = "zai.account_usage.saved_login" }
+/// b9-owner-105 (owner 2026-12-04, revising D35): reading Codex's saved sign-in is its own opt-in extension of the
+/// Codex runtime scope; an older runtime-only allow never covers it (macrev2-1493-1).
+enum CodexSavedLogin { static let scope = "codex.account_usage.saved_login" }
 /// G3-45: one detected tool on the first-run page. Built from accepted facts only.
 public struct FirstRunTool: Sendable, Equatable {
     public let tool: String
@@ -464,7 +467,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// switched on in Settings, Select all) includes them; only the path's own checkbox allows one, by itself.
     /// The engine refuses an allow that names one together with any other scope. Off still refuses them.
     /// G3-154/155: ZCode's QR-code / OAuth sign-in (D369) is a credential read with its own scope, off by default.
-    public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope]
+    public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope, CodexSavedLogin.scope]
     /// D380: Keychain-capable scopes whose Keychain read depends on the tool's own store format (ZCode 3.19+ only).
     public static let conditionalKeychainScopes: Set<String> = ["zai.account_usage.saved_login"]
     /// G3-45: each detected tool once, in the engine's order. Browser-session paths stay out:

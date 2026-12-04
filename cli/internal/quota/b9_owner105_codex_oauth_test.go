@@ -3,8 +3,10 @@ package quota
 
 import (
 	"context"
+
 	"encoding/base64"
 	"encoding/json"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -91,8 +93,43 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 	nativeClient = readerFixtureClient(t, hs, "chatgpt.com")
 	t.Cleanup(func() { hs.Close(); nativeClient = old })
 	bin, calls = fakeCodex(t, acctResponse)
+	if codexRuntimeGrant {
+		codexGrant(t, consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage)
+	}
+	if codexGrantSavedLogin {
+		codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
+	}
 	return home, srv, bin, calls
 }
+
+// codexGrant records an allow in this home's consent store (an extension scope must be allowed alone).
+func codexGrant(t *testing.T, scopes ...string) {
+	t.Helper()
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+	}}
+	request := consent.Grant{RequestID: "grant-" + strings.Join(scopes, "+"), ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Allow: scopes}
+	if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// codexOAuthFixtureWithout: the fixture with a store that never allowed the saved-sign-in scope.
+func codexOAuthFixtureWithout(t *testing.T, runtimeGrant bool) (home string, srv *codexOAuthServer, bin, calls string) {
+	t.Helper()
+	old := codexGrantSavedLogin
+	codexGrantSavedLogin = false
+	defer func() { codexGrantSavedLogin = old }()
+	codexRuntimeGrant = runtimeGrant
+	defer func() { codexRuntimeGrant = true }()
+	return codexOAuthFixture(t)
+}
+
+var codexGrantSavedLogin, codexRuntimeGrant = true, true
 
 func writeCodexAuth(t *testing.T, home string, auth map[string]any) {
 	t.Helper()
@@ -420,5 +457,140 @@ func TestCodexOAuthKeepsTheTokenOnChatGPT(t *testing.T) {
 func TestCodexChatGPTAuthWordingIsNotSignedIn(t *testing.T) {
 	if got := codexRPCErrorCode("chatgpt authentication required to read rate limits"); got != "not_signed_in" {
 		t.Fatalf("code = %q", got)
+	}
+}
+
+// macrev2-1493-1: a runtime-only allow from before this release, and a store with no decisions yet,
+// never open the saved-sign-in route: the runtime reads and no request reaches chatgpt.com. Its
+// own allow opens it; the passive mode never does.
+func TestCodexSavedSignInNeedsItsOwnGrant(t *testing.T) {
+	for name, runtimeGrant := range map[string]bool{"runtime-only grant": true, "undecided store": false} {
+		t.Run(name, func(t *testing.T) {
+			home, srv, bin, calls := codexOAuthFixtureWithout(t, runtimeGrant)
+			writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+			cache := t.TempDir()
+			_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow)
+			if srv.count() != 0 {
+				t.Fatalf("saved sign-in used without its grant: %d requests", srv.count())
+			}
+			if runtimeGrant {
+				if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "account/rateLimits/read") {
+					t.Fatalf("the runtime was not asked: %q", b)
+				}
+				if s := loadAccount(cache); s == nil || s.Route != "app-server" {
+					t.Fatalf("snap = %+v", s)
+				}
+				// The new authorization opens the two pinned requests.
+				codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
+				if err := RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow); err != nil {
+					t.Fatal(err)
+				}
+				if srv.count() != 2 {
+					t.Fatalf("requests after the grant = %d", srv.count())
+				}
+			}
+		})
+	}
+	state := consent.State{SchemaVersion: 2, Scopes: map[string]consent.Record{
+		consent.ScopeCodexRuntimeUsage:           {Allowed: true, ConsentTextVersion: consent.TextVersion},
+		consent.ScopeCodexAccountUsageSavedLogin: {Allowed: true, ConsentTextVersion: consent.TextVersion},
+	}}
+	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Passive) {
+		t.Fatal("the passive mode allows the saved sign-in")
+	}
+	if !state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Automatic) {
+		t.Fatal("its own allow does not open it")
+	}
+	delete(state.Scopes, consent.ScopeCodexAccountUsageSavedLogin)
+	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Automatic) {
+		t.Fatal("a runtime-only allow opens the saved sign-in")
+	}
+}
+
+// macrev2-1493-2: a reset-card expiry the snapshot cannot store leaves the cards unknown; the
+// usage reading is still published.
+func TestCodexOAuthOutOfRangeCardExpiryKeepsTheReading(t *testing.T) {
+	for name, body := range map[string]string{
+		"numeric": `{"available_count":1,"credits":[{"id":"rc-canary-x","status":"available","expires_at":300000000000}]}`,
+		"textual": `{"available_count":1,"credits":[{"id":"rc-canary-x","status":"available","expires_at":"+10000-01-01T00:00:00Z"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, srv, bin, _ := codexOAuthFixture(t)
+			srv.resetBody = []byte(body)
+			writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			if s := loadAccount(cache); s == nil || s.Status != "ok" || s.Credits != nil || len(s.Windows) != 4 {
+				t.Fatalf("snap = %+v", s)
+			}
+		})
+	}
+	// The runtime route's snapshot is guarded the same way.
+	far := int64(300000000000)
+	count := int64(1)
+	s := snapFrom(&rlResponse{RateLimitResetCredit: &rlResetCredits{AvailableCount: &count, Credits: []rlResetCredit{{ID: "x", Status: "available", ExpiresAt: &far}}}}, acctNow)
+	if s.Credits != nil {
+		t.Fatalf("credits = %+v", s.Credits)
+	}
+}
+
+// macrev2-1493-3: a usage failure that outlives the retained reading does not erase a model list
+// read within codexModelsKeep; the list still expires at seven days.
+func TestCodexOAuthModelsSurviveAFailedRead(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(30*24*time.Hour)))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(loadAccount(cache).ReportedModels, ","); got != "native-a,native-b,native-c" {
+		t.Fatalf("models = %q", got)
+	}
+	broken := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(7*time.Hour))
+	srv.status = 200
+	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(8*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s.Status != "ok" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
+		t.Fatalf("models lost after a failed read: %+v", s.ReportedModels)
+	}
+	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(codexModelsKeep+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s.Status != "ok" || len(s.ReportedModels) != 0 {
+		t.Fatalf("models kept past seven days: %+v", s.ReportedModels)
+	}
+}
+
+// macrev2-1493-4: a custom provider keeps to the runtime even when it declares
+// requires_openai_auth (CodexBar CodexCLIBackendConfiguration: only openai/chatgpt are ChatGPT).
+func TestCodexOAuthCustomProviderWithOpenAIAuthKeepsToTheRuntime(t *testing.T) {
+	home, srv, bin, calls := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+	config := "model_provider = \"myproxy\"\n\n[model_providers.myproxy]\nname = \"My proxy\"\nrequires_openai_auth = true\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow)
+	if srv.count() != 0 {
+		t.Fatalf("OAuth requests = %d", srv.count())
+	}
+	if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "account/rateLimits/read") {
+		t.Fatalf("the runtime was not asked: %q", b)
+	}
+	for id, custom := range map[string]bool{"openai": false, "ChatGPT": false, "myproxy": true} {
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("model_provider = \""+id+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := codexActiveCustomProvider(home); got != custom {
+			t.Fatalf("%s: custom = %v", id, got)
+		}
 	}
 }

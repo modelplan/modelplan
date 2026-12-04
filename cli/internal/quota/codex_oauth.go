@@ -208,6 +208,37 @@ func codexEmailFromJWT(idToken string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// codexActiveCustomProvider (macrev2-1493-4): config.toml selects a model_provider other than
+// Codex's built-in OpenAI/ChatGPT ones, with or without requires_openai_auth. CodexBar a26ca57b5
+// CodexCLIBackendConfiguration.swift init(contents:) reads the active provider the same way: only
+// "openai" and "chatgpt" (any case) are the ChatGPT backend. Such a Codex keeps to the runtime: the
+// saved sign-in's ChatGPT quota is not what the configured provider serves. An unreadable config
+// also keeps to the runtime.
+func codexActiveCustomProvider(home string) bool {
+	b, status := readBounded(filepath.Join(home, "config.toml"), 256<<10)
+	switch status {
+	case "":
+	case "missing":
+		return false
+	default:
+		return true
+	}
+	var cfg struct {
+		ModelProvider *string `toml:"model_provider"`
+	}
+	if toml.Unmarshal(b, &cfg) != nil {
+		return true
+	}
+	if cfg.ModelProvider == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(*cfg.ModelProvider)) {
+	case "", "openai", "chatgpt":
+		return false
+	}
+	return true
+}
+
 // codexDefaultBase: config.toml names no chatgpt_base_url other than ChatGPT's own backend
 // (CodexBar normalizeChatGPTBaseURL). Any other base keeps the token at home: the runtime reads.
 func codexDefaultBase(home string) bool {
@@ -231,7 +262,7 @@ func codexDefaultBase(home string) bool {
 // codexOAuthRead asks wham/usage with the saved sign-in. A codexHandOff error sends the read to the
 // app-server; any other error is the read's outcome (a fixed code), as CodexBar shouldFallback.
 func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlResponse, error) {
-	if codexUsesCustomProvider(home) {
+	if codexActiveCustomProvider(home) {
 		return nil, codexHandOff{"custom_provider"}
 	}
 	if !codexDefaultBase(home) {
@@ -241,7 +272,7 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if err != nil {
 		return nil, err
 	}
-	client := accountReadClient(consent.ScopeCodexRuntimeUsage, nativeClient) // one guard for both stages
+	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient) // one guard for both stages
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {
 		return nil, err
@@ -345,10 +376,13 @@ func codexResetCredits(body []byte) *rlResetCredits {
 				return nil
 			}
 			u := t.Unix()
+			if u <= 0 || u > maxCardUnix {
+				return nil
+			}
 			at = &u
 		default:
 			u, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
+			if err != nil || u <= 0 || u > maxCardUnix {
 				return nil
 			}
 			at = &u

@@ -31,6 +31,17 @@
     },
     {
       "cleanupPending": false,
+      "defaultCheck": false,
+      "detected": true,
+      "keychain": null,
+      "retired": false,
+      "route": "saved_login_api",
+      "scope": "codex.account_usage.saved_login",
+      "state": "unset",
+      "tool": "codex"
+    },
+    {
+      "cleanupPending": false,
       "defaultCheck": true,
       "detected": true,
       "keychain": null,

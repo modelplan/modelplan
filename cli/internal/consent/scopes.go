@@ -38,3 +38,9 @@ const (
 // scope: when the Gemini CLI's one-hour access token has lapsed, the reader may exchange the
 // saved refresh token for a new access token held in memory. Nothing is written back.
 const ScopeGeminiAccountUsageTokenRefresh = "gemini.account_usage.token_refresh"
+
+// ScopeCodexAccountUsageSavedLogin (b9-owner-105; owner 2026-12-04 revised D35) extends the Codex
+// runtime scope: the reader may read Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only,
+// never refreshed or stored) for two pinned GETs to chatgpt.com. An older runtime-only allow
+// promised no credential import, so this is its own opt-in, off until allowed (as D232's).
+const ScopeCodexAccountUsageSavedLogin = "codex.account_usage.saved_login"

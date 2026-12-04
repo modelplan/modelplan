@@ -46,7 +46,7 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		default:
 			valid = false
 		}
-	case consent.ScopeCodexRuntimeUsage:
+	case consent.ScopeCodexAccountUsageSavedLogin:
 		// b9-owner-105: one usage read with Codex's saved sign-in (CodexBar a26ca57b5
 		// CodexOAuthUsageFetcher.fetchUsage); the account header only when the sign-in names one.
 		// Then the reset-card inventory on the same host (fetchRateLimitResetCredits, stage 1), which

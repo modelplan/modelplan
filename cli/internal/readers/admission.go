@@ -31,8 +31,9 @@ func CheckAdmission(scope string) error {
 		consent.ScopeGrokAccountUsageSavedLogin, consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeGeminiAccountUsageTokenRefresh,
 		// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in, one GET to
-		// chatgpt.com wham/usage before the runtime fallback (quota/codex_oauth.go).
-		consent.ScopeCodexRuntimeUsage:
+		// chatgpt.com (wham/usage, then the reset cards) before the runtime fallback, under its own
+		// opt-in extension scope (quota/codex_oauth.go).
+		consent.ScopeCodexAccountUsageSavedLogin:
 		return nil
 	default:
 		return ErrUnsupportedScope
