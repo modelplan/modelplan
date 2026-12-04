@@ -69,12 +69,12 @@ var antigravityAgyLookup = func() string {
 	return p
 }
 
-// antigravityAgyIdentity identifies one executable file, so a version or a block follows the file.
+// antigravityAgyIdentity identifies one executable file (resolved path, size, mtime), so a version or a block
+// follows the file.
 type antigravityAgyIdentity struct {
 	path  string
 	size  int64
 	mtime int64
-	inode uint64
 }
 
 func antigravityAgyIdentityOf(path string) (antigravityAgyIdentity, bool) {
@@ -86,7 +86,7 @@ func antigravityAgyIdentityOf(path string) (antigravityAgyIdentity, bool) {
 	if err != nil || !st.Mode().IsRegular() {
 		return antigravityAgyIdentity{}, false
 	}
-	return antigravityAgyIdentity{path: resolved, size: st.Size(), mtime: st.ModTime().UnixNano(), inode: fileInode(st)}, true
+	return antigravityAgyIdentity{path: resolved, size: st.Size(), mtime: st.ModTime().UnixNano()}, true
 }
 
 var (
