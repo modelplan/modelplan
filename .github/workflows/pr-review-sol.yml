@@ -155,6 +155,9 @@ jobs:
       - name: Decide and build the request (no secret)
         id: prep
         env:
+          # WP4b: "on" leaves routine heads to the official Codex review unless the Codex fallback dispatched this run.
+          CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          EVENT: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/pr-review/sol-prepare.mjs
 

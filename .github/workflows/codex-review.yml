@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+# Official Codex review, ready-when-green request and fallback (process reset WP4b, owner 2026-12-03). The official Codex
+# GitHub app reviews a PR by itself only when the PR is opened; this asks it once per later head ("@codex review") after ci.yml
+# passed at that head, and when no Codex review of the head arrives within 30 minutes of the request, or Codex says its quota or
+# usage limit is out, it posts one CODEX-FALLBACK marker and dispatches pr-review-sol.yml, whose GLM routing reviews the head.
+# Only routine (NORMAL tier-1/2) heads; D520 risk paths keep the Sol review. modelplan-gates reads Codex's own records
+# (scripts/merge-gates/codex.mjs). Off unless vars.CODEX_REVIEW_MODE is "on".
+# Verdict watch (owner 2026-12-04, vars.VERDICT_WATCH_MODE "on"): a review at the head that carries no machine-readable verdict
+# (no VERDICT line) gets one verdict-only re-request to its lane; still none 30 minutes later, one VERDICT-FALLBACK note and a
+# dispatch of pr-review-sol.yml (GLM routing on a routine head, Sol on a D520 risk head). scripts/merge-gates/review-watch.mjs.
+#
+# Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; main's scripts only (checkout of main, no
+# PR code), the PR is read through the API. The owner's comment token (pr-review environment, main only) is used only by the
+# request step, to comment and to dispatch pr-review-sol.yml (which accepts a dispatch only from the owner).
+name: codex review
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: codex-review-${{ github.event.workflow_run.pull_requests[0].number || 'sweep' }}
+  cancel-in-progress: false
+jobs:
+  request:
+    if: >-
+      (vars.CODEX_REVIEW_MODE == 'on' || vars.VERDICT_WATCH_MODE == 'on') &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.pull_requests[0].number))
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Ask Codex once per green head, or fall back to the workflow reviewer
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          VERDICT_WATCH_MODE: ${{ vars.VERDICT_WATCH_MODE }}
+        run: node scripts/pr-review/codex-request.mjs
