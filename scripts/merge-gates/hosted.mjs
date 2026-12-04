@@ -60,7 +60,7 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
 // D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
 // trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.
-export const PRE_MERGE_SKIP = "github.event_name != 'pull_request'";
+export const PRE_MERGE_SKIP = "github.event_name != 'pull_request' && github.event_name != 'push'";
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable
 // workflows (trusted-mac.yml) name the called jobs.

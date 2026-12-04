@@ -196,7 +196,9 @@ test("the evaluator and the check catch a post-merge-only job (negative controls
 });
 
 // ---- D508 review fixes (macrevb-1357-1, -2) ----
-const official = readFileSync(join(dir, "official-dock.yml"), "utf8");
+// WP2: official-dock's only job no longer starts on a push, so the mutations below start from the pre-WP2 form (leg still runs on
+// push) to keep exercising the parity checks on a job that does.
+const official = readFileSync(join(dir, "official-dock.yml"), "utf8").replace(" && github.event_name != 'push' }}", " }}");
 
 test("a main-ref-only check or a push path missing from the queue scope fails the guard", () => {
   assert.deepEqual(parityProblems("official-dock.yml", official), [], "control: the real workflow is green");
@@ -261,14 +263,14 @@ test("gate replay: a failed scope job fails the run, so the queue gate cannot pa
 });
 
 // ---- D523: claude-code-macos in a group follows the mac-scope paths; push still always runs it ----
-test("D523: a group without mac-scope paths does not schedule claude-code-macos, a push does", () => {
+test("D523: a group without mac-scope paths does not schedule claude-code-macos, and a push never does (WP2)", () => {
   const ci = readFileSync(join(dir, "ci.yml"), "utf8"), all = jobs(ci);
   assert.ok(all.has("claude-code-macos") && D523["ci.yml:claude-code-macos"]);
   const cond = all.get("claude-code-macos").ifExpr;
   assert.ok(all.get("claude-code-macos").needs.includes("queue-reuse"));
   const withMac = (v, ev) => evalIf(cond.replaceAll("needs.queue-reuse.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
-  assert.notEqual(withMac(false, "push"), false, "push still runs it");
-  assert.notEqual(withMac(true, "push"), false);
+  assert.equal(withMac(false, "push"), false, "WP2: a push never runs it (the group commit already did)");
+  assert.equal(withMac(true, "push"), false);
   assert.equal(withMac(false, "merge_group"), false, "a group without mac-scope paths skips it");
   assert.notEqual(withMac(true, "merge_group"), false, "a group with mac-scope paths runs it");
   assert.equal(withMac(true, "pull_request"), false, "pull requests never run it");

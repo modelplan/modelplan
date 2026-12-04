@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+# WP2 (process-reset 2026-12-03): hosted legs no longer run on a push to main (the merge-group commit already ran them), so no workflow_run
+# trigger remains; run it by hand to reread the newest main runs.
 # D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs (scripts/merge-gates/hosted.mjs) no longer gate merges.
 # They keep running on main through each workflow's own main trigger; whenever one of those workflows finishes on a
 # main commit, this job rereads the newest main run of every such workflow and keeps ONE issue labelled
@@ -8,25 +10,6 @@
 # file and of the script. Names below must match each workflow's `name:` (tests/merge-gates-hosted.test.mjs).
 name: post-merge hosted legs
 on:
-  workflow_run:
-    workflows:
-      - ci
-      - desktop
-      - Dock host port seam
-      - e2e-journey
-      - macOS distribution
-      - Official Dock geometry
-      - repo checks
-      - U10 candidate interface
-      - U11 native cockpit
-      - U14 engine Drive L1
-      - U14 macOS skeleton
-      - U4 Swift wire
-      - U7 credential agent
-      - U7 prebuilt universal helper
-      - Verification pointer helper
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

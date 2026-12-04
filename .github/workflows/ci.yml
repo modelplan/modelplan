@@ -162,7 +162,7 @@ jobs:
   # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
     needs: [checks, queue-reuse]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.mac == 'true') && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.mac == 'true') && github.event_name != 'pull_request' && github.event_name != 'push' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
