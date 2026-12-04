@@ -397,6 +397,16 @@ server keeps that cache current with the ordinary public publication sync, which
 needs no consent and carries no account data; `--offline` and `--read-only` start
 no fetch. The events themselves start no fetch, and queries read only the cache.
 
+The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
+While the publication's last successful check is older than 2 hours, or its last sync
+failed, the engine reads AIhot's public `https://aihot.news/api/v1/codex-resets/recent`
+(anonymous GET, no credentials or user data, at most once per 15 minutes, backoff on
+errors, 429 and 5xx, never with `--offline` or `--read-only`) and adds the Codex events it
+reports to `resetEvents` with `source.kind` `"aihot-fallback"`: a report ModelPlan has not
+confirmed. Only clients that declare the capability receive them. The publication always
+wins: an event with the same id, or one published no later than the publication, is not
+added, so the id the client notifies on never changes when the publication takes over.
+
 The server also advertises `resetEventLinksV1` when the publication source is
 configured. Clients independently declare it to receive `source.links` on reset
 events in snapshots, change notifications and cockpit details. Without it,

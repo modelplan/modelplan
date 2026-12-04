@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+package resetevents
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// SourceKindFallback marks an event read straight from the AIhot public API while the
+// ModelPlan publication is stale or failing. It is a report, not a ModelPlan confirmation.
+// Clients receive it only when they declare resetEventFallbackV1.
+const SourceKindFallback = "aihot-fallback"
+
+// fallbackPublicationID fills the required publicationId of a source that has no publication.
+const fallbackPublicationID = "000000000000000000000000"
+
+// ProjectFallback projects publication-shaped records built from the AIhot API through the
+// same admission rules as a verified publication (schedule checks, lifetimes, links, the
+// user's codex row), then marks every event as a fallback report. The records carry the AIhot
+// event id, so an event the publication later carries keeps one identity.
+func ProjectFallback(records []json.RawMessage, projection rows.Projection, now time.Time, memo *Memo) []Event {
+	events, _ := ProjectWithMemo(&digest.Digest{PublicationID: fallbackPublicationID, Resets: records}, projection, now, memo)
+	for i := range events {
+		events[i].Source.Kind = SourceKindFallback
+	}
+	return events
+}
+
+// MergeFallback adds fallback events to the publication's events. The publication always
+// wins: a fallback event is dropped when the publication carries the same id, or when it was
+// published no later than the publication itself (the publication has already seen that time
+// and chose not to carry the event).
+func MergeFallback(published, fallback []Event, publicationAt time.Time) []Event {
+	have := make(map[string]bool, len(published))
+	for _, e := range published {
+		have[e.ID] = true
+	}
+	out := append([]Event(nil), published...)
+	for _, e := range fallback {
+		if have[e.ID] || (!publicationAt.IsZero() && !e.PublishedAt.After(publicationAt)) {
+			continue
+		}
+		out = append(out, e)
+	}
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
+}

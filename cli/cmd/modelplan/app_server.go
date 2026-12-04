@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/aihotfallback"
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -101,6 +103,9 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
+	// D559: while the publication is stale or its last sync failed, reset events reported by the
+	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
+	aihot := aihotfallback.New("modelplan-cli/" + version)
 	shared, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Granted: func() {
 			if importer != nil {
@@ -115,7 +120,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 		},
 		ResetPublication: func() (*digest.Digest, error) { d, _, err := publication.LoadShared(st); return d, err }, // read only (WP-17)
-		Detect:           detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
+		ResetFallback: func() []json.RawMessage {
+			if options.Offline || options.ReadOnly {
+				return nil
+			}
+			_, state, _ := publication.LoadShared(st)
+			return aihot.Records(aihotfallback.Stale(state, time.Now()))
+		},
+		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {
 			return quota.EraseScopeGuarded(quota.ProductionPaths(st.Dir, version), scope, forget, guard)
 		},
@@ -123,6 +135,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	var backend appserver.Backend = shared
 	if err != nil {
 		backend = appserver.UnavailableBackend{}
+	} else {
+		aihot.OnChange = shared.Notify
 	}
 	handlers := map[string]appserver.Handler{"plugin/install": appserver.PluginInstallHandler(options.Offline, options.ReadOnly)}
 	publication, err := queries.PublicationHandler(queries.VerifiedPublication{Store: st})
