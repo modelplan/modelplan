@@ -180,7 +180,7 @@ func TestAntigravityReportedModelsIncludeModelsWithoutQuota(t *testing.T) {
 		t.Fatalf("%+v", r.Reading)
 	}
 	b, _ := os.ReadFile(antigravityStatePath(cache))
-	if bytes.Contains(b, []byte("private-label-canary")) || bytes.Contains(b, []byte("private-email-canary")) {
+	if bytes.Contains(b, []byte("private/label@canary.example")) || bytes.Contains(b, []byte("private-email-canary")) {
 		t.Fatal("more than slugs persisted")
 	}
 	// Malformed: no models, and the error is the same as before.

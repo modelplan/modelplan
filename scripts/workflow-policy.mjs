@@ -15,6 +15,50 @@ export const ALLOWED_ROUTES = new Set();
 // only modelplan/modelplan/.github/workflows/pr-review.yml@refs/heads/main, and the runner's job-started hook.
 export const PR_REVIEW_PATH = ".github/workflows/pr-review.yml";
 export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-review]";
+// The merge gate (owner 2026-12-02). Only merge-gates.yml may name the gates runner, with exactly this line: the owner's
+// Linux ARM64 runner by default, GitHub-hosted when vars.MERGE_GATES_RUNNER is "hosted" or the run is not on main's
+// definition. issue_comment and workflow_run use the default branch's definition; workflow_dispatch uses its selected ref.
+// The evaluator checks out the default branch. The enforced boundary is the runner group, which admits only
+// modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main.
+export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
+export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
+export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
+export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch"]);
+
+export function mergeGatesProblems(text) {
+  const problems = [];
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) return ["merge-gates.yml requires a valid parsed YAML document"];
+  if (parsed.unavailable) {
+    // Non-authoritative local checks retain the existing text guards; repo-checks requires PyYAML.
+    const keys = onKeys(text);
+    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+    if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
+    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+    if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    return problems;
+  }
+  const doc = parsed.doc;
+  const on = doc?.on;
+  const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
+  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+  const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+    if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
+      problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
+  }
+  // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
+  // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
+  const usesSecrets = strings(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
+  const inherits = jobs.some((job) => job && typeof job === "object" && Object.hasOwn(job, "secrets") && (typeof job.secrets === "string" || job.secrets !== null && typeof job.secrets === "object"));
+  if (usesSecrets || inherits) problems.push("merge-gates.yml may not use secrets");
+  return problems;
+}
+
 export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
 
 export function prReviewProblems(text) {
@@ -312,8 +356,10 @@ export function runsOnProblems(doc, path) {
     if (!job || typeof job !== "object" || !("runs-on" in job)) continue;
     const labels = strings(job["runs-on"]);
     for (const label of labels) {
+      if (path !== MERGE_GATES_PATH && /^modelplan-gates$/i.test(label.trim())) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
       if (!label.includes("${{")) continue;
       if (path === RUNNER_SMOKE_PATH && label === "${{ inputs.label }}") continue;   // the smoke route itself
+      if (path === MERGE_GATES_PATH && label === MERGE_GATES_EXPR) continue;          // the gates route itself
       const m = /^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$/.exec(label);
       const matrix = job.strategy && typeof job.strategy === "object" ? job.strategy.matrix : undefined;
       let values = null;
@@ -325,6 +371,7 @@ export function runsOnProblems(doc, path) {
         const included = Array.isArray(matrix.include) ? matrix.include.filter((e) => e && typeof e === "object" && key in e).map((e) => e[key]) : [];
         values = [...listed, ...included];
         const flat = values.flatMap(strings);
+        if (path !== MERGE_GATES_PATH && flat.some((v) => /^modelplan-gates$/i.test(v.trim()))) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
         if (!values.length || flat.length !== values.length || flat.some((v) => !SAFE_LABEL.test(v)) || typeof matrix.include === "string" || typeof matrix.exclude === "string") values = null;
       }
       if (!values) problems.push(`job ${name}: runner label expression ${label} cannot be resolved statically (only a literal strategy.matrix key is allowed)`);
@@ -390,6 +437,7 @@ function lineProblems(raw, problems, path = "") {
   // Runner labels match case-insensitively on GitHub, so every label guard does too.
   if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
   if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
+  if (path !== MERGE_GATES_PATH && !/^#/.test(line) && /^(?:runs-on:|-)\s*.*\bmodelplan-gates\b/i.test(line)) problems.add("gates runner label outside merge-gates.yml");
   if (/^runs-on:.*\b(format|join)\(/.test(line)) problems.add("dynamically constructed runner label");
   if ((line.includes("self-hosted") || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
     problems.add("non-canonical self-hosted route or pull_request_target");
@@ -413,11 +461,13 @@ export function workflowProblems(text, path = "") {
   const check = (raw) => {
     if (path === ".github/workflows/trusted-mac.yml" && raw.trim() === TRUSTED_MAC_ROUTE) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
+    if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
     if (path === MAC_COMPILE_PATH && raw.trim() === MAC_COMPILE_ROUTE) return;
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };
   if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
+  if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
@@ -428,10 +478,11 @@ export function workflowProblems(text, path = "") {
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
   if (path !== ".github/workflows/trusted-mac.yml") for (const route of runsOnBlocks(text)) {
     if (path === RUNNER_SMOKE_PATH && route === RUNNER_SMOKE_ROUTE) continue;
+    if (path === MERGE_GATES_PATH && route === MERGE_GATES_ROUTE) continue;
     if (/\$\{\{[^}]*\b(?:inputs|github\.event\.inputs|vars|secrets|env|needs|steps)\b/.test(route)) problems.add("runner label chosen from an input or variable outside runner-smoke.yml");
   }
   // Structural check (macrevc-1107-1): the runner label of every job must resolve statically, whatever the YAML spelling.
-  if (path !== ".github/workflows/trusted-mac.yml" && text.includes("runs-on")) {
+  if (path !== ".github/workflows/trusted-mac.yml" && (text.includes("runs-on") || decodedVariant(text).includes("runs-on"))) {
     const parsed = parseWorkflowYaml(text);
     if (parsed.error) problems.add(`workflow does not parse as YAML: ${parsed.error}`);
     else if (!parsed.unavailable) for (const p of runsOnProblems(parsed.doc, path)) problems.add(p);
