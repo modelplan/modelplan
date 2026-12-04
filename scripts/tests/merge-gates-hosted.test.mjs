@@ -212,7 +212,7 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
   for (const p of [...Hs.HOSTED_WORKFLOWS, ".github/workflows/merge-gates.yml"]) assert.deepEqual(workflowProblems(wfText(p), p), [], p);
   // merge-gates.yml re-evaluates on workflow_run only; nothing job-level.
   const gates = wfText(".github/workflows/merge-gates.yml");
-  assert.deepEqual(onEvents(gates), ["issue_comment", "workflow_run", "workflow_dispatch"]);
+  assert.deepEqual(onEvents(gates), ["issue_comment", "workflow_run", "schedule", "workflow_dispatch"]); // schedule: the queue-head catch-up sweep
   assert.doesNotMatch(gates, /github\.event\.workflow_job/);
 });
 

@@ -23,7 +23,7 @@ export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-r
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
-export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch"]);
+export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
@@ -37,7 +37,7 @@ export function mergeGatesProblems(text) {
   if (parsed.unavailable) {
     // Non-authoritative local checks retain the existing text guards; repo-checks requires PyYAML.
     const keys = onKeys(text);
-    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
     if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
     if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
@@ -53,7 +53,7 @@ export function mergeGatesProblems(text) {
   const doc = parsed.doc;
   const on = doc?.on;
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
-  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
   const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
   if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");

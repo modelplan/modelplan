@@ -45,6 +45,10 @@ on:
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
   # PR or queue runs (hosted.mjs PRE_MERGE_SKIP), so those runs complete, and fire workflow_run above, once their
   # required jobs finish.
+  # Catch-up for a merge-queue head whose evaluation was lost or hit the API rate limit (evaluate.mjs sweepQueue): reads
+  # the queue's heads and evaluates the ones still pending; costs almost nothing when none is.
+  schedule:
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -110,7 +114,7 @@ jobs:
       && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped'))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/desktop.yml'
       && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #'))
-      || github.event_name == 'workflow_dispatch' }}
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
     # One evaluation per PR or group at a time; a newer event supersedes a queued older one. On the job, not the
     # workflow, so a run skipped by `if:` above never cancels a live evaluation of the same PR. A cancelled run's
     # evaluation takes its own group per head sha: the cancel of an old head after a push must not cancel the
