@@ -14,7 +14,7 @@ import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
-import { codexReview } from "./codex.mjs";
+import { readCodex } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
 import { CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, postSettled, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
@@ -213,19 +213,9 @@ function decisionTestsApply(headSha) {
   }
 }
 
-// WP4b: the official Codex review of one head (codex.mjs). Its inline findings and their thread resolution are read here; a
-// failed thread read leaves threads null, which codexReview treats as unreadable (pending, never a pass).
-async function readCodex(number, comments, head) {
-  const reviewComments = await gh.all(`/pulls/${number}/comments`);
-  let threads = null;
-  try {
-    const [owner, name] = repo.split("/");
-    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{databaseId}}}}}}}";
-    const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
-    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
-  } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
-  return codexReview({ comments, reviewComments, threads, head });
-}
+// WP4b: the official Codex review of one head (codex.mjs readCodex). Any failed read leaves the Codex result pending (never a
+// pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -247,7 +237,7 @@ async function prResult(number, { strictGui = false } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = env.CODEX_REVIEW_MODE === "on" ? await readCodex(number, comments, head) : null;
+  const codex = env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
   const result = evaluatePr({ codex, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };

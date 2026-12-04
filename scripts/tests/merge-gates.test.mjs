@@ -2762,3 +2762,23 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
   assert.deepEqual(C.CODEX_BOT, { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 });
+
+
+test("macrev2-1483-4: a failed optional Codex read stays pending and never stops the gate result (routine pending, IMPORTANT Sol decides)", async () => {
+  const fail = { all: async () => { throw new Error("GET /pulls/7/comments: HTTP 502"); }, graphql: async () => { throw new Error("no"); } };
+  const logs = [];
+  const codex = await C.readCodex({ gh: fail, repo: "modelplan/modelplan", number: 7, comments: [], head: H, log: (x) => logs.push(x) });
+  assert.deepEqual(codex, { state: "pending", why: "Codex findings unreadable" });
+  assert.ok(logs.some((x) => /HTTP 502/.test(x.codexComments)));
+  const ev = (files, comments) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  assert.equal(ev([file("cli/main.go")], []).state, R.PENDING, "routine head without another counting verdict stays pending for Codex");
+  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "IMPORTANT head: its Sol verdict still decides");
+  assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
+  // Thread read failing alone: findings present -> pending; none -> the summary decides.
+  const half = { all: async () => [], graphql: async () => { throw new Error("graphql down"); } };
+  assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
+  // evaluate.mjs goes through this never-throwing reader.
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, log \}\)/);
+  assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
+});

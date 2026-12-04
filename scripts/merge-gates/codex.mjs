@@ -69,6 +69,28 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
+// The I/O half for evaluate.mjs: reads the review comments and their threads through `gh` (github.mjs client) and judges them.
+// macrev2-1483-4: Codex is an optional input, so ANY failure here (the review-comments read, the thread read, a malformed
+// answer) yields a pending result; it never throws, so the evaluator still publishes the head's ordinary gate result (an
+// IMPORTANT head's Sol verdict decides as before; a routine head without another counting verdict stays pending).
+export async function readCodex({ gh, repo, number, comments, head, log = () => {} }) {
+  let reviewComments;
+  try { reviewComments = await gh.all(`/pulls/${number}/comments`); }
+  catch (e) {
+    log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
+    return { state: "pending", why: "Codex findings unreadable" };
+  }
+  let threads = null;
+  try {
+    const [owner, name] = String(repo).split("/");
+    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{databaseId}}}}}}}";
+    const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
+    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
+  } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
+  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head }); }
+  catch { return { state: "pending", why: "Codex records unreadable" }; }
+}
+
 // A Codex reply saying its quota or usage limit is out, posted at or after `since` (ISO time).
 const QUOTA_RE = /usage limit|quota|rate[ -]?limit|limit (?:has been |was )?reached|reached (?:your|the|its) (?:\w+ )?limit|out of credits|credits? (?:are |is )?(?:exhausted|depleted|used up)/i;
 export function codexQuota(comments = [], since = "") {
