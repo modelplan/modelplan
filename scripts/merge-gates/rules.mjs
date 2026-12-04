@@ -1149,20 +1149,27 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
     if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
     else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
   };
+  // AUD-05: the Jobs API is read after the Checks API and its record of a job (check run id = job id) is the fresher one. A job the Checks
+  // snapshot still shows queued can already be running (or done) in the Jobs record: the job's own, newer status and timestamp decide.
+  const freshJob = new Map();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) if (j && typeof j === "object" && j.id != null) freshJob.set(j.id, j);
+  const seenJobs = new Set();
+  const jobSince = (j) => t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at));
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
     covered.add(run);
+    const j = freshJob.get(c.id);
+    if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j)); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
   }
   // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
   // after its upstream finished): it counts too, from its own created_at.
-  const seenJobs = new Set();
   for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
     if (seenJobs.has(j.id ?? j)) continue;
     seenJobs.add(j.id ?? j);
     covered.add(r);
-    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
+    if (j.status !== "completed") judge(j.name, j.status, jobSince(j));
   }
   for (const r of counted) {
     // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started

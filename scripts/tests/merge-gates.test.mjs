@@ -1587,6 +1587,31 @@ test("merge-group timeout: split Checks/Jobs snapshots and unknown job starts ne
   assert.notEqual(r.state, R.FAILURE);
 });
 
+// AUD-05 (audit 2026-12-04): the Jobs API is read after the Checks API, so for one job id its record is the newer one.
+test("AUD-05: a job the Checks snapshot still shows queued is judged by its newer Jobs record (running one minute is not a queued-cap failure)", () => {
+  const T0 = Date.parse("2026-12-03T10:47:00Z");
+  const min = (m) => new Date(T0 + m * 60000).toISOString();
+  const queueRuns = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, created_at: min(0) }));
+  const di = R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  queueRuns[di] = { ...queueRuns[di], id: 777, status: "in_progress", conclusion: null, run_started_at: min(0) };
+  const suite = { id: 100 + di };
+  const at = (m, checks, jobs) => R.groupTimeout(queueRuns, checks, R.REPO ?? undefined, T0 + m * 60000, jobs);
+  const staleQueued = { id: 55, name: "native", status: "queued", started_at: min(0), check_suite: suite };
+  // 172 minutes in: the Checks record says queued since minute 0, the Jobs record says the same id started at minute 171
+  assert.equal(at(172, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "in_progress", started_at: min(171) }]), null);
+  // the same job completed in the newer record: nothing to time
+  assert.equal(at(172, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "completed", conclusion: "success", started_at: min(171) }]), null);
+  // the fresher record still enforces the running cap from ITS timestamp, with one message (not one per source)
+  const late = at(300, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "in_progress", started_at: min(171) }]);
+  assert.match(late, /running cap: native running 129 min/);
+  assert.equal(late.split("; ").length, 1);
+  // without a Jobs record of that id the Checks record still decides (a really stuck queued job still fails)
+  assert.match(at(172, [staleQueued], []), /queued cap: native queued 172 min/);
+  // the desktop run's own job list (readJobs, run.jobs) is the same newer source
+  queueRuns[di].jobs = [{ id: 55, name: "native", status: "in_progress", started_at: min(171) }];
+  assert.equal(at(172, [staleQueued], []), null);
+});
+
 test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI share not needed", () => {
   const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
   const none = job("queue-scope", "success", [{ name: "GUI share not needed", conclusion: "success" }]);
