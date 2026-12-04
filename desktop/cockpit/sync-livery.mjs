@@ -21,8 +21,8 @@ const TOOLS={cursor:{colour:'#eef2f6',alt:'#6f7782',rocket:'#f79dcb'},copilot:{c
 // Applies to tabs, fader strips, record chips, chart series. Rockets keep website livery: the shared colour stays available as
 // `rocket` (livery-shared.json stays a verbatim copy of the website table, so the --source check still demands identity with it).
 // Alternates are derived (same hue, clearly darker) except where listed here (`alt`, altFrom 'app').
-const APP_UI={openai:{colour:'#6aa8ff'},anthropic:{colour:'#ff9a6a'},zhipuai:{colour:'#8f7dff'},kimi:{colour:'#ff8fcf'},xai:{colour:'#8594a4'},
- google:{colour:'#4eccd3'},minimax:{colour:'#f16f7e'},meta:{colour:'#a6dcff'},alibaba:{colour:'#4ab89a'},deepseek:{colour:'#00aad6'},xiaomi:{colour:'#e89700'}};
+const APP_UI={openai:{colour:'#6aa8ff'},anthropic:{colour:'#ff9a6a'},zhipuai:{colour:'#0096ae'},kimi:{colour:'#ff8fcf'},xai:{colour:'#8594a4'},
+ google:{colour:'#4eccd3'},minimax:{colour:'#f16f7e'},meta:{colour:'#a6dcff'},alibaba:{colour:'#4ab89a'},deepseek:{colour:'#576fff'},xiaomi:{colour:'#e89700'}};
 const ui=(k,v)=>({...v,...(APP_UI[k]??{}),...(APP_UI[k]?{rocket:v.colour}:{})});
 const args=process.argv.slice(2),check=args.includes('--check'),si=args.indexOf('--source'),source=si>=0?args[si+1]:null;
 
@@ -34,9 +34,9 @@ const fromOklab=([L,a,b])=>{const l=(L+0.3963377774*a+0.2158037573*b)**3,m=(L-0.
  return [4.0767416621*l-3.3077115913*m+0.2309699292*s,-1.2684380046*l+2.6097574011*m-0.3413193965*s,-0.0041960863*l-0.7034186147*m+1.707614701*s];};
 const inGamut=v=>v.every(x=>x>=-0.0005&&x<=1.0005);
 const hexOf=v=>'#'+v.map(x=>Math.round(Math.min(1,Math.max(0,lin(Math.min(1,Math.max(0,x)))))*255).toString(16).padStart(2,'0')).join('');
-/** Alternate shade: same hue, lightness moved toward the far side (-0.28 from a light colour, +0.2 from a dark one), chroma reduced until it fits sRGB. */
+/** Alternate shade: same hue, lightness moved toward the far side (-0.28 from a light colour, threshold L 0.6 so mid-tone accents darken too, +0.2 from a dark one), chroma reduced until it fits sRGB. */
 export function deriveAlt(hex){
- const [L,a,b]=toOklab(hex),L2=L>=0.62?L-0.28:L+0.2;let k=1;
+ const [L,a,b]=toOklab(hex),L2=L>=0.6?L-0.28:L+0.2;let k=1;
  for(;k>0;k-=0.05)if(inGamut(fromOklab([L2,a*k,b*k])))break;
  return hexOf(fromOklab([L2,a*Math.max(k,0),b*Math.max(k,0)]));
 }
