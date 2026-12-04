@@ -13,6 +13,8 @@ import AppKit
         var keyboardMoved: (String) -> Void = { _ in }
         var resetOrder: () -> Void = {}
         var fix: (SubscriptionRow) -> Void = { _ in }
+        /// b8-owner-38: the row's second choice, the manual key entry (D90), when its fix offers one.
+        var addKey: (SubscriptionRow) -> Void = { _ in }
         var add: (String) -> Void = { _ in }
         var toggleNotInstalled: () -> Void = {}
     }
@@ -194,6 +196,11 @@ import AppKit
         wrappingLabels.append(status)
         var statusViews: [NSView] = [status]
         if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
+        if fix != nil, row.fix?.alternateKey == true {
+            // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
+            let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
+            SettingsGrid.styleAsLink(key); statusViews.append(key)
+        }
         let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
         column.addArrangedSubview(statusLine)
         statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true

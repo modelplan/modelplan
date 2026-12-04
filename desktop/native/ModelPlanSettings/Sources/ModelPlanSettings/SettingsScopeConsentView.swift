@@ -601,8 +601,9 @@ import ModelPlanWire
     static func keyMissingLine(_ tool: FirstRunTool, keyEntry: Bool = false) -> SettingsText? { ToolKeyLines.keyMissingLine(tool, keyEntry: keyEntry) }
     /// G3-155 (D369): ZCode's QR-code / OAuth sign-in, a read of the saved login; off until ticked. The promise is the D369
     /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
-    static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded)",
-                                              "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）")
+    /// b8-owner-37: the tick also allows the sign-in's Keychain read (D380), so the line says macOS may ask once.
+    static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
+                                              "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
@@ -936,6 +937,7 @@ import ModelPlanWire
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
         handlers.resetOrder = { [weak self] in self?.rowActions.resetOrder?() }
         handlers.fix = { [weak self] row in self?.performFix(row) }
+        handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
         handlers.toggleNotInstalled = { [weak self] in
@@ -957,13 +959,20 @@ import ModelPlanWire
     private func canPerformFix(_ row: SubscriptionRow) -> Bool {
         guard let fix = row.fix else { return false }
         switch fix.target {
-        case .allowKeychain: return controller.canMutate
+        case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
         case .retry: return rowActions.retry != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
         case .openSettings: return true
         }
+    }
+    /// Open the manual key entry on this row, then put the cursor in its field (D90).
+    private func openKeyEntry(_ row: SubscriptionRow) {
+        guard readerKeys != nil, let provider = ReaderKeyProvider(rawValue: row.tool) else { return }
+        fixNotices[row.id] = nil
+        keyEntryOpen.insert(row.tool); render()
+        readerKeySection()?.inlineEntry(for: provider).focusField()
     }
     /// One press, one fix. Every target is either handled here, by the host, or shown disabled.
     private func performFix(_ row: SubscriptionRow) {
@@ -972,10 +981,7 @@ import ModelPlanWire
         switch fix.target {
         case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
-        case .addKey:
-            // Open the entry on this row, then put the cursor in its field.
-            keyEntryOpen.insert(row.tool); render()
-            if let provider = ReaderKeyProvider(rawValue: row.tool), let entry = readerKeySection()?.inlineEntry(for: provider) { entry.focusField() }
+        case .addKey: openKeyEntry(row)
         case .installTool, .installNode, .explain:
             if let url = SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) { NSWorkspace.shared.open(url) }
         case .openTool:
