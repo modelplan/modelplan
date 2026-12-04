@@ -399,13 +399,17 @@ no fetch. The events themselves start no fetch, and queries read only the cache.
 
 The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
 While the publication's last successful check is older than 2 hours, or its last sync
-failed, the engine reads AIhot's public `https://aihot.news/api/v1/codex-resets/recent`
-(anonymous GET, no credentials or user data, at most once per 15 minutes, backoff on
-errors, 429 and 5xx, never with `--offline` or `--read-only`) and adds the Codex events it
-reports to `resetEvents` with `source.kind` `"aihot-fallback"`: a report ModelPlan has not
-confirmed. Only clients that declare the capability receive them. The publication always
-wins: an event with the same id, or one published no later than the publication, is not
-added, so the id the client notifies on never changes when the publication takes over.
+failed, the engine reads AIhot's public reset feeds
+(`https://aihot.news/api/v1/{codex,antigravity,claude,grok-bot}-resets/recent`, mapped to the
+codex, antigravity (Gemini on Antigravity included), claude and grok rows, and only for rows the user has).
+Requests are anonymous GETs with no credentials or user data, conditional (If-None-Match, 304 handled),
+at most once per 15 minutes per feed, with backoff on errors, 429 and 5xx (Retry-After honoured), a
+one-hour stop on every feed after AIhot's 566/567 block, and none with `--offline` or `--read-only`.
+Reported events join `resetEvents` with `source.kind` `"aihot-fallback"`, a report ModelPlan has not
+confirmed, keeping AIhot's canonical page and the original post as typed links. Only clients that declare
+the capability receive them. The publication always wins: an event with the same id, or one published no
+later than the publication, is not added, so the id the client notifies on never changes when the
+publication takes over.
 
 The server also advertises `resetEventLinksV1` when the publication source is
 configured. Clients independently declare it to receive `source.links` on reset

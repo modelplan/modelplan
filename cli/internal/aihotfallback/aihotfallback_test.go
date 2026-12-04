@@ -2,10 +2,11 @@
 package aihotfallback
 
 import (
-	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,50 +15,152 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
-// A trimmed copy of https://aihot.news/api/v1/codex-resets/recent (2026-12-04).
-const sample = `{"schemaVersion":1,"timezone":"Asia/Shanghai","count":2,"events":[
-{"id":"reset-2127987172976529572-2-1","type":"direct_reset","status":"announced","title":"Codex reset announced","createdAt":"2026-12-02T12:44:12.000+08:00","updatedAt":"2026-12-02T12:44:12.000+08:00","confirmedAt":null,
+var now0 = time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
+
+// body is a trimmed AIhot feed document (shape of /api/v1/<feed>-resets/recent, 2026-12-04):
+// one announced direct reset, one confirmed credit, one withdrawn and one unknown event.
+func body(slug, author string) string {
+	page := "https://aihot.news/" + slug + "-reset"
+	post := "https://x.com/" + author + "/status/2127987172976529572"
+	return fmt.Sprintf(`{"schemaVersion":1,"timezone":"Asia/Shanghai","count":4,"events":[
+{"id":"%[1]s-reset-1","type":"direct_reset","status":"announced","createdAt":"2026-12-02T12:44:12.000+08:00","confirmedAt":null,
  "schedule":{"precision":"deadline","from":"2026-12-03T16:00:00.000+08:00","through":"2026-12-03T16:00:00.000+08:00","label":"x"},
- "posts":[{"id":"2127987172976529572","url":"https://x.com/thsottiaux/status/2127987172976529572"}],"url":"https://aihot.news/codex-reset"},
-{"id":"banked-1","type":"reset_credit","status":"confirmed","createdAt":"2026-12-03T10:00:00.000+08:00","confirmedAt":"2026-12-03T10:00:00.000+08:00","posts":[],"url":"https://aihot.news/codex-reset"},
-{"id":"withdrawn-1","type":"direct_reset","status":"announced","createdAt":"2026-12-03T10:00:00.000+08:00","withdrawnAt":"2026-12-03T11:00:00.000+08:00","url":"https://aihot.news/codex-reset"},
-{"id":"odd-1","type":"mystery","status":"announced","createdAt":"2026-12-03T10:00:00.000+08:00"}]}`
+ "posts":[{"id":"1","url":"%[3]s"}],"url":"%[2]s"},
+{"id":"%[1]s-credit-1","type":"reset_credit","status":"confirmed","createdAt":"2026-12-03T10:00:00.000+08:00","confirmedAt":"2026-12-03T10:00:00.000+08:00","posts":[],"url":"%[2]s"},
+{"id":"withdrawn-1","type":"direct_reset","status":"announced","createdAt":"2026-12-03T10:00:00.000+08:00","withdrawnAt":"2026-12-03T11:00:00.000+08:00","url":"%[2]s"},
+{"id":"odd-1","type":"mystery","status":"announced","createdAt":"2026-12-03T10:00:00.000+08:00"}]}`, slug, page, post)
+}
 
-var codexRow = rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool}}}
+type feedServer struct {
+	mu     sync.Mutex
+	hits   map[string]int
+	inm    map[string]string // last If-None-Match seen per path
+	reply  func(path string, hit int, w http.ResponseWriter, r *http.Request)
+	server *httptest.Server
+}
 
-func server(t *testing.T, hits *atomic.Int32, status int, retryAfter string) *Fallback {
+func newFeedServer(t *testing.T, reply func(path string, hit int, w http.ResponseWriter, r *http.Request)) *feedServer {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
-			t.Errorf("request carries more than an anonymous GET: %v %q", r.Header, r.URL.RawQuery)
+	fs := &feedServer{hits: map[string]int{}, inm: map[string]string{}, reply: reply}
+	fs.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" || r.Method != http.MethodGet {
+			t.Errorf("request is more than an anonymous GET: %v %q", r.Header, r.URL.RawQuery)
 		}
-		if retryAfter != "" {
-			w.Header().Set("Retry-After", retryAfter)
-		}
-		w.WriteHeader(status)
-		if status == 200 {
-			w.Write([]byte(sample))
-		}
+		fs.mu.Lock()
+		fs.hits[r.URL.Path]++
+		fs.inm[r.URL.Path] = r.Header.Get("If-None-Match")
+		hit := fs.hits[r.URL.Path]
+		fs.mu.Unlock()
+		reply(r.URL.Path, hit, w, r)
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(fs.server.Close)
+	return fs
+}
+
+func (fs *feedServer) count(path string) int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.hits[path]
+}
+func (fs *feedServer) total() int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	n := 0
+	for _, c := range fs.hits {
+		n += c
+	}
+	return n
+}
+
+func serveFeeds(path string, hit int, w http.ResponseWriter, r *http.Request) {
+	for _, feed := range Feeds {
+		if feed.Path == path {
+			slug := strings.TrimSuffix(strings.TrimPrefix(feed.Page, "https://aihot.news/"), "-reset")
+			w.Header().Set("ETag", `W/"v1-`+slug+`"`)
+			if r.Header.Get("If-None-Match") == `W/"v1-`+slug+`"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Write([]byte(body(slug, "poster")))
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func newFallback(fs *feedServer, now *time.Time) *Fallback {
 	f := New("modelplan-test")
-	f.URL = srv.URL
+	f.Base = fs.server.URL
+	f.Now = func() time.Time { return *now }
 	return f
 }
 
-func wait(t *testing.T, f *Fallback) {
+func all(string) bool { return true }
+
+func settle(t *testing.T, f *Fallback) {
 	t.Helper()
-	for i := 0; i < 500; i++ {
+	for i := 0; i < 1000; i++ {
 		f.mu.Lock()
-		running := f.running
+		busy := false
+		for _, s := range f.feeds {
+			busy = busy || s.running
+		}
 		f.mu.Unlock()
-		if !running {
+		if !busy {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("fetch did not finish")
+}
+
+func rowsFor(ids ...string) rows.Projection {
+	var p rows.Projection
+	for _, id := range ids {
+		p.Rows = append(p.Rows, rows.Row{ID: id, Kind: rows.KindTool})
+	}
+	return p
+}
+
+func TestFeedMappingsPerProvider(t *testing.T) {
+	for _, feed := range Feeds {
+		t.Run(feed.Row, func(t *testing.T) {
+			slug := strings.TrimSuffix(strings.TrimPrefix(feed.Page, "https://aihot.news/"), "-reset")
+			recs, err := Records([]byte(body(slug, "poster")), feed)
+			if err != nil || len(recs) != 2 {
+				t.Fatalf("records = %d, err %v; want the announced reset and the credit only", len(recs), err)
+			}
+			events := resetevents.ProjectFallback(recs, rowsFor(feed.Row), now0, resetevents.NewMemo())
+			if len(events) != 2 {
+				t.Fatalf("events = %d, want 2", len(events))
+			}
+			for _, e := range events {
+				if e.RowID != feed.Row || e.Provider != feed.Provider || e.Source.Kind != resetevents.SourceKindFallback {
+					t.Errorf("event %+v not mapped to %s/%s as a fallback", e, feed.Provider, feed.Row)
+				}
+				links := map[string]string{}
+				for _, l := range e.Source.Links {
+					links[l.Type] = l.URL
+				}
+				if links["aihot"] != feed.Page {
+					t.Errorf("%s: AIhot link = %q, want the canonical page %q", e.ID, links["aihot"], feed.Page)
+				}
+				if strings.HasSuffix(e.ID, "reset-1") && links["original"] != "https://x.com/poster/status/2127987172976529572" {
+					t.Errorf("%s: original post link = %q", e.ID, links["original"])
+				}
+			}
+			// A user without that tool sees nothing from this feed.
+			if got := resetevents.ProjectFallback(recs, rowsFor("zai"), now0, resetevents.NewMemo()); len(got) != 0 {
+				t.Errorf("events shown for a user without the %s row: %d", feed.Row, len(got))
+			}
+		})
+	}
+	if _, err := Records([]byte(`{"schemaVersion":2}`), Feeds[0]); err == nil {
+		t.Fatal("an unknown schema version must be an error")
+	}
+	if _, err := Records([]byte("<html>"), Feeds[0]); err == nil {
+		t.Fatal("a non-JSON body must be an error")
+	}
 }
 
 func TestStale(t *testing.T) {
@@ -79,128 +182,176 @@ func TestStale(t *testing.T) {
 	}
 }
 
-func TestRecordsMapsOnlyReviewedEvents(t *testing.T) {
-	recs, err := Records([]byte(sample))
-	if err != nil || len(recs) != 2 {
-		t.Fatalf("records = %d, err %v; want the announced reset and the credit only", len(recs), err)
-	}
-	if _, err := Records([]byte(`{"schemaVersion":2}`)); err == nil {
-		t.Fatal("an unknown schema version must be an error")
-	}
-	if _, err := Records([]byte("<html>")); err == nil {
-		t.Fatal("a non-JSON body must be an error")
-	}
-}
-
 func TestFreshPublicationMakesNoRequest(t *testing.T) {
-	var hits atomic.Int32
-	f := server(t, &hits, 200, "")
+	now := now0
+	fs := newFeedServer(t, serveFeeds)
+	f := newFallback(fs, &now)
 	for i := 0; i < 3; i++ {
-		if f.Records(false) != nil {
+		if f.Records(false, all) != nil {
 			t.Fatal("fresh publication returned fallback records")
 		}
 	}
-	wait(t, f)
-	if hits.Load() != 0 {
-		t.Fatalf("aihot was called %d times while the publication was fresh", hits.Load())
+	settle(t, f)
+	if fs.total() != 0 {
+		t.Fatalf("aihot was called %d times while the publication was fresh", fs.total())
 	}
 }
 
-func TestStaleQueriesOnceAndShowsEvent(t *testing.T) {
-	var hits atomic.Int32
-	f := server(t, &hits, 200, "")
-	changed := make(chan struct{}, 4)
+func TestOnlyFeedsOfProvidersTheUserHasAreQueried(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, serveFeeds)
+	f := newFallback(fs, &now)
+	has := func(row string) bool { return row == "codex" || row == "claude" }
+	f.Records(true, has)
+	settle(t, f)
+	if fs.count(Feeds[0].Path) != 1 || fs.count(Feeds[2].Path) != 1 || fs.count(Feeds[1].Path) != 0 || fs.count(Feeds[3].Path) != 0 {
+		t.Fatalf("hits = %v, want only the codex and claude feeds", fs.hits)
+	}
+}
+
+func TestD559_StaleQueriesPerFeedAtMostEvery15Minutes(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, serveFeeds)
+	f := newFallback(fs, &now)
+	changed := make(chan struct{}, 16)
 	f.OnChange = func() { changed <- struct{}{} }
-	now := time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
-	f.Now = func() time.Time { return now }
-	f.Records(true) // starts the fetch, nothing cached yet
-	select {
-	case <-changed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no change notification after the fetch")
+	f.Records(true, all)
+	settle(t, f)
+	if len(changed) != 4 {
+		t.Fatalf("changes = %d, want one per feed", len(changed))
 	}
-	wait(t, f)
-	recs := f.Records(true)
-	events := resetevents.ProjectFallback(recs, codexRow, now, resetevents.NewMemo())
-	if len(events) != 2 {
-		t.Fatalf("events = %d, want 2", len(events))
+	recs := f.Records(true, all)
+	events := resetevents.ProjectFallback(recs, rowsFor("codex", "antigravity", "claude", "grok"), now, resetevents.NewMemo())
+	if len(events) != 8 {
+		t.Fatalf("events = %d, want 2 per feed", len(events))
 	}
-	for _, e := range events {
-		if e.Source.Kind != resetevents.SourceKindFallback {
-			t.Errorf("event %s kind %q, want the fallback kind", e.ID, e.Source.Kind)
-		}
-	}
-	// Within MinInterval no second request, even though still stale.
 	now = now.Add(14 * time.Minute)
-	f.Records(true)
-	wait(t, f)
-	if hits.Load() != 1 {
-		t.Fatalf("hits = %d within 15 minutes, want 1", hits.Load())
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 4 {
+		t.Fatalf("hits = %d within 15 minutes, want 4", fs.total())
 	}
 	now = now.Add(2 * time.Minute)
-	f.Records(true)
-	wait(t, f)
-	if hits.Load() != 2 {
-		t.Fatalf("hits = %d after 15 minutes, want 2", hits.Load())
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 8 {
+		t.Fatalf("hits = %d after 15 minutes, want 8", fs.total())
 	}
-	// Back to fresh: nothing is served any more.
-	if f.Records(false) != nil {
+	if f.Records(false, all) != nil {
 		t.Fatal("records served again after the publication recovered")
 	}
 }
 
-func TestErrorShowsNothingAndBacksOff(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		retry  string
-		min    time.Duration
-	}{{500, "", 30 * time.Minute}, {429, "3600", time.Hour}} {
-		var hits atomic.Int32
-		f := server(t, &hits, tc.status, tc.retry)
-		now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-		f.Now = func() time.Time { return now }
-		if f.Records(true) != nil {
-			t.Fatal("records before any fetch")
+func TestNotModifiedKeepsRecordsAndSendsETag(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, serveFeeds)
+	f := newFallback(fs, &now)
+	changed := make(chan struct{}, 16)
+	f.OnChange = func() { changed <- struct{}{} }
+	f.Records(true, all)
+	settle(t, f)
+	first := len(changed)
+	now = now.Add(16 * time.Minute)
+	f.Records(true, all)
+	settle(t, f)
+	for _, feed := range Feeds {
+		if fs.count(feed.Path) != 2 || fs.inm[feed.Path] == "" {
+			t.Fatalf("%s: hits %d, If-None-Match %q; want a conditional second request", feed.Path, fs.count(feed.Path), fs.inm[feed.Path])
 		}
-		wait(t, f)
-		if got := f.Records(true); len(got) != 0 {
-			t.Fatalf("status %d: %d records shown after an error", tc.status, len(got))
+	}
+	if len(changed) != first {
+		t.Fatal("a 304 reported a change")
+	}
+	if got := f.Records(true, all); len(got) != 8 {
+		t.Fatalf("records after 304 = %d, want the cached 8", len(got))
+	}
+}
+
+func TestRateLimitedHonoursRetryAfter(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	f := newFallback(fs, &now)
+	f.Records(true, all)
+	settle(t, f)
+	if got := f.Records(true, all); len(got) != 0 {
+		t.Fatalf("%d records shown after a 429", len(got))
+	}
+	now = now.Add(59 * time.Minute)
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 4 {
+		t.Fatalf("hits = %d before Retry-After elapsed, want 4", fs.total())
+	}
+	now = now.Add(2 * time.Minute)
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 8 {
+		t.Fatalf("hits = %d after Retry-After, want 8", fs.total())
+	}
+}
+
+func TestBlock566And567SilenceEveryFeedForAnHour(t *testing.T) {
+	for _, status := range []int{566, 567} {
+		now := now0
+		fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) })
+		f := newFallback(fs, &now)
+		// One feed first, so the block, not the schedule, keeps the others quiet.
+		f.Records(true, func(row string) bool { return row == "codex" })
+		settle(t, f)
+		now = now.Add(20 * time.Minute)
+		f.Records(true, all)
+		settle(t, f)
+		if fs.total() != 1 {
+			t.Fatalf("%d: %d requests within the hour, want only the first", status, fs.total())
 		}
-		wait(t, f)
-		now = now.Add(tc.min - time.Minute)
-		f.Records(true)
-		wait(t, f)
-		if hits.Load() != 1 {
-			t.Fatalf("status %d: retried after %v, hits %d", tc.status, tc.min-time.Minute, hits.Load())
-		}
-		now = now.Add(2 * time.Minute)
-		f.Records(true)
-		wait(t, f)
-		if hits.Load() != 2 {
-			t.Fatalf("status %d: no retry after the backoff, hits %d", tc.status, hits.Load())
+		now = now.Add(41 * time.Minute)
+		f.Records(true, all)
+		settle(t, f)
+		if fs.total() < 4 {
+			t.Fatalf("%d: no requests after the hour, hits %v", status, fs.hits)
 		}
 	}
 }
 
+func TestServerErrorShowsNothingAndBacksOff(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	f := newFallback(fs, &now)
+	f.Records(true, all)
+	settle(t, f)
+	if got := f.Records(true, all); len(got) != 0 {
+		t.Fatalf("%d records shown after an error", len(got))
+	}
+	now = now.Add(29 * time.Minute)
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 4 {
+		t.Fatalf("retried inside the backoff, hits %d", fs.total())
+	}
+	now = now.Add(2 * time.Minute)
+	f.Records(true, all)
+	settle(t, f)
+	if fs.total() != 8 {
+		t.Fatalf("no retry after the backoff, hits %d", fs.total())
+	}
+}
+
 func TestD559_PublicationLaterConfirmsWithoutDuplicate(t *testing.T) {
-	recs, _ := Records([]byte(sample))
-	now := time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
-	fallback := resetevents.ProjectFallback(recs, codexRow, now, resetevents.NewMemo())
-	// Publication stale: the fallback event shows, once.
-	merged := resetevents.MergeFallback(nil, fallback, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-	if len(merged) != 2 {
+	recs, _ := Records([]byte(body("codex", "poster")), Feeds[0])
+	proj := rowsFor("codex")
+	fallback := resetevents.ProjectFallback(recs, proj, now0, resetevents.NewMemo())
+	pubAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if merged := resetevents.MergeFallback(nil, fallback, pubAt); len(merged) != 2 {
 		t.Fatalf("merged = %d, want 2", len(merged))
 	}
-	// The publication now carries the same record (same id) as a normal event.
-	var pubRecs []json.RawMessage
-	for _, r := range recs {
-		pubRecs = append(pubRecs, r)
-	}
-	published := resetevents.ProjectFallback(pubRecs, codexRow, now, resetevents.NewMemo())
+	published := resetevents.ProjectFallback(recs, proj, now0, resetevents.NewMemo())
 	for i := range published {
 		published[i].Source.Kind = "publication"
 	}
-	merged = resetevents.MergeFallback(published, fallback, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	merged := resetevents.MergeFallback(published, fallback, pubAt)
 	seen := map[string]int{}
 	for _, e := range merged {
 		seen[e.ID]++

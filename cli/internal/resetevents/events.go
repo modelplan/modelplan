@@ -286,6 +286,14 @@ func Project(d *digest.Digest, projection rows.Projection, now time.Time) ([]Eve
 
 // ProjectWithMemo is Project with a process memo for confirmation times.
 func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time, memo *Memo) ([]Event, int) {
+	return projectRoutes(d, projection, now, memo, publicationRoutes)
+}
+
+// publicationRoutes maps a record's provider to the tool row that shows it. The verified
+// publication carries Codex resets only.
+var publicationRoutes = map[string]string{"openai": "codex"}
+
+func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, memo *Memo, routes map[string]string) ([]Event, int) {
 	if d == nil || !publicationID.MatchString(d.PublicationID) {
 		return nil, 0
 	}
@@ -302,7 +310,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 	defer func() { memo.retain(present, now) }()
 	for _, raw := range d.Resets {
 		var r record
-		if json.Unmarshal(raw, &r) != nil || r.Provider != "openai" {
+		if json.Unmarshal(raw, &r) != nil || routes[r.Provider] == "" {
 			continue
 		}
 		if id, ok := eventID(r); ok {
@@ -332,7 +340,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 		}
 		// V1 has no reviewed mapping for free-form scope. The coordinator's
 		// explicit fallback is row-wide; never export or parse the raw text.
-		row, ok := byTool["codex"]
+		row, ok := byTool[routes[r.Provider]]
 		if !ok {
 			continue
 		}
@@ -400,7 +408,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 		known[e.ID] = e
 	}
 	for _, r := range standalone {
-		if e, ok := confirmedEvent(r, byTool, d.PublicationID, now, memo); ok {
+		if e, ok := confirmedEvent(r, byTool[routes[r.Provider]], d.PublicationID, now, memo); ok {
 			known[e.ID] = e
 		}
 	}
@@ -420,9 +428,8 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 // confirmedEvent admits a confirmed record that is its own event. Without a
 // published confirmation time it is admitted only while it is recent: within
 // confirmedLifetime of the later of its post and its announced window end.
-func confirmedEvent(r record, byTool map[string]rows.Row, publicationID string, now time.Time, memo *Memo) (Event, bool) {
-	row, ok := byTool["codex"]
-	if !ok {
+func confirmedEvent(r record, row rows.Row, publicationID string, now time.Time, memo *Memo) (Event, bool) {
+	if row.ID == "" {
 		return Event{}, false
 	}
 	plans, ok := knownPlan(r.PlanIDs, row)

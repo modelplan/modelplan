@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// DefaultURL is AIhot's recent Codex reset events (public, anonymous, no key).
-	DefaultURL = "https://aihot.news/api/v1/codex-resets/recent"
+	// DefaultBase hosts AIhot's public, anonymous reset feeds (no key).
+	DefaultBase = "https://aihot.news"
 	// StaleAfter is how old the newest successful publication check may be before the fallback is used.
 	StaleAfter = 2 * time.Hour
 	// MinInterval is the least time between two requests; MaxBackoff caps the failure backoff.
@@ -47,17 +47,44 @@ func Stale(st store.State, now time.Time) bool {
 	return !last.IsZero() && now.Sub(last) > StaleAfter
 }
 
+// Feed is one AIhot reset feed and the ModelPlan provider and tool row it feeds.
+type Feed struct {
+	Path     string // under the base URL, e.g. /api/v1/codex-resets/recent
+	Provider string // the provider id the publication record carries
+	Row      string // the tool row that shows the event: only fetched when the user has it
+	Page     string // AIhot's public page, the canonical link when an event carries none
+}
+
+// Feeds are the four reset feeds AIhot documents (https://aihot.news/openapi-v1.json).
+// Antigravity's covers Gemini on Antigravity.
+var Feeds = []Feed{
+	{"/api/v1/codex-resets/recent", "openai", "codex", "https://aihot.news/codex-reset"},
+	{"/api/v1/antigravity-resets/recent", "google", "antigravity", "https://aihot.news/antigravity-reset"},
+	{"/api/v1/claude-resets/recent", "anthropic", "claude", "https://aihot.news/claude-reset"},
+	{"/api/v1/grok-bot-resets/recent", "xai", "grok", "https://aihot.news/grok-bot-reset"},
+}
+
+// Blocked is how long every feed stays quiet after AIhot answers 566 or 567: its one-hour
+// per-address block, sent without Retry-After.
+const Blocked = time.Hour
+
 // Fallback fetches in the background and serves the last result without blocking a view.
 type Fallback struct {
-	URL       string
+	Base      string
 	HTTP      *http.Client
 	UserAgent string
 	Now       func() time.Time
 	// OnChange is called after a fetch changed the cached records.
 	OnChange func()
 
-	mu       sync.Mutex
+	mu           sync.Mutex
+	feeds        map[string]*feedState
+	blockedUntil time.Time
+}
+
+type feedState struct {
 	records  []json.RawMessage
+	etag     string
 	nextAt   time.Time
 	failures int
 	running  bool
@@ -65,47 +92,75 @@ type Fallback struct {
 
 func New(userAgent string) *Fallback {
 	return &Fallback{
-		URL:       DefaultURL,
+		Base:      DefaultBase,
 		HTTP:      &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects refused") }},
 		UserAgent: userAgent,
 		Now:       time.Now,
+		feeds:     map[string]*feedState{},
 	}
 }
 
-// Records returns the cached publication-shaped records while stale is true and starts a
-// background fetch when one is due. While the publication is fresh it returns nil and makes no request.
-func (f *Fallback) Records(stale bool) []json.RawMessage {
+// Records returns the cached publication-shaped records of the feeds whose tool row the user
+// has (has reports that) while stale is true, and starts a background fetch for each such feed
+// that is due. While the publication is fresh it returns nil and makes no request.
+func (f *Fallback) Records(stale bool, has func(row string) bool) []json.RawMessage {
 	if f == nil || !stale {
 		return nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.running && !f.Now().Before(f.nextAt) {
-		f.running = true
-		go f.fetch()
+	now := f.Now()
+	var out []json.RawMessage
+	for _, feed := range Feeds {
+		if has != nil && !has(feed.Row) {
+			continue
+		}
+		s := f.feeds[feed.Path]
+		if s == nil {
+			s = &feedState{}
+			f.feeds[feed.Path] = s
+		}
+		if !s.running && !now.Before(s.nextAt) && !now.Before(f.blockedUntil) {
+			s.running = true
+			go f.fetch(feed, s)
+		}
+		out = append(out, s.records...)
 	}
-	return f.records
+	return out
 }
 
-func (f *Fallback) fetch() {
+func (f *Fallback) fetch(feed Feed, s *feedState) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	records, retryAfter, err := f.get(ctx)
+	f.mu.Lock()
+	etag := ""
+	if len(s.records) > 0 || s.etag != "" {
+		etag = s.etag
+	}
+	f.mu.Unlock()
+	res := f.get(ctx, feed, etag)
 	now := f.Now()
 	f.mu.Lock()
 	changed := false
-	if err != nil {
-		f.failures++
-		wait := MinInterval << min(f.failures, 4)
-		wait = min(max(wait, retryAfter), MaxBackoff)
-		f.nextAt = now.Add(wait)
-	} else {
-		f.failures = 0
-		f.nextAt = now.Add(MinInterval)
-		changed = string(mustJSON(records)) != string(mustJSON(f.records))
-		f.records = records
+	switch {
+	case res.err != nil:
+		s.failures++
+		wait := min(max(MinInterval<<min(s.failures, 4), res.retryAfter), MaxBackoff)
+		if res.block {
+			// 566/567 block this address on every AIhot API path for an hour.
+			f.blockedUntil = now.Add(Blocked)
+			wait = Blocked
+		}
+		s.nextAt = now.Add(wait)
+	default:
+		s.failures = 0
+		s.nextAt = now.Add(MinInterval)
+		if !res.notModified {
+			changed = string(mustJSON(res.records)) != string(mustJSON(s.records))
+			s.records, s.etag = res.records, res.etag
+		}
 	}
-	f.running = false
+	s.running = false
 	cb := f.OnChange
 	f.mu.Unlock()
 	if changed && cb != nil {
@@ -115,31 +170,49 @@ func (f *Fallback) fetch() {
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
-func (f *Fallback) get(ctx context.Context) ([]json.RawMessage, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
+type result struct {
+	records     []json.RawMessage
+	etag        string
+	retryAfter  time.Duration
+	notModified bool
+	block       bool
+	err         error
+}
+
+func (f *Fallback) get(ctx context.Context, feed Feed, etag string) result {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.Base+feed.Path, nil)
 	if err != nil {
-		return nil, 0, err
+		return result{err: err}
 	}
 	req.Header.Set("User-Agent", f.UserAgent)
 	req.Header.Set("Accept", "application/json")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	resp, err := f.HTTP.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return result{err: err}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		return result{notModified: true}
+	case 566, 567:
+		return result{block: true, err: errors.New("aihot blocked this address for an hour")}
+	default:
 		var wait time.Duration
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			wait = time.Duration(s) * time.Second
 		}
-		return nil, wait, errors.New("aihot status " + strconv.Itoa(resp.StatusCode))
+		return result{retryAfter: wait, err: errors.New("aihot status " + strconv.Itoa(resp.StatusCode))}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil || len(b) > maxBytes {
-		return nil, 0, errors.New("aihot response unreadable or too large")
+		return result{err: errors.New("aihot response unreadable or too large")}
 	}
-	records, err := Records(b)
-	return records, 0, err
+	records, err := Records(b, feed)
+	return result{records: records, etag: resp.Header.Get("ETag"), err: err}
 }
 
 type aihotEvent struct {
@@ -160,10 +233,11 @@ type aihotEvent struct {
 	} `json:"posts"`
 }
 
-// Records maps an AIhot reset response to the publication record shape the projection reads.
-// Only the Codex (openai) events of the two kinds the publication also carries are mapped; a
+// Records maps an AIhot reset response of one feed to the publication record shape the
+// projection reads, keeping AIhot's canonical event page and the original post links (the
+// projection admits them as the aihot and original links). Only events of the two kinds the publication also carries are mapped; a
 // malformed event is skipped, a malformed document is an error.
-func Records(body []byte) ([]json.RawMessage, error) {
+func Records(body []byte, feed Feed) ([]json.RawMessage, error) {
 	var doc struct {
 		SchemaVersion int               `json:"schemaVersion"`
 		Events        []json.RawMessage `json:"events"`
@@ -177,7 +251,11 @@ func Records(body []byte) ([]json.RawMessage, error) {
 		if json.Unmarshal(raw, &e) != nil || e.ID == "" || e.WithdrawnAt != nil || e.CreatedAt.IsZero() {
 			continue
 		}
-		rec := map[string]any{"id": e.ID, "provider": "openai", "publishedAt": e.CreatedAt, "observationUrl": "https://aihot.news/codex-reset", "scope": nil}
+		page := e.URL
+		if page == "" {
+			page = feed.Page
+		}
+		rec := map[string]any{"id": e.ID, "provider": feed.Provider, "publishedAt": e.CreatedAt, "observationUrl": page, "scope": nil}
 		switch {
 		case e.Type == "reset_credit":
 			rec["eventType"] = "reset_credit_issued"
@@ -199,7 +277,7 @@ func Records(body []byte) ([]json.RawMessage, error) {
 		default:
 			continue
 		}
-		if e.Schedule != nil {
+		if e.Schedule != nil && !e.Schedule.From.IsZero() && !e.Schedule.Through.IsZero() {
 			rec["schedule"] = map[string]any{"precision": e.Schedule.Precision, "from": e.Schedule.From, "through": e.Schedule.Through}
 		}
 		if n := len(e.Posts); n > 0 {

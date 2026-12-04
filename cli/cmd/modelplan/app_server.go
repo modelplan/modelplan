@@ -120,12 +120,12 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 		},
 		ResetPublication: func() (*digest.Digest, error) { d, _, err := publication.LoadShared(st); return d, err }, // read only (WP-17)
-		ResetFallback: func() []json.RawMessage {
+		ResetFallback: func(has func(string) bool) []json.RawMessage {
 			if options.Offline || options.ReadOnly {
 				return nil
 			}
 			_, state, _ := publication.LoadShared(st)
-			return aihot.Records(aihotfallback.Stale(state, time.Now()))
+			return aihot.Records(aihotfallback.Stale(state, time.Now()), has)
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {

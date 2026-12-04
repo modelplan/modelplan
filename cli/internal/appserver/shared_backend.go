@@ -38,7 +38,7 @@ type SharedConfig struct {
 	ResetPublication func() (*digest.Digest, error)
 	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
 	// failing, nil otherwise, and never blocks (D559). Optional.
-	ResetFallback func() []json.RawMessage
+	ResetFallback func(has func(row string) bool) []json.RawMessage
 	Detect           func() detect.Report
 	// LaterInstalled records each detection report and returns the tools detected now that
 	// were absent when this Mac's engine first looked (D238). Optional.
@@ -365,7 +365,14 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// D559: while the publication is stale or failing, AIhot-reported events are added; the
 	// publication's own events and times always win (MergeFallback).
 	if !changed && b.config.ResetFallback != nil {
-		if records := b.config.ResetFallback(); len(records) > 0 {
+		if records := b.config.ResetFallback(func(row string) bool {
+			for _, r := range projection.Rows {
+				if r.ID == row && r.Kind == rows.KindTool {
+					return true
+				}
+			}
+			return false
+		}); len(records) > 0 {
 			var published []rows.ResetEvent
 			if resetEvents != nil {
 				published = *resetEvents
