@@ -1,0 +1,1 @@
+Codex readings no longer go stale when the Codex app's own CLI fails: like CodexBar, Pulse and Token Monitor, ModelPlan now reads Codex usage with Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only, never refreshed or stored) and asks `codex app-server` only when that sign-in is missing, expired or refused.

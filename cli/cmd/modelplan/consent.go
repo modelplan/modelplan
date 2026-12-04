@@ -42,7 +42,7 @@ func choice(t detect.Tool, mode string) consentChoice {
 	}
 	x.Access = "Read this tool's existing sign-in and authenticate only to its provider for usage; no credential is stored by ModelPlan."
 	if t.ProviderID == "codex" {
-		x.Access = "Ask Codex's own runtime and read local session records; no credential is imported."
+		x.Access = "Read Codex's saved sign-in (auth.json, read-only, never refreshed or stored) to ask chatgpt.com for usage; when it is missing or expired, ask Codex's own runtime; local session records fill in."
 	}
 	if t.ProviderID == "qwen" {
 		x.Access = "Read local Qwen usage records; no credential is sent and no remaining quota is inferred."

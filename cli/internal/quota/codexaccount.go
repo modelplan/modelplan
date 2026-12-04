@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -111,6 +112,9 @@ type accountSnap struct {
 	// CLI: which Codex CLI this read ran, for `doctor readers` (codexbin.go): a home-relative or
 	// system path and a version, never the home folder itself.
 	CLI *codexCLI `json:"cli,omitempty"`
+	// Route: which way this reading came, "oauth" (Codex's saved sign-in, codex_oauth.go) or
+	// "app-server" (Codex's own runtime). A word only, for doctor and the owner's proof.
+	Route string `json:"route,omitempty"`
 }
 
 // accountFailureRing is how many recent failures the snapshot keeps.
@@ -602,17 +606,40 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	// the consent writer does not wait for the reader lock. Every start re-checks the admission
 	// (the consent store's fence) first, so nothing starts after a revocation is saved.
 	ctx = withCodexLaunchGate(ctx, func() bool { return consent.CurrentFence(state.Fence()) })
-	if codex = resolve(ctx); codexLaunchRefused(ctx) != nil {
-		return errCodexLaunchRevoked
-	} else if codex == "" {
-		return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "codex not found", ErrorCode: "not_found"})
+	// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in is read first,
+	// as CodexBar's resolveStrategies orders it ([PAT,] OAuth, CLI); the app-server below is the
+	// fallback for a sign-in it cannot use as it is (codex_oauth.go). The passive mode imports no
+	// credential, so it keeps to the runtime.
+	var resp *rlResponse
+	err = codexHandOff{"passive"}
+	route := "app-server"
+	if mode == consent.Automatic {
+		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(state.Fence()) }), timeout)
+		resp, err = codexOAuthRead(octx, CodexHome(), now)
+		ocancel()
+		route = "oauth"
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	resp, err := askCodex(ctx, codex)
-	if err != nil && (errors.As(err, new(codexProtocolError)) || codexPrereleaseRead(ctx, cache, codex, err)) {
-		if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
-			codex, resp, err = alt, altResp, nil
+	var handOff codexHandOff
+	if errors.As(err, &handOff) {
+		route = "app-server"
+		if codex = resolve(ctx); codexLaunchRefused(ctx) != nil {
+			return errCodexLaunchRevoked
+		} else if codex == "" {
+			// No runtime to fall back to: a refused or expired saved sign-in is the account's cause.
+			code, reason := "not_found", "codex not found"
+			if handOff.reason == "unauthorized" || handOff.reason == "expired" {
+				code, reason = "login_expired", "login_expired"
+			}
+			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code})
+		}
+		actx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		ctx = actx
+		resp, err = askCodex(ctx, codex)
+		if err != nil && errors.As(err, new(codexProtocolError)) {
+			if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
+				codex, resp, err = alt, altResp, nil
+			}
 		}
 	}
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
@@ -639,6 +666,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		return errors.Join(safeErr, commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code}))
 	}
 	s := snapFrom(resp, now)
+	s.Route = route
 	s.ReportedModels = resp.models
 	attachResetCardIdentities(s, resp, cache)
 	if resp.identity != "" {
@@ -812,9 +840,6 @@ func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
 		snap := rateLimitsFromErrorBody(rpcMessage, time.Now())
 		rpcMessage = ""
 		if snap == nil {
-			if errorCode(err) == "rpc_error" && !errors.As(err, new(codexProtocolError)) {
-				err = codexRateReadError{err}
-			}
 			return nil, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
@@ -1301,68 +1326,45 @@ func codexRefreshNext(cache string) (time.Time, error) {
 }
 
 // rateLimitsFromErrorBody reads the usage response that Codex quotes after "body=" in a failed
-// account/rateLimits/read (ChatGPT's wham/usage shape: plan_type, rate_limit.primary_window and
-// secondary_window, credits). MATCH of CodexBar a26ca57b5 (MIT), UsageFetcher.swift
-// recoverUsageFromRPCError and extractJSONObject: a malformed 5h window, or no window at all,
-// gives no reading. Only plan, windows and credits are taken; e-mail and ids are not decoded.
+// account/rateLimits/read (ChatGPT's wham/usage shape, whamMainSnapshot). MATCH of CodexBar
+// a26ca57b5 (MIT), UsageFetcher.swift recoverUsageFromRPCError and extractJSONObject.
 func rateLimitsFromErrorBody(message string, now time.Time) *rlSnapshot {
 	body := jsonObjectAfter(message, "body=")
 	if body == "" {
 		return nil
 	}
+	return whamMainSnapshot([]byte(body), now)
+}
+
+// whamRateLimit is the rate_limit object of ChatGPT's wham/usage response.
+type whamRateLimit struct {
+	Primary   json.RawMessage `json:"primary_window"`
+	Secondary json.RawMessage `json:"secondary_window"`
+}
+
+// whamMainSnapshot reads the main Codex allowance of a wham/usage response (plan_type,
+// rate_limit.primary_window and secondary_window, credits), both the body Codex quotes in a failed
+// RPC and the OAuth read's own answer (codex_oauth.go). A malformed 5h window, or no window at all,
+// gives no reading. Only plan, windows and credits are taken; e-mail and ids are not decoded.
+func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 	var b struct {
-		PlanType  *string `json:"plan_type"`
-		RateLimit *struct {
-			Primary   json.RawMessage `json:"primary_window"`
-			Secondary json.RawMessage `json:"secondary_window"`
-		} `json:"rate_limit"`
-		Credits *struct {
+		PlanType  *string        `json:"plan_type"`
+		RateLimit *whamRateLimit `json:"rate_limit"`
+		Credits   *struct {
 			HasCredits bool            `json:"has_credits"`
 			Unlimited  bool            `json:"unlimited"`
 			Balance    json.RawMessage `json:"balance"`
 		} `json:"credits"`
 	}
-	if json.Unmarshal([]byte(body), &b) != nil || b.RateLimit == nil {
-		return nil
-	}
-	window := func(raw json.RawMessage) (*rlWindow, bool) {
-		if len(raw) == 0 || string(raw) == "null" {
-			return nil, true
-		}
-		var w struct {
-			UsedPercent        *float64 `json:"used_percent"`
-			LimitWindowSeconds *int     `json:"limit_window_seconds"`
-			ResetAt            *int64   `json:"reset_at"`
-			ResetAfterSeconds  *int64   `json:"reset_after_seconds"`
-		}
-		if json.Unmarshal(raw, &w) != nil || w.UsedPercent == nil || finite(w.UsedPercent, 0, 100) == nil || w.LimitWindowSeconds == nil || *w.LimitWindowSeconds < 60 {
-			return nil, false
-		}
-		minutes := *w.LimitWindowSeconds / 60
-		out := &rlWindow{UsedPercent: w.UsedPercent, WindowDurationMins: &minutes}
-		const maxJSONUnix = 253402300799 // 9999-12-31T23:59:59Z
-		switch {
-		case w.ResetAt != nil && *w.ResetAt > 0:
-			if *w.ResetAt > maxJSONUnix {
-				return nil, false
-			}
-			out.ResetsAt = w.ResetAt
-		case w.ResetAfterSeconds != nil && *w.ResetAfterSeconds >= 0:
-			if *w.ResetAfterSeconds > maxJSONUnix-now.Unix() {
-				return nil, false
-			}
-			at := now.Unix() + *w.ResetAfterSeconds
-			out.ResetsAt = &at
-		}
-		return out, true
-	}
-	primary, primaryOK := window(b.RateLimit.Primary)
-	secondary, _ := window(b.RateLimit.Secondary) // a malformed weekly window is dropped; the 5h window stands
-	if !primaryOK || (primary == nil && secondary == nil) {
+	if json.Unmarshal(body, &b) != nil || b.RateLimit == nil {
 		return nil
 	}
 	limit := "codex"
-	snap := &rlSnapshot{LimitID: &limit, Primary: primary, Secondary: secondary, PlanType: b.PlanType}
+	snap := whamSnapshot(b.RateLimit, limit, now)
+	if snap == nil {
+		return nil
+	}
+	snap.PlanType = b.PlanType
 	if c := b.Credits; c != nil {
 		snap.Credits = &struct {
 			HasCredits bool            `json:"hasCredits"`
@@ -1371,6 +1373,52 @@ func rateLimitsFromErrorBody(message string, now time.Time) *rlSnapshot {
 		}{c.HasCredits, c.Unlimited, c.Balance}
 	}
 	return snap
+}
+
+// whamSnapshot turns one wham/usage rate_limit object into the app-server's snapshot shape.
+func whamSnapshot(rl *whamRateLimit, limit string, now time.Time) *rlSnapshot {
+	if rl == nil {
+		return nil
+	}
+	primary, primaryOK := whamWindow(rl.Primary, now)
+	secondary, _ := whamWindow(rl.Secondary, now) // a malformed weekly window is dropped; the 5h window stands
+	if !primaryOK || (primary == nil && secondary == nil) {
+		return nil
+	}
+	return &rlSnapshot{LimitID: &limit, Primary: primary, Secondary: secondary}
+}
+
+// whamWindow reads one wham/usage window: nil, true for an absent window; nil, false for a malformed one.
+func whamWindow(raw json.RawMessage, now time.Time) (*rlWindow, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var w struct {
+		UsedPercent        *float64 `json:"used_percent"`
+		LimitWindowSeconds *int     `json:"limit_window_seconds"`
+		ResetAt            *int64   `json:"reset_at"`
+		ResetAfterSeconds  *int64   `json:"reset_after_seconds"`
+	}
+	if json.Unmarshal(raw, &w) != nil || w.UsedPercent == nil || finite(w.UsedPercent, 0, 100) == nil || w.LimitWindowSeconds == nil || *w.LimitWindowSeconds < 60 {
+		return nil, false
+	}
+	minutes := *w.LimitWindowSeconds / 60
+	out := &rlWindow{UsedPercent: w.UsedPercent, WindowDurationMins: &minutes}
+	const maxJSONUnix = 253402300799 // 9999-12-31T23:59:59Z
+	switch {
+	case w.ResetAt != nil && *w.ResetAt > 0:
+		if *w.ResetAt > maxJSONUnix {
+			return nil, false
+		}
+		out.ResetsAt = w.ResetAt
+	case w.ResetAfterSeconds != nil && *w.ResetAfterSeconds >= 0:
+		if *w.ResetAfterSeconds > maxJSONUnix-now.Unix() {
+			return nil, false
+		}
+		at := now.Unix() + *w.ResetAfterSeconds
+		out.ResetsAt = &at
+	}
+	return out, true
 }
 
 // jsonObjectAfter returns the first balanced JSON object after marker in text, or "".

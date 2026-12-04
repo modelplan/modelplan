@@ -29,7 +29,10 @@ func CheckAdmission(scope string) error {
 		consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey,
 		consent.ScopeGrokAccountUsageSavedLogin, consent.ScopeZaiAccountUsageSavedLogin,
-		consent.ScopeGeminiAccountUsageTokenRefresh:
+		consent.ScopeGeminiAccountUsageTokenRefresh,
+		// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in, one GET to
+		// chatgpt.com wham/usage before the runtime fallback (quota/codex_oauth.go).
+		consent.ScopeCodexRuntimeUsage:
 		return nil
 	default:
 		return ErrUnsupportedScope

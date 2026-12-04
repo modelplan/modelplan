@@ -46,6 +46,11 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		default:
 			valid = false
 		}
+	case consent.ScopeCodexRuntimeUsage:
+		// b9-owner-105: one usage read with Codex's saved sign-in (CodexBar a26ca57b5
+		// CodexOAuthUsageFetcher.fetchUsage); the account header only when the sign-in names one.
+		p.headers = append(p.headers, "ChatGPT-Account-Id")
+		valid = host == "chatgpt.com" && path == "/backend-api/wham/usage"
 	case consent.ScopeKimiAccountUsageAPIKey:
 		valid = (host == "api.kimi.com" || host == "api.kimi.ai") && path == "/coding/v1/usages"
 	case consent.ScopeKimiAccountUsageSavedLogin:
