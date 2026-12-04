@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"math"
@@ -24,7 +25,7 @@ import (
 // D563: Managed is the opt-in GitHub device sign-in (copilot_device.go). While its grant stands it is
 // this provider's only route; without it the runtime route below runs as before.
 var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot,
-	Managed: collectCopilotDevice, Profiles: copilotDeviceProfiles}
+	Managed: collectCopilotDevice, Profiles: copilotDeviceProfiles, OptInScope: consent.ScopeCopilotAccountUsageDeviceLogin}
 
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {

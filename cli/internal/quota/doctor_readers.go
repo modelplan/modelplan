@@ -248,7 +248,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		x := selected[id]
 		g, _ := p.ReaderAccessGrant(id)
 		_, managed := readerAllowed(p, id)
-		managed = n.Managed != nil && managed
+		managed = n.managedRoute(p, id) && managed
 		admitted := managed || (selectionErr == nil && x.Backend == BackendNative && x.Blocked == "" && legacyNativeReader(p, id))
 		class := consent.Credential
 		if id == "copilot" || id == "kiro" {
@@ -261,7 +261,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if policyPending {
 			admitted = false
 		}
-		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.staticManaged() || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"

@@ -112,7 +112,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		if g.Region != "" && !contains(n.Regions, g.Region) {
 			continue
 		}
-		if n.Managed != nil {
+		if n.staticManaged() {
 			// An explicitly selected environment-key route must remain an environment-
 			// key route. Otherwise a present supported login is admitted locally.
 			if record.KeyEnv != "" {

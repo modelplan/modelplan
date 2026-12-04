@@ -306,7 +306,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				}
 			}
 		}
-		if n := nativeReaders[x.Provider]; p.ReaderAccess != nil && x.Backend == BackendNative && n != nil && n.Managed == nil && n.KeyEnv == "" {
+		if n := nativeReaders[x.Provider]; p.ReaderAccess != nil && x.Backend == BackendNative && n != nil && !n.staticManaged() && n.KeyEnv == "" {
 			if _, admitted := p.ReaderAccessGrant(x.Provider); !admitted {
 				x.Blocked = "reader-consent-or-privacy"
 			}
@@ -468,7 +468,8 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if n := nativeReaders[tool]; (n == nil || n.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
+	// D563: an opt-in managed route's reader state goes with its own scope only, not with the runtime one.
+	if n := nativeReaders[tool]; (n == nil || n.staticManaged() || n != nil && n.OptInScope != "" && n.OptInScope == scope) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
 		if _, err := os.Stat(readerPath(p.Cache, tool)); err == nil {
 			if err := ForgetReader(p.Cache, tool); err != nil {
 				return err

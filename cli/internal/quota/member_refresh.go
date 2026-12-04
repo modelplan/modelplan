@@ -15,7 +15,7 @@ func NarrowMemberPaths(p Paths, provider, locator, subscription string) (Paths, 
 		return Paths{}, false
 	}
 	reader := nativeReaders[provider]
-	if reader == nil || reader.Managed == nil {
+	if !reader.managedRoute(p, provider) {
 		return p, true // The caller must establish uniqueness for non-managed routes.
 	}
 	grant, allowed := readerAllowed(p, provider)
@@ -66,7 +66,7 @@ func NarrowMemberPaths(p Paths, provider, locator, subscription string) (Paths, 
 // profile selection. Other routes are safe only for an unambiguous row/route.
 func MemberProfilesAreScoped(provider string) bool {
 	reader := nativeReaders[provider]
-	return reader != nil && reader.Managed != nil
+	return reader.staticManaged()
 }
 
 // MemberBudgetReason classifies a known provider deadline without exposing
@@ -87,7 +87,7 @@ func MemberBudgetReason(p Paths, scope string, at time.Time) string {
 		}
 		return "budget"
 	}
-	if reader := nativeReaders[definition.Tool]; reader != nil && reader.Managed != nil {
+	if reader := nativeReaders[definition.Tool]; reader != nil && reader.Managed != nil && (reader.OptInScope == "" || reader.OptInScope == scope) {
 		if state, err := loadReaderState(p.Cache, definition.Tool); err == nil && !state.AttemptedAt.IsZero() {
 			if state.Failures > 0 {
 				return "backoff"

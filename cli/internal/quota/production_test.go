@@ -304,7 +304,9 @@ var productionLegacyTests = map[string]func(*testing.T) (time.Time, func() int){
 
 func TestProductionNativeRegistryHasAdmissionCoverage(t *testing.T) {
 	for id, n := range nativeReaders {
-		if n.Managed != nil {
+		// An opt-in managed route (D563 Copilot device sign-in) keeps the reader's legacy coverage; its
+		// managed read is covered by TestCopilotDeviceManagedReadThroughTheDispatcher.
+		if n.staticManaged() {
 			if productionManagedTests[id] == nil {
 				t.Error("no production managed test", id)
 			}
