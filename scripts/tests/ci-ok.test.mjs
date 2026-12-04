@@ -63,6 +63,7 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   const on = onBlock(text);
   assert.match(on, /^ {2}pull_request:/m);
   assert.match(on, /^ {2}merge_group:/m);
+  assert.match(on, /^ {2}workflow_run:/m);
   assert.doesNotMatch(on, /paths/, "scope is decided inside the workflows, never by paths:");
   assert.doesNotMatch(text, /^\s+if:/m, "neither job may be skipped");
   assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok", "mac-ok"]);
@@ -71,6 +72,23 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   assert.match(text, /run\.mjs --check linux-ok/);
   assert.match(text, /run\.mjs --check mac-ok/);
   assert.doesNotMatch(text, /secrets\./);
+});
+
+test("a job never holds a runner while waiting for other checks: single pass, capped at 3 minutes, no polling", () => {
+  const text = readFileSync(join(wfDir, "ci-ok.yml"), "utf8");
+  const caps = [...text.matchAll(/timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(caps.length, 2);
+  for (const c of caps) assert.ok(c <= 3, "timeout-minutes must be at most 3");
+  assert.doesNotMatch(text, /\bsleep\b|\bwhile\b|\buntil\b/, "no shell wait loop in the workflow");
+  for (const f of readdirSync(join(root, "scripts/ci-ok")).filter((n) => n.endsWith(".mjs"))) {
+    const src = readFileSync(join(root, "scripts/ci-ok", f), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+    assert.doesNotMatch(src, /setTimeout|setInterval|\bsleep\b|for \(;;\)|while \(true\)/, f + " must not wait or poll");
+  }
+});
+
+test("the workflow_run list is the merge-gates list without its probe", () => {
+  const list = (file) => [...(/workflows:\n((?:\s+- .+\n)+)/.exec(readFileSync(join(wfDir, file), "utf8"))?.[1] ?? "").matchAll(/- (.+)/g)].map((m) => m[1]);
+  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => n !== "merge-gates probe"));
 });
 
 test("the old gate never waits for or reads a ci-ok run", () => {
@@ -273,10 +291,10 @@ test("macrevb-1476-6: API error bodies stay out of logs, the verdict annotation 
   const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", "linux-ok"], {
     encoding: "utf8", timeout: 30000,
     env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(dir, "event.json"),
-      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MAX_MINUTES: "0.002", CI_OK_POLL_SECONDS: "0.02", CI_OK_MODE: "" } });
+      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "" } });
   const summary = readFileSync(join(dir, "summary.md"), "utf8");
   const out = r.stdout + r.stderr;
-  assert.match(out, /::notice title=ci-ok verdict::linux-ok failure sha=a{40} mode=shadow: no decision before the deadline: read error: GET \/actions\/runs: HTTP 403/);
+  assert.match(out, /::notice title=ci-ok verdict::linux-ok pending sha=a{40} mode=shadow: read error: GET \/actions\/runs: HTTP 403/);
   assert.doesNotMatch(out, new RegExp(MARK));
   assert.doesNotMatch(summary, new RegExp(MARK));
   assert.match(summary, /HTTP 403/);

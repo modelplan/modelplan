@@ -11,6 +11,8 @@
 # drills run once on a test branch (a red combined SHA, a cancelled required job, a missing required job and an unexpectedly
 # skipped tail leg each block; an out-of-scope change reports green) and (b) 10 consecutive queue groups where both checks agree
 # with modelplan-gates; then CI_OK_MODE=enforce and both checks join the ruleset beside modelplan-gates.
+# It never waits (one pass, 3-minute cap, no polling): a judged workflow's completion re-runs it through workflow_run, which
+# publishes the verdict as the check run of the judged commit. Re-enable after this lands with: gh workflow enable ci-ok
 # The scripts come from the default branch (like merge-gates.yml), never from the change under test.
 name: ci-ok
 on:
@@ -19,10 +21,38 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
+  # Required by the macOS workflow policy because the judged workflow names below mention macOS; judges nothing.
+  workflow_dispatch:
+  workflow_run:
+    # The judged workflows (the merge-gates list, without its probe). Names must match each workflow's `name:`.
+    workflows:
+      - ci
+      - repo checks
+      - desktop
+      - e2e-journey
+      - macOS distribution
+      - Dock host port seam
+      - Official Dock geometry
+      - Official visual pack
+      - Transport fuzz
+      - U10 candidate interface
+      - U11a aggregation
+      - U11 cockpit web
+      - U11 native cockpit
+      - U14 engine Drive L1
+      - U14 harness
+      - U14 macOS skeleton
+      - U4b engine client
+      - U4 Swift wire
+      - U6 engine store core
+      - U7 credential agent
+      - U7 prebuilt universal helper
+      - Verification pointer helper
+    types: [completed]
 permissions:
   contents: read
   actions: read
-  checks: read
+  checks: write
   statuses: read
   pull-requests: read
 # A newer event of the same PR replaces the running evaluation; queue commits are never cancelled.
@@ -32,7 +62,7 @@ concurrency:
 jobs:
   linux-ok:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +87,7 @@ jobs:
           node scripts/ci-ok/run.mjs --check linux-ok
   mac-ok:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
