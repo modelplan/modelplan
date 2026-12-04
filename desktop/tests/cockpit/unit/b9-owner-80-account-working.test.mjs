@@ -99,3 +99,17 @@ test('-3 a running session with the unknown model does not suppress the fallback
  assert.equal(workingLampFaders(run('unknown'),NOW,faders).size,1);
  assert.equal(workingLampFaders(run('m1'),NOW,faders).size,0);
 });
+
+// macrev2 round 2 (#1489 @a50038c0): the running-session branch follows the same freshness cap as the account verdict.
+test('-1 a bound running session stops at the widget cutoff (freshUntil), nozzle and lamp together',async()=>{
+ const {expireSessionActivity}=await import('../../../cockpit/.tmp/compiled/src/session-activity.js');
+ const {data,ref}=wired([]);
+ const acct=data.projection.rows.flatMap(r=>r.accounts).find(a=>a.subscriptionRef===ref);
+ data.details.sessions=[{state:'running',subscriptionRef:ref,model:'m1',sessionRef:'s1',source:'codex',lastObservedAt:iso(NOW)}];
+ // The turn outlives account freshness (activity expires at NOW+600000, freshUntil at NOW+60000).
+ assert.equal(expireSessionActivity(data,NOW).details.sessions[0].state,'running');
+ assert.equal(nextSessionActivityDeadline(data,NOW),NOW+60000);
+ assert.equal(expireSessionActivity(data,NOW+60000).details.sessions[0].state,'idle');
+ assert.equal(workingSignature(data,NOW+60000),'');
+ void acct;
+});

@@ -10,16 +10,25 @@ function workingDeadlines(data:WireCockpitData):Map<string,number> {
  for(const row of data.projection.rows){
   for(const account of row.accounts){
    if(!account.subscriptionRef)continue;
+   const cap=freshnessCap(account,row);
    for(const activity of account.activity??[]){
     if(!activity.bindingVerified||activity.subscriptionRef!==account.subscriptionRef)continue;
     const expiry=Date.parse(activity.expiresAt);
     // The Dock holds the finished turn for one two-second observer interval.
     const end=activity.phase==='finished'?Math.min(expiry,Date.parse(activity.recordAt)+2000):expiry;
-    if(Number.isFinite(end))until.set(sessionKey(activity),end);
+    // The running-session branch follows the widget's freshness cap too (macrev2-1489-1).
+    if(Number.isFinite(end))until.set(sessionKey(activity),Math.min(end,cap));
    }
   }
  }
  return until;
+}
+// The time at which the widget stops trusting this account's reading: the earlier of the row's expiresAt and the
+// account's freshUntil (Infinity when neither is set).
+function freshnessCap(account:{freshUntil?:string|null},row?:{expiresAt:string|null}):number {
+ let cap=Infinity;
+ for(const v of [row?.expiresAt,account.freshUntil]){if(v===null||v===undefined)continue;const at=Date.parse(v);if(Number.isFinite(at))cap=Math.min(cap,at);}
+ return cap;
 }
 const sessionKey=(s:Pick<WireCockpitSession,'subscriptionRef'|'sessionRef'>)=>
  s.subscriptionRef+'\u0000'+s.sessionRef;
@@ -36,12 +45,8 @@ type Account=Row['accounts'][number];
 // ends the verdict at that time, so the cockpit clock clears the nozzle and lamp with the widget.
 export function accountWorkingUntil(account:Pick<Account,'subscriptionRef'|'valueState'|'activity'|'freshUntil'>,now:number,row?:Pick<Row,'consent'|'state'|'expiresAt'>):number|null {
  if(!account.subscriptionRef||account.valueState!=='current')return null;
- let cap=Infinity;
- if(row){
-  if(row.state!=='fresh'||(row.consent!=='allowed'&&row.consent!=='implicit'&&row.consent!=='not_required'))return null;
-  if(row.expiresAt!==null){const at=Date.parse(row.expiresAt);if(Number.isFinite(at))cap=Math.min(cap,at);}
- }
- if(account.freshUntil!==null&&account.freshUntil!==undefined){const at=Date.parse(account.freshUntil);if(Number.isFinite(at))cap=Math.min(cap,at);}
+ if(row&&(row.state!=='fresh'||(row.consent!=='allowed'&&row.consent!=='implicit'&&row.consent!=='not_required')))return null;
+ const cap=freshnessCap(account,row);
  if(!(now<cap))return null;
  let until:number|null=null;
  for(const a of account.activity??[]){
