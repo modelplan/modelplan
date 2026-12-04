@@ -26,15 +26,19 @@ type jkey struct {
 }
 
 // claudeLineSpec: every member ccLine (timing) and the accounting reader decode from a Claude Code
-// line. Message content keeps only each block's type, which is all blockIs reads.
+// line. Message content preserves only block types and links needed for response grouping.
+var claudeMessageSpec = &jspec{keys: []jkey{
+	{name: "id"}, {name: "model"}, {name: "stop_reason"}, {name: "usage"},
+	{name: "content", sub: &jspec{elem: &jspec{keys: []jkey{{name: "type"}, {name: "id"}, {name: "tool_use_id"}}}}},
+}}
+
 var claudeLineSpec = &jspec{keys: []jkey{
 	{name: "type"}, {name: "timestamp"}, {name: "isSidechain"}, {name: "isMeta"}, {name: "isCompactSummary"},
-	{name: "requestId"}, {name: "sessionId"}, {name: "cwd"}, {name: "effort"}, {name: "thinkingDurationMs"},
-	{name: "payload"},
-	{name: "message", sub: &jspec{keys: []jkey{
-		{name: "id"}, {name: "model"}, {name: "stop_reason"}, {name: "usage"},
-		{name: "content", sub: &jspec{elem: &jspec{keys: []jkey{{name: "type"}}}}},
-	}}},
+	{name: "requestId"}, {name: "sessionId"}, {name: "uuid"}, {name: "parentUuid"}, {name: "cwd"}, {name: "effort"}, {name: "thinkingDurationMs"},
+	{name: "payload"}, {name: "message", sub: claudeMessageSpec},
+	{name: "data", sub: &jspec{keys: []jkey{{name: "message", sub: &jspec{keys: []jkey{
+		{name: "timestamp"}, {name: "isSidechain"}, {name: "requestId"}, {name: "sessionId"}, {name: "message", sub: claudeMessageSpec},
+	}}}}}},
 }}
 
 // reduceLine returns the reduced line, or false when b is not one valid JSON value.
