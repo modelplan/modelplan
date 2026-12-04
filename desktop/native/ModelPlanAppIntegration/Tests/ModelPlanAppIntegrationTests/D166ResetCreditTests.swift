@@ -118,12 +118,12 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(en.detail(announced, rose: false, now: now), "21h00 to the deadline")
         XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T07:20:00Z")), "距截止 40m")
         XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "", "no countdown once the deadline has passed")
-        let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "schedule": NSNull(),
+        let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机每周额度尚未见重置")
         XCTAssertEqual(en.detail(confirmed, rose: false, now: now), "This Mac's weekly limit has not shown a reset yet")
         XCTAssertEqual(zh.detail(confirmed, rose: true, now: now), "本机已读到新的每周周期")
-        let credit = try decoded(liveShapedRows(["status": "confirmed", "schedule": NSNull(),
+        let credit = try decoded(liveShapedRows(["status": "confirmed", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(credit, rose: false, now: now), zh.bankedConfirmedDetail(credit, now: now), "a banked reset says where it went")
         XCTAssertEqual(zh.countdown(2 * 86_400 + 3 * 3_600), "2d03h")
