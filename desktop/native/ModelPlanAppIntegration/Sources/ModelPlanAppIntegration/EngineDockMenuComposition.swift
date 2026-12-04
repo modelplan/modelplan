@@ -390,7 +390,7 @@ public struct EngineMenuRefreshResult {
         case .loading:
             fallback = english ? "Loading readings. If this persists, check Settings." : "正在读取；若持续无响应，请检查设置。"
         case .empty:
-            fallback = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+            fallback = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed:
             fallback = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared:

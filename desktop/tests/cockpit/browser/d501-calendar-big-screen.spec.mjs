@@ -82,7 +82,7 @@ test('D501 今天 is the Apple day view with the next 24 hours on its right, fil
  expect(await cal.locator('.ag-now-pill,.ag-w .aw-w,.cal-later span,.ag-w .aw-t').evaluateAll(es=>es.filter(e=>e.scrollWidth>e.clientWidth+1).length)).toBe(0);
  // Pointing at a chip opens its popover, leaving it closes it.
  await cal.locator('.ag-rc').first().hover();
- const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5-hour reset':'5 小时额度重置');
+ const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5h reset':'5小时额度重置');
  expect(inside(await pop.boundingBox(),await cal.boundingBox(),1)).toBe(true);
  await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
 });

@@ -18,7 +18,7 @@ import AppKit
                     region:.init(id:"effort."+model.id+"."+point.key,rect:CGRect(x:0,y:0,width:area.width,height:40),action:p.exact ? .inspectEffort(modelID:model.id,key:point.key):nil,
                         label:h.body,help:h,role:p.exact ? .button:.readout,focusGroup:"effort.rows"))
             }}
-            let fallback=rows.isEmpty ? [MainScreenListRowRecipe(height:40,commands:[.text(.init(id:"effort.empty",variants:[p.notice ?? (zh ? "暂无可显示的公开模型数据":"No public model data is available to display.")],rect:CGRect(x:6,y:4,width:area.width-12,height:30),font:.init(size:11),ink:muted))],region:.init(id:"effort.empty",rect:CGRect(x:0,y:0,width:area.width,height:40),label:p.notice ?? "--",help:HelpCatalog(p.language).explanation(.effort),role:.readout))]:rows
+            let fallback=rows.isEmpty ? [MainScreenListRowRecipe(height:40,commands:[.text(.init(id:"effort.empty",variants:[p.notice ?? (zh ? "还没有可显示的公开模型数据":"No public model data is available to display.")],rect:CGRect(x:6,y:4,width:area.width-12,height:30),font:.init(size:11),ink:muted))],region:.init(id:"effort.empty",rect:CGRect(x:0,y:0,width:area.width,height:40),label:p.notice ?? "--",help:HelpCatalog(p.language).explanation(.effort),role:.readout))]:rows
             let gutter=links(p,in:area)
             let viewport=CGRect(x:area.minX,y:area.minY,width:area.width,height:max(20,area.height-16))
             return (gutter.0,gutter.1,.init(identity:"effort.catalog",viewport:viewport,rows:fallback))

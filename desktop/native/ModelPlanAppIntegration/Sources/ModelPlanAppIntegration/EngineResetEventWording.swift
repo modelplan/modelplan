@@ -29,7 +29,7 @@ public struct EngineResetEventWording: Sendable {
         case "deadline" where from == through:
             let at = clock(through)
             if event.isResetCredit { return english ? "Expected by " + at : "预计 " + at + " 前" }
-            return english ? "Reset " + at + " announced" : "预告 " + at + " 重置"
+            return english ? "Reset " + at + " announced" : "已公告 " + at + " 重置"
         case "date":
             let first = day(from), last = day(through.addingTimeInterval(-1))
             if first == last { return english ? "Expected " + first : "预计 " + first }
