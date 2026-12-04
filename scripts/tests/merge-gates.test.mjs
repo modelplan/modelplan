@@ -1349,6 +1349,49 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   }
 });
 
+
+test("D507 original: a Ported from 'original' line exempts that destination file only", () => {
+  const all = new Proxy({}, { get: () => "ok" });
+  const ok = (body, paths) => evalPr({ p: pr({ body }), files: paths.map((p) => file(p)), rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const KIMI = "cli/internal/quota/kimi.go";
+  const LOCK = "cli/internal/quota/zaiconfig_state.go";   // tool-mapped (zai), so it needs a citation unless declared original
+  const PORTED = `- CodexBar@0827f30 a/b.swift:f -> ${KIMI}:g`;
+  const ORIG = `- original -> ${LOCK}: ModelPlan-original retry timing, no reference app has one`;
+  const body = (...lines) => `Scenarios: none\nReference: CodexBar@0827f30 a/b.swift\nPorted from:\n${lines.join("\n")}\nDeviations: none`;
+  // the original file passes with no port citation; the ported file beside it is still checked
+  assert.equal(ok(body(PORTED, ORIG), [KIMI, LOCK]).state, R.SUCCESS);
+  assert.equal(ok(body(ORIG), [LOCK]).state, R.SUCCESS);
+  const unported = ok(body(ORIG), [KIMI, LOCK]);
+  assert.equal(unported.state, R.FAILURE);
+  assert.match(unported.why, /kimi\.go .* needs a Ported from line/);
+  // without the line the original file still fails
+  assert.equal(ok(body(PORTED), [KIMI, LOCK]).state, R.FAILURE);
+  // a short or empty reason is malformed
+  for (const bad of [`- original -> ${LOCK}: too short`, `- original -> ${LOCK}:`, `- original -> ${LOCK}: nineteen chars!!!!`]) {
+    const r = ok(body(PORTED, bad), [KIMI, LOCK]);
+    assert.equal(r.state, R.FAILURE, bad);
+    assert.match(r.why, /Ported from: block has an 'original' line/, bad);
+  }
+  // a path not changed in the diff is rejected
+  const stray = ok(body(PORTED, `- original -> cli/internal/detect/other.go: ModelPlan-original retry timing, no reference app`), [KIMI]);
+  assert.equal(stray.state, R.FAILURE);
+  assert.match(stray.why, /'original' names a path not changed in this PR: cli\/internal\/detect\/other\.go/);
+  // macrevb-1474-1: an unmapped (new adapter) file stays a failure even when declared original
+  const NEWAD = "cli/internal/quota/brandnewtool.go";
+  const na = ok(body(PORTED, `- original -> ${NEWAD}: ModelPlan-original adapter with no reference app`), [KIMI, NEWAD]);
+  assert.equal(na.state, R.FAILURE);
+  assert.match(na.why, /new adapter/);
+  // macrevb-1474-2: the reference-none-ok waiver still validates an original line it is given
+  const waived = (...lines) => evalPr({ p: pr({ body: `Scenarios: none\nReference: none (no reference app does this at all)\nPorted from:\n${lines.join("\n")}\nDeviations: none`, labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  assert.equal(waived(ORIG).state, R.SUCCESS, "valid original under the waiver");
+  assert.equal(waived(`- original -> ${LOCK}: too short`).state, R.FAILURE);
+  assert.equal(waived(`- original -> ${LOCK}:`).state, R.FAILURE);
+  assert.equal(waived(`- original -> cli/internal/quota/elsewhere.go: ModelPlan-original retry timing, no reference app`).state, R.FAILURE);
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none\nReference: none (no reference app does this at all)", labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS, "legacy waiver body unchanged");
+  const p = R.parsePorted(body(PORTED, ORIG));
+  assert.deepEqual(p.originals.map((o) => o.ours), [LOCK]);
+  assert.equal(p.entries.length, 1);
+});
 test("D507: reader PRs need Ported from and Deviations blocks, existing citations, and the label for none", async () => {
   const reader = [file("cli/internal/quota/kimi.go")];
   const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
