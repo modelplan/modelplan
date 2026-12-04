@@ -970,8 +970,12 @@ actor EntrySyntheticClient: EngineClient {
         let resetTitle = try XCTUnwrap(fields(dock.card).first { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") && $0.accessibilityIdentifier().hasSuffix(".label") })
         // The state pill shares the title's line (dock.css .cd-ev), so the title is the notice width less the pill.
         XCTAssertGreaterThan(resetTitle.frame.width, 150, "the reset title is not squeezed into the label column")
+        // b8-owner-73: the title is primary ink (it read as a link in blue); blue stays only on the state word.
         let ink = try XCTUnwrap(resetTitle.textColor?.usingColorSpace(.sRGB))
-        XCTAssertEqual(ink.blueComponent, 1, accuracy: 0.02); XCTAssertEqual(ink.redComponent * 255, 0x9f, accuracy: 3)
+        XCTAssertGreaterThan(ink.redComponent * 255, 0xc0, "the reset title is body ink, not reset blue")
+        let statePill = try XCTUnwrap(fields(dock.card).first { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") && $0.accessibilityIdentifier().hasSuffix(".pill") })
+        let pillInk = try XCTUnwrap(statePill.textColor?.usingColorSpace(.sRGB))
+        XCTAssertEqual(pillInk.blueComponent, 1, accuracy: 0.02); XCTAssertEqual(pillInk.redComponent * 255, 0x9f, accuracy: 3)
         let content = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(content.links.map(\.url.absoluteString), [originalURL, aihotURL, officialURL, publicationURL])
         XCTAssertEqual(content.links.map(\.label), ["Original ↗", "AIHot ↗", "Official source ↗", "Source ↗"])
@@ -986,7 +990,7 @@ actor EntrySyntheticClient: EngineClient {
                 .map(\.title)
         }
         XCTAssertEqual(arrangedLinkLabels(), content.links.map(\.label))
-        let official = try XCTUnwrap(buttons(dock.card).first { $0.title == "Official source" })
+        let official = try XCTUnwrap(buttons(dock.card).first { $0.title == "Official source ↗" })
         official.performClick(nil)
         XCTAssertEqual(opened.map(\.absoluteString), [officialURL])
         let oldAction = try XCTUnwrap(dock.card.onOpenURL)
