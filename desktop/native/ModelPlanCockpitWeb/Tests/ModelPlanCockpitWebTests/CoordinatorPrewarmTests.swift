@@ -56,6 +56,9 @@ private actor CountingClient: EngineClient {
   var onRenderVerified: (() -> Void)?, onDisplayAbandoned: (() -> Void)?
   var queryTicket: CockpitQueryTicket? { state.queryTicket }
   private(set) var prewarmed = false, opened = 0, discarded = false
+  /// b8-owner-63: each busy state the coordinator sent.
+  private(set) var busy: [Bool] = []
+  func setEngineBusy(_ value: Bool) { if (busy.last ?? false) != value { busy.append(value) } }
   /// CKP-SHELL-33: the rack-first open shows the page only after the rack's visible part is out; the test confirms it.
   var holdShown = false
   var entersWithRack: Bool { holdShown && opened > 0 }
@@ -135,7 +138,8 @@ final class CoordinatorPrewarmTests: XCTestCase {
   /// from the page it presents, and a closed page's late receipt counts for nothing.
   /// Recovery step 4: a presented page with verified data keeps it when a read fails or the engine reports a cockpit
   /// feature failure; the read is retried after 1 s, then 2 s, and nothing is announced. A page with nothing to show
-  /// still reports the failure as before.
+  /// still reports the failure (the console decides from there); b8-owner-63: a timed-out read is retried there too, and
+  /// the page is told the engine is busy.
   @MainActor func testAFailedReadOnARenderedPageKeepsThePageAndRetries() async {
     for rendered in [true, false] {
       var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
@@ -163,12 +167,31 @@ final class CoordinatorPrewarmTests: XCTestCase {
         XCTAssertEqual(unavailable, [])
       } else {
         XCTAssertEqual(unavailable, [.query("deadlineExceeded")], "a page with nothing to show still reports it")
-        XCTAssertTrue(timers.isEmpty)
+        XCTAssertEqual(timers.map { $0.0 }, [1_000], "b8-owner-63: a timed-out read on an empty page is retried after 1 s")
+        XCTAssertEqual(pages[0].busy, [true], "b8-owner-63: and the page says the engine is busy")
         await coordinator.consume(.featureFailure(.cockpit, .featureDecode(.cockpit)))
         XCTAssertTrue(pages[0].discarded, "unchanged: an empty page is closed on a feature failure")
       }
       await coordinator.shutdown(); await client.complete()
     }
+  }
+  /// b8-owner-63: a read that has not answered after `busyAfter` marks the presented page busy (its waiting line says the
+  /// Mac is busy); slowness alone reports no failure, and a close ends the busy state.
+  @MainActor func testASlowReadMarksThePageBusyWithoutReportingAFailure() async {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.busyAfter = .milliseconds(20)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    await coordinator.consume(.context(delivery()))
+    coordinator.open()
+    for _ in 0..<1_000 { if await client.requests >= 1 { break }; await Task.yield() }
+    for _ in 0..<300 where pages.first?.busy.isEmpty ?? true { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(pages.first?.busy, [true], "the page is told the engine is busy")
+    XCTAssertEqual(unavailable, [], "slowness alone is never reported as a failure")
+    coordinator.close()
+    XCTAssertEqual(pages.first?.busy, [true, false], "a close ends it")
+    await coordinator.shutdown(); await client.complete()
   }
   @MainActor func testOnlyThePresentedPagesVerifiedRenderReachesTheCoordinator() async {
     var pages: [RenderProbe] = [], verified = 0
