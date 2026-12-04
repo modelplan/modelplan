@@ -92,7 +92,12 @@ export function autoMergeProblems(text) {
   let cond;
   const parsed = parseWorkflowYaml(text);
   if (parsed.error) problems.push("auto-merge-on-approval.yml requires a valid parsed YAML document");
-  if (parsed.unavailable || parsed.error) cond = jobBlocks(text).map((j) => jobIfText(j.lines)).join("\n");
+  if (parsed.unavailable || parsed.error) {
+    // Same scope as the parsed branch: only the token-bearing job's own job-level if:, never another job's condition.
+    const bearing = jobBlocks(text).filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && l.includes("secrets.")));
+    if (bearing.length !== 1) problems.push("auto-merge-on-approval.yml has exactly one token-bearing job");
+    cond = bearing.length === 1 ? jobIfText(bearing[0].lines) : "";
+  }
   else {
     const jobs = parsed.doc?.jobs && typeof parsed.doc.jobs === "object" && !Array.isArray(parsed.doc.jobs) ? Object.values(parsed.doc.jobs) : [];
     const bearing = jobs.filter((job) => job && typeof job === "object" && strings(job).some((s) => s.includes("secrets.")));

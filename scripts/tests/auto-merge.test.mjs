@@ -298,6 +298,15 @@ test("without PyYAML a removed or weakened condition is still refused", () => {
   assert.ok(withoutPyYaml(() => autoMergeProblems(text.replace(m[0], "    # " + m[0].replace(/\n\s*/g, " ") + "\n"))).some((p) => /job condition/.test(p)));
 });
 
+test("without PyYAML only the token-bearing job's own if: counts, not another job's folded condition", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
+  const m = text.match(/^    if: >-\n(?:      .*\n)+/m);
+  assert.ok(m, "job if: block");
+  // guard removed from the secret job; a second job keeps the full folded condition
+  const split = text.replace(m[0], "") + "  other:\n" + m[0] + "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n";
+  assert.ok(withoutPyYaml(() => autoMergeProblems(split)).some((p) => /job condition/.test(p)));
+});
+
 test("upstream error text never reaches the log: only fixed codes", async () => {
   const evil = "graphql: ::error::forged\nHTTP 500 ghp_SECRET123 Resource not accessible";
   const lines = [];
