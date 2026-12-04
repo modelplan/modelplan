@@ -244,6 +244,9 @@ func historyCaptureAllowed(tool string, a HistoryAccess, stamp *consent.CaptureS
 // ReadHistoryCache opens ModelPlan's sanitised cache only. It does not discover
 // tools, stat their logs, read credentials, invoke commands or make requests.
 func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return ReadAntigravityCache(cache, a, now).HistoryResult
+	}
 	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: "UTC", Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
 	if blocked := historyAdmission(tool, a); blocked != "" {
 		r.Availability = blocked
@@ -599,6 +602,9 @@ func (r historyCountReader) Read(b []byte) (int, error) {
 // Immutable files are skipped, JSONL resumes at its last complete line, and
 // changed JSON snapshots replace keyed rows without rescanning other files.
 func RefreshHistory(ctx context.Context, tool, root, cache string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return refreshAntigravity(ctx, root, cache, a, now).HistoryResult
+	}
 	if tool == projectionTool {
 		return HistoryResult{Availability: "not_supported_yet"}
 	}
