@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -22,8 +23,11 @@ import (
 // GitHub's interval answer "pending" without a request.
 
 // CopilotLoginConfig: Client is for tests (nil: the production client behind the pinned transport).
+// Admitted is for tests too (nil: the live consent store). A sign-in starts only when the user has
+// allowed the device-login scope with its Keychain choice: the Sign in click records both first.
 type CopilotLoginConfig struct {
 	Client   *http.Client
+	Admitted func() bool
 	ReadOnly bool
 	Offline  bool
 	Now      func() time.Time
@@ -41,6 +45,15 @@ type copilotLoginState struct {
 	mu     sync.Mutex
 	active *copilotLogin
 	busy   bool
+}
+
+func (c CopilotLoginConfig) admitted() bool {
+	if c.Admitted != nil {
+		return c.Admitted()
+	}
+	a := consent.Capture()
+	scope := consent.ScopeCopilotAccountUsageDeviceLogin
+	return a.Mode() == consent.Automatic && a.State().AllowsScope(scope, a.Mode()) && a.ScopeKeychainStatus(scope) == "allowed"
 }
 
 func (c CopilotLoginConfig) now() time.Time {
@@ -69,6 +82,9 @@ func CopilotLoginHandlers(c CopilotLoginConfig) map[string]Handler {
 			if c.ReadOnly || c.Offline {
 				return wire.CopilotLoginResult{Outcome: wire.CopilotLoginUnavailable}
 			}
+			if !c.admitted() {
+				return wire.CopilotLoginResult{Outcome: wire.CopilotLoginConsentRequired}
+			}
 			if !state.claim() {
 				return wire.CopilotLoginResult{Outcome: wire.CopilotLoginFailed}
 			}
@@ -94,6 +110,13 @@ func CopilotLoginHandlers(c CopilotLoginConfig) map[string]Handler {
 		"copilotlogin/poll": handler(func(ctx context.Context, p wire.CopilotLoginParams) wire.CopilotLoginResult {
 			if c.ReadOnly || c.Offline {
 				return wire.CopilotLoginResult{Outcome: wire.CopilotLoginUnavailable, LoginID: p.LoginID}
+			}
+			if !c.admitted() {
+				// Consent withdrawn mid sign-in: end it; a token must not arrive for a revoked scope.
+				state.mu.Lock()
+				state.active = nil
+				state.mu.Unlock()
+				return wire.CopilotLoginResult{Outcome: wire.CopilotLoginConsentRequired, LoginID: p.LoginID}
 			}
 			now := c.now()
 			state.mu.Lock()

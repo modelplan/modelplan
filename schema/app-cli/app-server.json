@@ -2786,7 +2786,8 @@
             "expired",
             "canceled",
             "failed",
-            "unavailable"
+            "unavailable",
+            "consent_required"
           ],
           "type": "string"
         },

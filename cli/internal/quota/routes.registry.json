@@ -761,6 +761,34 @@
         "Token Monitor"
       ],
       "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+    },
+    {
+      "id": "copilot.device_login",
+      "reader": "copilot",
+      "scope": "copilot.account_usage.device_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D563 (2026-12-04): opt-in GitHub device sign-in owned by ModelPlan; ported at introduction from the authority below (device flow, GET copilot_internal/user, editor headers) with Pulse's lane rules. Replay cases follow with the app sign-in PR.",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Copilot/CopilotDeviceFlow.swift",
+            "covers": "device code request and token polling (requestDeviceCode, pollForToken)"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift",
+            "covers": "GET copilot_internal/user with the token scheme and editor headers (fetch, addCommonHeaders)"
+          }
+        ]
+      }
     }
   ]
 }

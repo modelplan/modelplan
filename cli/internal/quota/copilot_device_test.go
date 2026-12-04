@@ -326,3 +326,57 @@ func TestCopilotDeviceGrantFollowsScopeAndKeychainChoice(t *testing.T) {
 		t.Fatalf("scope definition %+v", d)
 	}
 }
+
+// D563 Disconnect: revoking the device-login scope erases the sign-in's readings.
+func TestCopilotDeviceDisconnectErasesReadings(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cache := t.TempDir()
+	now := time.Now().UTC()
+	state := &readerState{SchemaVersion: 1, Provider: "copilot", NextAttemptAt: now.Add(time.Hour), Entries: []readerEntry{{ProfileKey: "synthetic", Status: "ok",
+		Metadata: readerMetadata{CredentialKey: "keyed"}, Account: &Account{Source: "native:copilot", Windows: []Window{{Limit: "chat"}}}}}}
+	if err := saveReaderState(cache, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := EraseScope(Paths{Cache: cache}, consent.ScopeCopilotAccountUsageDeviceLogin, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(readerPath(cache, "copilot")); !os.IsNotExist(err) {
+		t.Fatal("device sign-in reading survived Disconnect", err)
+	}
+}
+
+// The managed dispatcher runs the device route with the grant and never the runtime route beside it.
+func TestCopilotDeviceManagedReadThroughTheDispatcher(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cache := t.TempDir()
+	rec := &copilotRecorder{responses: []copilotReply{{status: 200, body: copilotNormalReply}}}
+	previous := nativeClient
+	nativeClient = &http.Client{Transport: rec}
+	t.Cleanup(func() { nativeClient = previous })
+	g := ReaderGrant{SavedLogin: true, Keychain: true, KeychainConsent: "allowed", Generation: "epoch:0:copilot-device", Profiles: []ReaderProfile{copilotDeviceProfile(cache)},
+		Credential: func(context.Context) ([]byte, string) { return []byte(copilotTestToken), "" }}
+	p := Paths{Cache: cache, ReaderAccess: &ReaderAccess{Grants: map[string]ReaderGrant{"copilot": g}}}
+	if legacyNativeReader(p, "copilot") {
+		t.Fatal("the runtime route would run beside the device sign-in")
+	}
+	now := time.Now().UTC()
+	if err := refreshManaged(context.Background(), p, "copilot", now); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadReaderState(cache, "copilot")
+	if err != nil || len(s.Entries) != 1 || s.Entries[0].Status != "ok" || s.Entries[0].Account == nil || len(rec.requests()) != 1 {
+		t.Fatalf("state %+v %v requests %d", s, err, len(rec.requests()))
+	}
+	b, _ := os.ReadFile(readerPath(cache, "copilot"))
+	if strings.Contains(string(b), "testTOKEN") {
+		t.Fatal("token persisted in reader state")
+	}
+	// The five-minute floor holds: an immediate second read sends nothing.
+	if err := refreshManaged(context.Background(), p, "copilot", now.Add(time.Minute)); err != nil || len(rec.requests()) != 1 {
+		t.Fatalf("floor broken: %v %d", err, len(rec.requests()))
+	}
+	// Without the grant the runtime route is the provider's route again.
+	if !legacyNativeReader(Paths{Cache: cache, ReaderAccess: &ReaderAccess{Grants: map[string]ReaderGrant{}}}, "copilot") {
+		t.Fatal("runtime route not restored after Disconnect")
+	}
+}

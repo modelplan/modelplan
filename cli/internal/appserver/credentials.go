@@ -128,7 +128,9 @@ func (s *Server) openCredential(parent context.Context, need CredentialNeed, exp
 		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeNotInitialized}
 	}
-	if !s.clientCapabilities["credentials"] {
+	// D563: Copilot's device sign-in token is the app's own Keychain item, answered by a client that
+	// negotiated "copilot_login"; it does not need (or open) the general Keychain credential agent.
+	if need.Provider == "copilot" && !s.clientCapabilities["copilot_login"] || need.Provider != "copilot" && !s.clientCapabilities["credentials"] {
 		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}

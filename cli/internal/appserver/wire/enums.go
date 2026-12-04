@@ -235,6 +235,8 @@ const (
 	CopilotLoginCanceled    CopilotLoginOutcome = "canceled"
 	CopilotLoginFailed      CopilotLoginOutcome = "failed"
 	CopilotLoginUnavailable CopilotLoginOutcome = "unavailable"
+	// The device-login scope is not allowed (with its Keychain choice): nothing is sent.
+	CopilotLoginConsentRequired CopilotLoginOutcome = "consent_required"
 )
 
 // ReaderKeyProvider names a provider that takes a user-entered key (D90).

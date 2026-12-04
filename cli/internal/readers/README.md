@@ -29,6 +29,9 @@ tests. Services that require HTTP/2 cannot be read through this guarded path.
 | `gemini.account_usage.saved_login` | `cloudcode-pa.googleapis.com` | optional POST `/v1internal:loadCodeAssist`, POST `/v1internal:retrieveUserQuota` | 2 |
 | `gemini.account_usage.token_refresh` (D232, extends the saved-login scope) | `oauth2.googleapis.com` | POST `/token`, form body with exactly the refresh-grant fields and the published Gemini CLI client, no bearer, only when the saved access token lapsed | 1 |
 | `cursor.account_usage.saved_login` | `cursor.com`, then `api2.cursor.sh` | optional POST `/api/dashboard/get-plan-info`, POST `/aiserver.v1.DashboardService/GetCurrentPeriodUsage` | 2 |
+| `copilot.account_usage.device_login` (D563) | `api.github.com` | GET `/copilot_internal/user` with `Authorization: token …` only (Bearer refused), `Accept`, `User-Agent`, `Editor-Version`, `Editor-Plugin-Version`, `X-Github-Api-Version` | 1 |
+| `copilot.account_usage.device_login.code` (D563 sign-in, user-started) | `github.com` | POST `/login/device/code`, form body exactly `client_id` (Copilot editor plugin client) and `scope=read:user` | 1 per transport |
+| `copilot.account_usage.device_login.token` (D563 sign-in poll) | `github.com` | POST `/login/oauth/access_token`, form body exactly `client_id`, `device_code`, device grant type; one transport per poll at GitHub's interval | 1 per transport |
 
 The owner approved exactly the Gemini Code Assist and Cursor POST sets on
 2026-10-29 as pinned in the [Gemini card](https://github.com/modelplan/modelplan/blob/9a5c61e6dfb95d5b1e67288da0a9db86a2addb08/docs/readers/gemini.md)

@@ -37,7 +37,7 @@ func TestCopilotLoginHandlersAnswerTheTokenOnce(t *testing.T) {
 		readertest.Response{StatusCode: 200, Body: `{"access_token":"` + token + `","token_type":"bearer","scope":"read:user"}`},
 	)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	h := CopilotLoginHandlers(CopilotLoginConfig{Client: &http.Client{Transport: rec}, Now: func() time.Time { return now }})
+	h := CopilotLoginHandlers(CopilotLoginConfig{Client: &http.Client{Transport: rec}, Admitted: func() bool { return true }, Now: func() time.Time { return now }})
 	start := copilotLoginCall(t, h, "copilotlogin/start", "")
 	if start.Outcome != wire.CopilotLoginStarted || start.UserCode != "WDJB-MJHT" || start.VerificationURI != "https://github.com/login/device" || len(start.LoginID) != 32 || start.AccessToken != "" {
 		t.Fatalf("start %#v", start.Outcome)
@@ -78,7 +78,7 @@ func TestCopilotLoginHandlersAnswerTheTokenOnce(t *testing.T) {
 func TestCopilotLoginCancelAndOffline(t *testing.T) {
 	rec := readertest.NewTransport(readertest.Response{StatusCode: 200, Body: `{"device_code":"3584d83530557fdd1f46af8289938c8ef79f9dc5","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`})
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	h := CopilotLoginHandlers(CopilotLoginConfig{Client: &http.Client{Transport: rec}, Now: func() time.Time { return now }})
+	h := CopilotLoginHandlers(CopilotLoginConfig{Client: &http.Client{Transport: rec}, Admitted: func() bool { return true }, Now: func() time.Time { return now }})
 	start := copilotLoginCall(t, h, "copilotlogin/start", "")
 	if r := copilotLoginCall(t, h, "copilotlogin/cancel", start.LoginID); r.Outcome != wire.CopilotLoginCanceled {
 		t.Fatal(r.Outcome)
@@ -87,7 +87,11 @@ func TestCopilotLoginCancelAndOffline(t *testing.T) {
 	if r := copilotLoginCall(t, h, "copilotlogin/poll", start.LoginID); r.Outcome != wire.CopilotLoginExpired || len(rec.Requests()) != 1 {
 		t.Fatal("canceled sign-in polled")
 	}
-	off := CopilotLoginHandlers(CopilotLoginConfig{Offline: true, Client: &http.Client{Transport: rec}})
+	refused := CopilotLoginHandlers(CopilotLoginConfig{Client: &http.Client{Transport: rec}, Admitted: func() bool { return false }})
+	if r := copilotLoginCall(t, refused, "copilotlogin/start", ""); r.Outcome != wire.CopilotLoginConsentRequired || len(rec.Requests()) != 1 {
+		t.Fatal("sign-in started without the device-login consent")
+	}
+	off := CopilotLoginHandlers(CopilotLoginConfig{Offline: true, Client: &http.Client{Transport: rec}, Admitted: func() bool { return true }})
 	if r := copilotLoginCall(t, off, "copilotlogin/start", ""); r.Outcome != wire.CopilotLoginUnavailable || len(rec.Requests()) != 1 {
 		t.Fatal("offline engine started a sign-in")
 	}

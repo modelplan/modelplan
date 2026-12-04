@@ -4688,6 +4688,7 @@ public enum WireCopilotLoginOutcome: Codable, Sendable, Equatable {
     case `canceled`
     case `failed`
     case `unavailable`
+    case `consentRequired`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -4700,6 +4701,7 @@ public enum WireCopilotLoginOutcome: Codable, Sendable, Equatable {
         case "canceled": self = .`canceled`
         case "failed": self = .`failed`
         case "unavailable": self = .`unavailable`
+        case "consent_required": self = .`consentRequired`
         default: self = .unknown(rawValue)
         }
     }
@@ -4714,6 +4716,7 @@ public enum WireCopilotLoginOutcome: Codable, Sendable, Equatable {
         case .`canceled`: return "canceled"
         case .`failed`: return "failed"
         case .`unavailable`: return "unavailable"
+        case .`consentRequired`: return "consent_required"
         case .unknown(let value): return value
         }
     }

@@ -22,8 +22,10 @@ import (
 //
 // Ported from CodexBar@a26ca57b5 Sources/CodexBarCore/Providers/Copilot/CopilotDeviceFlow.swift
 // (requestDeviceCode, pollForToken) and CopilotUsageFetcher.swift (fetch, addCommonHeaders), MIT;
-// lane mapping and the unissued/overage rules follow Pulse@7e24822
-// Sources/Pulse/Providers/CopilotUsageService.swift (windows, window), Apache-2.0.
+// lane mapping and the unissued/overage rules follow Pulse@8f56b6fc
+// Sources/Pulse/Providers/CopilotUsageService.swift (windows, window, planName), Apache-2.0; the
+// verification-link check follows Token Monitor@9c63e554 src/shared/providers/copilot/deviceFlow.js
+// (isAllowedVerificationUrl), MIT.
 //
 // The token is the app's own Keychain item. The engine receives it per read from the app
 // (ReaderGrant.Credential), sends it only to GET api.github.com/copilot_internal/user, and keeps
