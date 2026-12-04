@@ -123,9 +123,10 @@ async function commitResult(sha) {
   return r;
 }
 
-let commits = null;
+const chains = new Map();
 async function groupResult(groupSha) {
-  commits ??= groupCommits(groupSha);
+  if (!chains.has(groupSha)) chains.set(groupSha, groupCommits(groupSha));
+  const commits = chains.get(groupSha);
   if (commits.error) return { state: FAILURE, why: commits.error };
   const [head, ...below] = commits.commits;
   const own = await commitResult(head);
@@ -152,13 +153,17 @@ async function prResult(pr) {
 }
 
 // The verdict of this pass. On pull_request and merge_group it is the job's own annotation. On workflow_run it is also
-// published as the check run of the judged commit (the job itself belongs to the default branch's head).
-async function report(sha, result, { publish = false } = {}) {
+// published as the check run of the judged commit (the job itself belongs to the default branch's head). A pass that could
+// not read GitHub (readError) is never published: a terminal verdict already recorded on that commit must not be replaced by
+// a newer pending one (compare.mjs takes the newest check run per name); it stays visible as a warning and in the summary.
+// A genuinely undecided pass (a newer upstream attempt, a still-missing workflow) is published as pending.
+async function report(sha, result, { publish = false, readError = false } = {}) {
   const line = verdictLine({ check, state: result.state, sha, mode, why: result.why });
   console.log("::notice title=" + VERDICT_TITLE + "::" + line);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, "**" + check + "** " + result.state + " (" + mode + ") at " + sha + "\n\n" + String(result.why).replace(/`/g, "'") + "\n");
   const failing = mode === "enforce" && result.state !== SUCCESS;
-  if (publish) {
+  if (publish && readError) console.log("::warning title=ci-ok not published::" + sha + " " + result.why);
+  else if (publish) {
     try {
       await post("/check-runs", { name: check, head_sha: sha, status: "completed", conclusion: failing ? "failure" : "success",
         output: { title: check + " " + result.state, summary: line, annotations: [{ path: ".github", start_line: 1, end_line: 1, annotation_level: "notice", title: VERDICT_TITLE, message: line }] } });
@@ -167,32 +172,61 @@ async function report(sha, result, { publish = false } = {}) {
   if (failing) process.exitCode = 1;
 }
 
+// Queue groups that sit above commit sha (their group judges sha as an earlier entry): when sha's workflows finish last,
+// those groups' verdicts change too (the gate's evaluate.mjs re-evaluates descendants the same way).
+async function queueDescendants(sha) {
+  const refs = await all("/git/matching-refs/heads/gh-readonly-queue/main/", null, 200);
+  const out = [];
+  for (const r of refs) {
+    const top = r.object?.sha;
+    if (!top || top === sha) continue;
+    try { if (groupCommits(top).commits?.includes(sha)) out.push(top); } catch { /* an unreadable group is judged by its own events */ }
+  }
+  return out;
+}
+
+// The PR a mac-compile run compiled: its run title names the head ("mac-compile <sha>", "mac-compile PR #n @ <sha>",
+// "mac-compile PR #n"). The PR must still be at that head; a superseded head is skipped.
+async function compilePr(title) {
+  const m = /^mac-compile (?:PR #(\d+)(?: @ ([0-9a-f]{40}))?|([0-9a-f]{40}))$/.exec(String(title ?? ""));
+  if (!m) return null;
+  const want = m[2] ?? m[3] ?? null;
+  const pr = m[1] ? await get("/pulls/" + m[1]) : (await get("/commits/" + want + "/pulls")).find((p) => p.state === "open" && p.base?.ref === "main" && p.head?.sha === want);
+  return pr && pr.state === "open" && (!want || pr.head.sha === want) ? pr : null;
+}
+
 const event = env.GITHUB_EVENT_NAME;
 const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
 const QUEUE_REF = "refs/heads/gh-readonly-queue/main/";
-let sha, once, publish = false;
+// plan() resolves to the commits to judge: [{ sha, once }]; once() resolves to a verdict, or null for a stale head.
+let plan, publish = false;
+const groupTarget = (sha) => ({ sha, once: () => groupResult(sha) });
+const prTarget = (pr) => ({ sha: pr.head.sha, once: () => prResult(pr) });
 if (event === "merge_group") {
-  sha = ev.merge_group?.head_sha;
+  const sha = ev.merge_group?.head_sha;
   if (!String(ev.merge_group?.head_ref ?? "").startsWith(QUEUE_REF)) {
     await report(sha ?? "0".repeat(40), { state: FAILURE, why: "not a main merge-queue group: " + ev.merge_group?.head_ref });
     process.exit();
   }
-  once = () => groupResult(sha);
+  plan = async () => [groupTarget(sha)];
 } else if (event === "pull_request") {
-  sha = ev.pull_request.head.sha;
-  once = () => prResult(ev.pull_request);
+  plan = async () => [prTarget(ev.pull_request)];
 } else if (event === "workflow_run") {
-  // A judged workflow finished: evaluate its commit once more and publish the verdict on that commit.
+  // A judged workflow finished: evaluate what its result can change, once, and publish each verdict on its commit.
   const wr = ev.workflow_run ?? {};
-  sha = wr.head_sha;
   publish = true;
   if (wr.event === "merge_group" && String(wr.head_branch ?? "").startsWith("gh-readonly-queue/main/")) {
-    once = () => groupResult(sha);
+    plan = async () => {
+      let above = [];
+      try { above = await queueDescendants(wr.head_sha); } catch (e) { console.log("::warning title=ci-ok queue::descendant groups not read: " + safeReason(e)); }
+      return [groupTarget(wr.head_sha), ...above.map(groupTarget)];
+    };
+  } else if (wr.name === "mac-compile") {
+    plan = async () => { const pr = await compilePr(wr.display_title); return pr ? [prTarget(pr)] : []; };
   } else if (wr.event === "pull_request" && wr.pull_requests?.[0]?.number) {
-    once = async () => {
+    plan = async () => {
       const pr = await get("/pulls/" + wr.pull_requests[0].number);
-      if (pr.head.sha !== sha) return null; // a newer head exists; its own runs will report
-      return prResult(pr);
+      return pr.head.sha === wr.head_sha ? [prTarget(pr)] : []; // a newer head reports through its own runs
     };
   } else {
     console.log("::notice title=ci-ok::workflow_run of event " + wr.event + " is not judged");
@@ -206,8 +240,13 @@ if (event === "merge_group") {
   process.exit();
 }
 
-let result;
-try { result = await once(); }
-catch (e) { result = { state: PENDING, why: "read error: " + safeReason(e) }; }
-if (result === null) console.log("::notice title=ci-ok::stale head " + sha + "; not reported");
-else await report(sha, result, { publish });
+let targets = [];
+try { targets = await plan(); }
+catch (e) { console.log("::warning title=ci-ok not published::" + safeReason(e)); if (!publish) await report(env.GITHUB_SHA ?? "0".repeat(40), { state: PENDING, why: "read error: " + safeReason(e) }); }
+if (!targets.length) console.log("::notice title=ci-ok::nothing to judge (stale or unmatched head)");
+for (const t of targets) {
+  let result, readError = false;
+  try { result = await t.once(); }
+  catch (e) { result = { state: PENDING, why: "read error: " + safeReason(e) }; readError = true; }
+  await report(t.sha, result, { publish, readError });
+}
