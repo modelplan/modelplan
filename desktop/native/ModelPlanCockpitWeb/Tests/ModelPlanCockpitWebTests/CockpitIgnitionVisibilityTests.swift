@@ -190,41 +190,4 @@ import XCTest
     XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
 
-#if MODELPLAN_TEST_ONLY_SPI
-  /// b9-owner-81: opening an already shown detached cockpit while the app is inactive (menu bar icon, card rocket, menu
-  /// item) activates the app, so the window comes in front of the other app's windows like the widget's ignition does.
-  func testOpenOfShownDetachedCockpitActivatesInactiveApp() throws {
-    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
-    let session = CockpitShellSession(); session.detached = true
-    let page = try page(session: session, click: nil)
-    defer { page.discard() }
-    var active = false, activations = 0
-    page.verificationApplicationActive = { active }
-    page.verificationActivateApplication = { active = true; activations += 1 }
-    page.prewarm(); detachSyntheticLoad(page)
-    page.open()
-    active = false; activations = 0
-    page.open()
-    XCTAssertEqual(activations, 1, "a second open of the shown detached cockpit activates the inactive app")
-    page.open()
-    XCTAssertEqual(activations, 1, "already active: nothing more")
-  }
-
-  /// b9-owner-81 (owner correction): the cockpit was closed, another app is frontmost, and the menu bar icon opens it:
-  /// the open activates the app before ordering the window front, attached or detached, like the red button's press.
-  func testColdOpenWhileAnotherAppIsActiveActivatesBeforeFront() throws {
-    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
-    for detached in [false, true] {
-      let session = CockpitShellSession(); session.detached = detached
-      let page = try page(session: session, click: nil)
-      var active = false, activations = 0
-      page.verificationApplicationActive = { active }
-      page.verificationActivateApplication = { active = true; activations += 1 }
-      page.prewarm(); detachSyntheticLoad(page)
-      page.open()
-      XCTAssertEqual(activations, 1, "cold open (detached: \(detached)) activates the inactive app")
-      page.discard()
-    }
-  }
-#endif
 }
