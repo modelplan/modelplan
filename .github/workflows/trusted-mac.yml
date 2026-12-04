@@ -130,7 +130,7 @@ jobs:
       # Measured 2026-12-04 over the last 386 desktop runs: native-owner-gui GUI leg 2.5 to 4.9 min (47 green), the full
       # `native` GUI leg up to 14.5 min (39 green), native-hosted-gui never green (every real attempt hung 15 to 66 min).
       # Budget = max(15, 3 x the longest green run): 15 min for the split legs, 45 min for the full `native` share. The
-      # run's own deadline below fires first (60 s earlier) so the log and artifact steps (`!cancelled()`) still run.
+      # run's own deadline below fires first (90 s earlier) so the log and artifact steps (`!cancelled()`) still run.
       timeout-minutes: ${{ inputs.task == 'native' && 45 || 15 }}
       env:
         GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || 900 }}
@@ -156,22 +156,36 @@ jobs:
         fi
         selection=()
         while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/app-integration-args.txt"
-        # The deadline is what is left of the step budget minus 60 s (SECONDS counts from the start of this step). A hung
-        # XCTest run is killed by SIGALRM (exit 142) and reported as an infrastructure hang, never as a failed test.
-        deadline=$((GUI_STEP_BUDGET_S - 60 - SECONDS))
-        [ "$deadline" -ge 120 ] || deadline=120
+        # Budget guard (macrevc-1485-1). The deadline is derived from the step budget: what is left of it (SECONDS counts from
+        # the start of this step) minus a 90 s margin for stopping the run, the share check and the log upload, so the
+        # infrastructure report always comes before the Actions cutoff. When the build and the listing already used the
+        # budget there is no time to run tests: that is reported the same way instead of starting a run that cannot finish.
+        deadline=$((GUI_STEP_BUDGET_S - 90 - SECONDS))
+        if [ "$deadline" -lt 60 ]; then
+          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung before its tests started: build and listing used ${SECONDS}s of the ${GUI_STEP_BUDGET_S}s step budget; this is a runner hang, not a test failure; rerun once"
+          exit 1
+        fi
+        # gui-watchdog.pl runs swift test in its own process group and stops the whole group (xctest included) at the
+        # deadline, status 142; any other status is the real test result and is never reported as infrastructure.
         set +e
-        perl -e 'alarm shift; exec @ARGV' "$deadline" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
+        perl desktop/native/tools/ci/gui-watchdog.pl "$deadline" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
         status=${PIPESTATUS[0]}
         set -e
         if [ "$status" -eq 142 ]; then
-          pkill -f xctest || true
-          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung and was stopped after ${deadline}s (the log above ends at the last test that ran); this is a runner/window-server hang, not a test failure; rerun once"
+          echo "::error title=infrastructure: GUI leg hang::infrastructure: the $LEG GUI leg hung and was stopped after ${deadline}s (the uploaded gui-leg-log artifact ends at the last test that ran); this is a runner/window-server hang, not a test failure; rerun once"
           exit 1
         fi
         [ "$status" -eq 0 ] || exit "$status"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
         python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log"
+    - name: Keep the GUI leg test log
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: gui-leg-log-${{ inputs.task }}-${{ inputs.os }}
+        path: ${{ runner.temp }}/app-integration-*.log
+        if-no-files-found: ignore
+        retention-days: 3
     - name: Dock native resource and instrument checks (neutral inputs)
       if: ${{ !cancelled() && inputs.task != 'native-owner-gui' }}
       run: swift run --package-path desktop/native --skip-build ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"

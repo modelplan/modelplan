@@ -51,6 +51,14 @@ STRING_RE = re.compile(r'#+"""[\s\S]*?"""#+|"""[\s\S]*?"""|#+"(?:[^"\n]|"(?!#))*
 TEST_FUNC_RE = re.compile(r"(?:^|[;\n{}])\s*((?:@[\w.]+(?:\([^)]*\))?\s*)*)((?:\w+[ \t]+)*)func\s+(test\w*)\s*\(\s*\)")
 
 
+def hosted_disabled(manifest: dict) -> bool:
+    """Manifest switch: "hostedGuiLeg": "disabled" means the owner GUI leg carries the whole GUI share."""
+    value = manifest.get("hostedGuiLeg")
+    if value not in (None, "disabled"):
+        raise PartitionError(f'hostedGuiLeg must be absent or "disabled", not {value!r}')
+    return value == "disabled"
+
+
 def load_manifest(path: Path = MANIFEST) -> dict:
     manifest = json.loads(path.read_text())
     if manifest.get("schemaVersion") != 1:
@@ -106,6 +114,10 @@ def file_problems(text: str, manifest: dict) -> list[str]:
 
 def check(root: Path, manifest: dict) -> list[str]:
     errors: list[str] = []
+    try:
+        hosted_disabled(manifest)
+    except PartitionError as error:
+        errors.append(str(error))
     for key, pkg in manifest["packages"].items():
         classes = source_classes(root, pkg)
         headless = pkg["headless"]
@@ -263,9 +275,13 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     return narrowed, keep, summary
 
 
-def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) -> tuple[list[str], list[str], dict]:
+def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
+         hosted_disabled: bool = False) -> tuple[list[str], list[str], dict]:
+    """The leg's arguments and expected tests. hosted_disabled (manifest "hostedGuiLeg": "disabled"): the hosted GUI leg
+    runs nothing, so the owner-gui leg takes the WHOLE GUI share (ownerGui plus the window-server classes the hosted leg
+    used to run) and no class is left unrun."""
     if only is not None:
-        return narrow(pkg, *plan(pkg, listed, leg), only)
+        return narrow(pkg, *plan(pkg, listed, leg, hosted_disabled=hosted_disabled), only)
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
@@ -286,6 +302,10 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
         return args, (expected_headless if leg == "headless" else expected_gui), summary
+    if hosted_disabled:
+        if leg == "hosted-gui":
+            raise PartitionError("the hosted GUI leg is disabled in the manifest (hostedGuiLeg); it plans no tests")
+        return args + ["--skip", selector], expected_gui, {**summary, "hosted-gui": 0, "owner-gui": len(expected_gui)}
     owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":
@@ -368,7 +388,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise PartitionError("--static takes the whole headless share; --only narrows a swift test list")
             args, expected, summary = plan_static(pkg, listed, ns.leg)
         else:
-            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
+            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only),
+                                           hosted_disabled=hosted_disabled(manifest))
         if ns.command == "plan":
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))

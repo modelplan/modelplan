@@ -160,6 +160,31 @@ class OwnerGuiTests(unittest.TestCase):
         self.assertEqual(hosted, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/", "--skip", r"^Mod\.(Window)/"])
         self.assertEqual(owner, ["--skip", "GeneratedPortTests", "--filter", r"^Mod\.(Window)/"])
 
+    def test_a_disabled_hosted_leg_leaves_no_gui_class_unrun(self):
+        """Review macrevc-1485-6: while the hosted leg runs nothing, the owner leg takes the whole GUI share."""
+        _, gui, _ = partition.plan(OWNER, LISTED, "gui")
+        args, owner, summary = partition.plan(OWNER, LISTED, "owner-gui", hosted_disabled=True)
+        _, headless, _ = partition.plan(OWNER, LISTED, "headless")
+        self.assertEqual(owner, gui)
+        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC", "Mod.Window/testHostedOnly"])
+        self.assertEqual(sorted(owner + headless), sorted(i for i in LISTED if "GeneratedPortTests" not in i))
+        self.assertEqual(args, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/"])
+        self.assertEqual((summary["owner-gui"], summary["hosted-gui"]), (3, 0))
+        # without the switch the owner leg still runs only the ownerGui classes
+        self.assertEqual(partition.plan(OWNER, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+
+    def test_a_disabled_hosted_leg_plans_nothing_and_a_narrowed_run_keeps_the_hosted_classes(self):
+        with self.assertRaises(partition.PartitionError):
+            partition.plan(OWNER, LISTED, "hosted-gui", hosted_disabled=True)
+        _, owner, _ = partition.plan(OWNER, LISTED, "owner-gui", only=["FastLater"], hosted_disabled=True)
+        self.assertEqual(owner, ["Mod.FastLater/testB"])
+
+    def test_the_repository_manifest_disables_the_hosted_leg_and_validates_the_switch(self):
+        self.assertTrue(partition.hosted_disabled(MANIFEST))
+        self.assertFalse(partition.hosted_disabled({}))
+        with self.assertRaises(partition.PartitionError):
+            partition.hosted_disabled({"hostedGuiLeg": "off"})
+
     def test_no_owner_list_means_no_owner_leg(self):
         with self.assertRaises(partition.PartitionError):
             partition.plan(PKG, LISTED, "owner-gui")

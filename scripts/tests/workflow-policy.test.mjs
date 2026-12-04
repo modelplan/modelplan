@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
-import { stepRunHash, stepTimeoutProblems } from "../workflow-policy.mjs";
+import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1203,27 +1203,72 @@ test("a swift test step in a macOS job needs timeout-minutes", () => {
   assert.equal(stepTimeoutProblems({ jobs: { a: { "runs-on": "self-hosted", strategy: { matrix: { os: ["macos-latest"] } }, steps: [{ name: "T", run: "xcodebuild -scheme X test" }] } } }, "w.yml").length, 1);
 });
 
+test("a continued xcodebuild or swift test command is seen (macrevc-1485-2)", () => {
+  const doc = (run, extra = {}) => ({ jobs: { a: { "runs-on": "macos-15", steps: [{ name: "T", run, ...extra }] } } });
+  const continued = "xcodebuild -scheme X \\\n  -destination 'platform=macOS' \\\n  test";
+  assert.equal(stepTimeoutProblems(doc(continued), "w.yml").length, 1, "multiline xcodebuild test without a timeout is rejected");
+  assert.deepEqual(stepTimeoutProblems(doc(continued, { "timeout-minutes": 10 }), "w.yml"), [], "the same step with a timeout passes");
+  assert.equal(stepTimeoutProblems(doc("swift \\\n  test --jobs 2"), "w.yml").length, 1);
+  assert.deepEqual(stepTimeoutProblems(doc("xcodebuild -scheme X \\\n  build"), "w.yml"), [], "build-only stays green");
+  assert.deepEqual(stepTimeoutProblems(doc("xcodebuild -scheme X build-for-testing"), "w.yml"), [], "build-for-testing is a build");
+  // through the real YAML parser
+  const parsed = parseWorkflowYaml("jobs:\n  a:\n    runs-on: macos-15\n    steps:\n      - name: T\n        run: |\n          xcodebuild -scheme X \\\n            test\n");
+  if (parsed.doc) assert.equal(stepTimeoutProblems(parsed.doc, "w.yml").length, 1);
+});
+
 test("swift test list, build-only steps and non-macOS jobs are not flagged", () => {
   const doc = { jobs: { a: { "runs-on": "macos-15", steps: [{ run: "swift test list --skip-build" }, { run: "swift build --build-tests" }] }, b: { "runs-on": "ubuntu-24.04", steps: [{ run: "swift test" }] } } };
   assert.deepEqual(stepTimeoutProblems(doc, "w.yml"), []);
 });
 
-test("the baseline spares only an unchanged step: an edited run text needs a timeout", () => {
-  const baseline = { "w.yml::Tests": stepRunHash("swift test --package-path x") };
-  assert.deepEqual(stepTimeoutProblems(stepsDoc({}), "w.yml", baseline), []);
-  const edited = stepsDoc({ run: "swift test --package-path x --jobs 2" });
-  assert.equal(stepTimeoutProblems(edited, "w.yml", baseline).length, 1);
-  assert.equal(stepTimeoutProblems(stepsDoc({ name: "New tests" }), "w.yml", baseline).length, 1);
+test("the baseline spares only the unchanged step of its own job; copies and edits need a timeout (macrevc-1485-3)", () => {
+  const baseline = { "w.yml::a::Tests": stepRunHash("swift test --package-path x") };
+  assert.deepEqual(stepTimeoutProblems(stepsDoc({}), "w.yml", baseline), [], "the original passes");
+  assert.equal(stepTimeoutProblems(stepsDoc({ run: "swift test --package-path x --jobs 2" }), "w.yml", baseline).length, 1, "edited run text");
+  assert.equal(stepTimeoutProblems(stepsDoc({ name: "New tests" }), "w.yml", baseline).length, 1, "new name");
+  const step = { name: "Tests", run: "swift test --package-path x" };
+  const copiedJob = { jobs: { a: { "runs-on": "macos-15", steps: [step] }, b: { "runs-on": "macos-15", steps: [{ ...step }] } } };
+  const jobProblems = stepTimeoutProblems(copiedJob, "w.yml", baseline);
+  assert.equal(jobProblems.length, 1, "an exact copy in a new job needs its own timeout");
+  assert.match(jobProblems[0], /job b/);
+  const twice = { jobs: { a: { "runs-on": "macos-15", steps: [step, { ...step }] } } };
+  assert.equal(stepTimeoutProblems(twice, "w.yml", baseline).length, 1, "a second copy in the same job too");
 });
 
-test("the trusted-mac GUI leg step has a budgeted timeout and reports a hang as infrastructure", () => {
+test("the repository baseline matches the workflows: every listed step still exists unchanged", () => {
+  const baseline = JSON.parse(fs.readFileSync(new URL("../step-timeout-baseline.json", import.meta.url), "utf8"));
+  const found = new Map();
+  for (const f of fs.readdirSync(new URL("../../.github/workflows/", import.meta.url)).filter((x) => /\.ya?ml$/.test(x))) {
+    const parsed = parseWorkflowYaml(fs.readFileSync(new URL(`../../.github/workflows/${f}`, import.meta.url), "utf8"));
+    if (!parsed.doc) return;
+    for (const s of stepsNeedingTimeout(parsed.doc, `.github/workflows/${f}`)) found.set(s.key, s.hash);
+  }
+  assert.deepEqual(Object.fromEntries(found), baseline, "no stale entries, no unlisted step without a timeout");
+});
+
+test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports a hang as infrastructure", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const parsed = parseWorkflowYaml(text);
   if (!parsed.doc) return;
-  const step = parsed.doc.jobs.native.steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
+  const steps = parsed.doc.jobs.native.steps;
+  const step = steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
   assert.match(String(step["timeout-minutes"]), /native.*45.*15/);
   assert.match(step.env.GUI_STEP_BUDGET_S, /2700.*900/);
-  assert.match(step.run, /alarm shift/);
-  assert.match(step.run, /::error title=infrastructure: GUI leg hang::infrastructure:/);
+  assert.match(step.run, /deadline=\$\(\(GUI_STEP_BUDGET_S - 90 - SECONDS\)\)/, "derived from the budget");
+  assert.doesNotMatch(step.run, /deadline=120/, "no fixed floor that can outlast the Actions budget");
+  assert.match(step.run, /gui-watchdog\.pl "\$deadline" swift test/, "the watchdog stops the whole process group");
+  assert.match(step.run, /::error title=infrastructure: GUI leg hang::infrastructure: the \$LEG GUI leg hung and was stopped/);
+  assert.match(step.run, /GUI leg hung before its tests started/, "a spent budget is reported before a run that cannot finish");
   assert.deepEqual(stepTimeoutProblems(parsed.doc, ".github/workflows/trusted-mac.yml", {}).filter((p) => /GUI leg/.test(p)), []);
+  const upload = steps[steps.indexOf(step) + 1];
+  assert.equal(upload.uses, "actions/upload-artifact@v4");
+  assert.match(upload.if, /!cancelled\(\)/);
+  assert.match(upload.with.path, /app-integration-\*\.log/, "the GUI test log is uploaded even after a failure");
+});
+
+test("the repository manifest disables the hosted GUI leg exactly as the workflow skips it", () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const skipped = text.includes('if [ "$LEG" = hosted-gui ]; then');
+  assert.equal(manifest.hostedGuiLeg === "disabled", skipped, "the workflow skip and the manifest switch go together, so the owner leg carries the whole GUI share");
 });

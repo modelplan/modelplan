@@ -2079,6 +2079,16 @@ test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its reco
   assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
 });
 
+test("hosted GUI leg disabled: the gate counts no class as skippable and reads the repository manifest that way (macrevb-1485-6)", () => {
+  assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
+  assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
+  const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  assert.equal(R.ownerGuiList(real), null);
+  const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
+  const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "a hosted-only run no longer covers the GUI classes");
+});
+
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
   const waiting = evalGui();
   assert.equal(waiting.state, R.PENDING);

@@ -750,24 +750,34 @@ export function prCancelProblems(text) {
 // Step timeouts (CI hang review 2026-12-04: the hosted GUI leg hung 15 to 66 min with no step limit). In a macOS job
 // every step that runs `swift test` or `xcodebuild ... test` carries its own `timeout-minutes`, so a hung XCTest run
 // fails fast and the retry-once path can take it. The rule applies to new or changed steps only: a step without a
-// timeout is accepted while its run text still hashes to the entry in scripts/step-timeout-baseline.json (key
-// "<workflow path>::<step name>"); editing such a step, or adding a new one, needs a timeout.
+// timeout is accepted while its run text still hashes to the entry in scripts/step-timeout-baseline.json, keyed by
+// "<workflow path>::<job>::<step name>" (a second step of one name in the same job gets "#2", "#3"), so an exact copy in a
+// new job, or a second copy in the same job, is a new step and needs its own timeout. Shell line continuations are
+// joined before matching, so `xcodebuild ... \\\n test` is seen.
 const TEST_RUN = /\bswift\s+test\b(?!\s+list\b)|\bxcodebuild\b[^\n]*\btest\b/;
 const MACOS_JOB = /macos|ARM64|modelplan-mac/i;
 export function stepRunHash(run) {
   return createHash("sha256").update(String(run).trim()).digest("hex").slice(0, 16);
 }
-export function stepTimeoutProblems(doc, path, baseline = {}) {
-  const problems = [];
+const joinContinuations = (run) => String(run).replace(/\\\r?\n\s*/g, " ");
+export function stepsNeedingTimeout(doc, path) {
+  const found = [];
   for (const [jobName, job] of Object.entries(doc?.jobs ?? {})) {
     if (!job || typeof job !== "object" || !MACOS_JOB.test(JSON.stringify([job["runs-on"], job.strategy]))) continue;
+    const seen = new Map();
     for (const [i, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+      const name = step?.name ?? `#${i + 1}`;
+      const nth = (seen.get(name) ?? 0) + 1;
+      seen.set(name, nth);
       const run = typeof step?.run === "string" ? step.run : "";
-      if (!TEST_RUN.test(run) || step["timeout-minutes"] !== undefined) continue;
-      const name = step.name ?? `#${i + 1}`;
-      if (baseline[`${path}::${name}`] === stepRunHash(run)) continue;
-      problems.push(`${path} job ${jobName}: step "${name}" runs swift test / xcodebuild test in a macOS job without timeout-minutes`);
+      if (!TEST_RUN.test(joinContinuations(run)) || step["timeout-minutes"] !== undefined) continue;
+      found.push({ key: `${path}::${jobName}::${name}${nth > 1 ? `#${nth}` : ""}`, job: jobName, name, hash: stepRunHash(run) });
     }
   }
-  return problems;
+  return found;
+}
+export function stepTimeoutProblems(doc, path, baseline = {}) {
+  return stepsNeedingTimeout(doc, path)
+    .filter((s) => baseline[s.key] !== s.hash)
+    .map((s) => `${path} job ${s.job}: step "${s.name}" runs swift test / xcodebuild test in a macOS job without timeout-minutes`);
 }
