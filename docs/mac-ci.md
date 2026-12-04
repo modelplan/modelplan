@@ -147,7 +147,7 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
+answers there. D528 (owner, 2026-12-01) shrinks that list: the hosted GUI leg creates a temporary unlocked keychain (default for the job, deleted afterwards) so Keychain access raises no dialog, and a class moves to the hosted leg once it passes two runs in a row there. `D41KeychainJourneyTests` is the first one moved. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
 dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends

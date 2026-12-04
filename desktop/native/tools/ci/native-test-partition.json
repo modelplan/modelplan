@@ -111,7 +111,6 @@
         "WP15WidgetCardStateTests"
       ],
       "ownerGui": [
-        "D41KeychainJourneyTests",
         "DockAccessibilityFrameTests"
       ],
       "allowedSkips": {

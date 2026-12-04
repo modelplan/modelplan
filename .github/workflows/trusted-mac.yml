@@ -125,6 +125,42 @@ jobs:
         fi
         echo "GUI_ONLY=$scope" >> "$GITHUB_ENV"
         echo "GUI test selection: $scope" | tee -a "$GITHUB_STEP_SUMMARY"
+    - name: Prepare a temporary unlocked keychain (D528, hosted GUI leg only)
+      if: ${{ inputs.task == 'native-hosted-gui' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        # A hosted runner has no logged-in keychain that a test binary may use silently. Give this job its own throwaway
+        # one: unlocked, no auto-lock, default for the user, holding one synthetic item whose partition list is opened to
+        # Apple tools, so a SecItem read by the test consumer never raises the "allow access" dialog nobody can answer.
+        # Only this keychain and a made-up credential are touched; the login keychain is never read or changed here.
+        keychain="$RUNNER_TEMP/modelplan-ci-gui.keychain-db"
+        service="modelplan-ci-synthetic-$GITHUB_RUN_ID"
+        password="$(uuidgen)"
+        echo "::add-mask::$password"
+        # Register the path before anything is created so the cleanup step always knows what to delete.
+        echo "MODELPLAN_CI_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+        consumer="$(xcrun --find xctest)"
+        security create-keychain -p "$password" "$keychain"
+        security set-keychain-settings "$keychain"
+        security unlock-keychain -p "$password" "$keychain"
+        security list-keychains -d user -s "$keychain"
+        security default-keychain -d user -s "$keychain"
+        # The synthetic item comes first: a partition list can only be set on an item that exists. -T trusts the test
+        # consumer's own path; the partition list then admits Apple-signed tools such as xctest and swift-test helpers.
+        security add-generic-password -a modelplan-ci -s "$service" -w "synthetic-$(uuidgen)" -T "$consumer" -T /usr/bin/security "$keychain"
+        security set-generic-password-partition-list -S apple-tool:,apple: -a modelplan-ci -s "$service" -k "$password" "$keychain" >/dev/null
+        # Prove the grant works before any test relies on it: a read with no terminal and no way to answer a dialog
+        # must return the value at once. A hang past 20 s means a dialog is waiting, which fails setup.
+        ( security find-generic-password -a modelplan-ci -s "$service" -w "$keychain" </dev/null >/dev/null ) & reader=$!
+        ( sleep 20; kill "$reader" 2>/dev/null ) & timer=$!
+        if ! wait "$reader"; then
+          kill "$timer" 2>/dev/null || true
+          echo "::error::the synthetic keychain item could not be read without a prompt; the hosted GUI leg would hang on a dialog"
+          exit 1
+        fi
+        kill "$timer" 2>/dev/null || true
+        echo "Temporary keychain ready: synthetic item readable without a prompt; consumer $consumer" | tee -a "$GITHUB_STEP_SUMMARY"
     - name: App integration tests, GUI leg (window-server classes; the rest run in native-headless)
       shell: bash
       run: |
@@ -145,6 +181,22 @@ jobs:
         swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-$LEG.log"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
         python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log"
+    - name: Delete the temporary keychain
+      if: ${{ always() && inputs.task == 'native-hosted-gui' }}
+      shell: bash
+      run: |
+        set -uo pipefail
+        # Runs even when setup failed half way (the path is registered before creation). Any failure here is a failure.
+        keychain="$RUNNER_TEMP/modelplan-ci-gui.keychain-db"
+        login="$HOME/Library/Keychains/login.keychain-db"
+        failed=0
+        security default-keychain -d user -s "$login" || { echo "::error::could not restore the default keychain"; failed=1; }
+        security list-keychains -d user -s "$login" || { echo "::error::could not restore the keychain search list"; failed=1; }
+        if [ -e "$keychain" ]; then
+          security delete-keychain "$keychain" || true
+          if [ -e "$keychain" ]; then echo "::error::the temporary keychain still exists after delete-keychain"; failed=1; fi
+        fi
+        exit "$failed"
     - name: Dock native resource and instrument checks (neutral inputs)
       if: ${{ !cancelled() && inputs.task != 'native-owner-gui' }}
       run: swift run --package-path desktop/native --skip-build ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"
