@@ -189,4 +189,23 @@ import XCTest
     let pulled = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
+
+  /// b9-owner-81: opening an already shown detached cockpit while the app is inactive (menu bar icon, card rocket, menu
+  /// item) activates the app, so the window comes in front of the other app's windows like the widget's ignition does.
+  func testOpenOfShownDetachedCockpitActivatesInactiveApp() throws {
+    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
+    let session = CockpitShellSession(); session.detached = true
+    let page = try page(session: session, click: nil)
+    defer { page.discard() }
+    var active = false, activations = 0
+    page.verificationApplicationActive = { active }
+    page.verificationActivateApplication = { active = true; activations += 1 }
+    page.prewarm(); detachSyntheticLoad(page)
+    page.open()
+    active = false; activations = 0
+    page.open()
+    XCTAssertEqual(activations, 1, "a second open of the shown detached cockpit activates the inactive app")
+    page.open()
+    XCTAssertEqual(activations, 1, "already active: nothing more")
+  }
 }

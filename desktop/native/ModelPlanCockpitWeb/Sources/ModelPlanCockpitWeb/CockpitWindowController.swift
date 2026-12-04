@@ -882,6 +882,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
     panel.alphaValue = 1
+    // b9-owner-81: an open of a detached cockpit that is already shown (card rocket, menu item, shortcut, icon) activates
+    // the app like presentDetached does; ordering a normal-level window front of an inactive app leaves it under the
+    // front app's windows. Not while the user is switching away (Command held).
+    if shellSession.detached, !applicationIsActive, !commandKeyHeld, !putBackActivation.userSwitching { activateApplication() }
     bringToFront(panel)
     timing(transitionTiming.openStage("window-visible"))
     // A re-open during the fade-in sets full alpha above, which ends that entrance now (its own completion is then a
