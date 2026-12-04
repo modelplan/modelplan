@@ -1,1 +1,1 @@
-The lever cards follow the selected period: pinned models first, then the models used in 今天, 7天 or 30天 by most use, and a model with no use in that period last.
+The lever cards follow the selected period (Today, 7 days or 30 days): pinned models first, then models by their use in that period, and a model with no use in that period last.
