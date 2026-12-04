@@ -85,7 +85,7 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
     /// pressing that row's own button (the action the view runs for `.restartTool`) quits the running app, waits for it to exit
     /// and opens it again; an app that is not running is opened; one that will not quit is never reopened and the row says so.
     /// Only the app lookup and the quit/open operations are fakes; disconnecting the `.restartTool` case from the view fails this.
-    func testPressingTheSettingsRestartButtonQuitsAndReopensAntigravity() async throws {
+    @MainActor func testPressingTheSettingsRestartButtonQuitsAndReopensAntigravity() async throws {
         let app = URL(fileURLWithPath: "/Applications/Antigravity.app")
         for (running, exits, expected, notice) in [
             (true, true, ["running? Antigravity.app", "quit Antigravity.app", "wait 10s", "open Antigravity.app"], nil),
