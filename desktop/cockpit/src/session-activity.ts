@@ -43,6 +43,29 @@ export function accountWorkingUntil(account:Pick<Account,'subscriptionRef'|'valu
  return until;
 }
 
+// b9-owner-80: a fader's session lamp follows the same verdict. For each working account with no bound running session
+// row, the lamp goes to the fader of the model with that subscription's latest activity (its newest session row), or, when
+// no such model has a fader linked to the account, to every fader linked to it. Returns fader id -> subscription refs.
+export function workingLampFaders(data:WireCockpitData,now:number,faders:ReadonlyArray<{readonly id:string;readonly accounts:readonly string[]}>):Map<string,string[]> {
+ const out=new Map<string,string[]>();
+ const sessions=[...(data.details?.sessions??[]),...(data.details?.recentSessions??[])];
+ for(const row of data.projection.rows)for(const account of row.accounts){
+  const ref=account.subscriptionRef;
+  if(!ref||accountWorkingUntil(account,now)===null)continue;
+  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref))continue;
+  let model:string|null=null,latest=-Infinity;
+  for(const s of sessions){
+   if(s.subscriptionRef!==ref||!s.model||s.model==='unknown')continue;
+   const at=Date.parse(s.lastObservedAt);
+   if(Number.isFinite(at)&&at<=now+60_000&&at>latest){latest=at;model=s.model;}
+  }
+  const linked=faders.filter(f=>f.accounts.includes(ref));
+  const targets=model&&linked.some(f=>f.id===model)?linked.filter(f=>f.id===model):linked;
+  for(const f of targets)out.set(f.id,[...(out.get(f.id)??[]),ref]);
+ }
+ return out;
+}
+
 export function nextSessionActivityDeadline(data:WireCockpitData,now:number):number {
  const until=workingDeadlines(data);
  let next=Infinity;

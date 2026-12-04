@@ -13,6 +13,7 @@ import type {WireCockpitData,WireAccount,WireRow} from '../generated/wire.js';
 import {cockpitMembers,hasHiddenMembers} from './members.js';
 import {memberModelList} from './plan-models.js';
 import {INITIAL_RANGE,isCockpitRange,nextCockpitRange,type CockpitRange} from './range.js';
+import {workingLampFaders} from './session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
 import {cautionItems} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText} from './prototype-data-adapter.js';
@@ -123,6 +124,8 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  function faderInput(){
   const input=record(details.publication);if(!input||!Array.isArray(input.faders)||!Array.isArray(input.accounts))return {accounts:[],faders:[]};
   const accountIds=new Map<string,string>(),scopeBindings=new Map<string,string[]>();
+  // b9-owner-80: the widget ring's verdict lights the lamp of the working account's latest model when no bound session does.
+  const workingLamps=data?workingLampFaders(data,renderedNow||Date.now(),input.faders.flatMap(v=>{const f=record(v);return f&&typeof f.id==='string'?[{id:f.id,accounts:Array.isArray(f.accounts)?f.accounts.filter((a):a is string=>typeof a==='string'):[]}]:[];})):new Map<string,string[]>();
   // macrevb-1352-2: a verified recorded session of the last seven days (its own subscriptionRef, a shown member) keeps its
   // model in that subscription's scope after it leaves the live list; it adds scope membership only, never a lamp.
   const recordedBound=(id:string)=>{const now=renderedNow||Date.now();return (data?.details?.recentSessions??[]).flatMap(x=>{const at=Date.parse(x.lastObservedAt);return id&&x.model===id&&x.subscriptionRef&&accountIds.has(x.subscriptionRef)&&Number.isFinite(at)&&at<=now+60_000&&now-at<=7*86_400_000?[accountIds.get(x.subscriptionRef)!]:[];});};const accounts=input.accounts.slice(0,100).flatMap((v,i)=>{const a=record(v);if(!a||typeof a.id!=='string')return [];const id='a'+i;accountIds.set(a.id,id);return [{id,colour:typeof a.colour==='string'&&/^#[a-f0-9]{6}$/i.test(a.colour)?a.colour:null}];});
@@ -144,8 +147,9 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
    const fresh=picked.current!==null&&samples.some(x=>x.effort&&Number.isFinite(x.at)&&x.at<=now+60_000&&now-x.at<=CURRENT_WINDOW_MS),recEffort=effort(f.recordedEffort)||null;
    const current=fresh||unlisted?picked.current:recEffort,fast=fresh?(samples.filter(x=>x.effort===current&&Number.isFinite(x.at)&&x.at<=now+60_000&&now-x.at<=CURRENT_WINDOW_MS).sort((x,y)=>y.at-x.at)[0]?.fast??null):(typeof f.recordedFast==='boolean'?f.recordedFast:null),tier=record(f.tier),speed=number(tier?.speed),cost=number(tier?.cost),harness=safeText(tier?.harness),otherEntries:Record<string,number>={};for(const x of sessions.slice(1))if(x.effort)otherEntries[x.effort]=(otherEntries[x.effort]??0)+1;
    const links=Array.isArray(f.accounts)?f.accounts.flatMap(v=>typeof v==='string'&&accountIds.has(v)?[accountIds.get(v)!]:[]):[];
+   const verdictLamps=(workingLamps.get(safeText(f.id))??[]).flatMap(ref=>accountIds.has(ref)&&!lamps.some(l=>l.active&&l.sub===accountIds.get(ref))?[{sub:accountIds.get(ref)!,active:true}]:[]);
    scopeBindings.set('model'+i,[...new Set([...boundAccounts,...recordedBound(safeText(f.id))])]);
-   return [{id:'model'+i,unlisted,sourceId:safeText(f.id),...use7(safeText(f.id)),name:safeText(f.name)||safeText(f.short),short:safeText(f.name)?shortLabel(safeText(f.name)):safeText(f.short),rec:rec??'',e:rows,pinned:pins.includes(safeText(f.id))||(f.pinned===true&&!unpinned.has(safeText(f.id))),live:sessions.length>0,lamps,current,currentFast:fast===true,others:otherEntries,notable:picked.notable,...cardInput(sourceId,f.use),tier:speed!==null&&harness?{harness,speed,cost,...(tier?.taskTimeUnknown===true?{taskTimeUnknown:true as const}:{})}:null,accounts:links,sessions}];});
+   return [{id:'model'+i,unlisted,sourceId:safeText(f.id),...use7(safeText(f.id)),name:safeText(f.name)||safeText(f.short),short:safeText(f.name)?shortLabel(safeText(f.name)):safeText(f.short),rec:rec??'',e:rows,pinned:pins.includes(safeText(f.id))||(f.pinned===true&&!unpinned.has(safeText(f.id))),live:sessions.length>0,lamps:[...lamps,...verdictLamps],current,currentFast:fast===true,others:otherEntries,notable:picked.notable,...cardInput(sourceId,f.use),tier:speed!==null&&harness?{harness,speed,cost,...(tier?.taskTimeUnknown===true?{taskTimeUnknown:true as const}:{})}:null,accounts:links,sessions}];});
   // G3-110: a subscription scope keeps that subscription's faders (study core.js faders()/scopePools); before the D123 cap.
   const scopeMember=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)??null,scopeAccount=scopeMember?accountIds.get(scopeMember.key)??null:null;
   const members=new Set(scopedFaders(faders.map(f=>({id:f.id,accounts:f.accounts,sessions:(scopeBindings.get(f.id)??[]).map(sub=>({sub}))})),scopeAccount).map(f=>f.id));
