@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
+	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -551,8 +553,11 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		reported = append(reported, m.Model.Model)
 		if slug := antigravityLabelSlug(m.Label); slug != "" {
 			reported = append(reported, slug)
+			if variant := antigravityEffortVariant(m.Label, slug); variant != "" {
+				reported = append(reported, variant)
+			}
 		}
-		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
+		if slug, ok := modelid.ToolAlias("native:antigravity", m.Model.Model); ok {
 			reported = append(reported, slug)
 		}
 	}
@@ -575,9 +580,10 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		used := 100 * (1 - *remaining)
 		w := Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
 		// A22: each per-model quota is scoped to its model and named on the row (one quota per model, as Antigravity
-		// and Token Monitor list them), never two "Other limit" rows. Only a reviewed enum (antigravityEnumSlugs) names
+		// and Token Monitor list them), never two "Other limit" rows. Only a reviewed enum (modelid.ToolAlias) names
 		// it; the picker label is vendor text and never becomes a label (macrevb-1407-5).
-		slugs = append(slugs, antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))])
+		enumSlug, _ := modelid.ToolAlias("native:antigravity", m.Model.Model)
+		slugs = append(slugs, enumSlug)
 		e.Windows = append(e.Windows, w)
 	}
 	for i, name := range antigravityWindowNames(slugs) {
@@ -661,9 +667,6 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 	return nil
 }
 
-// antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
-// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
-// name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
 // antigravityWindowNames gives each per-model quota of one reading its own label, whatever the order. A slug the
 // rows vocabulary reviews keeps its fixed label (rows.ScopeLabel, e.g. "gemini-2.5-flash" Flash), reserved first so
 // no other quota can take it (macrevb-1407-4); a reviewed enum's slug gives its model word; a model without a reviewed
@@ -722,35 +725,45 @@ func antigravityScopeName(slug string, used map[string]bool) string {
 	return name
 }
 
+// antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
+// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Any provider name is kept
+// (D541, replacing the b8-owner-15 gemini-/claude-/gpt- rule) once it passes the display sanitiser: letters, digits,
+// spaces, dots, hyphens and parentheses, 48 characters at most. Paths, e-mails, key-like words and long text are never
+// stored; the model enum beside the label stays opaque.
 func antigravityLabelSlug(label string) string {
-	base := strings.ToLower(strings.TrimSpace(label))
+	base := strings.TrimSpace(label)
 	if i := strings.Index(base, "("); i >= 0 {
 		base = strings.TrimSpace(base[:i])
 	}
-	slug := strings.Join(strings.Fields(base), "-")
-	if !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") && !strings.HasPrefix(slug, "gpt-") {
+	name, ok := modeldisplay.Display(base)
+	if !ok {
 		return ""
 	}
+	slug := strings.Join(strings.Fields(strings.ToLower(name)), "-")
 	if !reportedSlug.MatchString(slug) {
 		return ""
 	}
 	return slug
 }
 
-// antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
-// ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
-// table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
-// opaque and adds nothing.
-var antigravityEnumSlugs = map[string]string{
-	"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
-	"model_placeholder_m298": "gemini-3.7-flash-high", "model_placeholder_m299": "gemini-3.7-flash-medium", "model_placeholder_m300": "gemini-3.7-flash-low",
-	"model_placeholder_m71": "gemini-3.6-flash-high", "model_placeholder_m72": "gemini-3.6-flash-medium", "model_placeholder_m73": "gemini-3.6-flash-low",
-	"model_placeholder_m417": "gemini-4-argon", "model_placeholder_m418": "gemini-4-argon", "model_placeholder_m419": "gemini-4-argon",
-	"model_placeholder_m402": "claude-opus-5-5", "model_placeholder_m50": "gemini-3.1-flash-lite",
-	"model_placeholder_m26": "claude-opus-4-6", "model_placeholder_m35": "claude-sonnet-4-6",
-	"model_placeholder_m36": "gemini-3.1-pro", "model_placeholder_m37": "gemini-3.1-pro", "model_placeholder_m16": "gemini-3.1-pro",
-	"model_placeholder_m18": "gemini-3-flash-preview", "model_placeholder_m84": "gemini-3-flash-preview", "model_placeholder_m47": "gemini-3-flash-preview",
-	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
-	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
-	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
+// antigravityEffortVariant names the effort variant of a Gemini Flash label, "Gemini 3.8 Flash (High)" ->
+// gemini-3.8-flash-high, as ccusage's gemini_flash_effort_variant does. Only Flash labels carry an effort level in
+// their parenthesis (a Pro "(Thinking)" is a mode, not a variant), and only a known level is kept.
+func antigravityEffortVariant(label, slug string) string {
+	if !strings.HasPrefix(slug, "gemini-") || !strings.HasSuffix(slug, "-flash") {
+		return ""
+	}
+	open := strings.Index(label, "(")
+	if open < 0 || !strings.HasSuffix(strings.TrimSpace(label), ")") {
+		return ""
+	}
+	level := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label[open+1:]), ")")))
+	switch level {
+	case "high", "medium", "low", "minimal":
+	case "extra low", "extra-low":
+		level = "extra-low"
+	default:
+		return ""
+	}
+	return slug + "-" + level
 }

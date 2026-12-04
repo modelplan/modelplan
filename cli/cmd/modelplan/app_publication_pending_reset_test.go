@@ -3,7 +3,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,5 +88,213 @@ func TestAppPublicationPendingResetLivePublication(t *testing.T) {
 		if c.wantSyncs == 0 && c.name == "checked 2 min ago" && delay != time.Minute+time.Second {
 			t.Errorf("%s: next look in %v, want the pending interval (1m1s)", c.name, delay)
 		}
+	}
+}
+
+func pendingResetFixture(t *testing.T, now time.Time) publicationFixture {
+	t.Helper()
+	return newPublicationFixture(t, func(doc map[string]json.RawMessage) {
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal(doc["data"], &data); err != nil {
+			t.Fatal(err)
+		}
+		data["resets"] = publicationJSON(t, []map[string]any{{
+			"id":          "next-reset",
+			"status":      "upstream-announced",
+			"publishedAt": now.Add(-time.Hour),
+		}})
+		doc["data"] = publicationJSON(t, data)
+	})
+}
+
+func TestAppPublicationHonorsPersistedBackoff(t *testing.T) {
+	start := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	clock := start
+	ctx := context.Background()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/publications/current.json" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(srv.Close)
+
+	st := &store.Store{Dir: t.TempDir()}
+	saveFixture(t, st, pendingResetFixture(t, start), store.State{
+		Base: srv.URL, CheckedAt: start.Add(-staleAfter - time.Minute),
+		LastAttemptAt: start.Add(-staleAfter - time.Minute), ETag: `"cached"`,
+	})
+	state := func() store.State {
+		t.Helper()
+		s, err := st.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	client, err := publication.New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Now = func() time.Time { return clock }
+	client.NoCheckDelay = true
+	client.Jitter = func() time.Duration { return 0 }
+
+	var result publication.Result
+	var syncs int
+	extendBackoff := false
+	a := &appPublication{
+		st: st, now: client.Now, subscribed: func() bool { return true }, jitter: client.Jitter,
+		sync: func(ctx context.Context) (publication.Result, error) {
+			syncs++
+			if extendBackoff {
+				// A different process can extend the deadline after pass reads the cache.
+				s := state()
+				s.NextCheckAt = clock.Add(5 * time.Minute)
+				if err := st.SaveState(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := client.Sync(ctx, false)
+			result = res
+			return res, err
+		},
+	}
+	failures := 0
+	delay := a.pass(ctx, &failures)
+	next := state().NextCheckAt
+	if !next.Equal(start.Add(time.Hour)) || hits.Load() != 1 {
+		t.Fatalf("HTTP 429 did not persist the one-hour deadline: deadline=%v requests=%d", next, hits.Load())
+	}
+	if delay != time.Hour || failures != 1 {
+		t.Errorf("after HTTP 429: delay=%v failures=%d, want 1h and 1 failure", delay, failures)
+	}
+
+	retryAt := a.retryAt
+	clock = start.Add(30 * time.Minute)
+	if delay := a.pass(ctx, &failures); delay != 30*time.Minute || syncs != 1 ||
+		failures != 1 || !a.retryAt.Equal(retryAt) {
+		t.Errorf("during backoff: delay=%v syncs=%d skipped=%v failures=%d retry=%v, want 30m, no new sync, and preserved retry",
+			delay, syncs, result.Skipped, failures, a.retryAt)
+	}
+
+	clock = next
+	extendBackoff = true
+	syncsBefore := syncs
+	if delay := a.pass(ctx, &failures); delay != 5*time.Minute || syncs != syncsBefore+1 ||
+		!result.Skipped || hits.Load() != 1 || failures != 1 || !a.retryAt.Equal(retryAt) {
+		t.Errorf("concurrent backoff: delay=%v syncs=%d skipped=%v requests=%d failures=%d retry=%v, want a real skipped sync and preserved retry",
+			delay, syncs-syncsBefore, result.Skipped, hits.Load(), failures, a.retryAt)
+	}
+
+	clock = state().NextCheckAt
+	extendBackoff = false
+	a.pass(ctx, &failures)
+	if hits.Load() != 2 || !result.NotModified || failures != 0 || !a.retryAt.IsZero() || !state().CheckedAt.Equal(clock) {
+		t.Errorf("after deadline: requests=%d result=%+v failures=%d retry=%v checked=%v",
+			hits.Load(), result, failures, a.retryAt, state().CheckedAt)
+	}
+}
+
+func TestPublicationPendingResetSchedulesDetachedSync(t *testing.T) {
+	for _, cmd := range []struct {
+		args  []string
+		input string
+	}{
+		{[]string{"statusline", "--harness", "claude-code"}, `{"model":{"id":"claude-sonnet-4-6"}}`},
+		{[]string{"advise", "--hook", "claude-code"}, `{"hook_event_name":"UserPromptSubmit"}`},
+		{[]string{"desktop", "--json"}, ""},
+	} {
+		t.Run(cmd.args[0], func(t *testing.T) {
+			_, cache := freshAppHome(t)
+			t.Setenv("MODELPLAN_READERS", "off")
+			st := &store.Store{Dir: cache}
+			now := time.Now().UTC()
+			pending, ordinary := pendingResetFixture(t, now), newPublicationFixture(t, nil)
+			for _, c := range []struct {
+				name string
+				f    publicationFixture
+				age  time.Duration
+				next time.Time
+				flag string
+				want bool
+			}{
+				{name: "pending due", f: pending, age: 4 * time.Minute, next: now.Add(-time.Minute), want: true},
+				{name: "pending due without stored deadline", f: pending, age: 4 * time.Minute, want: true},
+				{name: "pending before deadline", f: pending, age: 2 * time.Minute},
+				{name: "pending in backoff", f: pending, age: 4 * time.Minute, next: now.Add(time.Hour)},
+				{name: "ordinary fresh", f: ordinary, age: 4 * time.Minute},
+				{name: "ordinary stale", f: ordinary, age: staleAfter + time.Minute, want: true},
+				{name: "ordinary stale in backoff", f: ordinary, age: staleAfter + time.Minute, next: now.Add(time.Hour)},
+				{name: "offline", f: pending, age: 4 * time.Minute, flag: "--offline"},
+				{name: "read only", f: pending, age: 4 * time.Minute, flag: "--read-only"},
+			} {
+				if c.flag == "--read-only" && cmd.args[0] != "desktop" {
+					continue
+				}
+				t.Run(c.name, func(t *testing.T) {
+					var scheduled int
+					var launched atomic.Bool
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if !launched.Load() || r.URL.Path != "/publications/current.json" {
+							t.Errorf("unexpected request %s before scheduled sync or outside the pointer check", r.URL.Path)
+							http.NotFound(w, r)
+							return
+						}
+						w.WriteHeader(http.StatusNotModified)
+					}))
+					t.Cleanup(srv.Close)
+					checked := now.Add(-c.age)
+					saveFixture(t, st, c.f, store.State{
+						Base: srv.URL, CheckedAt: checked, LastAttemptAt: checked, NextCheckAt: c.next,
+					})
+					if _, _, err := publication.Load(st); err != nil {
+						t.Fatalf("cache fixture: %v", err)
+					}
+					old := startDetached
+					t.Cleanup(func() { startDetached = old })
+					startDetached = func(args ...string) error {
+						if !slices.Equal(args, []string{"sync", "--quiet", "--scheduled", "--base", srv.URL}) {
+							t.Fatalf("unexpected detached command %q", args)
+						}
+						scheduled++
+						client, err := publication.New(srv.URL, st, "test")
+						if err != nil {
+							t.Fatal(err)
+						}
+						client.NoCheckDelay = true
+						client.Jitter = func() time.Duration { return 0 }
+						launched.Store(true)
+						res, err := client.Sync(context.Background(), false)
+						if err != nil || !res.NotModified {
+							t.Errorf("scheduled sync did not check the pointer: result=%+v error=%v", res, err)
+						}
+						return nil
+					}
+					args := append(slices.Clone(cmd.args), "--base", srv.URL)
+					if c.flag != "" {
+						args = append(args, c.flag)
+					}
+					if code, _, stderr := consentRun(args, cmd.input); code != 0 {
+						t.Fatalf("exit code %d: %s", code, stderr)
+					}
+					want := 0
+					if c.want {
+						want = 1
+					}
+					if scheduled != want {
+						t.Errorf("scheduled %d syncs, want %d", scheduled, want)
+					}
+				})
+			}
+		})
 	}
 }

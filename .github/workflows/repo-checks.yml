@@ -80,6 +80,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: "source-policy: i18n pairs (D18)"
+        if: ${{ !cancelled() }}
+        run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
       - name: "source-policy: workflow policy tests"
         if: ${{ !cancelled() }}
         env:
@@ -109,9 +112,15 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: PR-body checker parity with the gate"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/check-pr-body.test.mjs
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
+      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/ci-ok.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs

@@ -29,7 +29,7 @@ const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;'
 // b8-owner-1: a catalogue row without a vendor key (Antigravity) is named by its tool ID, as the widget's mark is.
 const logos:Readonly<Record<string,string>>={openai:'openai-white.svg',claude:'claude-rounded.svg',cursor:'cursor.svg',copilot:'copilot.svg',kimi:'kimi-white.svg',glm:'zai-white.svg',opencode:'opencode.svg',antigravity:'antigravity.png'};
 // D417 / b8-owner-1: limit keys the engine names by what they are (ZCode's MCP allowance, Antigravity's groups).
-const namedLimitKeys=new Set(['mcp','claude_gpt','gemini_argon']);
+const namedLimitKeys=new Set(['mcp','claude_gpt','gemini_argon','kiro_credits','kiro_agentic_requests']);
 const finite=(v:number|null)=>v!==null&&Number.isFinite(v)?v:null;
 const role=(w:WireWindow)=>w.role==='session'&&w.durationSeconds===18000?'5h':w.role==='weekly'&&w.durationSeconds===604800?'week':w.role==='daily'?'day':w.role==='monthly'?'month':'other';
 const general=(w:WireWindow)=>!w.modelScope&&w.poolKey==='main'&&(w.role==='session'?(w.limitKey==='main'||w.limitKey==='five_hour'):w.role==='weekly'?(w.limitKey==='main'||w.limitKey==='weekly'):false);
@@ -39,7 +39,7 @@ const rangeCost=(detail:object):number|null=>{const usd=(detail as {estCost?:{to
 // CKP-ENG-53 (G3-156): the column's range row follows the header range. Today: the supplement's today row (tokens, average
 // speed) and its ≈cost; 7d / 30d: the subscription's history sums over its bound sources (tokens summed, speed only when one
 // source stands alone since averages need their denominators) and the ≈cost of its priced days. History read but nothing
-// recorded in the range is "no usage", never "quota only" (which is for a subscription with no usage record at all).
+// recorded in the range is "no usage", never "quota only" (which means this view has no available history for the subscription).
 const dayKeyOf=(at:number)=>{const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function rangeFields(account:WireAccount,data:WireCockpitData,detail:ReturnType<typeof prototypeEngineSupplement>,range:CockpitRange,now:number){
  const ref=account.subscriptionRef,sub=ref===null?undefined:data.history?.subscriptions.find(h=>h.subscriptionRef===ref);
