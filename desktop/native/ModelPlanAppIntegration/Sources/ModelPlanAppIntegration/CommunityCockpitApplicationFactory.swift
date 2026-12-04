@@ -543,7 +543,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let schedule: CockpitArm
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
-         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
+         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },
@@ -675,6 +675,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     func show() { show(fromStatusItem: false) }
