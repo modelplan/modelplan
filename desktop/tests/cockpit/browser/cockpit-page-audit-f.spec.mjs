@@ -50,9 +50,9 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  const display=await open(page,fixture());
  await fader(page,'used').locator('.fd-strip').click();
  const chart=screen(page).locator('.cmp-chart');
- const current=chart.locator('.pc-band-current'),bars=screen(page).locator('svg.cmp-bars');
- // the bars carry one current number per bar (ability, cost) and no trial lane
- const nums=role=>bars.locator(`.pc-num[data-role="${role}"]`);
+ const current=chart.locator('.pc-band-current'),bars=screen(page).locator('.er-cols');
+ // the gauges carry one current number each (cost, ability) and no trial lane
+ const nums=role=>bars.locator(`.ev[data-role="${role}"]`);
  await expect(current).toHaveAttribute('data-effort','Med');
  await expect(nums('current')).toHaveCount(2);
  const before=await nums('current').allTextContents();
@@ -64,10 +64,11 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  // No new trial of the old effort appeared; the card opened from the LCD still tries nothing.
  await expect(chart.locator('.pc-band-trial')).toHaveCount(0);
  await expect(nums('trial')).toHaveCount(0);
- // The session ends: current is unreported (unknown), the chart has no current column or label.
+// The session ends: current is unreported (unknown), the chart has no current column or line.
  const ended=fixture();ended.details.sessions=ended.details.sessions.slice(1);await display(ended);
  await expect(current).toHaveCount(0);
- await expect(chart.locator('.pc-col-l[data-role="current"]')).toHaveCount(0);
+ await expect(chart.locator('.pc-cur-line')).toHaveCount(0);
+ await expect(screen(page).locator('.er-now.ref')).toHaveCount(1);
  await expect(nums('current')).toHaveCount(0);
 });
 
