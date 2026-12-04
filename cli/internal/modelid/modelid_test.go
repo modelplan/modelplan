@@ -76,7 +76,7 @@ var corpus = []struct{ source, raw, want string }{
 	{"native:antigravity", "Gemini 3.8 Flash (Thinking)", "auto:google:0bb591b009df2469"},
 	{"native:antigravity", "claude-opus-5.5-thinking", "opus"},
 	{"native:antigravity", "claude-sonnet-5.5-tiered", "sonnet-5.5"},
-	{"native:antigravity", "MODEL_PLACEHOLDER_M318", ""},
+	{"native:antigravity", "MODEL_PLACEHOLDER_M318", "auto:google:0bb591b009df2469"},
 	{"native:antigravity", "gemini-4-hydrogen-lite", ""},
 	{"native:antigravity", "gpt-oss-120b-medium", ""},
 	// Copilot model ids (dotted Claude versions).

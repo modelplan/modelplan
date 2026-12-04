@@ -61,7 +61,7 @@ register('mfd', {
   since: ['line', '从 {d} 开始记录', 'Recorded since {d}'],
   noRecord: ['lcd', '无记录', 'No record'],
   importedDay: ['lcd', '已导入', 'Imported'],
-  importedPart: ['lcd', '含已导入 {v}', 'incl. imported {v}'],
+  importedPart: ['line', '含已导入 {v}', 'incl. imported {v}'],
   moreAlerts: ['lcd', '+{n} ▸', '+{n} ▸'],
   alResetAnn: ['alert', '{s} 官方额度重置 · 预计 {at}', '{s} official limit reset · expected {at}'], // D474 §3.2: 预计 = an official time (约 only for ≈$)
   alResetSoon: ['alert', '{s} 官方额度重置 · 待定', '{s} official limit reset · time TBA'],

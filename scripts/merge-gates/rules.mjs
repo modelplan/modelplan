@@ -776,6 +776,25 @@ export function portProblem(pr, paths, refs = null) {
   return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }
 
+// ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
+// The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
+// gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
+// pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
+export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
+  const paths = prPaths(files);
+  const port = portProblem(pr, paths, portRefs);
+  const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  const advisory = [];
+  const refNote = referenceProblem(pr, paths, false);
+  if (refNote) advisory.push(refNote);
+  const scen = parseScenarios(pr.body ?? "");
+  if (scen.malformed) advisory.push(scen.malformed);
+  const fails = [port?.fail, decision].filter(Boolean);
+  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
+}
+
 // ---- Trains ----
 // A train lands many PRs under one Scenarios line, and only that line is checked for evidence, so a member's
 // scenario missing from it would land unaccounted for (#650 dropped seven). evaluate.mjs reads members only for
@@ -952,7 +971,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1020,20 +1039,17 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const port = portProblem(pr, paths, portRefs);
-  const refNote = referenceProblem(pr, paths, false);
-  if (refNote) notes.push(refNote);
+  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
+  for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
-  if (port?.fail) return res(FAILURE, say(port.fail), extra);
-  const decisionProblem = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
-  if (decisionProblem) return res(FAILURE, say(decisionProblem), extra);
+  if (body.fail) return res(FAILURE, say(body.fail), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
-  if (port?.pending) return res(PENDING, say(port.pending), extra);
+  if (body.pending) return res(PENDING, say(body.pending), extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
@@ -1061,7 +1077,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
-  if (gui?.state === FAILURE) return res(FAILURE, say(gui.why), extra);
+  // D547 (owner 2026-12-03): the PR head is never held for a PR GUI run; a failed one that exists is reported as a note only.
+  // macrevb-1451-2: the required text comes first in the status and the info last; the GUI advisory leads the info so the
+  // 140-character cut drops other notes before it.
+  if (gui?.state === FAILURE) notes.unshift(gui.why);
+  if (guiMapError) notes.unshift(guiMapError);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
   // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
@@ -1069,8 +1089,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // already held back by ciState above. A data-sync PR never touches desktop/native.
   if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
-  // D481: after mac-compile, because the coordinator dispatches the PR GUI run only once mac-compile passed.
-  if (gui && gui.state !== SUCCESS) return res(PENDING, say(gui.why), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
@@ -1084,13 +1102,56 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 // can still be queued on the single GUI Mac while the list says otherwise (2026-11-15 incident: #803 and others merged
 // with that job queued). So every check run of a counted queue run must also be completed and green; it is read
 // per job, not through the run. Fail closed: failed, cancelled or timed-out jobs fail the group; unfinished ones keep
-// it pending, but past GROUP_WAIT_MS (85 min by default) since the group's first run started it fails with a timeout, so it never hangs.
+// it pending. Timeouts never count time spent waiting for a runner against a job's running time (2026-12-03: #1457 and #1392
+// were failed after 85 min while hosted macOS jobs were still queued): a job that has RUNNING past GROUP_WAIT_MS (85 min by
+// default, from the job's own started_at) fails the group, and a job that has been QUEUED past QUEUED_WAIT_MS (170 min) fails
+// it too, so a job that never gets a runner still ends in bounded time. The status text names the rule that fired.
 // Note: the timeout is only checked when the gate is evaluated (any workflow_run completion or dispatch); a group
 // with no further event is dropped by the queue's own check_response_timeout (follow-up #989).
 // A workflow_run of desktop completing re-evaluates the group (merge-gates.yml), so no polling is needed.
-// Coupling: the repository ruleset's merge-queue check_response_timeout is 90 min; GitHub drops a group after that, so
-// this default (85 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES.
+// Coupling: the repository ruleset's merge-queue check_response_timeout is 180 min; GitHub drops a group after that, so
+// the queued cap (170 min) must stay below it or the gate's timeout never fires. Override with env GROUP_WAIT_MINUTES
+// (running cap) and QUEUED_WAIT_MINUTES (queued cap).
 export const GROUP_WAIT_MS = (Number(process.env.GROUP_WAIT_MINUTES) > 0 ? Number(process.env.GROUP_WAIT_MINUTES) : 85) * 60 * 1000;
+export const QUEUED_WAIT_MS = (Number(process.env.QUEUED_WAIT_MINUTES) > 0 ? Number(process.env.QUEUED_WAIT_MINUTES) : 170) * 60 * 1000;
+const mins = (ms) => Math.round(ms / 60000);
+// The first timeout rule that fired for the unfinished jobs of one queue commit, or null. Running time is measured from
+// each job's own started_at; a queued job (GitHub sets its started_at to the time it was queued) is only held to the queued cap.
+export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now(), jobs = []) {
+  const counted = latestRuns(queueRuns, queueRunScope(repo));
+  const suites = new Map(counted.map((r) => [r.check_suite_id, r]).filter(([id]) => id != null));
+  const covered = new Set(); // runs with any per-job evidence: their own jobs decide, never the workflow's age
+  const t = (x) => Date.parse(x);
+  const fired = [];
+  const judge = (name, status, since) => {
+    if (!Number.isFinite(since)) return; // an unknown job start is never replaced by the workflow's time
+    if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
+    else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  };
+  for (const c of queueCheckRuns) {
+    const run = suites.get(c.check_suite?.id);
+    if (!run) continue;
+    covered.add(run);
+    if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
+  }
+  // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
+  // after its upstream finished): it counts too, from its own created_at.
+  const seenJobs = new Set();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
+    if (seenJobs.has(j.id ?? j)) continue;
+    seenJobs.add(j.id ?? j);
+    covered.add(r);
+    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
+  }
+  for (const r of counted) {
+    // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
+    // run without job records has no job start to measure, so it is not timed here.
+    if (r.status === "completed" || r.status === "in_progress" || covered.has(r)) continue;
+    const since = t(r.created_at);
+    if (Number.isFinite(since) && now - since > QUEUED_WAIT_MS) fired.push(`queued cap: run ${r.name} queued ${mins(now - since)} min (cap ${mins(QUEUED_WAIT_MS)} min)`);
+  }
+  return fired.length ? fired.join("; ") : null;
+}
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false } = {}) {
@@ -1119,8 +1180,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
   // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
-  const ownerSkipped = jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
-  const leg = guiPoolState(jobs, { ownerSkipped });
+  const leg = guiPoolState(jobs, { ownerSkipped: ownerLegDeferred(jobs) });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -1141,7 +1201,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
-export const GUI_COVER_MARKER = "D524-v1";
+export const GUI_COVER_MARKER = "D524-v2";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -1152,6 +1212,7 @@ export const GUI_DEFER_JOB = "gui-defer";
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
+export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1175,7 +1236,10 @@ export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
-  const leg = guiPoolState(jobs);
+  // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
+  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  const ownerSkipped = ownerLegDeferred(jobs);
+  const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
   if (leg.state !== SUCCESS) return leg;
   const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
@@ -1210,9 +1274,11 @@ export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   return { state: FAILURE, why: "GUI leg skipped or missing", missing: true };
 }
 
-// ---- PR GUI leg (D481, owner 2026-11-27) ----
-// A ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needs a successful PR GUI run
-// at its exact head before this gate passes: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
+// ---- PR GUI leg (D481, owner 2026-11-27; no longer required, D547 2026-12-03) ----
+// D547: native GUI test classes run only in the merge queue (group tail, D488). evaluatePr no longer requires a PR GUI run; a
+// failed one is shown as an info note. The manual run below (label needs-pr-gui) and prGuiState stay for that report.
+// Formerly: a ready PR whose changed paths map to at least one class of the GUI test map (gui-map.mjs) needed a successful PR GUI run
+// at its exact head before this gate passed: a desktop.yml workflow_dispatch of the PR's own head branch with pr=<n> and
 // sha=<head>, titled "desktop PR GUI #<n> @ <head>" (desktop.yml run-name; the runs API carries no inputs, so the title
 // binds the run to the head, as mac-compile.yml's title does). It runs only the mapped classes, through the pinned
 // trusted-mac.yml (`gui_classes`). PRs with no mapped class are unaffected; the merge queue still runs the whole share.
@@ -1275,24 +1341,53 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   return { state: SUCCESS, why: `PR GUI run green (classes: ${list})` };
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false }) {
+// One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
+// PRs still set them aside (hosted legs never start on a pull request).
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
+  const hosted = false;
+  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
+  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
+  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+  if (ci.state === PENDING) {
+    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
+    if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
+    // a required workflow that never started at all: bounded by the queued cap from the group's first run
+    const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
+    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
+  }
+  return ci;
+}
+
+// members: the queue commits below the group head, one per earlier PR of the group in queue order ({ pr, sha, queueRuns,
+// queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
+// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
+// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
+// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
+// That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
+// it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
+// merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   for (const s of steps) {
     const n = `#${s.pr}`;
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
     if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
   }
-  // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
-  // PRs still set them aside (hosted legs never start on a pull request).
-  const hosted = false;
-  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
-  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
-  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
-  if (ci.state === PENDING) {
-    const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (starts.length && now - Math.min(...starts) > GROUP_WAIT_MS) return { state: FAILURE, why: `group timed out after ${GROUP_WAIT_MS / 60000} min: ${ci.why}` };
-  }
-  if (ci.state !== SUCCESS) return { state: ci.state, why: `group ${ci.why}` };
+  const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
+  const memberState = (m, i) => {
+    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now });
+    if (ci.state !== SUCCESS) return ci;
+    const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
+    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
+  };
+  const legs = [
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
+  ];
+  const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
+  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
@@ -1300,6 +1395,28 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+}
+
+// macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the
+// run's head sha), and an entry's completion re-evaluates the heads stacked on it (evaluate.mjs fromRun), so a head can be
+// evaluated by its own event and by an earlier entry's event at once. Commit-status writes are last-writer-wins: a writer
+// that read the entry as pending could land its write after a fresher writer's success and leave the head pending with
+// no event left to fix it. So every writer reads the evidence again after its own write and writes again while the state
+// changed. Whichever write lands last, its writer's next read starts after it, so after every other writer's write and the
+// read behind it, and sees evidence at least as new; a stale write is then corrected by that writer itself.
+// evaluate() -> { state, ... } or null (nothing to post: skipped); write(result) posts it. Returns the last written result.
+export const SETTLE_ROUNDS = 3;
+export async function postSettled(evaluate, write, rounds = SETTLE_ROUNDS) {
+  let last = await evaluate();
+  if (!last) return null;
+  await write(last);
+  for (let i = 0; i < rounds; i++) {
+    const again = await evaluate();
+    if (!again || again.state === last.state) return last;
+    await write(again);
+    last = again;
+  }
+  return last;
 }
 
 export function description(text) {
