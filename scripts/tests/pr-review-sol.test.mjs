@@ -1706,3 +1706,91 @@ test("verdict watch for Codex: a finished Codex review with an unreadable state 
   assert.equal(next([junk, req], 10).action, "none");
   assert.deepEqual(next([junk, req], 31), { action: "fallback", reason: "timeout" });
 });
+
+// AUD-07: a fallback whose dispatch was refused is not recorded as done; the next sweep retries until a dispatch is accepted.
+for (const mode of ["codex", "watch"]) {
+  test(`AUD-07: ${mode} fallback: a refused dispatch leaves no marker, and the next sweep dispatches and then marks it`, async () => {
+    const repo = "modelplan/modelplan";
+    const state = { comments: mode === "codex" ? [{ user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) }] : [hold(H, "2026-12-04T00:00:00Z"), { user: ME, created_at: "2026-12-04T00:02:00Z", body: RW.requestNote("(macrev2)", H) }],
+      dispatched: [], refuse: true, order: [] };
+    const server = createServer((req, res) => {
+      const u = req.url.split("?")[0];
+      res.setHeader("content-type", "application/json");
+      const send = (x) => res.end(JSON.stringify(x));
+      if (u === "/user") return send(ME);
+      if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+      if (u === `/repos/${repo}/pulls/7/files`) return send(mode === "codex" ? t1n : t2);
+      if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+      if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      let b = ""; req.on("data", (d) => (b += d));
+      req.on("end", () => {
+        if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.order.push("comment"); state.comments.push({ user: ME, created_at: "2026-12-04T01:30:00Z", body: JSON.parse(b).body }); return send({}); }
+        if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+          state.order.push("dispatch");
+          if (state.refuse) { res.statusCode = 403; return res.end("{}"); }
+          state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end();
+        }
+        res.statusCode = 404; res.end("{}");
+      });
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const run = () => new Promise((ok) => {
+      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on" } : { VERDICT_WATCH_MODE: "on" }) } });
+      let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+      c.on("close", (code) => ok({ code, log }));
+    });
+    try {
+      const before = state.comments.length;
+      await run();
+      assert.equal(state.comments.length, before, "no marker while the dispatch is refused");
+      assert.deepEqual(state.order, ["dispatch"]);
+      state.refuse = false;
+      const r = await run();
+      assert.equal(r.code, 0, r.log);
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }], "the retry dispatches");
+      assert.equal(state.comments.length, before + 1, "and now records the fallback");
+      assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
+      await run();
+      assert.equal(state.dispatched.length, 1, "one accepted fallback per head");
+    } finally { server.close(); }
+  });
+}
+
+// AUD-04: a completed Codex summary that the gate cannot turn into a pass or block must not end the fallback clock.
+test("AUD-04: a completed but unusable Codex review keeps the request/fallback path open; a usable one still suppresses it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const req = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const unresolved = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
+  assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  assert.equal(next([unresolved, req], { codexUsable: false }).action, "fallback", "40 minutes after the request, GLM takes it");
+  assert.equal(next([unresolved], { codexUsable: false }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
+  assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
+  assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodex\(\{ gh, repo, number: n, comments, head/);
+});
+
+// AUD-06: only a verdict the gate counts at this tier and class settles the review.
+test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; counting verdicts and any block do", () => {
+  const lanes = (...pairs) => new Map(pairs);
+  const NORMAL = "normal", IMPORTANT = "important";
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 2, NORMAL, R.DEFAULT_GLM_TIERS ?? []), false, "Terra is advice on tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 1, NORMAL, []), true, "Terra admits tier 1");
+  assert.equal(C.reviewSettled(lanes(["(macrev2)", "merge"]), 2, NORMAL, []), true, "Sol admits tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "block"]), 2, NORMAL, []), true, "a Terra block still stops the gate");
+  // macrevb-1500-1: an advisory lane's block is ignored by the gate, so it cannot settle the review; a counting lane's block still does
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 2, NORMAL, []), false, "advisory (sonnet) block");
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 1, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, IMPORTANT, []), false, "(ghglm) cannot block an IMPORTANT head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, NORMAL, []), true);
+  assert.equal(C.reviewSettled(lanes(["(unnamed)", "block"]), 2, NORMAL, []), true);
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, NORMAL, []), true, "(ghglm) decides a NORMAL head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, IMPORTANT, []), false, "but not an IMPORTANT one");
+  assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
+  assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
+});

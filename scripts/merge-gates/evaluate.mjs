@@ -300,6 +300,14 @@ async function evaluateGroupAndPost(groupSha) {
   await postSettled(() => groupResult(groupSha), (r) => post(groupSha, r));
 }
 
+// A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
+// finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
+// finished first would stay pending.
+async function refreshGroupAndLater(groupSha) {
+  await evaluateGroupAndPost(groupSha);
+  for (const later of await laterQueueCommits(groupSha)) await evaluateGroupAndPost(later);
+}
+
 // The group commit's result to post, or null when there is nothing to post.
 async function groupResult(groupSha) {
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
@@ -353,7 +361,8 @@ async function fromEvent() {
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
   if (name === "workflow_dispatch") {
     if (String(ev.inputs?.runner_probe) === "true") return runnerProbe();
-    if (ev.inputs?.group_sha) return evaluateGroupAndPost(ev.inputs.group_sha);
+    // AUD-03: the retry-expiry wake (rerun-once.mjs) names the failed group; the groups stacked on it carry its legs, so they are refreshed too.
+    if (ev.inputs?.group_sha) return refreshGroupAndLater(ev.inputs.group_sha);
     if (ev.inputs?.pr) return evaluatePrAndPost(Number(ev.inputs.pr));
     return null;
   }
@@ -365,11 +374,7 @@ async function fromEvent() {
 async function fromRun(wr) {
   if (wr.event === "merge_group") {
     if (!String(wr.head_branch).startsWith("gh-readonly-queue/main/")) return log({ skipped: `queue branch ${wr.head_branch}` });
-    await evaluateGroupAndPost(wr.head_sha);
-    // A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
-    // finishes, the queue commits built on top of it are re-evaluated too; otherwise a head that finished first would stay pending.
-    for (const later of await laterQueueCommits(wr.head_sha)) await evaluateGroupAndPost(later);
-    return;
+    return refreshGroupAndLater(wr.head_sha);
   }
   // D481: a PR GUI run (desktop dispatch titled "desktop PR GUI #<n> @ <sha>") re-evaluates the PR its title names; the
   // rules re-check that the run is bound to that PR's current head.
