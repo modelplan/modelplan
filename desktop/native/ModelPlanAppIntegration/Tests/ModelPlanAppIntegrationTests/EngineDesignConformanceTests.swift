@@ -145,7 +145,7 @@ import ModelPlanEngineClient
                 XCTAssertTrue(dock.allSatisfy { $0.keyEquivalent.isEmpty }, "no item in the widget menu carries a shortcut")
                 let titles=try XCTUnwrap(entry.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
                 // MENU-50: the fixed items end the menu.
-                XCTAssertEqual(Array(titles.suffix(3)),en ? ["Settings…","Help…","Quit ModelPlan"]:["设置…","说明…","退出 ModelPlan"])
+                XCTAssertEqual(Array(titles.suffix(4)),en ? ["Settings…","Help…","Send Feedback…","Quit ModelPlan"]:["设置…","说明…","发送反馈…","退出 ModelPlan"])
                 XCTAssertFalse(titles.contains { $0.contains(" / ") })
             }
             entry.composition.dock.close()
