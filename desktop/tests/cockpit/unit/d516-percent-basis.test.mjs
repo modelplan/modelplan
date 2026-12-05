@@ -35,7 +35,7 @@ test('subscription page: every window follows the one basis, colour stays keyed 
  const one={...data,accounts:[data.accounts[1]]};
  const left=plans.render(one,ui('left')),used=plans.render(one,ui('used'));
  assert.deepEqual(shown(left),[10,30]);assert.deepEqual(shown(used),[90,70]);
- assert.match(used,/lv-low">90%/,'10% left is red in used mode too');
+ assert.match(used,/lv-low">90(?:<small>)?%/,'10% left is red in used mode too');
 });
 
 test('engine table: values follow pctMode and the header shows the basis (zh and en)',()=>{
