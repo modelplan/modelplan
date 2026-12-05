@@ -29,6 +29,7 @@ const (
 	ScopeOpenCodeGoLocalHistory       = "opencodego.local_history"
 	ScopeOpenCodeGoAccountUsageAPIKey = "opencodego.account_usage.api_key"
 	ScopeMiniMaxAccountUsageAPIKey    = "minimax.account_usage.api_key"
+	ScopeDeepSeekAccountUsageAPIKey   = "deepseek.account_usage.api_key"
 	ScopeAmpLocalHistory              = "amp.local_history"
 	ScopeDroidLocalHistory            = "droid.local_history"
 	ScopeQwenLocalHistory             = "qwen.local_history"

@@ -17,14 +17,16 @@ type Env struct {
 	// (its value is never kept).
 	DataHome, OpenCodeDB string
 	OpenCodeKeySet       bool
-	BundlePresent        func(string) string
-	KeychainPresent      func(Signal) string
+	// DeepSeekKeySet: whether DEEPSEEK_API_KEY is set (D543); its value is never kept.
+	DeepSeekKeySet  bool
+	BundlePresent   func(string) string
+	KeychainPresent func(Signal) string
 }
 
 func Local() Env {
 	home, _ := os.UserHomeDir()
 	return Env{Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"),
-		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeKeySet: os.Getenv("OPENCODE_API_KEY") != ""}
+		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeKeySet: os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
 }
 
 type Tool struct {
@@ -168,6 +170,15 @@ func (e Env) presence(s Signal) string {
 			}
 		}
 		return "absent"
+	case "env":
+		// Presence of a compiled key variable only (D543); the value is never read into the report.
+		if s.Name == "DEEPSEEK_API_KEY" {
+			if e.DeepSeekKeySet {
+				return "present"
+			}
+			return "absent"
+		}
+		return "unknown"
 	case "bundleId":
 		if e.OS == "darwin" && e.BundlePresent != nil {
 			return e.BundlePresent(s.Value)

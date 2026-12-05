@@ -708,6 +708,32 @@
       }
     },
     {
+      "id": "deepseek.api_key",
+      "reader": "deepseek",
+      "scope": "deepseek.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "Pulse"
+      ],
+      "note": "D543: key-only native balance reader, ported from Pulse; replay fixtures are Pulse-shaped",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
+            "covers": "GET /user/balance request, reply parsing, purse choice"
+          },
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekBalanceBasis.swift",
+            "covers": "since-top-up baseline"
+          }
+        ]
+      }
+    },
+    {
       "id": "opencodego.api_key",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",

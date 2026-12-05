@@ -83,7 +83,7 @@ func Collect(cache, version string) Report {
 			continue
 		}
 		// This is a diagnostics output allowlist, not a detector or reader catalogue.
-		for _, id := range []string{"antigravity", "copilot", "cursor", "kimi", "kiro", "minimax", "opencodego", "zai"} {
+		for _, id := range []string{"antigravity", "copilot", "cursor", "kimi", "kiro", "minimax", "opencodego", "zai", "deepseek"} {
 			seen := map[string]bool{}
 			for _, provider := range envelope.Providers {
 				if provider.Provider == id {
