@@ -4169,7 +4169,8 @@
       "properties": {
         "kind": {
           "enum": [
-            "publication"
+            "publication",
+            "aihot-fallback"
           ],
           "type": "string"
         },
