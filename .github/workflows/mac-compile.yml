@@ -12,7 +12,8 @@
 # - The PR head sha is checked out explicitly (the head, not the merge with main: enough for a compile check). Only the
 #   Mac job runs PR code; it holds a read-only token, no secrets, and checkouts keep no credentials.
 # - The result is posted as the commit status "mac-compile" on the PR head by a separate hosted job, the only one with
-#   statuses: write, which runs no repository code.
+#   statuses: write, which runs no repository code. It reads and posts with a short-lived modelplan-gates App token
+#   (environment merge-gates, main only), falling back to github.token if minting fails.
 # Build seed: written only by a seed run (workflow_dispatch of main by the owner, owner pool), read-only for PR jobs.
 #
 # Two pools (owner D486, 11-28). `compile` runs on the owner's compile Macs (pool=owner, the default and every
@@ -250,12 +251,30 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    # Dedicated GitHub App (modelplan-gates, owner 2026-12-04; same pattern as merge-gates.yml, #1501): the shared github.token's
+    # installation budget was exhausted by other gate reads, so this job's status reads and write got 403 although the compile
+    # passed. The environment's deployment policy admits main only (every run of this job is main's definition: plan requires it).
+    # statuses: write stays as the fallback when minting fails.
+    environment: merge-gates
     permissions:
       actions: read
       statuses: write
     steps:
+      - id: gates_app
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GATES_APP_ID }}
+          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}
+      # Constant messages keyed on the step's outcome, so the token itself is never rendered into a script.
+      - name: Report token source (App)
+        if: ${{ steps.gates_app.outcome == 'success' }}
+        run: 'echo "mac-compile report token source - modelplan-gates App"'
+      - name: Report token source (fallback)
+        if: ${{ steps.gates_app.outcome != 'success' }}
+        run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
       - env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ needs.plan.outputs.sha }}
           PR: ${{ needs.plan.outputs.pr }}
