@@ -318,7 +318,7 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .ck-eng .ec-empty-box .ec-empty-title{font:500 13px/1.3 var(--f-lcd);text-align:left;color:var(--lcd-ink)}
 .ck-eng .ec-empty-sub{margin:0;font:400 12px/1.4 var(--f-lcd);color:var(--lcd-muted)}
 .ck-eng .ec-empty-link{font:400 11px/1.4 var(--f-lcd);color:var(--lcd-ink-2);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
-.ck-eng .ec-empty-link:hover{color:var(--lcd-ink)}.ck-eng .ec-empty-link:focus-visible{outline:2px solid var(--gold-lcd,#f6d38a);outline-offset:2px}
+.ck-eng .ec-empty-link:hover{color:var(--lcd-ink)}.ck-eng .ec-empty-link:focus-visible{outline:2px solid var(--gold-lcd);outline-offset:2px}
 /* b8-owner-55: the MFD first-run guide (src/first-run-guide.ts). */
 .mfd-page .fr-guide{display:flex;flex-direction:column;height:100%;min-height:0;gap:6px;font:400 11px/1.45 var(--f-lcd);color:var(--lcd-ink-2)}
 .mfd-page .fr-guide p{margin:0}
@@ -335,7 +335,7 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .mfd-page :is(.fr-link,.fr-more,.fr-copy){font:inherit;color:var(--lcd-ink-2);background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
 .mfd-page .fr-page .fr-link{align-self:flex-start}
 .mfd-page :is(.fr-link,.fr-more,.fr-copy):hover{color:var(--lcd-ink)}
-.mfd-page :is(.fr-primary,.fr-link,.fr-more,.fr-copy):focus-visible{outline:2px solid var(--gold-lcd,#f6d38a);outline-offset:2px}
+.mfd-page :is(.fr-primary,.fr-link,.fr-more,.fr-copy):focus-visible{outline:2px solid var(--gold-lcd);outline-offset:2px}
 .mfd-page .fr-foot{flex:none;display:flex;justify-content:space-between;padding-bottom:4px;font-size:10px}
 .mfd-page .fr-tools{list-style:none;margin:0;padding:0;display:grid;gap:2px;align-content:start;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .mfd-page .fr-tool{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:8px;color:var(--lcd-muted)}.mfd-page .fr-tool.on{color:var(--lcd-ink)}

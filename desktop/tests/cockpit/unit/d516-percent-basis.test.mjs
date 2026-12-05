@@ -17,7 +17,7 @@ const win=(kind,remaining,resetIn)=>({kind,label:kind,remaining,resetIn,resetAt:
 const account=(id,r5,rw)=>({id,name:id,short:id,alias:id,plan:'Pro',source:'native',ageMin:3,colour:'#888888',logo:'x.svg',vendor:'openai',state:'ok',support:'quota-only',todayTokens:null,windows:[win('5h',r5,120),win('week',rw,4000)],extras:[],cards:[],credits:null,forecast:null});
 const data={now:NOW,alerts:[],accounts:[account('a',80,40),account('b',30,10),account('c',5,95)],models:[]};
 const ui=mode=>({lang:'en',now:NOW,redAt:25,pctMode:mode,range:'7d',scope:null,fill:{}});
-const shown=html=>[...html.matchAll(/class="v lv-[a-z]+">(\d+)%</g)].map(m=>+m[1]);
+const shown=html=>[...html.matchAll(/class="v lv-[a-z]+">(\d+)(?:<small>)?%</g)].map(m=>+m[1]);
 const lit=html=>[...html.matchAll(/<span class="mb10[^"]*">(.*?)<\/span>/g)].map(m=>(m[1].match(/class="on"/g)||[]).length);
 
 test('subscription list: left mode shows what is left, used mode shows what is used, bars and caption agree',()=>{
@@ -34,7 +34,7 @@ test('subscription page: every window follows the one basis, colour stays keyed 
  setLanguage('en');
  const one={...data,accounts:[data.accounts[1]]};
  const left=plans.render(one,ui('left')),used=plans.render(one,ui('used'));
- assert.deepEqual(shown(left),[30,10]);assert.deepEqual(shown(used),[70,90]);
+ assert.deepEqual(shown(left),[10,30]);assert.deepEqual(shown(used),[90,70]);
  assert.match(used,/lv-low">90%/,'10% left is red in used mode too');
 });
 
