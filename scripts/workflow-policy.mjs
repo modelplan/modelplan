@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
 // SPDX-License-Identifier: MIT
 // Runner and trigger rules for public workflows. Defence in depth only: the enforced boundaries
@@ -832,4 +833,39 @@ export function prCancelProblems(text) {
   if (/cancel-in-progress:\s*\$\{\{/.test(cancelLine) && /github\.sha/.test(groupLine) )
     problems.push("a non-PR run must not share a group by commit sha (a merge_group and the push to main carry the same sha)");
   return problems;
+}
+
+// Step timeouts (CI hang review 2026-12-04: the hosted GUI leg hung 15 to 66 min with no step limit). In a macOS job
+// every step that runs `swift test` or `xcodebuild ... test` carries its own `timeout-minutes`, so a hung XCTest run
+// fails fast and the retry-once path can take it. The rule applies to new or changed steps only: a step without a
+// timeout is accepted while its run text still hashes to the entry in scripts/step-timeout-baseline.json, keyed by
+// "<workflow path>::<job>::<step name>" (a second step of one name in the same job gets "#2", "#3"), so an exact copy in a
+// new job, or a second copy in the same job, is a new step and needs its own timeout. Shell line continuations are
+// joined before matching, so `xcodebuild ... \\\n test` is seen.
+const TEST_RUN = /\bswift\s+test\b(?!\s+list\b)|\bxcodebuild\b[^\n]*\btest\b/;
+const MACOS_JOB = /macos|ARM64|modelplan-mac/i;
+export function stepRunHash(run) {
+  return createHash("sha256").update(String(run).trim()).digest("hex").slice(0, 16);
+}
+const joinContinuations = (run) => String(run).replace(/\\\r?\n\s*/g, " ");
+export function stepsNeedingTimeout(doc, path) {
+  const found = [];
+  for (const [jobName, job] of Object.entries(doc?.jobs ?? {})) {
+    if (!job || typeof job !== "object" || !MACOS_JOB.test(JSON.stringify([job["runs-on"], job.strategy]))) continue;
+    const seen = new Map();
+    for (const [i, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+      const name = step?.name ?? `#${i + 1}`;
+      const nth = (seen.get(name) ?? 0) + 1;
+      seen.set(name, nth);
+      const run = typeof step?.run === "string" ? step.run : "";
+      if (!TEST_RUN.test(joinContinuations(run)) || step["timeout-minutes"] !== undefined) continue;
+      found.push({ key: `${path}::${jobName}::${name}${nth > 1 ? `#${nth}` : ""}`, job: jobName, name, hash: stepRunHash(run) });
+    }
+  }
+  return found;
+}
+export function stepTimeoutProblems(doc, path, baseline = {}) {
+  return stepsNeedingTimeout(doc, path)
+    .filter((s) => baseline[s.key] !== s.hash)
+    .map((s) => `${path} job ${s.job}: step "${s.name}" runs swift test / xcodebuild test in a macOS job without timeout-minutes`);
 }

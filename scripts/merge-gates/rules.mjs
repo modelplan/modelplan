@@ -1339,6 +1339,13 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
+// The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
+// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+export function ownerGuiList(manifest) {
+  if (manifest?.hostedGuiLeg === "disabled") return null;
+  return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);
+}
+
 export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
