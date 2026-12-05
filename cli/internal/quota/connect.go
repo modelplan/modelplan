@@ -425,25 +425,19 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	observed := filepath.Join(p.Cache, "observed")
 	if _, err := os.Stat(observed); os.IsNotExist(err) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
+	locks := []string{"native", "codexbar", "cycles", "pace"}
 	if tool == "codex" {
-		locks = append(locks, "codex-account.lock")
+		locks = append(locks, "codex-account")
 	}
-	var releases []func()
-	defer func() {
-		for _, release := range releases {
-			release()
-		}
-	}()
 	for _, name := range locks {
-		path := filepath.Join(observed, name)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		release, err := consent.TryReaderCacheLock(p.Cache, name)
 		if err != nil {
 			return errors.New("readings busy; retry disconnect")
 		}
-		f.Close()
-		releases = append(releases, func() { os.Remove(path) })
+		defer release()
 	}
 	unlockLedgers, ok := speed.LockLedgersForCleanup(p.Cache)
 	if !ok {
@@ -576,21 +570,9 @@ func filterCachedSource(path, name, tool string, history bool, legacy map[string
 	return filterCachedSourceWithWriter(path, name, tool, history, legacy, writeAtomic)
 }
 func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy map[string]string, replace func(string, []byte) error) error {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	doc, err := loadCachedDocument(path)
+	if err != nil || doc == nil {
 		return err
-	}
-	b, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
-	f.Close()
-	if err != nil || len(b) > 4<<20 {
-		return errors.New("cached readings unreadable")
-	}
-	var doc map[string]json.RawMessage
-	if json.Unmarshal(b, &doc) != nil {
-		return errors.New("cached readings invalid")
 	}
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)
@@ -659,11 +641,31 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		doc["coverage"], _ = json.Marshal(coverage)
 	}
 
-	b, _ = json.Marshal(doc)
+	b, _ := json.Marshal(doc)
 	if err := replace(path, append(b, '\n')); err != nil {
 		return err
 	}
 	return nil
+}
+
+func loadCachedDocument(path string) (map[string]json.RawMessage, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
+	if err != nil || len(b) > 4<<20 {
+		return nil, errors.New("cached readings unreadable")
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(b, &doc) != nil || doc == nil {
+		return nil, errors.New("cached readings invalid")
+	}
+	return doc, nil
 }
 
 // dropToolLedgerState removes the per-tool residue the row filter cannot see: Claude's counted

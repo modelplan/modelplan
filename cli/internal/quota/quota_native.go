@@ -52,7 +52,7 @@ type nativeReader struct {
 }
 
 // Shared by saved-login and existing explicitly configured key routes. Callers
-// hold native.lock while reserving/finishing; Due reads ModelPlan state only.
+// hold the native cache lock while reserving/finishing; Due reads ModelPlan state only.
 type nativeReadBudget struct {
 	Due     func(string, time.Time) bool
 	Reserve func(string, time.Time) error
@@ -298,8 +298,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		return errors.New("no native provider is on")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
-	if !ok {
+	unlock, err := consent.TryReaderCacheLock(p.Cache, "native")
+	if err != nil {
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()

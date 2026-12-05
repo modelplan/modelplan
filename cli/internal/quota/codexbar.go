@@ -494,16 +494,16 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 	if len(enabled) == 0 {
 		return errors.New("no CodexBar provider enabled")
 	}
+	unlock, err := consent.TryReaderCacheLock(p.Cache, "codexbar")
+	if err != nil {
+		return errors.New("another refresh is running")
+	}
+	defer unlock()
 	if bin == "" {
 		return consent.Publish(state.Fence(), func() error {
 			return saveCodexBar(p.Cache, &codexbarSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "runtime_missing"})
 		})
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "codexbar.lock"), now, time.Duration(len(enabled)+1)*codexbarTimeout)
-	if !ok {
-		return errors.New("another refresh is running")
-	}
-	defer unlock()
 	home, _ := os.UserHomeDir()
 	s := &codexbarSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "ok", Providers: []codexbarEntry{}}
 	for _, prov := range enabled {
