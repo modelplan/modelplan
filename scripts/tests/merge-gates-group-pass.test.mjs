@@ -73,8 +73,9 @@ for (const fx of RECORDED) {
     // stack commits 1..d-1 pay that once (2(j+1) loads each) in the first pass; the settling pass agrees and writes nothing.
     const green = Object.values(fx.ci).every((s) => s === SUCCESS) && Object.values(fx.pr).every((s) => s === SUCCESS);
     let recheck = 0; for (let j = 1; j < d; j++) recheck += 2 * (j + 1);
-    assert.equal(b.loads, 2 * 2 * d + (green ? recheck : 0));
-    assert.ok(b.loads < a.loads);
+    // Settling is private per commit (D569): commit j re-reads its j+1 PRs and commits, d(d+1) loads in all.
+    assert.equal(b.loads, 2 * d + (green ? recheck : 0) + d * (d + 1));
+    if (!green) assert.ok(b.loads < a.loads);
   });
 }
 
@@ -123,8 +124,8 @@ test("no read crosses passes: each settling round makes its own read set", async
   const w = world(RECORDED[1]);
   const sets = new Set();
   await settleStack(w.shas, async (sha, reads) => { sets.add(reads.pass); return w.evaluate(sha, reads); }, w.write);
-  // First pass + one settling round when nothing changed, plus one private set per green result that reused a read.
-  assert.equal(sets.size, 2 + (w.shas.length - 1));
+  // First pass, one private set per green result that reused a read, and one private settling set per commit (D569).
+  assert.equal(sets.size, 1 + (w.shas.length - 1) + w.shas.length);
 });
 
 test("a commit with nothing to post is neither written nor settled", async () => {
@@ -217,4 +218,19 @@ test("macrevb-1510-2: an error in one settling evaluation does not stop the othe
   const write = (sha, r) => { w.write(sha, r); if (w.writes.length === 4) w.state.ci.q1 = SUCCESS; };
   await assert.rejects(settleStack(w.shas, evaluate, write), /boom/);
   assert.deepEqual(finalStates(w), { q0: SUCCESS, q1: PENDING, q2: SUCCESS, q3: SUCCESS }, "q2 and q3 settled to green past q1's error");
+});
+
+test("D569 macrevb-1510-1: an approval withdrawn between the lower and the upper settling read corrects an upper success already written", async () => {
+  // Both entries are green and written in the first pass. The lower entry's settling read still sees its member approved; the
+  // approval is withdrawn before the upper entry starts settling. The upper status must be corrected before the evaluator returns.
+  const w = world({ prs: [1458, 1463], pr: { 1458: SUCCESS, 1463: SUCCESS }, ci: { q0: SUCCESS, q1: SUCCESS } });
+  let lower = 0;
+  const evaluate = async (sha, reads) => {
+    const r = await w.evaluate(sha, reads);
+    if (sha === "q0" && ++lower === 2) w.state.pr[1458] = FAILURE; // right after the lower entry's settling read
+    return r;
+  };
+  await settleStack(w.shas, evaluate, w.write);
+  assert.deepEqual(w.writes.filter((x) => x.sha === "q1").map((x) => x.state), [SUCCESS, FAILURE], "the upper success is corrected");
+  assert.equal(finalStates(w).q1, FAILURE);
 });

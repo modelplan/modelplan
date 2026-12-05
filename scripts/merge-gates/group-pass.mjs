@@ -10,9 +10,9 @@
 // Rules (Astra, 2026-12-05):
 // - The first pass of every commit shares one read set. A PR's reading is keyed by its number and the exact head the queue
 //   commit merged; a queue commit's evidence is keyed by its sha.
-// - Every settling pass after a write reads everything again (rules.mjs postSettled, macrevb-1445-2). A settling round makes one
-//   new read set, after every write before it, so each commit's settling verdict comes from reads that started after its own
-//   last write. Commits in the same round share that set. No read from one pass is ever used in another pass.
+// - Every settling pass after a write reads everything again (rules.mjs postSettled, macrevb-1445-2). Each commit's settling
+//   evaluation has its own private read set, made after every write before it; settling reads are never shared between
+//   commits (D569). No read from one pass is ever used in another pass.
 // - A success is never written on a reused read (macrevb-1510-1). A reading another commit loaded can be older than a change
 //   (a withdrawn approval) that came after it, and HEADGREEN merges the whole stack on one success. So an evaluation that
 //   reused any read and comes out green is done again on a private read set, made right then, and only that result is written,
@@ -76,21 +76,23 @@ export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS,
   onPass("first", first.stats);
   let open = [...last.keys()];
   for (let i = 0; i < rounds && open.length; i++) {
-    const reads = passReads(); // made after every write so far
+    // D569 (macrevb-1510-1): every commit's settling evaluation reads its own evidence on a private read set made right then,
+    // after every write so far. It never reuses another commit's settling reads, so an approval withdrawn between the lower and
+    // the upper commit's settling reads is seen by the upper one, whatever state it had.
+    const stats = { loads: 0, reused: 0 };
     const changed = [];
     for (const sha of open) {
       try {
-        const seen = { reused: 0 };
-        const peek = await evaluate(sha, view(reads, seen));
-        if (!peek || peek.state === last.get(sha).state) continue;
-        const again = await sure(sha, peek, seen);
+        const own = passReads();
+        const again = await evaluate(sha, view(own));
+        stats.loads += own.stats.loads; stats.reused += own.stats.reused;
         if (!again || again.state === last.get(sha).state) continue;
         await write(sha, again);
         last.set(sha, again);
         changed.push(sha);
       } catch (e) { error ??= e; }
     }
-    onPass(`settle ${i + 1}`, reads.stats);
+    onPass(`settle ${i + 1}`, stats);
     open = changed;
   }
   if (error) throw error;

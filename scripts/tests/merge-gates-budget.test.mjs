@@ -106,7 +106,7 @@ test("macrevb-1473-2: the settling re-read of a group never reuses a cached PR r
   assert.equal(B.readPr(cache, 7, 1002, true, load), "block", "fresh read bypasses the cache");
   // evaluate.mjs now reads through group-pass.mjs: every settling round makes a new read set (merge-gates-group-pass.test.mjs).
   const src = readFileSync(new URL("../merge-gates/group-pass.mjs", import.meta.url), "utf8");
-  assert.match(src, /const reads = passReads\(\); \/\/ made after every write so far/);
+  assert.match(src, /const own = passReads\(\);\n        const again = await evaluate\(sha, view\(own\)\);/, "each settling evaluation reads on its own new set (D569)");
 });
 
 test("macrevb-1473-3: evidence readers do not turn a rate limit into a failed read", () => {
