@@ -967,3 +967,96 @@ func TestSameIDDifferentManifestsStayPerSource(t *testing.T) {
 		t.Fatalf("A's own copy no longer verifies: %v", err)
 	}
 }
+
+// macrevb-1515-2 (legacy caches, macrev2 round 3): a cache written before the hash-addressed manifest copies holds
+// source A's verified manifest only in manifest.json. Source B then verifies the same publication ID with other
+// manifest bytes and takes manifest.json for the display; A's manifest is kept first, so A's next due check is
+// still a 304 on its own ETag that neither downloads again nor takes the display over.
+func TestLegacyManifestSurvivesSameIDFromAnotherSource(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	id := publish(fa, "shared", 50, false)
+	publish(fb, "shared", 50, false)
+	fb.manifest = bytes.Replace(fb.manifest, []byte("2026-10-11T00:00:00Z"), []byte("2026-10-12T00:00:00Z"), 1)
+	fb.pointer = canonical(map[string]any{"schemaVersion": 1, "publicationId": id, "manifestHash": hashOf(fb.manifest)})
+	fb.etag = `W/"` + hashOf(fb.pointer) + `"`
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	for _, tc := range []struct {
+		name   string
+		legacy func(store.State) // how the pre-upgrade cache recorded A
+	}{
+		{"A displayed", func(store.State) {}},
+		{"A kept beside another display", func(s store.State) {
+			// A third source C displayed with an unrelated publication, A's state only in Sources.
+			s.Sources = map[string]store.State{a.Base: ownOnly(s)}
+			s.Base, s.PublicationID, s.ManifestHash, s.ComponentHash, s.ETag = "https://c.example", "", "", "", ""
+			if err := st.SaveState(s); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.RemoveAll(st.Dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Open(); err != nil {
+				t.Fatal(err)
+			}
+			clock = clock.Add(time.Hour)
+			if _, err := a.Sync(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			// The pre-upgrade layout: no hash-addressed copy, A's manifest only in manifest.json.
+			if err := os.Remove(st.ManifestCopyPath(id, hashOf(fa.manifest))); err != nil {
+				t.Fatal(err)
+			}
+			legacy, _ := st.State()
+			tc.legacy(legacy)
+			clock = clock.Add(time.Minute)
+			if res, err := b.Sync(context.Background(), false); err != nil || !res.Switched {
+				t.Fatalf("B: %+v %v", res, err)
+			}
+			s, _ := st.State()
+			if s.Base != b.Base {
+				t.Fatalf("B's new publication is not displayed: %s", s.Base)
+			}
+			own := StateFor(s, a.Base)
+			if _, err := loadOwn(st, own, false); err != nil {
+				t.Fatalf("B's sync cost A its verified manifest: %v", err)
+			}
+			clock = own.NextCheckAt.Add(time.Second)
+			manifestPath := "/publications/releases/" + id + "/manifest.json"
+			before := fa.hits[manifestPath]
+			res, err := a.Sync(context.Background(), false)
+			if err != nil || !res.NotModified || res.Switched {
+				t.Fatalf("A's unchanged check: %+v %v (want a 304 on its own ETag)", res, err)
+			}
+			if fa.hits[manifestPath] != before {
+				t.Fatal("A fetched its manifest again")
+			}
+			d, after, err := Load(st)
+			if err != nil || after.Base != b.Base || after.ManifestHash != hashOf(fb.manifest) || d.PublicationID != id {
+				t.Fatalf("an unchanged pointer moved the display: %s %v", after.Base, err)
+			}
+		})
+	}
+}

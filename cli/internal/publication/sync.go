@@ -283,6 +283,7 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	}
 	now = c.Now()
 	st.LastAttemptAt = now
+	keepLegacyManifests(c.Store, cached)
 	res, err := c.sync(ctx, &st, displayed, keepHashes(cached))
 	if err != nil {
 		// A failed source never costs another source's verified publication or schedule: its attempt
@@ -325,6 +326,28 @@ func readManifest(s *store.Store, publicationID, manifestHash string, displayed 
 		}
 	}
 	return nil, errors.New("cache: manifest hash mismatch")
+}
+
+// keepLegacyManifests gives every manifest the index names its hash-addressed copy when it is still only in
+// manifest.json (a cache written before the copies, or by an older client), so no later write to manifest.json can
+// cost a source its verified manifest (macrevb-1515-2, legacy caches). Sync calls it under sync.lock before
+// anything can rewrite manifest.json; a copy is written only for bytes that hash to the indexed value.
+func keepLegacyManifests(s *store.Store, cached store.State) {
+	states := []store.State{cached}
+	for _, o := range cached.Sources {
+		states = append(states, o)
+	}
+	for _, o := range states {
+		if !idRe.MatchString(o.PublicationID) || !hashRe.MatchString(o.ManifestHash) {
+			continue
+		}
+		if b, err := os.ReadFile(s.ManifestCopyPath(o.PublicationID, o.ManifestHash)); err == nil && sum(b) == o.ManifestHash {
+			continue
+		}
+		if mb, err := os.ReadFile(s.ManifestPath(o.PublicationID)); err == nil && sum(mb) == o.ManifestHash {
+			_ = s.PutManifestCopy(o.PublicationID, o.ManifestHash, mb)
+		}
+	}
 }
 
 // showManifest makes manifest.json hold the manifest of the displayed publication. Another source with the same
