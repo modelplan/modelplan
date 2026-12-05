@@ -34,7 +34,7 @@ export const HOSTED_MAC_LEGS = Object.freeze([
   { workflow: ".github/workflows/e2e-journey.yml", key: "e2e-journey", name: /^e2e-journey$/ },
   { workflow: ".github/workflows/macos-distribution.yml", key: "neutral-build", name: /^neutral-build$/ },
   { workflow: ".github/workflows/official-dock.yml", key: "geometry", name: /^geometry$/ },
-  { workflow: ".github/workflows/repo-checks.yml", key: "notices-macos", name: /^notices-macos$/ },
+  { workflow: ".github/workflows/repo-checks.yml", key: "notices-macos", name: /^notices-macos \/ notices \(macos-latest\)$/ },
   { workflow: ".github/workflows/u10-candidate.yml", key: "candidate", name: /^candidate$/ },
   { workflow: ".github/workflows/u11-native.yml", key: "native", name: /^native \/ u11-native \(macos-15\)$/ },
   { workflow: ".github/workflows/u14-engine-drive.yml", key: "engine-drive", name: /^engine-drive \(macos-latest\)$/ },

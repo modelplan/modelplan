@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('notices', ROOT / 'scripts/third-party-notices.py')
@@ -68,6 +69,30 @@ class NoticeCoverageTests(unittest.TestCase):
             (root / 'Package.swift').write_text('.package(url: "https://github.com/example/library", from: "1.0.0")')
             with self.assertRaisesRegex(ValueError, 'committed Package.resolved'):
                 notices.swift_inventory(root, ['Package.swift'])
+
+    def test_swift_manifest_check_removes_scratch_after_success_and_failure(self):
+        for result in ('{}', '{"targets":[{"type":"binary"}]}'):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                written_paths = []
+
+                def dump_package(command, **kwargs):
+                    for option in ('--scratch-path', '--cache-path'):
+                        path = Path(command[command.index(option) + 1])
+                        self.assertFalse(path.is_relative_to(root))
+                        path.mkdir()
+                        written_paths.append(path)
+                    return result
+
+                with patch.object(notices.subprocess, 'check_output', side_effect=dump_package):
+                    if result == '{}':
+                        notices.check_swift_manifests(root, ['Package.swift'], {})
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Swift binary target'):
+                            notices.check_swift_manifests(root, ['Package.swift'], {})
+                self.assertEqual(len(written_paths), 2)
+                for path in written_paths:
+                    self.assertFalse(path.parent.exists())
 
     def test_new_vendored_three_pulse_and_apache_files_require_explicit_coverage(self):
         samples = [('desktop/vendor/three.module.min.js', '/* three.js */'),

@@ -968,7 +968,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer)?\])/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer(, mac-pool)?)?\])/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
   // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
   // repo-checks has no path filter at all (it runs in full on every push, so in every group).
@@ -2296,7 +2296,7 @@ const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
 test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
-  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer(?:, mac-pool)?\]/);
   const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
   // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
   const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;

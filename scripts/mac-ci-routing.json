@@ -42,7 +42,7 @@
       "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head"
+      "reason": "D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436)"
     },
     {
       "workflow": "desktop.yml",
@@ -66,7 +66,7 @@
       "route": "hosted",
       "via": "trusted-mac",
       "os": "matrix-macos-15",
-      "reason": "D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min"
+      "reason": "D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436)"
     },
     {
       "workflow": "u6-engine-store-core.yml",
@@ -74,7 +74,7 @@
       "route": "hosted",
       "via": "trusted-mac",
       "os": "matrix-macos-15",
-      "reason": "D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min"
+      "reason": "D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min; merge queue: owner non-GUI Mac first, hosted when none is idle (MAC_OWN_FIRST, #1436)"
     }
   ]
 }

@@ -79,6 +79,20 @@ export function ownerGuiNeeded(classes, manifest) {
   return sel.split(",").some((c) => owner.includes(c));
 }
 
+// #1436 (macrevc-1436-2, AUD-05): the Actions token cannot list org runners and job history cannot tell that a pool has
+// gone offline since its last job. The non-GUI pool is therefore owner-first only on a fresh runner count that the
+// coordinator publishes in the repository variable MAC_NONGUI_POOL_STATE ("<epoch seconds>:<online runner count>", written
+// every few minutes by the same org-token script that lends the GUI Mac). Missing, malformed, stale (older than
+// maxAgeMinutes) or zero means hosted. The count replaces the configured capacity, so job counts then decide what is free.
+export function poolState({ value = "", now = Date.now(), maxAgeMinutes = 10 }) {
+  const m = /^(\d{9,11}):(\d{1,3})$/.exec(String(value).trim());
+  if (!m) return { online: 0, reason: "no MAC_NONGUI_POOL_STATE: the owner pool's runner availability is unknown" };
+  const ageMin = (now - Number(m[1]) * 1000) / 60000;
+  if (ageMin > maxAgeMinutes || ageMin < -2) return { online: 0, reason: `MAC_NONGUI_POOL_STATE is ${Math.round(ageMin)} min old (limit ${maxAgeMinutes}): availability unverified` };
+  const online = Number(m[2]);
+  return online > 0 ? { online, reason: `${online} owner runner(s) online ${Math.max(0, Math.round(ageMin))} min ago` } : { online: 0, reason: "the owner pool has no online runner" };
+}
+
 async function api(path, token) {
   const r = await fetch(path, { headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`);
@@ -114,7 +128,7 @@ async function completedRuns(list, event, fromSecond, toSecond, token) {
   }
 }
 
-export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
+export async function readJobs(repo, token, { workflow, completedSince = null, lookbackDays = 35 } = {}) {
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
@@ -125,7 +139,7 @@ export async function readJobs(repo, token, { workflow, completedSince = null } 
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
     // Actions workflow lifetime, then check updated_at before loading jobs.
-    const earliest = Math.floor(completedSince / 1000) - 35 * 86400;
+    const earliest = Math.floor(completedSince / 1000) - lookbackDays * 86400;
     const latest = Math.ceil(Date.now() / 1000);
     for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
       const completed = await completedRuns(list, event, earliest, latest, token);
@@ -154,18 +168,27 @@ export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
-  const canUseOwner = label !== "modelplan-mac-gui" ||
-    (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
+  // #1436: the non-GUI pool (merge-queue transport, sequences, native-headless) is owner-first only when the caller says the
+  // pinned route admits it (OWNER_ELIGIBLE) and the owner runner mode is on; any doubt, including a selector error, is hosted
+  // there, because an owner job that no runner takes would sit in the queue. The older pools keep their owner default.
+  const nonGui = label === "modelplan-mac-nongui";
+  const canUseOwner = nonGui
+    ? env.OWNER_ELIGIBLE === "true" && env.OWNER_RUNNER_MODE?.toLowerCase() === "self-hosted"
+    : label !== "modelplan-mac-gui" || (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
   let result;
   try {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
-      result = decide({ ...opts, jobs });
+      const state = nonGui ? poolState({ value: env.POOL_STATE, now: opts.now, maxAgeMinutes: Number(env.STATE_MAX_MINUTES || 10) }) : null;
+      if (state && !state.online) result = { pool: "hosted", down: true, reason: state.reason };
+      else {
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, nonGui ? {} : { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+        result = decide({ ...opts, ...(state ? { capacity: Math.min(opts.capacity, state.online) } : {}), jobs });
+      }
     }
   } catch (e) {
-    result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
+    result = nonGui ? { pool: "hosted", reason: `selector error, using hosted: ${String(e.message).slice(0, 160)}` } : { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
   }
   let manifest = null, partitionAligned = true;
   if (env.GUI_CLASSES !== undefined) {
