@@ -1587,6 +1587,31 @@ test("merge-group timeout: split Checks/Jobs snapshots and unknown job starts ne
   assert.notEqual(r.state, R.FAILURE);
 });
 
+// AUD-05 (audit 2026-12-04): the Jobs API is read after the Checks API, so for one job id its record is the newer one.
+test("AUD-05: a job the Checks snapshot still shows queued is judged by its newer Jobs record (running one minute is not a queued-cap failure)", () => {
+  const T0 = Date.parse("2026-12-03T10:47:00Z");
+  const min = (m) => new Date(T0 + m * 60000).toISOString();
+  const queueRuns = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, created_at: min(0) }));
+  const di = R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
+  queueRuns[di] = { ...queueRuns[di], id: 777, status: "in_progress", conclusion: null, run_started_at: min(0) };
+  const suite = { id: 100 + di };
+  const at = (m, checks, jobs) => R.groupTimeout(queueRuns, checks, R.REPO ?? undefined, T0 + m * 60000, jobs);
+  const staleQueued = { id: 55, name: "native", status: "queued", started_at: min(0), check_suite: suite };
+  // 172 minutes in: the Checks record says queued since minute 0, the Jobs record says the same id started at minute 171
+  assert.equal(at(172, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "in_progress", started_at: min(171) }]), null);
+  // the same job completed in the newer record: nothing to time
+  assert.equal(at(172, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "completed", conclusion: "success", started_at: min(171) }]), null);
+  // the fresher record still enforces the running cap from ITS timestamp, with one message (not one per source)
+  const late = at(300, [staleQueued], [{ id: 55, run_id: 777, name: "native", status: "in_progress", started_at: min(171) }]);
+  assert.match(late, /running cap: native running 129 min/);
+  assert.equal(late.split("; ").length, 1);
+  // without a Jobs record of that id the Checks record still decides (a really stuck queued job still fails)
+  assert.match(at(172, [staleQueued], []), /queued cap: native queued 172 min/);
+  // the desktop run's own job list (readJobs, run.jobs) is the same newer source
+  queueRuns[di].jobs = [{ id: 55, name: "native", status: "in_progress", started_at: min(171) }];
+  assert.equal(at(172, [staleQueued], []), null);
+});
+
 test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI share not needed", () => {
   const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
   const none = job("queue-scope", "success", [{ name: "GUI share not needed", conclusion: "success" }]);
@@ -2078,6 +2103,16 @@ test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its reco
   assert.equal(evalGui({ runs: run(noOwner), ownerGui: [first] }).state, R.FAILURE, "an ownerGui class is in the record: the owner leg must have run");
   assert.equal(R.guiPoolState(noOwner.slice(0, 2), { ownerSkipped: true }).state, R.SUCCESS);
   assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
+});
+
+test("hosted GUI leg disabled: the gate counts no class as skippable and reads the repository manifest that way (macrevb-1485-6)", () => {
+  assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
+  assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
+  const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  assert.equal(R.ownerGuiList(real), null);
+  const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
+  const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "a hosted-only run no longer covers the GUI classes");
 });
 
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
@@ -2878,4 +2913,13 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
     const plain = await probe({ runner_probe: false });
     assert.equal(plain.code, 0, plain.out); assert.deepEqual(calls, []);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN", () => {
+  const env = G.gitEnv({ GITHUB_TOKEN: "canary-a", GH_TOKEN: "canary-b", PATH: process.env.PATH });
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.GH_TOKEN, undefined);
+  assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
+  process.env.GITHUB_TOKEN = "canary-a";
+  try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
 });
