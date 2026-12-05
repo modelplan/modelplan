@@ -1155,9 +1155,17 @@ test("workflow policy: merge-gates.yml is the only route to the gates runner, on
     text.replace("vars.MERGE_GATES_RUNNER != 'hosted'", "true"),
     text.replace("persist-credentials: false", "persist-credentials: true"),
     text + "  second:\n    " + MERGE_GATES_ROUTE + "\n",
-    text.replace("GITHUB_TOKEN: ${{ github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
+    text.replace("GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
+    text.replace("    environment: merge-gates\n", ""),
+    text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
+    text.replace("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", "actions/create-github-app-token@v3"),
+    // macrevb-1501-1: the minted token must not be rendered into a script or read by any other step
+    text.replace(`run: 'echo "merge-gates token source - modelplan-gates App"'`, 'run: echo "${{ steps.gates_app.outputs.token }}"'),
+    text.replace("if: ${{ steps.gates_app.outcome == 'success' }}", "if: ${{ steps.gates_app.outputs.token != '' }}"),
   ];
   for (const v of variants) assert.ok(workflowProblems(v, MERGE_GATES_PATH).length > 0, v.slice(0, 60));
+  assert.match(text, /actions\/create-github-app-token@[0-9a-f]{40}/);
+  assert.match(text, /GITHUB_TOKEN: \$\{\{ steps\.gates_app\.outputs\.token \|\| github\.token \}\}/, "falls back to github.token");
 });
 
 
@@ -1175,9 +1183,9 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
-    [text.replace("GITHUB_TOKEN: \${{ github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
-    [text.replace("GITHUB_TOKEN: \${{ github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],
-    [text.replace("GITHUB_TOKEN: \${{ github.token }}", "GITHUB_TOKEN: \${{ format('}}', secrets.EXAMPLE) }}"), "may not use secrets"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('}}', secrets.EXAMPLE) }}"), "may not use secrets"],
     [text.replace("\njobs:\n", "\njobs:\n  reuse:\n    uses: ./.github/workflows/other.yml\n    secrets: inherit\n"), "may not use secrets"],
     [text.replace("          persist-credentials: false\n", "").replace("      - run: node scripts/merge-gates/evaluate.mjs", "      - name: unrelated\n        run: echo ok\n        with:\n          persist-credentials: false\n      - run: node scripts/merge-gates/evaluate.mjs"), "on that checkout"],
     [text.replace("persist-credentials: false", "persist-credentials: true"), "on that checkout"],

@@ -113,14 +113,13 @@ async function commitResult(sha) {
     all("/commits/" + sha + "/check-runs", "check_runs", 1000),
   ]);
   const input = { cls, sha, queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, repo, now: Date.now() };
-  let r = judgeCommit(input);
-  if (r.state === PENDING && r.why === "desktop jobs not read") {
-    const desktop = queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
-    const desktopJobs = await all("/actions/runs/" + desktop.id + "/jobs", "jobs", 500);
-    const guiCover = await readGuiCover(sha, desktopJobs);
-    r = judgeCommit({ ...input, desktopJobs, guiCover, desktopRunId: desktop.id });
-  }
-  return r;
+  // macrevb-1500-2: the Jobs read is newer than the Checks read, and the timeout rule prefers it (AUD-05). The mac check therefore reads the
+  // desktop run's jobs BEFORE the first judgement, so a stale queued Checks record never fails the group on its own.
+  const desktop = cls === "mac" ? queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0] : null;
+  if (!desktop) return judgeCommit(input);
+  const desktopJobs = await all("/actions/runs/" + desktop.id + "/jobs", "jobs", 500);
+  const guiCover = await readGuiCover(sha, desktopJobs);
+  return judgeCommit({ ...input, desktopJobs, guiCover, desktopRunId: desktop.id });
 }
 
 const chains = new Map();
@@ -233,8 +232,22 @@ if (event === "merge_group") {
     process.exit();
   }
 } else if (event === "workflow_dispatch") {
-  console.log("::notice title=ci-ok::a manual dispatch judges nothing");
-  process.exit();
+  // AUD-03: the retry-expiry wake of rerun-once.yml names one queue commit or one PR; the verdict is published like a workflow_run's.
+  const sha = String(ev.inputs?.group_sha ?? ""), num = String(ev.inputs?.pr ?? "");
+  if (/^[0-9a-f]{40}$/.test(sha)) {
+    publish = true;
+    plan = async () => {
+      let above = [];
+      try { above = await queueDescendants(sha); } catch (e) { console.log("::warning title=ci-ok queue::descendant groups not read: " + safeReason(e)); }
+      return [groupTarget(sha), ...above.map(groupTarget)];
+    };
+  } else if (/^[1-9][0-9]*$/.test(num)) {
+    publish = true;
+    plan = async () => { const pr = await get("/pulls/" + num); return pr.state === "open" ? [prTarget(pr)] : []; };
+  } else {
+    console.log("::notice title=ci-ok::a manual dispatch without group_sha or pr judges nothing");
+    process.exit();
+  }
 } else {
   await report(env.GITHUB_SHA ?? "0".repeat(40), { state: FAILURE, why: "event " + event + " is not judged" });
   process.exit();
