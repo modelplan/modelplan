@@ -367,6 +367,112 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
+  /// b9-owner-97 (owner 12-04): open, read, close, reopen. Returns the frozen page after the reopen.
+  @MainActor private func openReadClose(_ coordinator: EngineCockpitCoordinator, _ client: CountingClient,
+    _ pages: () -> [WarmProbe], _ session: EngineDeliveryContext, name: String = "cached") async throws -> WarmProbe {
+    coordinator.open()
+    let page = try XCTUnwrap(pages().last)
+    page.freezesOnClose = true
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(session, name: name))
+    XCTAssertEqual(page.displayedNames.last, name, "the fresh reply is shown while open")
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    coordinator.requestClose()
+    XCTAssertFalse(coordinator.presented)
+    return page
+  }
+
+  /// b9-owner-97: one reply is kept in memory across a close and drawn at the reopen, before the fresh query answers;
+  /// the fresh reply then replaces it. Its size is measured against the 1 MB cap.
+  @MainActor func testB9Owner97ReopenShowsTheCachedReadingsUntilTheFreshReply() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let session = delivery()
+    await coordinator.consume(.context(session))
+    let page = try await openReadClose(coordinator, client, { pages }, session)
+    let bytes = try XCTUnwrap(coordinator.cachedReplyBytes, "the kept reply is measured at the close")
+    print("debug b9-owner-97 cached reply bytes=\(bytes) limit=\(coordinator.replyCacheLimit)")
+    XCTAssertGreaterThan(bytes, 0); XCTAssertLessThanOrEqual(bytes, coordinator.replyCacheLimit)
+    coordinator.open()
+    XCTAssertEqual(pages.count, 1, "the same frozen page opens again")
+    XCTAssertEqual(page.displayedNames, ["cached", "cached"], "the reopen draws the cached readings at once")
+    await settle { await client.requests >= 2 }
+    await coordinator.consume(try reply(session, name: "fresh"))
+    XCTAssertEqual(page.displayedNames.last, "fresh", "the first live reply replaces the cached one")
+    await coordinator.shutdown(); await client.complete()
+    XCTAssertNil(coordinator.cachedReplyBytes, "nothing is kept after shutdown (app quit)")
+  }
+
+  /// b9-owner-97: a consent generation change between the close and the reopen discards the cache; the reopen waits.
+  @MainActor func testB9Owner97AGenerationChangeBetweenCloseAndReopenShowsNoCachedReadings() async throws {
+    for reason in [EngineInvalidationReason.generationAdvanced, .epochChanged, .connectionLost] {
+      var pages: [WarmProbe] = []
+      let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+      let client = CountingClient(); coordinator.bind(client: client)
+      let first = delivery()
+      await coordinator.consume(.context(first))
+      _ = try await openReadClose(coordinator, client, { pages }, first)
+      XCTAssertNotNil(coordinator.cachedReplyBytes)
+      await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: reason, previous: first, nextFloor: nil)))
+      XCTAssertNil(coordinator.cachedReplyBytes, "\(reason): the clear drops the cache")
+      let second = reason == .connectionLost ? delivery() : delivery(generation: 4)
+      await coordinator.consume(.context(second))
+      coordinator.open()
+      let shown = try XCTUnwrap(pages.last)
+      XCTAssertEqual(shown.displayedNames.filter { $0 == "cached" }.count, pages.count == 1 ? 1 : 0,
+        "\(reason): the reopen draws no cached readings (only the display made before the close)")
+      await coordinator.consume(try reply(first, name: "late"))
+      XCTAssertFalse(shown.displayedNames.contains("late"), "\(reason): a late reply for the old delivery is dropped")
+      await settle { await client.requests >= 2 }
+      await coordinator.consume(try reply(second, name: "fresh"))
+      XCTAssertEqual(shown.displayedNames.last, "fresh")
+      await coordinator.shutdown(); await client.complete()
+    }
+  }
+
+  /// b9-owner-97: a reply admitted under the old generation that lands after a revoke is neither shown nor cached.
+  @MainActor func testB9Owner97ALateOldGenerationReplyIsNotCached() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last); page.freezesOnClose = true
+    await settle { await client.requests >= 1 }
+    // The revoke lands while the query is out; then its old-generation answer arrives.
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: first, nextFloor: nil)))
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    await coordinator.consume(try reply(first, name: "late"))
+    XCTAssertFalse(page.displayedNames.contains("late"), "the late reply is not shown")
+    coordinator.requestClose()
+    XCTAssertNil(coordinator.cachedReplyBytes, "nor kept")
+    coordinator.open()
+    XCTAssertFalse(page.displayedNames.contains("late"), "nor drawn at the reopen")
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// b9-owner-97 (owner memory addendum): a reply over the cap is not kept across a close; the reopen waits for fresh data.
+  @MainActor func testB9Owner97AnOversizedReplyIsNotKeptAcrossAClose() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.replyCacheLimit = 16
+    let session = delivery()
+    await coordinator.consume(.context(session))
+    let page = try await openReadClose(coordinator, client, { pages }, session)
+    XCTAssertNil(coordinator.cachedReplyBytes, "over the cap: dropped at the close")
+    let before = await client.requests
+    coordinator.refresh()  // what a row change does
+    let after = await client.requests
+    XCTAssertEqual(after, before, "the hidden page does not ask again for a reply it cannot keep")
+    coordinator.open()
+    XCTAssertEqual(page.displayedNames, ["cached"], "the reopen draws nothing cached")
+    await coordinator.shutdown(); await client.complete()
+  }
+
   /// Releasing the speculative page for memory pressure leaves the app idle until a click.
   @MainActor func testMemoryPressureReleasesTheOnlyPrewarm() async throws {
     var pages: [WarmProbe] = [], closed = 0
