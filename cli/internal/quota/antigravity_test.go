@@ -24,6 +24,9 @@ func antigravityTestServer(t *testing.T, h http.HandlerFunc) (AntigravityServer,
 	old := antigravityVerify
 	t.Cleanup(func() { antigravityVerify = old })
 	antigravityVerify = func(context.Context, AntigravityServer) error { return nil }
+	oldOwner := antigravitySocketOwner
+	t.Cleanup(func() { antigravitySocketOwner = oldOwner })
+	antigravitySocketOwner = func(context.Context, AntigravityServer, int) bool { return true }
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
 	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
