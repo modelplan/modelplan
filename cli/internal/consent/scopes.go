@@ -41,6 +41,6 @@ const ScopeGeminiAccountUsageTokenRefresh = "gemini.account_usage.token_refresh"
 
 // ScopeCodexAccountUsageSavedLogin (b9-owner-105; owner 2026-12-04 revised D35) extends the Codex
 // runtime scope: the reader may read Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only,
-// never refreshed or stored) for two pinned GETs to chatgpt.com. An older runtime-only allow
-// promised no credential import, so this is its own opt-in, off until allowed (as D232's).
+// never refreshed or stored) for two pinned GETs to chatgpt.com. Its own scope, so Revoke and
+// Forget withdraw what it read; on by default since D564 with a one-time notice in the app.
 const ScopeCodexAccountUsageSavedLogin = "codex.account_usage.saved_login"

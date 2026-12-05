@@ -353,6 +353,25 @@ public struct FirstRunReading: Sendable, Equatable {
         await confirm(value.id)
     }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }
+    /// D564 (owner 2026-12-04): Codex's saved sign-in, when the engine found it on this Mac.
+    public var codexSavedLoginScope: WireConsentScope? {
+        facts?.scopes.first { $0.scope == CodexSavedLogin.scope && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
+    }
+    /// D564: the path is on by default; until the user records a choice, Settings shows a one-time notice with
+    /// Keep on and Turn off. Either answer records a decision, so the notice does not come back.
+    public var codexSavedLoginNoticePending: Bool {
+        guard let scope = codexSavedLoginScope else { return false }
+        return scope.state == .unset && scope.defaultCheck
+    }
+    /// Keep on: allow the path by itself (an extension scope is never part of a bulk choice).
+    public func keepCodexSavedLogin() async {
+        guard canMutate, codexSavedLoginNoticePending else { return }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [CodexSavedLogin.scope], keychain: [])))
+        phase = .confirmation(value)
+        await confirm(value.id)
+    }
+    /// Turn off: the usual confirmed revoke of the path (the engine records the refusal).
+    public func turnOffCodexSavedLogin() { requestRevoke(CodexSavedLogin.scope) }
     /// D27 (owner 11-06): a standard reader the engine reads without a consent click — no saved
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {

@@ -31,7 +31,7 @@
     },
     {
       "cleanupPending": false,
-      "defaultCheck": false,
+      "defaultCheck": true,
       "detected": true,
       "keychain": null,
       "retired": false,

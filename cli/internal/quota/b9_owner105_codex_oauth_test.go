@@ -460,50 +460,78 @@ func TestCodexChatGPTAuthWordingIsNotSignedIn(t *testing.T) {
 	}
 }
 
-// macrev2-1493-1: a runtime-only allow from before this release, and a store with no decisions yet,
-// never open the saved-sign-in route: the runtime reads and no request reaches chatgpt.com. Its
-// own allow opens it; the passive mode never does.
-func TestCodexSavedSignInNeedsItsOwnGrant(t *testing.T) {
-	for name, runtimeGrant := range map[string]bool{"runtime-only grant": true, "undecided store": false} {
-		t.Run(name, func(t *testing.T) {
-			home, srv, bin, calls := codexOAuthFixtureWithout(t, runtimeGrant)
-			writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
-			cache := t.TempDir()
-			_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow)
-			if srv.count() != 0 {
-				t.Fatalf("saved sign-in used without its grant: %d requests", srv.count())
+// D564 (owner 2026-12-04): Codex's saved sign-in is on by default. A fresh install reads it like
+// every default-on reader; an existing install upgrading with its runtime-only grant reads it while
+// its own scope is still undecided, which is what the app's one-time notice shows (state unset, defaultCheck). Turning it
+// off records a refusal and stops the chatgpt.com requests; Passive mode never reads it.
+func TestCodexSavedSignInOnByDefaultWithNotice(t *testing.T) {
+	t.Run("fresh install", func(t *testing.T) {
+		// As every default-on reader (D27): a new store with no decisions reads it; the consent
+		// page shows it as on.
+		home, srv, bin, _ := codexOAuthFixtureWithout(t, false)
+		if _, err := consent.EnsureStore(consent.Path()); err != nil {
+			t.Fatal(err)
+		}
+		writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+		cache := t.TempDir()
+		_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow)
+		if srv.count() != 2 || loadAccount(cache).Route != "oauth" {
+			t.Fatalf("fresh install default: %d requests", srv.count())
+		}
+	})
+	t.Run("upgrade with a runtime-only grant", func(t *testing.T) {
+		home, srv, bin, calls := codexOAuthFixtureWithout(t, true)
+		writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+		cache := t.TempDir()
+		if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+			t.Fatal(err)
+		}
+		if srv.count() != 2 || loadAccount(cache).Route != "oauth" {
+			t.Fatalf("default-on read: %d requests, %+v", srv.count(), loadAccount(cache))
+		}
+		// The notice is pending: the scope is undecided and on by default.
+		pending := false
+		for _, f := range consent.Capture().ScopeFacts(map[string]bool{"codex": true}) {
+			if f.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+				pending = f.State == "unset" && f.DefaultCheck
 			}
-			if runtimeGrant {
-				if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "account/rateLimits/read") {
-					t.Fatalf("the runtime was not asked: %q", b)
-				}
-				if s := loadAccount(cache); s == nil || s.Route != "app-server" {
-					t.Fatalf("snap = %+v", s)
-				}
-				// The new authorization opens the two pinned requests.
-				codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
-				if err := RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow); err != nil {
-					t.Fatal(err)
-				}
-				if srv.count() != 2 {
-					t.Fatalf("requests after the grant = %d", srv.count())
-				}
-			}
-		})
-	}
+		}
+		if !pending {
+			t.Fatal("no pending notice state for the default-on saved sign-in")
+		}
+		// Turn off: a recorded refusal stops the requests; the runtime reads.
+		s, err := consent.EnsureStore(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := consent.Grant{RequestID: "turn-off", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+		hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error { return EraseScope(Paths{Cache: cache}, scope, forget) }}
+		if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(calls)
+		if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(10*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if srv.count() != 2 {
+			t.Fatalf("chatgpt.com asked after Turn off: %d requests", srv.count())
+		}
+		if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "account/rateLimits/read") {
+			t.Fatalf("the runtime was not asked: %q", b)
+		}
+	})
 	state := consent.State{SchemaVersion: 2, Scopes: map[string]consent.Record{
-		consent.ScopeCodexRuntimeUsage:           {Allowed: true, ConsentTextVersion: consent.TextVersion},
-		consent.ScopeCodexAccountUsageSavedLogin: {Allowed: true, ConsentTextVersion: consent.TextVersion},
+		consent.ScopeCodexRuntimeUsage: {Allowed: true, ConsentTextVersion: consent.TextVersion},
 	}}
 	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Passive) {
-		t.Fatal("the passive mode allows the saved sign-in")
+		t.Fatal("the passive mode reads the saved sign-in")
 	}
 	if !state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Automatic) {
-		t.Fatal("its own allow does not open it")
+		t.Fatal("not on by default with the runtime allowed")
 	}
-	delete(state.Scopes, consent.ScopeCodexAccountUsageSavedLogin)
+	state.Scopes[consent.ScopeCodexRuntimeUsage] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
 	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Automatic) {
-		t.Fatal("a runtime-only allow opens the saved sign-in")
+		t.Fatal("read with the runtime refused")
 	}
 }
 
