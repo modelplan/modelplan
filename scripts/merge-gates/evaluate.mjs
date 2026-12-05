@@ -180,7 +180,7 @@ async function readMacCovers(sha, queueRuns) {
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
     if (!Array.isArray(r.jobs)) {
       try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
-      catch (e) { r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
+      catch (e) { if (e instanceof RateLimitError) throw e; r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
     }
     if (!macCovered(r.jobs)) continue;
     r.macCover = await readMacCover(sha, r, workflow);
@@ -198,7 +198,7 @@ async function readMacCover(sha, run, workflow) {
       return { run: c, jobs, contains: true };
     }
     log({ group: sha, macCover: `no covering run of ${workflow}` });
-  } catch (e) { log({ group: sha, macCover: `unreadable: ${String(e).slice(0, 120)}` }); }
+  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, macCover: `unreadable: ${String(e).slice(0, 120)}` }); }
   return null;
 }
 
