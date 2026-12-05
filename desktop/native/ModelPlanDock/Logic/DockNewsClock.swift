@@ -44,6 +44,26 @@ public struct DockNewsClock: Codable, Equatable, Sendable {
 
     public static func key(eventID: String, status: String) -> String { eventID + "#" + status }
 
+    /// b8-owner-65: an announced reset with a scheduled time is news a second time once that time is within `dueLead`.
+    /// The first clock (from publication) is often spent long before the reset itself (a look in the cockpit, 3 present
+    /// hours), so an upcoming reset seen yesterday would never get a dot when it matters. The due phase is its own entry
+    /// (`<id>~due`, the cockpit's `newsIdentity` uses the same id) anchored 24 h before the scheduled time, so the hard cap
+    /// ends it at that time; looks and present hours apply as usual. An announcement published inside the lead has no
+    /// second phase.
+    public static let dueLead: TimeInterval = 24 * 3600
+    public static let dueSuffix = "~due"
+    /// The clock id an event uses at `now` and its anchor: the confirmation (or publication) for a confirmed event; the
+    /// publication for an announcement, or 24 h before its scheduled time in the due phase.
+    public static func identity(eventID: String, status: String, publishedAt: Date, confirmedAt: Date? = nil,
+                                scheduledThrough: Date? = nil, at now: Date) -> (id: String, anchor: Date) {
+        if status == "confirmed" { return (eventID, confirmedAt ?? publishedAt) }
+        if let through = scheduledThrough, through.timeIntervalSinceReferenceDate.isFinite {
+            let due = through.addingTimeInterval(-dueLead)
+            if due > publishedAt, now >= due { return (eventID + dueSuffix, due) }
+        }
+        return (eventID, publishedAt)
+    }
+
     /// One normal refresh. `shown` are the items drawn now; `present` is whether the Mac is awake and unlocked.
     /// Returns true when the persisted state changed enough to be worth saving.
     @discardableResult
