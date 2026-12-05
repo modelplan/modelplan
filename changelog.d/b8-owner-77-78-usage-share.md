@@ -1,0 +1,1 @@
+The cockpit Models page now shows today's per-model use, and the fader cards and the Models page show the same share for the same model and window: a share is of the window's whole tokens, and a long cost on a card no longer hides its percent.
