@@ -16,6 +16,7 @@ import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
+import { CODEX_LANE } from "./codex.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
@@ -25,6 +26,9 @@ export const REPO = "modelplan/modelplan";
 export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
 // Workflows that belong to the gate itself never count as CI for the head they judge.
 export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml", ".github/workflows/merge-gates-probe.yml"]);
+// WP3 shadow (2026-12-03): ci-ok.yml (linux-ok, mac-ok) judges the other workflows' results and finishes after them, so the gate
+// never waits for its runs or reads their jobs (no workflow_run of it re-evaluates the gate, and its verdicts must not feed it).
+export const CI_OK_WORKFLOW = ".github/workflows/ci-ok.yml";
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
 export const ANCHOR_WORKFLOW = ".github/workflows/ci.yml";
@@ -620,6 +624,9 @@ const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
 const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+// "original -> <our path>: <reason>" marks one destination file as ModelPlan-original (no reference app to port from); the reason must be 20+ characters.
+const ORIGINAL_ENTRY = /^original\s*->\s*([^\s:]+):\s*(.*)$/i;
+const ORIGINAL_REASON_MIN = 20;
 const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
 
 // The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
@@ -633,7 +640,7 @@ function blockLines(body, re) {
   let j = i + 1;
   if (!first) while (j < ls.length && !ls[j].trim()) j++;
   for (; j < ls.length && ls[j].trim(); j++) {
-    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim()) && !ORIGINAL_ENTRY.test(ls[j].trim())) break;
     out.push(ls[j].replace(BULLET, "").trim());
   }
   return out;
@@ -641,20 +648,29 @@ function blockLines(body, re) {
 
 const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
 
-// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], originals: [{ours, reason}], malformed}
 export function parsePorted(body) {
   const block = blockLines(body, PORTED_LINE);
-  if (block === null) return { declared: false, entries: [], malformed: null };
-  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  if (block === null) return { declared: false, entries: [], originals: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], originals: [], malformed: "is empty" };
   const entries = [];
+  const originals = [];
   for (const l of block) {
+    const o = ORIGINAL_ENTRY.exec(l);
+    if (o) {
+      const reason = o[2].trim();
+      if (!/[./]/.test(o[1]) || reason.length < ORIGINAL_REASON_MIN)
+        return { declared: true, entries: [], originals: [], malformed: `has an 'original' line without a path or with a reason under ${ORIGINAL_REASON_MIN} characters '${l.slice(0, 60)}' (want original -> <our path>: <reason>)` };
+      originals.push({ ours: o[1], reason });
+      continue;
+    }
     const m = PORTED_ENTRY.exec(l);
     const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
     if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
-      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+      return { declared: true, entries: [], originals: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>, or original -> <our path>: <reason>)` };
     entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
   }
-  return { declared: true, entries, malformed: null };
+  return { declared: true, entries, originals, malformed: null };
 }
 
 // {declared, none, items, malformed}
@@ -719,13 +735,15 @@ export function toolProblem(pr, paths) {
   const { declared } = parseToolDecl(pr.body);
   const unknownDecl = declared.filter((d) => !d.entry);
   const named = declared.filter((d) => d.entry).map((d) => d.entry);
-  const entries = parsePorted(pr.body).entries;
+  const { entries, originals } = parsePorted(pr.body);
+  const original = new Set(originals.map((o) => o.ours));
   const deviations = parseDeviations(pr.body);
   const notes = [];
   for (const p of scoped) {
     const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
     const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
-    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;   // registering a new adapter is never waived by an original line
+    if (original.has(p)) continue;   // declared ModelPlan-original: exempt from the citation rule for this file only
     if (shared && !named.length) {
       if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
       continue;
@@ -744,6 +762,13 @@ export function toolProblem(pr, paths) {
   return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
 }
 
+// {fail, pending: null} when an 'original' line names a path the diff does not change, else null.
+function originalStray(ported, paths) {
+  const changed = new Set(paths);
+  const stray = ported.originals.filter((o) => !changed.has(o.ours));
+  return stray.length ? { fail: `Ported from: 'original' names a path not changed in this PR: ${stray.map((o) => o.ours).join(", ")} (D507)`, pending: null } : null;
+}
+
 // {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
 // "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
 export function portProblem(pr, paths, refs = null) {
@@ -755,13 +780,19 @@ export function portProblem(pr, paths, refs = null) {
   if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
   if (ref.none) {
     const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
-    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    if (!labelled) return fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    // the waiver skips the citation rules, not the form of an 'original' declaration that is supplied anyway
+    const w = parsePorted(pr.body);
+    if (w.malformed && /'original' line/.test(w.malformed)) return fail(`Ported from: block ${w.malformed} (D507)`);
+    return originalStray(w, paths);
   }
   const app = referenceProblem(pr, paths, true);
   if (app) return fail(app);
   const ported = parsePorted(pr.body);
   if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
   if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const strayFail = originalStray(ported, paths);
+  if (strayFail) return strayFail;
   const dev = parseDeviations(pr.body);
   if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
@@ -833,7 +864,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -845,7 +876,7 @@ const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
   const by = new Map();
   for (const r of runs) {
-    if (SELF_WORKFLOWS.includes(r.path) || !scope(r)) continue;
+    if (SELF_WORKFLOWS.includes(r.path) || String(r.path ?? "").split("@")[0] === CI_OK_WORKFLOW || !scope(r)) continue;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
@@ -871,7 +902,13 @@ export function queueRunScope(repo) {
 
 // D314 (hosted.mjs): with hosted = true, a run whose jobs were read (run.jobs) is judged without its GitHub-hosted
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
-export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false } = {}) {
+// WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
+// finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
+// retry's own completion re-evaluates. Past the grace (no retry came) the failure is published as before. Cancelled runs are never retried.
+export const RERUN_GRACE_MS = 10 * 60 * 1000;
+export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
+  && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
+export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
   for (const r of latest) {
@@ -884,6 +921,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     if (r.status !== "completed") waiting.push(r.name);
     else if (r.conclusion === "cancelled") failed.push(`${r.name} cancelled upstream (timed out or stopped; re-run it)`);
+    else if (rerunPending(r, now)) waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
     else if (!OK_CONCLUSIONS.has(r.conclusion)) failed.push(`${r.name} ${r.conclusion}`);
   }
   for (const s of statuses) {
@@ -971,7 +1009,11 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
 // PR whose changed paths map to a class needs a successful exact-head PR GUI run (D481, prGuiState); null or [] = no map.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null }) {
+// codex: the official Codex review of this head (codex.mjs codexReview: { state: pass|block|pending, why }), or null while
+// vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
+// P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
+// Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null }) {
   const head = pr.head.sha;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1010,14 +1052,18 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // head (or a verified carried head) stops every tier, tier 0 included. GLM, (sonnet) and other lanes are input.
   const allLanes = verdicts(items, head, carried);
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
+  // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
+  allLanes.delete(CODEX_LANE);
+  const codexCounts = !!codex && route.cls === NORMAL && (tier === 1 || tier === 2) && !dataSync;
+  if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
   // verified carried) merge from ANY Sol lane, or (ghglm) inside a D366 fallback (glmTiers) / the review:gpt marked fallback; a NORMAL
   // head on a (ghglm) merge or any GPT (Sol or Terra) merge. A block from ANY of these lanes, Terra included, or an unnamed one blocks.
   const glmCounts = eligibleLanes(tier, glmTiers, route.cls).includes(GLM_LANE) || fbGlm !== null;
   // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
-  const eligible = [...eligibleLanes(tier, glmTiers, route.cls).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : [])];
-  const blockers = [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), "(unnamed)"])];
+  const eligible = [...eligibleLanes(tier, glmTiers, route.cls).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
+  const blockers = [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : []), "(unnamed)"])];
   const assigned = reviewerLane(items, gpt);
   const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
   const lanes = new Map([...allLanes].filter(([l]) => blockers.includes(l)));
@@ -1025,6 +1071,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const notes = [...allLanes].filter(([l, v]) => v === "block" && !lanes.has(l)).map(([l]) => `${l} block`);
   if (sticky) notes.unshift(`reviewer ${sticky}`);
   if (tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
+  if (codex && tier !== 0 && codex.state === "pending") notes.push(`codex: ${codex.why}`);
+  if (codex && !codexCounts && codex.state === "pass") notes.push("codex pass (advice)");
   if (tier !== 0 && glmInScope(paths)) {
     const g = glmVerdict(items, head, fb);
     if (g) notes.push(`GLMREV ${g}`);
@@ -1128,20 +1176,27 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
     if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
     else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
   };
+  // AUD-05: the Jobs API is read after the Checks API and its record of a job (check run id = job id) is the fresher one. A job the Checks
+  // snapshot still shows queued can already be running (or done) in the Jobs record: the job's own, newer status and timestamp decide.
+  const freshJob = new Map();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) if (j && typeof j === "object" && j.id != null) freshJob.set(j.id, j);
+  const seenJobs = new Set();
+  const jobSince = (j) => t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at));
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
     covered.add(run);
+    const j = freshJob.get(c.id);
+    if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j)); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
   }
   // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
   // after its upstream finished): it counts too, from its own created_at.
-  const seenJobs = new Set();
   for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
     if (seenJobs.has(j.id ?? j)) continue;
     seenJobs.add(j.id ?? j);
     covered.add(r);
-    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
+    if (j.status !== "completed") judge(j.name, j.status, jobSince(j));
   }
   for (const r of counted) {
     // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
@@ -1201,7 +1256,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
-export const GUI_COVER_MARKER = "D524-v2";
+export const GUI_COVER_MARKER = "D547-v1";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -1232,6 +1287,8 @@ export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null
 }
 // D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
 export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
+// D547: cockpit-spi-tests and app-smoke (hosted macOS legs of desktop.yml) are deferred together with native-headless.
+export const DESKTOP_HOSTED_JOBS = Object.freeze(["cockpit-spi-tests", "app-smoke"]);
 // The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
@@ -1246,6 +1303,11 @@ export function coverGuiState(jobs) {
   const bad = H.filter((j) => j.conclusion !== "success");
   if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
   if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  for (const name of DESKTOP_HOSTED_JOBS) {
+    const J = jobs.filter((j) => j.name === name);
+    if (J.some((j) => j.conclusion !== "success")) return { state: FAILURE, why: `covering run's ${name} ${J.map((j) => j.conclusion).join(", ")}` };
+    if (!J.length) return { state: PENDING, why: `covering run's ${name} has not run` };
+  }
   return leg;
 }
 export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
@@ -1255,6 +1317,8 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   if (!coverCandidate(r, { repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group desktop run of ${repo}`);
   if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  // macrev2-1467-1: the whole covering run must have succeeded, not only its listed jobs.
+  if (r.status !== "completed" || r.conclusion !== "success") return no(`run ${r.id} is ${r.status === "completed" ? r.conclusion : "not finished"}`);
   const leg = coverGuiState(cover.jobs);
   if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
@@ -1311,6 +1375,13 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
+// The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
+// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+export function ownerGuiList(manifest) {
+  if (manifest?.hostedGuiLeg === "disabled") return null;
+  return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);
+}
+
 export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
@@ -1342,6 +1413,85 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
 }
 
 // One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// ---- Merge-queue macOS legs for the last entry that needs them only (D547, owner 2026-12-03; D488 for the GUI leg) ----
+// The workflows in MAC_TAIL_WORKFLOWS call the reusable mac-tail.yml (job "mac-tail / defer", mac-tail.mjs) before their macOS
+// jobs. An entry whose own diff touches the workflow's watched paths runs its macOS legs only when no later queue entry
+// that touches them is left to run them; otherwise it waits (bounded) for a later merge_group run of the same workflow
+// whose commit contains this group commit and whose macOS legs ran green, and records the step MAC_COVERED_STEP. The gate
+// never takes that claim alone: macCoverState re-verifies the covering run (evaluate.mjs readMacCover reads it).
+// MAC_COVER_MARKER is the exact line main's rules.mjs must carry before any group defers (mac-tail.mjs mainSupportsMacCover).
+export const MAC_COVER_MARKER = "D547-mac-v1";
+export const MAC_TAIL_JOB = "mac-tail / defer";
+export const MAC_RAN_STEP = "macOS legs run in this group";
+export const MAC_COVERED_STEP = "macOS legs covered by a later group";
+export const MAC_TAIL_WORKFLOWS = Object.freeze([
+  ".github/workflows/ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml",
+  ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml",
+  ".github/workflows/u11-native.yml", ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml",
+  ".github/workflows/u4-swift-wire.yml", ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+  ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
+  ".github/workflows/verification-pointer-helper.yml",
+]);
+const macStep = (jobs, step) => (Array.isArray(jobs) ? jobs : []).some((j) => j.name === MAC_TAIL_JOB && j.conclusion === "success"
+  && (j.steps ?? []).some((s) => s.name === step && s.conclusion === "success"));
+export const macCovered = (jobs) => macStep(jobs, MAC_COVERED_STEP);
+export const macRan = (jobs) => macStep(jobs, MAC_RAN_STEP);
+// A run that can cover another group's macOS legs of `workflow`, without the containment proof (callers add it).
+export function macCoverCandidate(run, { workflow, repo = REPO, runId = null, groupSha = null } = {}) {
+  return !!run && Number.isInteger(run.id) && run.id !== Number(runId)
+    && String(run.path ?? "").split("@")[0] === workflow && run.event === "merge_group"
+    && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
+    && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
+}
+// macrev2-1467-4: the macOS jobs a run of each MAC_TAIL_WORKFLOWS workflow must have actually run (display names as the jobs API
+// reports them). The defer job's step only records that the legs were selected; a skipped or missing leg is no cover.
+export const MAC_LEG_JOBS = Object.freeze({
+  ...Object.fromEntries(HOSTED_MAC_LEGS.map((l) => [l.workflow, []])),
+  ".github/workflows/u4b-engine-client.yml": [],
+  ".github/workflows/u6-engine-store-core.yml": [],
+});
+for (const l of HOSTED_MAC_LEGS) MAC_LEG_JOBS[l.workflow].push(l.name);
+MAC_LEG_JOBS[".github/workflows/u4b-engine-client.yml"].push(/^transport \/ transport(?: \(macos-15\))?$/);
+MAC_LEG_JOBS[".github/workflows/u6-engine-store-core.yml"].push(/^sequences \/ sequences(?: \(macos-15\))?$/);
+// The covering run's own state: completed green, its macOS legs actually run and green (a "covered" or "not needed" run never
+// covers, and neither does a marker without the jobs it announced).
+export function macCoverRunState(run, jobs, workflow = String(run?.path ?? "").split("@")[0]) {
+  if (!run || run.status !== "completed") return { state: PENDING, why: "covering run has not finished" };
+  if (run.conclusion !== "success") return { state: FAILURE, why: `covering run ${run.id} ${run.conclusion}` };
+  if (!macRan(jobs)) return { state: FAILURE, why: `covering run ${run.id} did not run its macOS legs` };
+  const legs = MAC_LEG_JOBS[workflow];
+  if (!legs?.length) return { state: FAILURE, why: `no macOS leg is known for ${workflow}` };
+  for (const re of legs) {
+    const J = (jobs ?? []).filter((j) => re.test(j.name));
+    if (!J.length) return { state: FAILURE, why: `covering run ${run.id} has no job matching ${re}` };
+    const bad = J.filter((j) => j.conclusion !== "success");
+    if (bad.length) return { state: FAILURE, why: `covering run ${run.id}: ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  }
+  return { state: SUCCESS, why: "covering run green" };
+}
+export function macCoverState(cover, { workflow, groupSha = null, runId = null, repo = REPO } = {}) {
+  const no = (why) => ({ state: FAILURE, why: `macOS legs of ${workflow} deferred (D547) but ${why}` });
+  if (!cover?.run) return no("no covering run could be found");
+  const r = cover.run;
+  if (!macCoverCandidate(r, { workflow, repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group run of ${workflow}`);
+  if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  const s = macCoverRunState(r, cover.jobs, workflow);
+  if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
+  return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
+}
+// Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
+export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
+  for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
+    const workflow = String(r.path ?? "").split("@")[0];
+    if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
+    if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
+    if (!macCovered(r.jobs)) continue;
+    const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
+    if (s.state !== SUCCESS) return s;
+  }
+  return { state: SUCCESS, why: "macOS covers verified" };
+}
+
 // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
 // PRs still set them aside (hosted legs never start on a pull request).
 export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
@@ -1349,6 +1499,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+  if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   if (ci.state === PENDING) {
     const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
