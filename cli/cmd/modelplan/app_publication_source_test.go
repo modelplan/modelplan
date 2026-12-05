@@ -67,3 +67,50 @@ func TestAppPublicationWakeEndsWait(t *testing.T) {
 		t.Fatal("a pending wake did not end the hour-long wait")
 	}
 }
+
+// AUD-01: a state-file wake restarts the app's scheduler only when its own source's state changed;
+// another source's check (a hook on another base) leaves the wait alone.
+func TestAppPublicationWakesOnlyForOwnSource(t *testing.T) {
+	const a, b = "https://a.example", "https://b.example"
+	st := &store.Store{Dir: t.TempDir()}
+	now := time.Now()
+	state := store.State{Base: a, CheckedAt: now, LastAttemptAt: now, NextCheckAt: now.Add(time.Hour), ETag: `"a1"`}
+	if err := st.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	app := newAppPublication(context.Background(), st, a)
+	defer app.Close()
+	failures := 0
+	if delay := app.pass(context.Background(), &failures); delay <= 0 {
+		t.Fatalf("A is inside its interval, got delay %v", delay)
+	}
+	// The hook checks source B: only B's entry changes.
+	state.Sources = map[string]store.State{b: {Base: b, CheckedAt: now, LastAttemptAt: now, NextCheckAt: now.Add(10 * time.Minute), ETag: `"b1"`}}
+	if err := st.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	app.Wake()
+	start := time.Now()
+	if err := app.wait(context.Background(), 300*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < 250*time.Millisecond {
+		t.Fatalf("source B's check woke source A's scheduler after %v", took)
+	}
+	// Another client checks A itself: that wakes it.
+	state.ETag, state.NextCheckAt = `"a2"`, now.Add(2*time.Hour)
+	if err := st.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	app.Wake()
+	done := make(chan error, 1)
+	go func() { done <- app.wait(context.Background(), time.Hour) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a change to A's own state did not wake A's scheduler")
+	}
+}

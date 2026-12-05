@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -345,7 +346,7 @@ func TestSyncLegacyCacheAndCanceledDelay(t *testing.T) {
 		t.Fatalf("canceled delay: %v", err)
 	}
 	after, err := c.Store.State()
-	if err != nil || after != state || f.hits["/publications/current.json"] != 1 {
+	if err != nil || !reflect.DeepEqual(after, state) || f.hits["/publications/current.json"] != 1 {
 		t.Fatalf("canceled delay changed state or used network: %+v %v %v", after, err, f.hits)
 	}
 }
@@ -794,5 +795,90 @@ func TestPendingResetNeverShortensFailureBackoff(t *testing.T) {
 	}
 	if got := state.NextCheckAt.Sub(*clock); got < 16*time.Minute {
 		t.Fatalf("backoff did not keep growing under a pending reset: %v", got)
+	}
+}
+
+// AUD-01 (auto-audit 2026-12-05): two healthy sources sharing one cache (the app on A, a hook on B) each keep their
+// own verified publication, deadline and ETag. A successful check of one never resets the other's schedule, and an
+// unchanged pointer does not take the displayed publication over.
+func TestTwoSuccessfulSourcesKeepOwnScheduleAndETag(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	idA := publish(fa, "source-a", 50, false)
+	idB := publish(fb, "source-b", 60, false)
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	if res, err := a.Sync(context.Background(), false); err != nil || res.PublicationID != idA {
+		t.Fatalf("A: %+v %v", res, err)
+	}
+	clock = clock.Add(time.Minute)
+	if res, err := b.Sync(context.Background(), false); err != nil || res.PublicationID != idB {
+		t.Fatalf("B: %+v %v", res, err)
+	}
+	afterB, _ := st.State()
+	ownA, ownB := StateFor(afterB, a.Base), StateFor(afterB, b.Base)
+	if ownA.PublicationID != idA || ownA.ETag != fa.etag || !ownA.NextCheckAt.Equal(clock.Add(-time.Minute).Add(MinCheckInterval)) {
+		t.Fatalf("B's success reset A's state: %+v", ownA)
+	}
+	if ownB.PublicationID != idB || ownB.ETag != fb.etag || !ownB.NextCheckAt.Equal(clock.Add(MinCheckInterval)) {
+		t.Fatalf("B's own state: %+v", ownB)
+	}
+
+	// Alternate looks inside both deadlines: neither source is asked again.
+	pointerA, pointerB := fa.hits["/publications/current.json"], fb.hits["/publications/current.json"]
+	for i := 0; i < 3; i++ {
+		clock = clock.Add(time.Minute)
+		for _, c := range []*Client{a, b} {
+			res, err := c.Sync(context.Background(), false)
+			if err != nil || !res.Skipped {
+				t.Fatalf("%s checked again inside its own interval: %+v %v", c.Base, res, err)
+			}
+		}
+	}
+	if fa.hits["/publications/current.json"] != pointerA || fb.hits["/publications/current.json"] != pointerB {
+		t.Fatalf("pointer requests inside the interval: A %d->%d, B %d->%d", pointerA, fa.hits["/publications/current.json"], pointerB, fb.hits["/publications/current.json"])
+	}
+	before, _ := st.State()
+
+	// Past A's deadline A sends its own ETag (304), keeps B's state and does not take the display over.
+	clock = ownA.NextCheckAt.Add(time.Second)
+	manifestsA := fa.hits["/publications/releases/"+idA+"/manifest.json"]
+	res, err := a.Sync(context.Background(), false)
+	if err != nil || !res.NotModified || res.PublicationID != idA {
+		t.Fatalf("A after its deadline: %+v %v (want a 304 on A's own ETag)", res, err)
+	}
+	if fa.hits["/publications/releases/"+idA+"/manifest.json"] != manifestsA {
+		t.Fatal("A fetched its manifest again instead of a conditional request")
+	}
+	after, _ := st.State()
+	if got := StateFor(after, b.Base); !reflect.DeepEqual(got, StateFor(before, b.Base)) {
+		t.Fatalf("A's check changed B's state:\nbefore %+v\nafter  %+v", StateFor(before, b.Base), got)
+	}
+	if after.Base != before.Base || after.PublicationID != before.PublicationID {
+		t.Fatalf("an unchanged pointer switched the displayed publication: %s/%s -> %s/%s", before.Base, before.PublicationID, after.Base, after.PublicationID)
+	}
+	if got := StateFor(after, a.Base); !got.CheckedAt.Equal(clock) || !got.NextCheckAt.Equal(clock.Add(MinCheckInterval)) || got.ETag != fa.etag {
+		t.Fatalf("A's own check was not recorded: %+v", got)
+	}
+	if d, _, err := Load(st); err != nil || d.PublicationID != before.PublicationID {
+		t.Fatalf("displayed publication no longer loads: %v", err)
 	}
 }

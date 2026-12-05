@@ -36,6 +36,13 @@ type State struct {
 	OtherAttemptAt   time.Time `json:"otherAttemptAt,omitempty"`
 	OtherNextCheckAt time.Time `json:"otherNextCheckAt,omitempty"`
 	OtherFailures    int       `json:"otherFailures,omitempty"`
+
+	// Sources keeps every other source's own verified publication and polling state (its pointer ETag,
+	// freshness deadline, attempts and backoff), keyed by normalized base, so two healthy sources that
+	// share this cache (the app on one base, a hook on another) never reset each other's schedule
+	// (AUD-01). An entry never holds Sources or the Other* fields itself. It replaces Other*, which
+	// older clients wrote and which are read once and folded in.
+	Sources map[string]State `json:"sources,omitempty"`
 }
 
 type Store struct{ Dir string }

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
 	"sync"
@@ -168,8 +169,12 @@ type appPublication struct {
 	testCadence time.Duration
 	// base is the publication source this scheduler serves; cached timing state of another source is ignored.
 	base string
-	// wake interrupts the wait when the shared publication state file changes (AUD-06).
-	wake chan struct{}
+	// wake interrupts the wait when the shared publication state file changes (AUD-06), but only once
+	// this source's own state differs from seen, the state the last pass decided on (AUD-01): another
+	// source's check rewrites the same file without changing anything this scheduler reads.
+	wake    chan struct{}
+	seen    string
+	seenSet bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -188,13 +193,17 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 	a.wait = func(ctx context.Context, d time.Duration) error {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return nil
-		case <-a.wake: // another client changed the shared state: look again at the latest cache
-			return nil
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			case <-a.wake: // another client changed the shared state: look again if it changed this source
+				if a.ownStateChanged() {
+					return nil
+				}
+			}
 		}
 	}
 	a.sync = func(ctx context.Context) (publication.Result, error) {
@@ -216,6 +225,24 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 		return client.Sync(ctx, false)
 	}
 	return a
+}
+
+// observe records the state a pass decides on and returns this source's part of it.
+func (a *appPublication) observe(s store.State) store.State {
+	own := publication.StateFor(s, a.base)
+	a.seen, a.seenSet = ownStateKey(own), true
+	return own
+}
+
+// ownStateChanged reports whether this source's state in the cache differs from what the last pass saw.
+func (a *appPublication) ownStateChanged() bool {
+	s, err := a.st.State()
+	return err != nil || !a.seenSet || ownStateKey(publication.StateFor(s, a.base)) != a.seen
+}
+
+func ownStateKey(s store.State) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 // Wake makes a sleeping scheduler recompute eligibility from the latest cache. It never blocks.
@@ -256,7 +283,7 @@ func (a *appPublication) run(ctx context.Context) {
 // the next look. An empty cache can bootstrap immediately once the persisted deadline passes.
 func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration {
 	d, s, _ := publication.Load(a.st)
-	s = publication.StateFor(s, a.base)
+	s = a.observe(s)
 	now := a.now()
 	if delay := s.NextCheckAt.Sub(now); delay > 0 {
 		return delay
@@ -277,7 +304,7 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 		// Another client can write a later deadline after this pass reads the cache.
 		// Keep the retry and interval until a check actually runs.
 		after, _ := a.st.State()
-		after = publication.StateFor(after, a.base)
+		after = a.observe(after)
 		if delay := after.NextCheckAt.Sub(now); delay > 0 {
 			return delay
 		}
@@ -288,14 +315,14 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 	a.retryAt = time.Time{}
 	if err == nil {
 		d, s, _ = publication.Load(a.st)
-		s = publication.StateFor(s, a.base)
+		s = a.observe(s)
 		if d != nil {
 			*failures = 0
 			return a.untilDue(d, s, now)
 		}
 	} else {
 		s, _ = a.st.State()
-		s = publication.StateFor(s, a.base)
+		s = a.observe(s)
 	}
 	eligibleIn := s.NextCheckAt.Sub(now)
 	if d != nil {
