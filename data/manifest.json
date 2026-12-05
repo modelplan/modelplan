@@ -1,6 +1,6 @@
 {
   "source": "https://modelplan.ai/open-data.json",
-  "version": "0.24.25",
+  "version": "0.24.44",
   "license": {
     "id": "CC-BY-SA-4.0",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -32,7 +32,7 @@
       "path": "data/model-identities.json",
       "description": "Reviewed model identities and names",
       "license": "CC-BY-SA-4.0",
-      "sha256": "20780942dbc50c85cd786723233b9fd4e2f1c10e3764e9eddaa0ebe04d2d362a"
+      "sha256": "6b839eef564b1f9308dcbf15bc76ed4602deea1b4aa00d78a5f8bb3115895b7f"
     },
     {
       "path": "data/plan-reader-aliases.json",
