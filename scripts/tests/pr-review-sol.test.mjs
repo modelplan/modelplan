@@ -1534,6 +1534,22 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
   assert.match(C.requestBody(H), /^@codex review\n/);
 });
 
+test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
+  const gate = [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
+  assert.equal(S.prRoute(pr(), gate, [], true).cls, R.NORMAL);
+  assert.equal(S.prRoute(pr(), gate, [], true).tier, S.prRoute(pr(), gate, [], false).tier);
+  for (const files of [t1, t2, [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
+    assert.equal(S.prRoute(pr(), files, [], true).cls, R.IMPORTANT, files[0].filename);
+  // The reviewer workflow leaves a non-sensitive head to Codex until the fallback, and lets the fallback GLM verdict count.
+  const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+  assert.equal(d({}).review, false, "Codex decides the head first");
+  assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
+  const sens = d({ files: t1 });
+  assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
+  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, [], true).tier }), null, "the GLM fallback verdict may post on it");
+});
+
 test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "codex-request-"));
   const repo = "modelplan/modelplan";

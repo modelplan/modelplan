@@ -2769,6 +2769,63 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
   assert.equal(ev(wait, [file("docs/a.md")]).state, R.SUCCESS);
 });
 
+test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, privacy/consent and CI-trust heads keep Sol", () => {
+  const ev = (codex, files, comments = [], p = pr()) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  const pass = { state: "pass", why: "x" }, block = { state: "block", why: "Codex P1 finding open (1)" };
+  const wf = (filename, patch) => file(filename, { status: "modified", changes: 2, patch });
+  // IMPORTANT but not sensitive: a gate rule change and an ordinary workflow edit.
+  const gateRule = [file("scripts/merge-gates/rules.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;" })];
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule }).cls, R.IMPORTANT, "codex off: unchanged");
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true }).cls, R.NORMAL);
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true }).tier, R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule }).tier, "the tier is unchanged");
+  assert.equal(ev(null, gateRule).state, R.PENDING, "mode off: still Sol only");
+  assert.equal(ev(pass, gateRule).state, R.SUCCESS, "Codex pass admits a non-sensitive IMPORTANT head");
+  assert.equal(ev(block, gateRule).state, R.FAILURE);
+  assert.equal(ev({ state: "pending", why: "no Codex review" }, gateRule, [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "the fallback GLM verdict lands it like a NORMAL head");
+  assert.equal(ev(pass, gateRule, [comment(v("block", H, "ghsol"))]).state, R.FAILURE, "a Sol block still blocks");
+  const harmlessWorkflow = [wf(".github/workflows/ci.yml", "@@ -1 +1 @@\n-      - run: npm test\n+      - run: npm run test")];
+  assert.equal(ev(pass, harmlessWorkflow).state, R.SUCCESS);
+  // Sensitive categories (each fails before D566 only in the sense that they must stay Sol-only now).
+  const sensitive = {
+    credentials: [file("cli/internal/setup/oauth_flow.go")],
+    "credential helper pin": [file("desktop/native/credential-agent-artifact-pin.json")],
+    "keychain code": [file("desktop/native/Sources/Keychain/KeychainStore.swift")],
+    "token code": [file("server/refresh-token.ts")],
+    privacy: [file("cli/internal/diagnostics/bundle.go")],
+    consent: [file("cli/cmd/modelplan/consent_scopes.go")],
+    "reader allow-list": [file("cli/internal/readers/allowlist.go")],
+    "reader privacy doc": [file("docs/readers/privacy.md")],
+    "trusted-mac pins": [wf(".github/workflows/trusted-mac.yml", "@@ -1 +1 @@\n-a\n+b")],
+    "runner groups": [file("docs/mac-ci-runner-groups.md")],
+    "workflow permissions": [wf(".github/workflows/ci.yml", "@@ -1 +1,2 @@\n name: ci\n+permissions: write-all")],
+    "workflow permissions removed": [wf(".github/workflows/ci.yml", "@@ -1,2 +1 @@\n name: ci\n-permissions:")],
+    "workflow environment": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+    environment: pr-review")],
+    "workflow secrets": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+        GH_TOKEN: ${{ secrets.T }}")],
+    "runner group": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+    runs-on: { group: modelplan-mac }")],
+    "self-hosted runner": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+    runs-on: [self-hosted, mac]")],
+    "gate script secrets": [wf("scripts/pr-review/post.mjs", "@@ -1 +1,2 @@\n a\n+const t = process.env.GH_TOKEN;")],
+    "workflow diff missing": [file(".github/workflows/ci.yml", { status: "modified", changes: 900 })],
+    "renamed workflow": [file(".github/workflows/new.yml", { status: "renamed", previous_filename: ".github/workflows/old.yml", changes: 0 })],
+  };
+  for (const [name, files] of Object.entries(sensitive)) {
+    assert.equal(R.sensitiveReview({ files }).sensitive, true, `${name}: sensitive`);
+    // A path the D482 areas already treat as NORMAL (a reader allow-list, a docs file) was never Sol-only; the rest stays IMPORTANT.
+    if (R.prReview({ paths: R.prPaths(files), files }).cls !== R.IMPORTANT) continue;
+    assert.equal(R.prReview({ paths: R.prPaths(files), files, codexDecides: true }).cls, R.IMPORTANT, `${name}: stays IMPORTANT`);
+    assert.equal(ev(pass, files).state, R.PENDING, `${name}: a Codex pass is advice`);
+    assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, `${name}: Sol decides`);
+  }
+  // Explicit asks and an unreadable list stay IMPORTANT.
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, labels: [{ name: "review:codex" }], codexDecides: true }).cls, R.IMPORTANT);
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true }).cls, R.IMPORTANT);
+  assert.equal(R.prReview({ paths: [], files: [], codexDecides: true }).cls, R.IMPORTANT);
+  assert.equal(R.sensitiveReview({ files: Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`a${i}.ts`)) }).sensitive, true, "a truncated list");
+  // Test files never match a path rule.
+  assert.equal(R.sensitiveReview({ files: [file("cli/internal/readers/oauth_test.go")] }).sensitive, false);
+  // Tier 0 and an ordinary NORMAL head are untouched.
+  assert.equal(ev({ state: "pending", why: "x" }, [file("docs/a.md")]).state, R.SUCCESS);
+});
+
 test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   assert.match(gates, /github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'\n\s+&& contains\(github\.event\.comment\.body, 'codex-review-state'\)/);

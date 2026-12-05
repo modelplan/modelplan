@@ -277,10 +277,59 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
 // coordinator (decide.py review_tier). An IMPORTANT PR is at least importantMinTier (1): a workflow-only or docs-only IMPORTANT PR
 // (path tier 0) still needs an exact-head Sol verdict. A NORMAL tier-0 PR keeps needing none.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false } = {}) {
+//
+// D566 (owner 2026-12-05): with the official Codex review on (codexDecides: vars.CODEX_REVIEW_MODE "on"), an IMPORTANT head that
+// is not "sensitive" (sensitiveReview below) is judged like a NORMAL one: Codex decides it, with the same GLM/Sol fallback, and its
+// tier keeps the importantMinTier floor. Sensitive heads, an explicit label or REVIEW-TIER request and an unreadable file list stay
+// IMPORTANT (Sol required). Without codexDecides nothing changes.
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
-  return { tier: route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base, cls: route.cls, why: route.why };
+  const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  if (codexDecides && route.cls === IMPORTANT && !EXPLICIT_IMPORTANT.test(route.why) && Array.isArray(files) && files.length) {
+    const s = sensitiveReview({ files });
+    if (!s.sensitive) return { tier, cls: NORMAL, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+  }
+  return { tier, cls: route.cls, why: route.why };
+}
+// Reasons that always keep Sol: an explicit label or REVIEW-TIER request, or no usable file list (reviewClass whys).
+const EXPLICIT_IMPORTANT = /^(label |REVIEW-TIER|no file list)/;
+
+// D566: the heads that keep Sol (and only Sol) required whatever Codex says. Returns { sensitive, why }. Fail closed: a file
+// list that may be truncated, or a CI file whose diff GitHub did not return, is sensitive.
+//  - credentials/tokens: the review-routing areas credentials (credential helpers, keychain, auth/login, token and key code),
+//    pins of credential helpers and CLIs, and any path with an auth or token word;
+//  - privacy/consent: the review-routing areas privacy and consent, reader allow-lists and the readers' privacy docs;
+//  - CI permissions/secrets/runner trust: trusted-mac.yml, runner groups, and a changed line (either side of the diff) in a
+//    workflow, action, gate or reviewer script that names permissions:, environment(s), secrets, an id-token, a runner group
+//    or a self-hosted runner.
+// Test files never match a path rule (rules.mjs TEST_RE), as for the D482 areas.
+const SENSITIVE_AREAS = new Set(["consent", "privacy", "credentials"]);
+const SENSITIVE_PATH = [
+  { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i },
+  { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
+  { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i },
+];
+const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
+const CI_TRUST_LINE = /\bpermissions\s*:|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+export function sensitiveReview({ files = [] } = {}) {
+  if (!files.length) return { sensitive: true, why: "no file list" };
+  if (files.length >= FILE_LIST_LIMIT) return { sensitive: true, why: "file list may be truncated" };
+  for (const p of prPaths(files).filter((x) => !TEST_RE.test(x))) {
+    for (const a of ROUTING_AREAS) if (SENSITIVE_AREAS.has(a.area) && a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+    for (const a of SENSITIVE_PATH) if (a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+  }
+  for (const f of files) {
+    if (TEST_RE.test(f.filename) || !CI_FILE.test(f.filename)) continue;
+    if (typeof f.patch !== "string") {
+      // GitHub omits the patch of a very large or binary diff; for a CI file a rename or mode-only change has none either.
+      if (f.status === "renamed" || f.status === "removed" || f.status === "added" || (f.changes ?? 1) > 0) return { sensitive: true, why: `ci-trust: no diff for ${f.filename}` };
+      continue;
+    }
+    const line = f.patch.split("\n").find((l) => /^[+-](?![+-]{2})/.test(l) && CI_TRUST_LINE.test(l.slice(1)));
+    if (line) return { sensitive: true, why: `ci-trust: ${f.filename}` };
+  }
+  return { sensitive: false, why: "no credential, privacy or CI-trust change" };
 }
 // The GPT/GLM lanes whose verdict decides a head of this tier: Sol always; Terra on tier 1 (never on an IMPORTANT PR,
 // macrevb-1311-2); (ghglm), by D395, on every
@@ -1008,7 +1057,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a

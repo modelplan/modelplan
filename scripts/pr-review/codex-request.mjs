@@ -5,7 +5,7 @@
 // only when it is opened, so for every later head this asks once with "@codex review" after ci.yml passed there; if no Codex
 // review of the head arrives within 30 minutes of the request, or Codex answers that its quota/usage limit is out, it posts
 // one "CODEX-FALLBACK: timeout|quota @ <head>" marker and dispatches pr-review-sol.yml, whose GLM routing then reviews the head.
-// Routine (NORMAL tier-1/2) heads only: IMPORTANT heads keep the Sol review and tier 0 needs none.
+// Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
 // environment pr-review) is the only credential: Codex answers the owner's request, and pr-review-sol.yml accepts a dispatch
@@ -39,7 +39,7 @@ async function one(n, triggerSha = "") {
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
   const items = feed(comments, reviews);
-  const { tier, cls } = prRoute(pr, files, items);
+  const { tier, cls } = prRoute(pr, files, items, codexOn);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=pull_request&per_page=20`)).workflow_runs ?? [];
