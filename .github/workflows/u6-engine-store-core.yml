@@ -64,14 +64,34 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  sequences:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u6-engine-store-core.yml
+      paths: ^(clients/swift/ModelPlanEngineStoreCore/.*$|clients/swift/ModelPlanEngineClient/.*$|clients/swift/ModelPlanWire/.*$|schema/app-cli/captures/.*$|\.github/workflows/u6-engine-store-core\.yml$)
+
+  sequences-linux:
+    name: sequences (ubuntu-latest)
     needs: queue-scope
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: sequences
-      os: ${{ matrix.os }}
+      os: ubuntu-latest
+
+  # D547: the macOS leg is its own job so Linux never waits on, or fails with, the macOS tail decision.
+  sequences:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
+    with:
+      task: sequences
+      os: macos-15
