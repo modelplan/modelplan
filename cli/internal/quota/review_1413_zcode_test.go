@@ -270,6 +270,20 @@ func review1413SignIn(t *testing.T, dir string, key []byte, user string) {
 		m["oauth:zai:user_info"] = zcodeTestEncryptV2(t, string(profile), key)
 		m["account-provider:coding-plan:account:zai-individual-coding-plan:account:"+user+":api-key"] = zcodeTestEncryptV2(t, "key-of-"+user, key)
 	})
+	review1413DistinctMtime(t, filepath.Join(dir, "credentials.json"))
+}
+
+var review1413Ticks int
+
+// review1413DistinctMtime gives the file a modification time distinct from every earlier one the
+// test set, so a same-size reseal inside one filesystem mtime tick is still a new stamp (macrevb-1413-9).
+func review1413DistinctMtime(t *testing.T, path string) {
+	t.Helper()
+	review1413Ticks++
+	at := time.Now().Add(time.Duration(review1413Ticks) * 3 * time.Second)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // review1413Reseal seals the same account's profile again (a new nonce): the projection cannot name it.
@@ -279,6 +293,7 @@ func review1413Reseal(t *testing.T, dir string, key []byte, user string) {
 		profile, _ := json.Marshal(map[string]any{"user_id": user})
 		m["oauth:zai:user_info"] = zcodeTestEncryptV2(t, string(profile), key)
 	})
+	review1413DistinctMtime(t, filepath.Join(dir, "credentials.json"))
 }
 
 // macrevb-1413-1: a moved ZCode route generation is planned at the one-minute floor by the desktop
