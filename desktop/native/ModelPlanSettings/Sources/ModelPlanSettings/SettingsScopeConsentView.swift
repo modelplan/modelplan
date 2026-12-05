@@ -92,6 +92,21 @@ import ModelPlanWire
             self.highlightedRowID = nil; self.render()
         }
     }
+    /// b8-owner-55 (D549): the cockpit's empty state opens Settings › Subscriptions here. `supported` expands the supported,
+    /// not installed list; `detected` scrolls to the detected, not added section; a tool id marks that tool's row for a few
+    /// seconds, as a widget card's reason does.
+    public func revealConnectTarget(_ key: String) {
+        guard compactTools else { return }
+        switch key {
+        case "supported":
+            if !notInstalledExpanded { notInstalledExpanded = true; render() }
+            layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
+        case "detected":
+            layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.detected.heading")
+        default:
+            revealSubscriptionRow(key)
+        }
+    }
     /// Show or hide the per-path rows of the compact Settings page.
     public func setPathDetailsExpanded(_ expanded: Bool) {
         guard pathDetailsExpanded != expanded else { return }
@@ -564,8 +579,8 @@ import ModelPlanWire
         view.heightAnchor.constraint(equalToConstant: Self.markSize).isActive = true
         return view
     }
-    /// Display names follow the engine's row titles.
-    static func toolName(_ tool: String) -> SettingsText {
+    /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
+    public static func toolName(_ tool: String) -> SettingsText {
         let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
                      "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
                      "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
