@@ -87,6 +87,7 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes int64                    `json:"validationBytes"`
 	SchemaVersion   int                      `json:"schemaVersion"`
@@ -715,6 +716,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.GrokDecoder = grokDecoderVersion
+	}
+	if tool == "amp" && s.AmpDecoder == 0 {
+		// Refresh reachable snapshots once. Whole-file replacement preserves
+		// retained entries while their source cannot be reread.
+		for k, c := range s.Files {
+			c.Retry = true
+			s.Files[k] = c
+		}
+		s.AmpDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
