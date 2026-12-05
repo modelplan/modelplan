@@ -59,6 +59,14 @@ on:
         description: Re-evaluate one merge-group commit
         type: string
         default: ""
+      sha:
+        description: Re-evaluate the open PRs of one commit (a wake of a PR event whose PR list was empty)
+        type: string
+        default: ""
+      wake:
+        description: Wake chain depth (merge-gates-wake.yml); unused otherwise
+        type: string
+        default: ""
       runner_probe:
         description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status; the evaluator on main ignores pr and group_sha, and a probe from another ref is rejected before checkout"
         type: boolean

@@ -10,7 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync } from "node:fs";
 import { client } from "./github.mjs";
-import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, readPr, sweepTargets } from "./budget.mjs";
+import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, readPr, sweepTargets, wakeHop, wakeNote, wakeTargets } from "./budget.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
@@ -390,10 +390,16 @@ async function runnerProbe() {
   return log({ runnerProbe: "ok", sha: sha.slice(0, 12), state: s.state, probeId: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs?.probe_id ?? "" });
 }
 
+// What the current event asked to evaluate (budget.mjs wakeTargets); a rate-limited run reports it for merge-gates-wake.yml.
+let wake = [], wakeHops = 0;
+
 async function fromEvent() {
   const name = env.GITHUB_EVENT_NAME;
   if (name === "schedule") return sweepQueue();
   const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  // Known before anything is read, so a rate limit anywhere below (admit included) can name what to wake.
+  wake = wakeTargets(name, ev);
+  wakeHops = wakeHop(name, ev);
   // The runner probe posts nothing and must run even on a low budget; a dispatch with no pr or group_sha evaluates nothing.
   if (name !== "workflow_dispatch" || (String(ev.inputs?.runner_probe) !== "true" && (ev.inputs?.group_sha || ev.inputs?.pr))) await admit();
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
@@ -402,10 +408,22 @@ async function fromEvent() {
     // AUD-03: the retry-expiry wake (rerun-once.mjs) names the failed group; the groups stacked on it carry its legs, so they are refreshed too.
     if (ev.inputs?.group_sha) return refreshGroupAndLater(ev.inputs.group_sha);
     if (ev.inputs?.pr) return evaluatePrAndPost(Number(ev.inputs.pr));
+    // A wake of an event whose PR list was empty: the open PRs of the commit, resolved like fromRun does.
+    if (/^[0-9a-f]{40}$/.test(ev.inputs?.sha ?? "")) return evaluateOpenPrsOf(ev.inputs.sha);
     return null;
   }
   if (name !== "workflow_run") return log({ skipped: `event ${name}` });
   return fromRun(ev.workflow_run);
+}
+
+// The open PRs of a commit; what a rate limit after this lookup retries is those PRs, not the commit.
+async function openPrsOf(sha) {
+  const numbers = (await gh.get(`/commits/${sha}/pulls`)).filter((p) => p.state === "open").map((p) => p.number);
+  wake = numbers.map((n) => ({ pr: String(n) }));
+  return numbers;
+}
+async function evaluateOpenPrsOf(sha) {
+  for (const n of await openPrsOf(sha)) await evaluatePrAndPost(n);
 }
 
 // One workflow run (the workflow_run payload): its merge group or its PRs.
@@ -424,7 +442,7 @@ async function fromRun(wr) {
   }
   if (wr.event !== "pull_request" && wr.event !== "pull_request_review") return log({ skipped: `run event ${wr.event}` });
   let numbers = (wr.pull_requests ?? []).map((p) => p.number);
-  if (!numbers.length) numbers = (await gh.get(`/commits/${wr.head_sha}/pulls`)).filter((p) => p.state === "open").map((p) => p.number);
+  if (!numbers.length) numbers = await openPrsOf(wr.head_sha);
   for (const n of numbers) {
     // A cancelled run whose head is no longer the PR head was replaced by a newer push: that head's runs decide.
     if (wr.conclusion === "cancelled" && cancelledRunSuperseded(wr, (await gh.get(`/pulls/${n}`)).head.sha)) {
@@ -445,9 +463,11 @@ try {
 } catch (e) {
   log({ requests: gh.stats.requests, cached: gh.stats.cached });
   if (e instanceof RateLimitError) {
-    // Said plainly instead of a bare failure: the status keeps its last value until the scheduled sweep (merge-gates.yml,
-    // every 10 minutes) evaluates the queue heads again once the budget is back.
-    const msg = `merge-gates: GitHub API rate limit exceeded${e.resetAt ? ` (budget resets at ${e.resetAt})` : ""}. No status was changed; the scheduled sweep re-evaluates pending merge-queue heads, or re-run this job after the reset.`;
+    // Said plainly instead of a bare failure: the status keeps its last value until the wake (or the sweep) evaluates it again.
+    // GitHub fired no cron for the sweep (zero scheduled runs ever), so the event itself is retried: merge-gates-wake.yml reads the
+    // wake note below from this job's annotation and dispatches the same evaluation after the reset.
+    const note = wake.length ? ` [${wakeNote(e.resetAt, wake, wakeHops)}]` : "";
+    const msg = `merge-gates: GitHub API rate limit exceeded${e.resetAt ? ` (budget resets at ${e.resetAt})` : ""}. No status was changed; merge-gates-wake.yml re-dispatches this evaluation after the reset, and the scheduled sweep re-evaluates pending merge-queue heads when GitHub fires it.${note}`;
     console.log(`::error title=merge-gates rate limited::${msg}`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, msg + "\n\n");
   }
