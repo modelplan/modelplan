@@ -71,18 +71,29 @@ test('real WebKit callback counts stay zero; finite opacity motion stops on ever
   async function count(state,expected) {
     await page.evaluate(()=>window.__resetCounts());
     const before=await page.evaluate(()=>document.getAnimations().map(a=>a.currentTime));
+    // The timeline time at which every animation running now ends on its own clock. A starved CI runner can stretch the
+    // fixed 250 ms wait past the 480 ms motion; an animation that ended after that deadline is not a failed gate.
+    const endsAt=await page.evaluate(()=>Math.max(0,...document.getAnimations().map(a=>a.startTime+a.effect.getComputedTiming().endTime)));
     await sleep(250);
-    const actual=await page.evaluate(()=>({counts:{...window.__counts},animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
+    const actual=await page.evaluate(()=>({counts:{...window.__counts},now:document.timeline.currentTime,animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
     expect(actual.counts).toEqual({requests:0,callbacks:0,timeouts:0,intervals:0});
-    expect(actual.animations.map(a=>a.playState)).toEqual(expected);
+    // Ended on its own clock: gone from the list, or still listed as finished until a frame updates style.
+    const states=actual.animations.map(a=>a.playState),ranOut=expected.length>0&&actual.now>=endsAt&&states.every(state=>state==='finished');
+    expect(ranOut?'ran-out':states).toEqual(ranOut?'ran-out':expected);
     expect(await infiniteAnimations(page)).toEqual([]);
     evidence.push({state,currentTimeBefore:before,...actual});
   }
   await count('loaded-awaiting-data',[]);
+  // Read the pulse's timing when the page starts it (class change, before any frame), not from getAnimations() some
+  // evaluates later: a starved runner can run the 480 ms motion out, or list another animation first, in that gap.
+  await page.evaluate(()=>{new MutationObserver(()=>{const a=document.getAnimations().find(x=>x.animationName==='cockpit-state-pulse');
+    if(a&&!window.__pulseInfo)window.__pulseInfo={timing:{...a.effect.getTiming()},keyframes:a.effect.getKeyframes(),easing:getComputedStyle(document.querySelector('.activity')).animationTimingFunction};})
+    .observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});});
   const initial=currentSample();await display(page,send,initial);
-  const timing=await page.evaluate(()=>({...document.getAnimations()[0].effect.getTiming(),easing:getComputedStyle(document.querySelector('.activity')).animationTimingFunction}));
+  await page.waitForFunction(()=>window.__pulseInfo);
+  const {timing:pulseTiming,keyframes:frames,easing}=await page.evaluate(()=>window.__pulseInfo);
+  const timing={...pulseTiming,easing};
   expect(timing.iterations).toBe(2);expect(timing.duration).toBe(240);
-  const frames=await page.evaluate(()=>document.getAnimations()[0].effect.getKeyframes());
   // CSS easing applies per keyframe interval, not across the whole iteration.
   for(let i=0;i<frames.length-1;i++){
     const steps=Number(frames[i].easing.match(/steps\((\d+)/)[1]);
@@ -137,25 +148,37 @@ test('identical and timestamp-only deliveries do not restart motion; hidden chan
   // updates style (slow CI), which says nothing about motion restarting. Only a never-seen or still-active
   // animation counts as motion.
   const seen=()=>page.evaluate(()=>{window.__seenAnims=new Set([...(window.__seenAnims||[]),...document.getAnimations()]);});
+  // Only the lamp pulse is the motion under test; an unrelated transition that starts late must not read as a restart.
   const fresh=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(
-    document.getAnimations().filter(a=>!window.__seenAnims.has(a)||a.playState!=='finished').length)))));
+    document.getAnimations().filter(a=>a.animationName==='cockpit-state-pulse'&&(!window.__seenAnims.has(a)||a.playState!=='finished')).length)))));
+  // A started pulse is the class the page adds to the lamp, seen by a MutationObserver (microtask, no frame needed).
+  // Counting getAnimations() alone races the 480 ms motion: on a slow runner a new pulse can finish and leave the list
+  // before the two frames of fresh() have passed, which reads as "no motion started".
+  await page.evaluate(()=>{window.__pulses=0;new MutationObserver(records=>{for(const r of records)
+    if(r.target.classList.contains('state-pulse')&&!(r.oldValue||'').split(/\s+/).includes('state-pulse'))window.__pulses++;})
+    .observe(document.body,{subtree:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});});
+  const pulses=()=>page.evaluate(()=>window.__pulses);
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   await page.evaluate(()=>window.__firstPulse=document.getAnimations()[0]);
   await seen();
   expect(await receive(page,send('display',{data:structuredClone(initial)}))).toBe(true);
   expect(await page.evaluate(()=>document.getAnimations()[0]===window.__firstPulse)).toBe(true);
+  await settle();expect(await pulses()).toBe(0);
   await finishMotion(page);
   const data=structuredClone(initial);data.projection.rows[0].accounts[0].observedAt='2026-10-29T12:01:00Z';
   expect(await receive(page,send('display',{data}))).toBe(true);
-  expect(await fresh()).toBe(0);
+  expect(await fresh()).toBe(0);expect(await pulses()).toBe(0);
   data.projection.rows[0].accounts[0].windows[0].remainingPercent=74;
   expect(await receive(page,send('display',{data}))).toBe(true);
-  expect(await fresh()).toBe(1);
+  // Wait for the condition (one pulse started), then let two frames pass to show it is not restarted a second time.
+  await page.waitForFunction(()=>window.__pulses>=1);await settle();
+  expect(await pulses()).toBe(1);
   await seen();
   expect(await receive(page,send('visibility',{visible:false,occluded:false,key:true}))).toBe(true);
   data.projection.rows[0].accounts[0].windows[0].remainingPercent=73;
   expect(await receive(page,send('display',{data}))).toBe(true);
   expect(await receive(page,send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
-  expect(await fresh()).toBe(0);
+  expect(await fresh()).toBe(0);expect(await pulses()).toBe(1);
   expect(await infiniteAnimations(page)).toEqual([]);
 });
 test('fixed keyboard-reachable actions have current context; reduced motion has no animations',async({page})=>{
