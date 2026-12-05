@@ -347,9 +347,9 @@ private actor P1SyntheticEngine: EngineClient {
             CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
         }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        var report = [String]()
-        for count in [1, 3, 5] {
-            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        let captureData = try Data(contentsOf: capture)
+        let fixtures = try [1, 3, 5].map { count in
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: captureData) as? [String: Any])
             var projection = try XCTUnwrap(json["projection"] as? [String: Any])
             var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
             let template = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
@@ -363,27 +363,27 @@ private actor P1SyntheticEngine: EngineClient {
             }
             projection["rows"] = [row]; json["projection"] = projection
             let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
-            for size in SettingsSize.allCases {
-                let profile = FileManager.default.temporaryDirectory.appendingPathComponent("p1-g330r-" + UUID().uuidString)
-                addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-                let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-                _ = try await store.update { p in
-                    p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = size; p.showPercentages = true
-                    for _ in 0..<16 { p.onboarding.next() }
+            return (count: count, rows: rows)
+        }
+        let first = try XCTUnwrap(fixtures.first)
+        var reportByCount: [Int: [String]] = [:]
+        for size in SettingsSize.allCases {
+            // Start through the normal entry for each size, then exercise live row changes on that window.
+            let engine = P1EngineBox()
+            let (app, view) = try await launch(first.rows, size: size, percentages: true, stations: first.count,
+                                               tag: "g330r", engine: engine)
+            let client = try XCTUnwrap(engine.engine)
+            for (index, fixture) in fixtures.enumerated() {
+                let count = fixture.count
+                let label = "\(size.rawValue)-\(count)"
+                if index > 0 {
+                    try await client.replaceRows(fixture.rows)
                 }
-                let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
-                let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
-                    dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
-                    makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
-                protect(app)
-                await app.prepare()
-                app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-                let view = app.composition.dock.dockView
                 for _ in 0..<1000 {
                     if !app.lifecyclePaused, (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == count { break }
                     try await Task.sleep(for: .milliseconds(10))
                 }
-                let label = "\(size.rawValue)-\(count)"
+                XCTAssertFalse(app.lifecyclePaused, label)
                 let skin = try XCTUnwrap(view.presentedSkinForChecks, label)
                 let image = try XCTUnwrap(view.presentedImageForChecks, label)
                 png(image, "resting-right-\(label)")
@@ -411,7 +411,7 @@ private actor P1SyntheticEngine: EngineClient {
                     while x > 0, bytes[(y * image.width + x) * 4 + 3] >= 128 { x -= 1 }
                     let innerEdge = skin.bounds.minX + CGFloat(x + 1) / pixels
                     let inward = station.centre.x - innerEdge
-                    report.append("\(label) ring\(index) diameter \(station.diameter) centre-to-screen-edge \(depth) centre-to-inner-edge \(inward) y \(station.centre.y) pitch-prev \(index > 0 ? station.centre.y - stations[index - 1].centre.y : 0)")
+                    reportByCount[count, default: []].append("\(label) ring\(index) diameter \(station.diameter) centre-to-screen-edge \(depth) centre-to-inner-edge \(inward) y \(station.centre.y) pitch-prev \(index > 0 ? station.centre.y - stations[index - 1].centre.y : 0)")
                     // D48 (owner): the ring sits halfway across the face. The prototype's face there is
                     // its ring depth plus 36 x D/52 deep, so both distances become half of that.
                     let centred = (expected[index] + 36 * unit) / 2
@@ -421,9 +421,11 @@ private actor P1SyntheticEngine: EngineClient {
                     let cardRing = try XCTUnwrap(view.cardRingAnchor(try XCTUnwrap(station.subscriptionID)))
                     XCTAssertEqual(cardRing.width, 2 * (26 + 2.2 + 0.75) * unit, accuracy: 0.05, "\(label) card ring")
                 }
-                await app.stopLifecycle(); app.composition.dock.close()
             }
+            await app.stopLifecycle()
+            app.composition.dock.close()
         }
+        let report = fixtures.flatMap { reportByCount[$0.count, default: []] }
         try report.joined(separator: "\n").write(to: output.appendingPathComponent("g3-30-rings.txt"), atomically: true, encoding: .utf8)
         print(report.joined(separator: "\n"))
     }
