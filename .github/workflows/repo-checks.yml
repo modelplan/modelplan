@@ -118,6 +118,20 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      # D507 amendment (owner 2026-12-04, row D563): the pinned source-selection functions and the owner-Mac freshness agent's
+      # tests (Linux; the agent itself runs only on an owner Mac). Pins are checked offline always; when a PR touches
+      # a pin (registry, reference map) or a privacy rule (docs/readers, consent), the pinned bodies are also fetched at their
+      # pinned commits (a mismatch fails) and compared with upstream (a change is a warning; the weekly run turns it into work).
+      - name: "source-policy: route selector pins (D507 amendment)"
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          node --test scripts/tests/route-selectors.test.mjs scripts/tests/freshness.test.mjs
+          if git diff --name-only -z HEAD^1 HEAD | grep -qzE '^cli/internal/quota/routes\.registry\.json$|^scripts/merge-gates/reference-map\.json$|^scripts/route-selectors\.mjs$|^docs/readers/|^cli/internal/consent/'; then
+            node scripts/route-selectors.mjs --check --online
+          else
+            node scripts/route-selectors.mjs --check
+          fi
       - name: "source-policy: PR-body checker parity with the gate"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/check-pr-body.test.mjs

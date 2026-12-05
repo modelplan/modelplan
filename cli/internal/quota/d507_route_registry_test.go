@@ -24,6 +24,47 @@ type routeRegistry struct {
 	Decision string          `json:"decision"`
 	Note     string          `json:"note"`
 	Routes   []registryRoute `json:"routes"`
+	// Selections (D507 amendment, owner 2026-12-04, row D563): one per shipped provider; see registrySelection.
+	Selections []registrySelection `json:"selections"`
+}
+
+// registrySelection pins a provider's SOURCE SELECTION: which routes are tried in what order, which failure classes move
+// to the next route and which stop the read, the reference apps' selection functions (body hash at the pinned commit,
+// compared with upstream by scripts/route-selectors.mjs), our function that implements it, the tests that guard the order,
+// and every way ours is narrower than the reference, each with the decision row that allows it.
+type registrySelection struct {
+	Provider   string   `json:"provider"`
+	Order      []string `json:"order"`
+	FallbackOn []string `json:"fallbackOn"`
+	StopOn     []string `json:"stopOn"`
+	Ours       struct {
+		Path   string `json:"path"`
+		Symbol string `json:"symbol"`
+		Covers string `json:"covers"`
+	} `json:"ours"`
+	Guards      []string             `json:"guards"`
+	Authority   *selectionReference  `json:"authority"`
+	AlsoCovered []selectionReference `json:"alsoCovered"`
+	NoAuthority string               `json:"noAuthority,omitempty"`
+	MapTool     string               `json:"mapTool,omitempty"`
+	Deviations  []struct {
+		Behaviour string `json:"behaviour"`
+		Reason    string `json:"reason"`
+		Decision  string `json:"decision"`
+	} `json:"deviations"`
+}
+
+type selectionReference struct {
+	App       string `json:"app"`
+	Repo      string `json:"repo"`
+	Commit    string `json:"commit"`
+	Licence   string `json:"licence"`
+	Functions []struct {
+		Path     string `json:"path"`
+		Symbol   string `json:"symbol"`
+		Lines    string `json:"lines"`
+		BodyHash string `json:"bodyHash"`
+	} `json:"functions"`
 }
 
 type registryRoute struct {
@@ -159,11 +200,13 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 			t.Errorf("%s: route id must be unique <tool>.<route>", where)
 		}
 		seen[r.ID] = true
-		if nativeReaders[r.Reader] == nil {
-			t.Errorf("%s: reader %q is not a native reader", where, r.Reader)
+		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
+			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
 		}
 		d, ok := consent.Definition(r.Scope)
-		if !ok || d.Tool != r.Reader || d.Class == consent.Local || d.Requires != "" {
+		// Codex's session logs are its local layer (D35): the one route on a local-history scope.
+		localLayer := r.ID == "codex.session_logs" && ok && d.Class == consent.Local
+		if !ok || d.Tool != r.Reader || (d.Class == consent.Local && !localLayer) || d.Requires != "" {
 			t.Errorf("%s: scope %q is not an account-usage or runtime scope of %s", where, r.Scope, r.Reader)
 		}
 		switch r.Status {
@@ -300,4 +343,120 @@ func TestD507ReplayShapeMatcherRejectsDrift(t *testing.T) {
 			t.Errorf("drift accepted: %s", bad)
 		}
 	}
+}
+
+// D507 amendment (owner 2026-12-04, row D563): every shipped provider, Codex included, has a pinned selection.
+var (
+	selectionFailureClasses = map[string]bool{"missing_credential": true, "needs_refresh": true, "unauthorized": true, "forbidden": true, "not_found": true,
+		"rate_limited": true, "server_error": true, "network": true, "timeout": true, "invalid_response": true, "unsupported": true, "no_figures": true,
+		"runtime_missing": true, "runtime_error": true, "any": true}
+	selectionHash     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	selectionDecision = regexp.MustCompile(`^(D[0-9]+|b[0-9]+-owner-[0-9]+|#[0-9]+)`)
+	selectionTestFunc = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\)`)
+)
+
+func TestD507EveryShippedProviderHasAPinnedSelection(t *testing.T) {
+	reg := loadRouteRegistry(t)
+	routes := map[string]registryRoute{}
+	for _, r := range reg.Routes {
+		routes[r.ID] = r
+	}
+	tests := map[string]bool{}
+	files, _ := filepath.Glob("*_test.go")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, m := range selectionTestFunc.FindAllStringSubmatch(string(b), -1) {
+			tests[m[1]] = true
+		}
+	}
+	want := map[string]bool{"codex": true}
+	for p := range nativeReaders {
+		want[p] = true
+	}
+	seen := map[string]bool{}
+	for _, s := range reg.Selections {
+		where := "selection " + s.Provider
+		if !want[s.Provider] || seen[s.Provider] {
+			t.Errorf("%s: not a shipped provider, or listed twice", where)
+		}
+		seen[s.Provider] = true
+		if len(s.Order) == 0 {
+			t.Errorf("%s: no order", where)
+		}
+		for _, id := range s.Order {
+			r, ok := routes[id]
+			// Each provider's order lists its own routes (ZCode's routes belong to the zai reader).
+			if !ok || r.Reader != s.Provider {
+				t.Errorf("%s: order names %s, which is not one of its routes in the registry", where, id)
+			}
+		}
+		for _, r := range reg.Routes {
+			if r.Reader == s.Provider && !slicesContain(s.Order, r.ID) {
+				t.Errorf("%s: route %s is not placed in the order", where, r.ID)
+			}
+		}
+		for _, c := range append(append([]string{}, s.FallbackOn...), s.StopOn...) {
+			if !selectionFailureClasses[c] {
+				t.Errorf("%s: unknown failure class %q", where, c)
+			}
+		}
+		for _, c := range s.FallbackOn {
+			if slicesContain(s.StopOn, c) {
+				t.Errorf("%s: %s both falls back and stops", where, c)
+			}
+		}
+		if len(s.Order) == 1 && len(s.FallbackOn) > 0 {
+			t.Errorf("%s: one route cannot fall back", where)
+		}
+		// Our selector exists where the entry says.
+		b, err := os.ReadFile(filepath.Join("..", "..", "..", s.Ours.Path))
+		if err != nil || s.Ours.Covers == "" || !regexp.MustCompile(`(?m)^func (\([^)]*\) )?`+regexp.QuoteMeta(s.Ours.Symbol)+`\(`).Match(b) {
+			t.Errorf("%s: ours %s %s is not a function in this repository (or covers is empty)", where, s.Ours.Path, s.Ours.Symbol)
+		}
+		if len(s.Guards) == 0 {
+			t.Errorf("%s: no guard tests", where)
+		}
+		for _, g := range s.Guards {
+			if !tests[g] {
+				t.Errorf("%s: guard %s is not a test in this package", where, g)
+			}
+		}
+		if s.Authority == nil && len(s.NoAuthority) < 20 {
+			t.Errorf("%s: no authority and no searched-apps reason", where)
+		}
+		refs := append([]selectionReference{}, s.AlsoCovered...)
+		if s.Authority != nil {
+			refs = append(refs, *s.Authority)
+		}
+		for _, a := range refs {
+			if registryPanel[a.App] == "" || registryPanel[a.App] != a.Repo || !registrySHA.MatchString(a.Commit) || !registryLicences[a.Licence] || len(a.Functions) == 0 {
+				t.Errorf("%s: %s needs a panel app and repo, a full commit, a licence we can port from and pinned functions", where, a.App)
+			}
+			for _, f := range a.Functions {
+				m := registryLines.FindStringSubmatch(f.Lines)
+				if f.Path == "" || strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, "..") || f.Symbol == "" || m == nil || !selectionHash.MatchString(f.BodyHash) {
+					t.Errorf("%s: %s function %+v needs a path, symbol, lines and sha256 body hash", where, a.App, f)
+				}
+			}
+		}
+		for _, d := range s.Deviations {
+			if d.Behaviour == "" || d.Reason == "" || !selectionDecision.MatchString(d.Decision) {
+				t.Errorf("%s: deviation %+v needs behaviour, reason and the decision row that allows it", where, d)
+			}
+		}
+	}
+	for p := range want {
+		if !seen[p] {
+			t.Errorf("shipped provider %s has no pinned selection (D507 amendment)", p)
+		}
+	}
+}
+
+func slicesContain(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
