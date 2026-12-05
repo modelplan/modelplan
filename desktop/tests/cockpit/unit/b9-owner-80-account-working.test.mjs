@@ -113,3 +113,11 @@ test('-1 a bound running session stops at the widget cutoff (freshUntil), nozzle
  assert.equal(workingSignature(data,NOW+60000),'');
  void acct;
 });
+
+// macrev2 round 3 (#1489 @ce74cddb): a running session whose model has no fader in the publication lights nothing.
+test('-3 a running session naming a model with no fader does not suppress the fallback lamp',()=>{
+ const {ref}=wired([]);
+ const data=wired([{state:'running',subscriptionRef:ref,model:'not-published',sessionRef:'s9',source:'codex',lastObservedAt:iso(NOW)}]).data;
+ const faders=[{id:'m1',accounts:[ref]}];
+ assert.deepEqual([...workingLampFaders(data,NOW,faders)].map(e=>e[0]),['m1']);
+});

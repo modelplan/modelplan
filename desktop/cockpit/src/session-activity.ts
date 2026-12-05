@@ -68,8 +68,9 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
  for(const row of data.projection.rows)for(const account of row.accounts){
   const ref=account.subscriptionRef;
   if(!ref||accountWorkingUntil(account,now,row)===null)continue;
-  // A running session with no identified model ('unknown') lights no fader lamp, so it does not suppress the fallback.
-  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref&&!!s.model&&s.model!=='unknown'))continue;
+  // A running session lights its own lamp only when its model maps to a fader in the current publication; one with no
+  // model ('unknown') or a model with no fader lights nothing, so it does not suppress the fallback (macrev2-1489-3).
+  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref&&!!s.model&&s.model!=='unknown'&&faders.some(f=>f.id===s.model)))continue;
   let model:string|null=null,latest=-Infinity;
   for(const s of sessions){
    if(s.subscriptionRef!==ref||!s.model||s.model==='unknown')continue;
