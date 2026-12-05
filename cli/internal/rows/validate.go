@@ -49,6 +49,11 @@ func Validate(in Input, out Projection) error {
 			refs[*p.AccountLocator] = true
 		}
 	}
+	for _, e := range in.Established {
+		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
+			refs[*e.SubscriptionRef] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, row := range out.Rows {
 		if seen[row.ID] {
