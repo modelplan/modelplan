@@ -2241,6 +2241,54 @@ function validateManifest(value) {
       throw new Error("publication_invalid_reference");
   }
 }
+// Compact publication shapes (reader-side tolerance). The reader accepts today's rows and
+// these forms, and validates the decoded logical records; see reader/README.md.
+var CALENDAR_UID_SUFFIX = "@modelplan.ai";
+var calendarEventUid = (event) => event.uid ?? event.id + CALENDAR_UID_SUFFIX;
+function expandServiceTable(table) {
+  const bad = () => { throw new Error("publication_invalid_registry"); };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const { keys, constants, derived, columns, rows } = table;
+  const names = (v) => Array.isArray(v) && v.every((k) => typeof k === "string" && k !== "__proto__");
+  if (Object.keys(table).sort().join(",") !== "columns,constants,derived,format,keys,rows" || table.format !== "service-table-v1" || !names(keys) || !names(columns) || !isRecord(constants) || !isRecord(derived) || !Array.isArray(rows) || new Set(keys).size !== keys.length || new Set(columns).size !== columns.length)
+    bad();
+  const sources = [...columns, ...Object.keys(constants), ...Object.keys(derived)];
+  if (sources.length !== keys.length || keys.some((k) => sources.filter((s) => s === k).length !== 1) || Object.keys(constants).includes("__proto__") || Object.keys(derived).includes("__proto__"))
+    bad();
+  for (const t of Object.values(derived)) if (typeof t !== "string") bad();
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== columns.length) bad();
+    const cell = (k) => row[columns.indexOf(k)];
+    const out = {};
+    for (const k of keys) {
+      if (own(constants, k)) out[k] = constants[k];
+      else if (own(derived, k)) out[k] = derived[k].replace(/\{([^{}]+)\}/g, (_, c) => {
+        const v = columns.includes(c) ? cell(c) : void 0;
+        if (typeof v !== "string") bad();
+        return v;
+      });
+      else out[k] = cell(k);
+    }
+    return out;
+  });
+}
+function normalizePublicComponentData(kind, data) {
+  if (!isRecord(data)) return data;
+  if (kind === "registry" && isRecord(data.catalog) && isRecord(data.catalog.services))
+    return { ...data, catalog: { ...data.catalog, services: expandServiceTable(data.catalog.services) } };
+  if ((kind === "calendar" || /^calendar-week-/.test(kind)) && isRecord(data.providers)) {
+    const providers = {};
+    for (const [p, langs] of Object.entries(data.providers)) {
+      if (!isRecord(langs)) { providers[p] = langs; continue; }
+      const out = {};
+      for (const [lang, view] of Object.entries(langs))
+        out[lang] = isRecord(view) && Array.isArray(view.events) ? { ...view, events: view.events.map((e) => isRecord(e) && e.uid === void 0 && typeof e.id === "string" ? Object.fromEntries(Object.entries(e).flatMap(([k, v]) => k === "id" ? [[k, v], ["uid", calendarEventUid(e)]] : [[k, v]])) : e) } : view;
+      providers[p] = out;
+    }
+    return { ...data, providers };
+  }
+  return data;
+}
 function validateComponent(kind, value, manifest) {
   if (!isRecord(value) || value.schemaVersion !== 1 && value.schemaVersion !== 2 || value.schemaVersion !== manifest.components[kind]?.schemaVersion || value.kind !== kind || !isRecord(value.dependencies) || !Array.isArray(value.evidence) || !isRecord(value.data))
     throw new Error("publication_incompatible_component");
@@ -2259,7 +2307,7 @@ function validateComponent(kind, value, manifest) {
     (key) => suppliedDependencies[key] !== manifest.components[key].hash
   ))
     throw new Error("publication_dependency_mismatch");
-  const d = value.data;
+  const d = normalizePublicComponentData(kind, value.data);
   const validation = schemas[kind].safeParse(d);
   if (!validation.success)
     throw Object.assign(new Error(`publication_invalid_data_${kind}`), {
@@ -2439,6 +2487,9 @@ var ClientDataReader = class {
 };
 export {
   ClientDataReader,
+  calendarEventUid,
+  normalizePublicComponentData,
+  validateComponent as validatePublicComponent,
   encodePublicJSON,
   publicContentHash,
   verifyClientDigest
