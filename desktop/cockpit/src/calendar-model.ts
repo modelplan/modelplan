@@ -7,6 +7,7 @@
 // clock (src/news-clock.ts); a timed one stays on the strip and calendar until its time passes, and after its news clock a
 // past chip turns muted but stays on its date. Multi-day facts are one item on the day that matters, never a span.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
@@ -45,7 +46,7 @@ const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:n
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
- const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??'#c6ccd4',rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
+ const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));
  for(const r of shaped.resets){

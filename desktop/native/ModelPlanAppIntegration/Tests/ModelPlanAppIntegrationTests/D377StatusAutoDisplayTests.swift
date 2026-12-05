@@ -218,9 +218,9 @@ import ModelPlanWire
         XCTAssertEqual(StatusAutoDisplay.tone(amber), .amber)
         XCTAssertNil(StatusAutoDisplay.tone(.init(name: "Codex", remaining: 28, shown: "28%", alertLine: 25)), "recovery band: not red")
         let red = StatusAutoDisplay.attributedTitle("21%", tone: .red)
-        XCTAssertEqual(red.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemRed)
+        XCTAssertEqual(red.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, UIToken.crit)
         let orange = StatusAutoDisplay.attributedTitle("60%", tone: .amber)
-        XCTAssertEqual(orange.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemOrange)
+        XCTAssertEqual(orange.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, UIToken.warn)
         XCTAssertNil(StatusAutoDisplay.attributedTitle("28%", tone: nil).attribute(.foregroundColor, at: 0, effectiveRange: nil))
     }
 
@@ -229,7 +229,7 @@ import ModelPlanWire
         let (app, button) = try await launch(weekly: 21)
         app.applyStatusContent(to: button, detail: "")
         XCTAssertEqual(button.title, "21%")
-        XCTAssertEqual(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, NSColor.systemRed)
+        XCTAssertEqual(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, UIToken.crit)
         XCTAssertEqual(app.statusAutoTitleToneForTesting, .red)
         app.applyStatusContent(to: button, detail: "")
         XCTAssertEqual(button.title, "21%", "a second render keeps it")

@@ -808,7 +808,7 @@ enum DockGripInk {
         return (ring,CGRect(x:ring.maxX+8*scale,y:row.minY+8*scale,width:max(0,row.maxX-ring.maxX-20*scale),height:row.height-12*scale))
     }
     public static func communityNumberColor(_ tone:DockQuotaStatus)->NSColor{
-        tone == .critical ? .systemRed : tone == .warning ? .systemOrange : .labelColor
+        tone == .critical ? UIToken.critText : tone == .warning ? UIToken.warn : .labelColor
     }
     private func drawCommunityPluginRow(_ ring:DockPluginRing,reading r:DockInstrumentReading,in row:CGRect,scale:CGFloat,context c:CGContext,paragraph:NSParagraphStyle){
         let g=Self.communityPluginGeometry(row:row,scale:scale)

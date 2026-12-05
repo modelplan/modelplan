@@ -3,6 +3,7 @@
 // Publication and session facts come from admitted cockpit details; unknown
 // inputs stay unavailable, with synthetic values confined to test fixtures.
 import {ht} from './host-text.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {accountLabel,footerState,updatedCopy,agoKey} from './account-line.js';
 import {unavailablePrototypeDetailsFixture,type PrototypeDetailsFixture} from './prototype-details-fixture-adapter.js';
 import {effectiveRedBelow} from './threshold.js';
@@ -54,7 +55,7 @@ const SEG_OVERVIEW='<svg class="ic" viewBox="0 0 10 10" width="10" height="10" a
 const calendarPage:Page=Object.freeze({id:'calendar',title:'cal.tab',render:()=>'',optionKeys:(ui:unknown)=>[null,rangeKey(ui as {range?:unknown}),null]});
 const cockpitPageRegistry=Object.freeze([Object.freeze({module:overview,key:'host.pageOverview'}),Object.freeze({module:plans,key:'host.pageSubscription'}),Object.freeze({module:tune,key:'host.pageEffort'}),Object.freeze({module:where,key:'host.pageBreakdown'}),Object.freeze({module:calendarPage,key:'cal.tabAria'})]);
 export const cockpitPageIds=Object.freeze(cockpitPageRegistry.map(p=>p.module.id));
-export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boolean,fixture:PrototypeDetailsFixture=unavailablePrototypeDetailsFixture(),redBelow:()=>number=()=>effectiveRedBelow(undefined),reportPins:(ids:string[])=>void=()=>{},onSettings:()=>boolean=()=>false,onRange?:(range:CockpitRange)=>boolean,onRefresh:(key:string)=>boolean=()=>false,appRange?:()=>CockpitRange,isRefreshing:()=>boolean=()=>false,onOpenCompare:()=>boolean=()=>false,beforeRedraw:()=>void=()=>{}){
+export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boolean,fixture:PrototypeDetailsFixture=unavailablePrototypeDetailsFixture(),redBelow:()=>number=()=>effectiveRedBelow(undefined),reportPins:(ids:string[])=>void=()=>{},onSettings:()=>boolean=()=>false,onRange?:(range:CockpitRange)=>boolean,onRefresh:(key:string)=>boolean=()=>false,appRange?:()=>CockpitRange,isRefreshing:()=>boolean=()=>false,onOpenCompare:()=>boolean=()=>false,beforeRedraw:()=>void=()=>{},showUsed:()=>boolean=()=>false){
  const scale=root.querySelector<HTMLElement>('.fd-scale')!,channels=root.querySelector<HTMLElement>('.fd-chs')!,mfd=root.querySelector<HTMLElement>('.dk-mfd')!;
  let details=fixture;const fixturePublication=fixture.publication!==null;fixture=unavailablePrototypeDetailsFixture();
  let publicationKey:string|null=null;
@@ -394,7 +395,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   paintSwitch();
   // The page's own measured size (the screen is absolute, so it does not depend on the content): the overview's alert budget reads it (V1-FINAL §13).
  if(page.clientHeight>0)pageFill={w:page.clientWidth,h:page.clientHeight};
-  const d=publicData(),selectedId=scope==='all'?null:d.ids.get(scope)??null,subId=selectedId??subjectOf(d,{scope:null})?.id??null,ui={page:modules[selected].id,view:null,days:rangeNow()==='today'?24:rangeNow()==='7d'?7:30,range:rangeNow(),stack:uiStack,chart:uiChart,where:uiWhere,project:uiWhere==='time'?uiProject:null,models:uiModels,time:rangeNow()==='today'?'today':'7d',subTab:uiSubTab,subDays:rangeNow()==='30d'?30:7,cycle:uiCycle,older:false,scope:selectedId,selModel:listPick??tuneModel,trials:{},now:d.now,lang:locale,fill:{...(selected===0&&gridFill?{ov:gridFill}:{}),...(pageFill?{page:pageFill}:{})},redAt:redBelow()};
+  const d=publicData(),selectedId=scope==='all'?null:d.ids.get(scope)??null,subId=selectedId??subjectOf(d,{scope:null})?.id??null,ui={page:modules[selected].id,view:null,days:rangeNow()==='today'?24:rangeNow()==='7d'?7:30,range:rangeNow(),stack:uiStack,chart:uiChart,where:uiWhere,project:uiWhere==='time'?uiProject:null,models:uiModels,time:rangeNow()==='today'?'today':'7d',subTab:uiSubTab,subDays:rangeNow()==='30d'?30:7,cycle:uiCycle,older:false,scope:selectedId,selModel:listPick??tuneModel,trials:{},now:d.now,lang:locale,fill:{...(selected===0&&uiChart==='grid'&&gridFill?{ov:gridFill}:{}),...(pageFill?{page:pageFill}:{})},redAt:redBelow(),pctMode:showUsed()?'used':'left'};
   root.querySelector('[data-caution]')?.classList.toggle('mfd-src',alertsView?.from==='caution');
   bar.classList.remove('dark');footer.className='mfd-ok';footer.onclick=null;
   // D387: a plugin screen is the whole view; the page underneath and its option keys are not shown.
@@ -494,7 +495,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   for(const e of page.querySelectorAll<HTMLElement>('i.chip[data-study-style]')){const colour=/^--v:\s*(#[0-9a-f]{6})\s*;?$/i.exec(e.getAttribute('data-study-style')??'')?.[1];e.removeAttribute('data-study-style');if(colour)e.style.setProperty('--v',colour);}
   // WP-13: the Models and Breakdown rows' share bars and colour chips; the page CSP drops inline style attributes, so they are set through CSSOM.
   for(const e of page.querySelectorAll<HTMLElement>('[data-p]'))e.style.setProperty('--p',e.dataset.p+'%');for(const e of page.querySelectorAll<HTMLElement>('i.chip[data-v],i.wu-bar[data-v]'))e.style.setProperty('--v',e.dataset.v!);
-  if(selected===3)for(const b of page.querySelectorAll<HTMLElement>('.ws[data-mfd^="session:"]')){const x=d.sessionRanking.find((s:{ref:string})=>'session:'+s.ref===b.dataset.mfd) as {sub:string|null}|undefined,a=x?.sub?d.accounts.find(a=>a.id===x.sub):null;b.querySelector<HTMLElement>('.chip')?.style.setProperty('--v',a?.colour??'#c6ccd4');}
+  if(selected===3)for(const b of page.querySelectorAll<HTMLElement>('.ws[data-mfd^="session:"]')){const x=d.sessionRanking.find((s:{ref:string})=>'session:'+s.ref===b.dataset.mfd) as {sub:string|null}|undefined,a=x?.sub?d.accounts.find(a=>a.id===x.sub):null;b.querySelector<HTMLElement>('.chip')?.style.setProperty('--v',a?.colour??UI_TOKEN.ink2);}
   if(selected===1&&subId){const index=Number(subId.slice('member'.length)),entry=d.members[index];if(entry?.account.valueState!=='none'&&!entry?.account.observedAt){const source=page.querySelector<HTMLElement>('.sp-sub .src');if(source)source.textContent=ht(locale,'host.readingTimeUnknown');}}
   // The cycle chart's vendor colour (--cv) sits in an inline style the page CSP drops; apply it through CSSOM.
   for(const e of page.querySelectorAll<SVGElement>('svg.cy-chart[data-study-style]')){const m=/--cv:\s*(#[0-9a-f]{3,8})/i.exec(e.getAttribute('data-study-style')??'');e.removeAttribute('data-study-style');if(m)e.style.setProperty('--cv',m[1]!);}
