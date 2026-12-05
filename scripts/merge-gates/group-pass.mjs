@@ -13,17 +13,26 @@
 // - Every settling pass after a write reads everything again (rules.mjs postSettled, macrevb-1445-2). A settling round makes one
 //   new read set, after every write before it, so each commit's settling verdict comes from reads that started after its own
 //   last write. Commits in the same round share that set. No read from one pass is ever used in another pass.
+// - A success is never written on a reused read (macrevb-1510-1). A reading another commit loaded can be older than a change
+//   (a withdrawn approval) that came after it, and HEADGREEN merges the whole stack on one success. So an evaluation that
+//   reused any read and comes out green is done again on a private read set, made right then, and only that result is written,
+//   as in the old per-commit flow. A pending or failing result can be written from shared reads: it never lets a merge through,
+//   and the settling round corrects it.
+// - Every commit that was written is settled, even when a later commit's evaluation fails (macrevb-1510-2: a rate limit on an
+//   upper commit). The first error stops the first pass, the settling rounds still run for what was written, then the error is
+//   raised again (the run fails, and merge-gates-wake re-dispatches the event).
 // Our own commit status (modelplan-gates) is never evidence (rules.mjs ciState skips CONTEXT), so a write in this process
 // changes no reading that a later commit in the same pass reuses.
-import { SETTLE_ROUNDS } from "./rules.mjs";
+import { SETTLE_ROUNDS, SUCCESS } from "./rules.mjs";
 
 // One pass's read set. once(key, load) runs load at most once per key and hands every caller the same promise; a failed
 // load is forgotten, so a later caller in the pass reads again instead of reusing the failure.
 export function passReads() {
   const memo = new Map();
   const stats = { loads: 0, reused: 0 };
-  function once(key, load) {
-    if (memo.has(key)) { stats.reused++; return memo.get(key); }
+  // seen (optional): one evaluation's own counter, so the caller knows whether that evaluation reused a read.
+  function once(key, load, seen) {
+    if (memo.has(key)) { stats.reused++; if (seen) seen.reused++; return memo.get(key); }
     stats.loads++;
     const p = Promise.resolve().then(load);
     memo.set(key, p);
@@ -37,18 +46,32 @@ export const prKey = (number, head) => `pr:${number}@${head}`;
 export const pullsKey = (sha) => `pulls:${sha}`;
 export const queueKey = (sha) => `queue:${sha}`;
 
+const view = (reads, seen) => ({ once: (key, load) => reads.once(key, load, seen), pass: reads });
+
 // The postSettled contract (rules.mjs) for a stack of commits, in order. evaluate(sha, reads) -> { state, ... } or null
-// (nothing to post); write(sha, result) posts it. For each commit: evaluate and write; then evaluate again on fresh reads and
-// write again while the state changed, at most `rounds` times. Returns Map sha -> last written result.
-export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}) {
+// (nothing to post), where reads.once(key, load) is the pass's shared reader; write(sha, result) posts it. For each commit:
+// evaluate and write; then evaluate again on fresh reads and write again while the state changed, at most `rounds` times.
+// Returns Map sha -> last written result; throws the first evaluation or write error after settling what was written.
+export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}, onRecheck = () => {}) {
+  // A green result that rests on any reused read is evaluated again on a private read set made now, and that result counts
+  // (macrevb-1510-1). The private set is never shared.
+  async function sure(sha, r, seen) {
+    if (r?.state !== SUCCESS || seen.reused === 0) return r;
+    onRecheck(sha);
+    return evaluate(sha, view(passReads()));
+  }
   const last = new Map();
+  let error = null;
   const first = passReads();
   for (const sha of shas) {
     if (last.has(sha)) continue;
-    const r = await evaluate(sha, first);
-    if (!r) continue;
-    await write(sha, r);
-    last.set(sha, r);
+    try {
+      const seen = { reused: 0 };
+      const r = await sure(sha, await evaluate(sha, view(first, seen)), seen);
+      if (!r) continue;
+      await write(sha, r);
+      last.set(sha, r);
+    } catch (e) { error = e; break; }
   }
   onPass("first", first.stats);
   let open = [...last.keys()];
@@ -56,14 +79,20 @@ export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS,
     const reads = passReads(); // made after every write so far
     const changed = [];
     for (const sha of open) {
-      const again = await evaluate(sha, reads);
-      if (!again || again.state === last.get(sha).state) continue;
-      await write(sha, again);
-      last.set(sha, again);
-      changed.push(sha);
+      try {
+        const seen = { reused: 0 };
+        const peek = await evaluate(sha, view(reads, seen));
+        if (!peek || peek.state === last.get(sha).state) continue;
+        const again = await sure(sha, peek, seen);
+        if (!again || again.state === last.get(sha).state) continue;
+        await write(sha, again);
+        last.set(sha, again);
+        changed.push(sha);
+      } catch (e) { error ??= e; }
     }
     onPass(`settle ${i + 1}`, reads.stats);
     open = changed;
   }
+  if (error) throw error;
   return last;
 }

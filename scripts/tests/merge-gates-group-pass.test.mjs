@@ -69,7 +69,12 @@ for (const fx of RECORDED) {
     const d = fx.prs.length;
     // Old: every commit j (1..d) reads its j PRs and j commits twice (evaluate + settle). New: d PRs + d commits per pass, two passes.
     assert.equal(a.loads, 2 * d * (d + 1));
-    assert.equal(b.loads, 2 * 2 * d);
+    // A green result that reused a read is evaluated again on its own reads before it is written (macrevb-1510-1): in the all-green
+    // stack commits 1..d-1 pay that once (2(j+1) loads each) in the first pass; the settling pass agrees and writes nothing.
+    const green = Object.values(fx.ci).every((s) => s === SUCCESS) && Object.values(fx.pr).every((s) => s === SUCCESS);
+    let recheck = 0; for (let j = 1; j < d; j++) recheck += 2 * (j + 1);
+    assert.equal(b.loads, 2 * 2 * d + (green ? recheck : 0));
+    assert.ok(b.loads < a.loads);
   });
 }
 
@@ -105,11 +110,11 @@ test("every settling verdict comes from reads made after that commit's last writ
   // A pass's reads are the loads made under that pass's read set; for each settling evaluation of a commit, every load in its
   // read set happened after that commit's write that preceded the evaluation.
   const loadsOf = new Map();
-  for (const s of seen) loadsOf.set(s.reads, [...(loadsOf.get(s.reads) ?? []), ...s.newLoads]);
-  const firstSet = seen[0].reads;
-  for (const s of seen.filter((x) => x.reads !== firstSet)) {
-    const lastWrite = Math.max(...w.writes.filter((x) => x.sha === s.sha && x.at < Math.min(...loadsOf.get(s.reads).map((l) => l.at))).map((x) => x.at));
-    for (const l of loadsOf.get(s.reads)) assert.ok(l.at > lastWrite, `${s.sha}: load ${l.key} at ${l.at} after write at ${lastWrite}`);
+  for (const s of seen) loadsOf.set(s.reads.pass, [...(loadsOf.get(s.reads.pass) ?? []), ...s.newLoads]);
+  const firstSet = seen[0].reads.pass;
+  for (const s of seen.filter((x) => x.reads.pass !== firstSet && loadsOf.get(x.reads.pass).length)) {
+    const lastWrite = Math.max(...w.writes.filter((x) => x.sha === s.sha && x.at < Math.min(...loadsOf.get(s.reads.pass).map((l) => l.at))).map((x) => x.at));
+    for (const l of loadsOf.get(s.reads.pass)) assert.ok(l.at > lastWrite, `${s.sha}: load ${l.key} at ${l.at} after write at ${lastWrite}`);
   }
   assert.deepEqual(finalStates(w), { q0: SUCCESS, q1: SUCCESS, q2: SUCCESS, q3: FAILURE });
 });
@@ -117,8 +122,9 @@ test("every settling verdict comes from reads made after that commit's last writ
 test("no read crosses passes: each settling round makes its own read set", async () => {
   const w = world(RECORDED[1]);
   const sets = new Set();
-  await settleStack(w.shas, async (sha, reads) => { sets.add(reads); return w.evaluate(sha, reads); }, w.write);
-  assert.equal(sets.size, 2, "first pass + one settling round when nothing changed");
+  await settleStack(w.shas, async (sha, reads) => { sets.add(reads.pass); return w.evaluate(sha, reads); }, w.write);
+  // First pass + one settling round when nothing changed, plus one private set per green result that reused a read.
+  assert.equal(sets.size, 2 + (w.shas.length - 1));
 });
 
 test("a commit with nothing to post is neither written nor settled", async () => {
@@ -155,4 +161,60 @@ test("evaluate.mjs keys PR readings by number and exact head, and queue evidence
   assert.match(src, /settleStack\(shas, \(sha, reads\) => groupResult\(sha, reads\)/);
   assert.doesNotMatch(src, /readQueueCommit\(groupSha\)|readQueueCommit\(s\.sha\)/, "every queue commit read goes through the pass");
   assert.doesNotMatch(src, /groupPrReads|readPr\(/, "no time-based PR reuse across passes");
+});
+
+// ---- review round 1 (macrevb-1510-1, -2) ----
+
+// A write is "stale green" when it publishes success while the world at that moment already says otherwise because of a change
+// made before the evaluation behind the write started reading. Here every change is made at a known point outside the reads.
+function guardWrites(w) {
+  const bad = [];
+  const write = async (sha, r) => {
+    w.write(sha, r);
+    if (r.state === SUCCESS && (await w.evaluate(sha, null)).state !== SUCCESS) bad.push(sha);
+  };
+  return { write, bad };
+}
+
+test("macrevb-1510-1: an approval withdrawn after the lower commit is written never reaches an upper success (first pass)", async () => {
+  const w = world({ prs: [1458, 1463], pr: { 1458: SUCCESS, 1463: SUCCESS }, ci: { q0: SUCCESS, q1: SUCCESS } });
+  const g = guardWrites(w);
+  await settleStack(w.shas, w.evaluate, async (sha, r) => { await g.write(sha, r); if (sha === "q0" && w.writes.length === 1) w.state.pr[1458] = FAILURE; });
+  assert.deepEqual(g.bad, [], "no success published on the withdrawn approval");
+  assert.deepEqual(w.writes.filter((x) => x.sha === "q1").map((x) => x.state), [FAILURE], "the upper commit only ever reads failure");
+  assert.deepEqual(finalStates(w), { q0: FAILURE, q1: FAILURE });
+});
+
+test("macrevb-1510-1: an approval withdrawn inside a settling round never reaches an upper success written in that round", async () => {
+  // First pass: the upper commit's own run is still going (pending). Settling round 1: the lower commit reads its PR approved;
+  // then, before the upper commit's evaluation reads anything, the approval is withdrawn and the upper run finishes green.
+  const w = world({ prs: [1458, 1463], pr: { 1458: SUCCESS, 1463: SUCCESS }, ci: { q0: SUCCESS, q1: PENDING } });
+  const g = guardWrites(w);
+  let round = 0;
+  await settleStack(w.shas, async (sha, reads) => {
+    if (sha === "q1" && ++round === 2) { w.state.pr[1458] = FAILURE; w.state.ci.q1 = SUCCESS; }
+    return w.evaluate(sha, reads);
+  }, g.write);
+  assert.deepEqual(g.bad, [], "no success published on the withdrawn approval");
+  assert.ok(!w.writes.some((x) => x.sha === "q1" && x.state === SUCCESS));
+  assert.equal(finalStates(w).q1, FAILURE);
+});
+
+test("macrevb-1510-2: a rate limit on an upper commit still lets the lower written commit settle, then fails the run", async () => {
+  class RateLimitError extends Error {}
+  const w = world({ prs: [1458, 1463], pr: { 1458: SUCCESS, 1463: SUCCESS }, ci: { q0: SUCCESS, q1: SUCCESS } });
+  const evaluate = async (sha, reads) => { if (sha === "q1") throw new RateLimitError("HTTP 403 rate limit exceeded"); return w.evaluate(sha, reads); };
+  // The lower commit is written from a snapshot that has just changed: its approval is withdrawn right after its write.
+  const write = (sha, r) => { w.write(sha, r); if (sha === "q0" && w.writes.length === 1) w.state.pr[1458] = FAILURE; };
+  await assert.rejects(settleStack(w.shas, evaluate, write), RateLimitError, "the run still fails, so the wake retries the upper commit");
+  assert.deepEqual(w.writes.map((x) => [x.sha, x.state]), [["q0", SUCCESS], ["q0", FAILURE]], "the lower commit settled on fresh reads");
+});
+
+test("macrevb-1510-2: an error in one settling evaluation does not stop the others; the first error is raised at the end", async () => {
+  const w = world(RECORDED[0]);
+  let n = 0;
+  const evaluate = async (sha, reads) => { if (sha === "q1" && ++n === 2) throw new Error("boom"); return w.evaluate(sha, reads); };
+  const write = (sha, r) => { w.write(sha, r); if (w.writes.length === 4) w.state.ci.q1 = SUCCESS; };
+  await assert.rejects(settleStack(w.shas, evaluate, write), /boom/);
+  assert.deepEqual(finalStates(w), { q0: SUCCESS, q1: PENDING, q2: SUCCESS, q3: SUCCESS }, "q2 and q3 settled to green past q1's error");
 });

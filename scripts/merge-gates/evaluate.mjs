@@ -301,7 +301,8 @@ async function readQueueVisual(sha, queueRuns) {
 // keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
 async function evaluateStack(shas) {
   await settleStack(shas, (sha, reads) => groupResult(sha, reads), (sha, r) => post(sha, r), undefined,
-    (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }));
+    (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }),
+    (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }));
 }
 const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 
