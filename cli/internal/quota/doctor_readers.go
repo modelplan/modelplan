@@ -423,7 +423,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 // historyDiagnosticAdmission applies the production reader's own admission and liveness check;
 // Kimi's root is a path list that is live when any listed store is.
 func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) bool {
-	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryRootLive(tool == "kimi", root) && (a.StillValid == nil || a.StillValid())
+	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryToolRootLive(tool, root) && (a.StillValid == nil || a.StillValid())
 }
 
 // RefreshReaderDiagnostics is an explicit foreground read. Existing provider
