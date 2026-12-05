@@ -166,12 +166,121 @@ export function prReviewProblems(text) {
 // in the post step; each step runs exactly the expected script and no other secret is named.
 export const PR_REVIEW_SOL_PATH = ".github/workflows/pr-review-sol.yml";
 export const PR_REVIEW_SOL_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
+// WP4 (D552): the reviewer App's mint step, pinned by commit SHA (a moved tag cannot swap the code that reads the key).
+export const APP_TOKEN_USES = "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0";
+export const APP_REVIEW_RUN = "run: node scripts/pr-review/app-review.mjs";
+export const APP_REVIEW_IF = "if: steps.post.outputs.app_review == 'true'";
+// The mint step's inputs, exactly: the App ID from the environment's variable, the key from its secret, one repository,
+// and one permission. Nothing else (no skip-token-revoke, no wider permission, no other owner or repository).
+export const APP_TOKEN_WITH = Object.freeze([
+  "app-id: ${{ vars.REVIEWER_APP_ID }}",
+  "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}",
+  "owner: modelplan",
+  "repositories: modelplan",
+  "permission-pull-requests: write",
+]);
 const SOL_SECRET_STEPS = Object.freeze({
   OPENAI_API_KEY: "run: node scripts/pr-review/sol-call.mjs",
   GLM_API_KEY: "run: node scripts/pr-review/sol-call.mjs",
   GLM_BASE_URL: "run: node scripts/pr-review/sol-call.mjs",
   PR_REVIEW_COMMENT_TOKEN: "run: node scripts/pr-review/sol-post.mjs",
+  REVIEWER_APP_PRIVATE_KEY: APP_TOKEN_USES,
 });
+// The pr-review environment (model keys, the owner's comment token, the reviewer App key; GitHub limits it to main) may
+// be named only by a job that runs main's own scripts: the workflow starts only from events that run the default branch's
+// definition (workflow_run, workflow_dispatch, schedule), the job (or the job it needs) is gated on refs/heads/main in this
+// repository, and every checkout in the file is main's, without persisted credentials. So no job holding these secrets
+// ever runs or checks out PR-branch code. The reviewer App's key, ID and mint action may appear only in pr-review-sol.yml.
+export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch", "schedule"]);
+const MAIN_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/im;
+// The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
+// or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
+export function topConjuncts(cond) {
+  let s = String(cond ?? "").replace(/^if:\s*/, "").replace(/^[>|][-+]?\s*/, "").trim();
+  const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
+  if (wrapped) s = wrapped[1].trim();
+  if (s.includes("${{")) return null;
+  const out = [];
+  let depth = 0, quote = false, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { if (ch === "'") { if (s[i + 1] === "'") i++; else quote = false; } continue; }
+    if (ch === "'") quote = true;
+    else if (ch === "(") depth++;
+    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (depth === 0 && s.startsWith("||", i)) return null;
+    else if (depth === 0 && s.startsWith("&&", i)) { out.push(s.slice(start, i).trim()); start = i + 2; i++; }
+  }
+  if (quote || depth !== 0) return null;
+  out.push(s.slice(start).trim());
+  return out.map((c) => c.replace(/\s+/g, " "));
+}
+export function requiresMainGate(cond) {
+  const c = topConjuncts(cond);
+  if (!c) return false;
+  if (c.length === 1 && c[0] === "false") return true;
+  return MAIN_GATE.split(" && ").every((part) => c.includes(part));
+}
+export function reviewerCredentialProblems(text, path = "") {
+  const problems = new Set();
+  const dec = decodedVariant(text);
+  if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => /REVIEWER_APP_|create-github-app-token/i.test(t)))
+    problems.add("the reviewer App credentials outside pr-review-sol.yml");
+  let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
+  const parsed = /environment/i.test(dec) ? parseWorkflowYaml(text) : null;
+  if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") for (const job of Object.values(parsed.doc.jobs)) {
+    const e = job?.environment;
+    const name = typeof e === "string" ? e : e && typeof e === "object" ? e.name : null;
+    if (typeof name === "string" && /pr-review/i.test(name)) names = true;
+    else if (typeof name === "string" && /\$\{\{/.test(name)) problems.add("an environment chosen at run time");
+  }
+  if (!names) return [...problems];
+  const keys = onKeys(text);
+  if (!keys.length || keys.some((k) => !PR_REVIEW_ENV_TRIGGERS.includes(k))) problems.add("a workflow naming the pr-review environment may start only from workflow_run, workflow_dispatch or schedule");
+  const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
+  // macrevb-1478-1: EVERY job naming the environment uses the plain form (so the gate checks below see it): no object form
+  // ({name: pr-review} or a name: line), no quoted spelling, in any job, beside a plain one or not.
+  const plain = "the pr-review environment is named only as a job's plain 'environment: pr-review'";
+  if (!envJobs.length) problems.add(plain);
+  for (const t of [text, dec]) if (/^\s*(?:-\s*)?environment\s*:\s*(?:\{|["'])|^\s*(?:-\s*)?environment\s*:\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)
+    && /pr-review/i.test(t)) {
+    // An environment written in any other form, in a file that names pr-review: refused unless the YAML view proves it is not pr-review.
+    const other = [...t.matchAll(/^ {4}environment:(.*)$/gm)].filter((m) => m[1].trim() !== "pr-review");
+    if (other.length || /^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)) problems.add(plain);
+  }
+  if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") {
+    const want = Object.entries(parsed.doc.jobs).filter(([, job]) => {
+      const e = job?.environment;
+      const n = typeof e === "string" ? e : e && typeof e === "object" ? e.name : null;
+      return typeof n === "string" && /pr-review/i.test(n);
+    }).map(([k]) => k).sort().join(",");
+    if (want !== envJobs.map((j) => j.name).sort().join(",")) problems.add(plain);
+  }
+  // The job's if: with its continuation lines (a folded >- block), joined; a disabled job (if: ${{ false }}) never runs.
+  const ifText = (j) => {
+    const i = j.lines.findIndex((l) => /^ {4}if:/.test(l));
+    if (i < 0) return "";
+    const out = [j.lines[i]];
+    for (const l of j.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
+    return out.map((l) => l.trim()).join(" ");
+  };
+  // macrevb-1478-1: the gate must be REQUIRED, not merely mentioned: both of its comparisons are top-level conjuncts of the job's
+  // condition (no top-level ||), or the job is disabled (${{ false }}). A job that inherits the gate from the job it needs must not
+  // run when that job was skipped: no status function (always(), failure(), cancelled(), success() widening) in its own condition.
+  const gated = (j) => requiresMainGate(ifText(j));
+  // GitHub matches status-function names case-insensitively (always(), Always(), ALWAYS()), so this does too.
+  const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/i;
+  for (const j of envJobs) {
+    const need = /^ {4}needs: ([\w-]+)\s*$/.exec(j.lines.find((l) => /^ {4}needs:/.test(l)) ?? "")?.[1];
+    const parent = need ? jobBlocks(text).find((x) => x.name === need) : null;
+    if (!gated(j) && !(parent && gated(parent) && !STATUS_FN.test(ifText(j)))) problems.add(`job ${j.name} uses the pr-review environment without requiring the main-only gate (${MAIN_GATE})`);
+  }
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.add("a workflow naming the pr-review environment checks out main only");
+  if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.add("a workflow naming the pr-review environment persists no checkout credentials");
+  return [...problems];
+}
 
 // Steps as blocks of lines, split at "- " list items at one indentation inside each job's steps.
 function stepBlocks(jobLines) {
@@ -195,7 +304,8 @@ export function prReviewSolProblems(text) {
   if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("pr-review-sol.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target/.test(text)) problems.push("pr-review-sol.yml runs only on GitHub-hosted runners");
-  if (/^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("pr-review-sol.yml asks for no write permission (the comment token posts)");
+  // The App mint step's permission-pull-requests input is the App token's scope, not the job token's (checked below).
+  if (/^\s+(?!permission-pull-requests:)[a-z-]+:\s*write\b/m.test(text)) problems.push("pr-review-sol.yml asks for no write permission (the comment token posts)");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every pr-review-sol.yml checkout must set persist-credentials: false");
   if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.push("pr-review-sol.yml checks out main only");
@@ -204,9 +314,46 @@ export function prReviewSolProblems(text) {
   const steps = jobBlocks(text).flatMap((j) => stepBlocks(j.lines));
   for (const [secret, run] of Object.entries(SOL_SECRET_STEPS)) {
     const holders = steps.filter((s) => s.some((l) => l.includes(`secrets.${secret}`)));
-    if (holders.length !== 1 || holders[0].filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== run)
-      problems.push(`secrets.${secret} must be used only by the step that runs ${run.slice(5)}`);
+    if (holders.length !== 1 || holders[0].filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, "")).join("\n") !== run)
+      problems.push(`secrets.${secret} must be used only by the step that runs ${run.replace(/^(run|uses): /, "")}`);
   }
+  problems.push(...reviewerAppProblems(text, steps));
+  return problems;
+}
+
+// WP4 (D552): the reviewer App token's path through pr-review-sol.yml. One mint step (APP_TOKEN_USES, id reviewer-app,
+// exactly APP_TOKEN_WITH) after the model call and the post step; its token read exactly once, by the next step, which runs
+// only app-review.mjs; both behind the post step's app_review output (the vars.REVIEWER_APP_PRS switch). No job exposes
+// it as an output, nothing is uploaded and no step turns on shell tracing or step debug.
+function reviewerAppProblems(text, steps) {
+  const problems = [];
+  const at = (pred) => steps.findIndex((s) => s.some(pred));
+  const line = (s, re) => s.map((l) => l.trim().replace(/^-\s+/, "")).filter((l) => re.test(l));
+  const mintAt = at((l) => l.includes("create-github-app-token"));
+  const tokenRefs = [...text.matchAll(/steps\.reviewer-app\.outputs/g)].length;
+  if ((text.match(/create-github-app-token/g) ?? []).length !== 1 || mintAt < 0) return ["pr-review-sol.yml has exactly one reviewer App mint step"];
+  const mint = steps[mintAt];
+  if (line(mint, /^uses:/).join("\n") !== APP_TOKEN_USES) problems.push("the reviewer App mint step uses the pinned create-github-app-token");
+  if (line(mint, /^id:/).join("\n") !== "id: reviewer-app") problems.push("the reviewer App mint step has id reviewer-app");
+  if (line(mint, /^if:/).join("\n") !== APP_REVIEW_IF) problems.push("the reviewer App mint step runs only when the post step selected the App");
+  const withLines = mint.slice(mint.findIndex((l) => /^\s+with:\s*$/.test(l)) + 1).map((l) => l.trim()).filter(Boolean);
+  if (withLines.join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("the reviewer App mint step's inputs are exactly the App ID, key, one repository and pull_requests: write");
+  if ((text.match(/vars\.REVIEWER_APP_ID/g) ?? []).length !== 1) problems.push("vars.REVIEWER_APP_ID only in the mint step");
+  const callAt = at((l) => l.trim() === "run: node scripts/pr-review/sol-call.mjs");
+  const postAt = at((l) => l.trim() === "run: node scripts/pr-review/sol-post.mjs");
+  if (callAt < 0 || postAt < 0 || !(mintAt > callAt && mintAt > postAt)) problems.push("the reviewer App token is minted only after the model call and the VERDICT post");
+  if (!steps[postAt]?.some((l) => l.trim() === "id: post")) problems.push("the post step has id post");
+  const use = steps[mintAt + 1] ?? [];
+  if (tokenRefs !== 1 || !use.some((l) => l.trim() === "GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}")) problems.push("the reviewer App token is read once, by the step after the mint step");
+  if (line(use, /^(run|uses):/).join("\n") !== APP_REVIEW_RUN) problems.push(`the reviewer App token step runs only ${APP_REVIEW_RUN.slice(5)}`);
+  if (line(use, /^if:/).join("\n") !== APP_REVIEW_IF) problems.push("the reviewer App review step runs only when the post step selected the App");
+  if (use.some((l) => /secrets\./.test(l))) problems.push("the reviewer App review step names no secret");
+  if (/upload-artifact|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|skip-token-revoke/i.test(text)) problems.push("pr-review-sol.yml uploads nothing and turns on no tracing or token keep-alive");
+  // Indirect reads would escape the counts above: steps['reviewer-app'], toJSON(steps), secrets['X'], toJSON(secrets).
+  if (/\bsteps\s*\[|\bsecrets\s*\[|tojson\(\s*(?:steps|secrets)\b/i.test(text)) problems.push("pr-review-sol.yml reads steps and secrets only by name");
+  if (!text.includes("github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&")) problems.push("pr-review-sol.yml's resolve job runs only main's definition in this repository");
+  const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
+  if (envJobs.length !== 1 || !envJobs[0].lines.some((l) => l.trim() === "needs: resolve")) problems.push("only the review job, after resolve, uses the pr-review environment");
   return problems;
 }
 
@@ -521,7 +668,7 @@ function decodedVariant(text) {
 function lineProblems(raw, problems, path = "") {
   const line = raw.trim();
   if (/modelplans-(publish|ci)/i.test(line)) problems.add("private runner label");
-  if (path !== PR_REVIEW_PATH && /modelplan-review/i.test(line)) problems.add("review runner label outside pr-review.yml");
+  if (path !== PR_REVIEW_PATH && /modelplan-review(?!er\b)/i.test(line)) problems.add("review runner label outside pr-review.yml");
   // Runner labels match case-insensitively on GitHub, so every label guard does too.
   if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
   if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
@@ -557,6 +704,7 @@ export function workflowProblems(text, path = "") {
   if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
+  for (const p of reviewerCredentialProblems(text, path)) problems.add(p);
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
