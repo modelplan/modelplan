@@ -99,6 +99,8 @@ func HistoryDetected(tool, root string) bool {
 	switch tool {
 	case "kimi":
 		return HistoryRootLive(true, root)
+	case "copilot":
+		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case "gemini":
 		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
 		if safePath(root, true) != nil {
@@ -146,6 +148,9 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		return root, a
 	}
 	live := HistoryRootLive(tool == "kimi", root)
+	if tool == "copilot" {
+		live = HistoryDetected(tool, root)
+	}
 	if !live && tool != "kimi" {
 		return root, a
 	}
@@ -227,7 +232,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 func ProductionHistoryDue(home, cache string, now time.Time) bool {
 	for _, tool := range HistoryProviders() {
 		root, a := ProductionHistoryAccess(home, tool, false)
-		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
+		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryDetected(tool, root) {
 			continue
 		}
 		if len(a.Key) != 32 {
