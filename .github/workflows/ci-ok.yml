@@ -4,13 +4,15 @@
 # the workflows (their queue-scope / pr-scope jobs), so an out-of-scope change still gets both checks, and green.
 # Each job judges the runs and commit statuses of its class of workflows (scripts/ci-ok/checks.json) at the same commit, and in
 # the merge queue at every earlier entry of the group too: any failed, cancelled, timed-out, unexpectedly skipped or missing
-# required job fails it; anything still undecided at the deadline fails it (scripts/ci-ok/judge.mjs).
+# required job fails it; anything still undecided is reported pending, never waited for (scripts/ci-ok/judge.mjs).
 # Shadow: neither check is in the ruleset, modelplan-gates stays, and rules.mjs never waits for or reads these runs.
 # vars.CI_OK_MODE=enforce makes a failing verdict fail the job; otherwise the verdict is an annotation and the job is green.
 # Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout (owner D558): enforcement needs only (a) the canary
 # drills run once on a test branch (a red combined SHA, a cancelled required job, a missing required job and an unexpectedly
 # skipped tail leg each block; an out-of-scope change reports green) and (b) 10 consecutive queue groups where both checks agree
 # with modelplan-gates; then CI_OK_MODE=enforce and both checks join the ruleset beside modelplan-gates.
+# It never waits (one pass, 3-minute cap, no polling): a judged workflow's completion re-runs it through workflow_run, which
+# publishes the verdict as the check run of the judged commit. Re-enable after this lands with: gh workflow enable ci-ok
 # The scripts come from the default branch (like merge-gates.yml), never from the change under test.
 name: ci-ok
 on:
@@ -19,10 +21,50 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
+  # Required by the macOS workflow policy because the judged workflow names below mention macOS. The only use is the expiry wake of
+  # rerun-once.yml (AUD-03): one merge-group commit (and the groups stacked on it) or one PR head is judged again and published.
+  # With neither input it judges nothing.
+  workflow_dispatch:
+    inputs:
+      group_sha:
+        description: Re-judge one merge-group commit and the groups above it
+        type: string
+        default: ""
+      pr:
+        description: Re-judge one PR head
+        type: string
+        default: ""
+  workflow_run:
+    # The judged workflows (the merge-gates list, without its probe). Names must match each workflow's `name:`.
+    workflows:
+      - ci
+      - repo checks
+      - desktop
+      - e2e-journey
+      - macOS distribution
+      - Dock host port seam
+      - Official Dock geometry
+      - Official visual pack
+      - Transport fuzz
+      - U10 candidate interface
+      - U11a aggregation
+      - U11 cockpit web
+      - U11 native cockpit
+      - U14 engine Drive L1
+      - U14 harness
+      - U14 macOS skeleton
+      - U4b engine client
+      - U4 Swift wire
+      - U6 engine store core
+      - U7 credential agent
+      - U7 prebuilt universal helper
+      - Verification pointer helper
+      - mac-compile
+    types: [completed]
 permissions:
   contents: read
   actions: read
-  checks: read
+  checks: write
   statuses: read
   pull-requests: read
 # A newer event of the same PR replaces the running evaluation; queue commits are never cancelled.
@@ -32,7 +74,7 @@ concurrency:
 jobs:
   linux-ok:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +99,7 @@ jobs:
           node scripts/ci-ok/run.mjs --check linux-ok
   mac-ok:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:

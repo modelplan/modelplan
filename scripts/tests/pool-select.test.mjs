@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, hostedSlot, main, ownerDeferral, ownerGuiNeeded } from "../ci-pool/select.mjs";
+import { decide, hostedGuiDisabled, hostedSlot, main, ownerDeferral, ownerGuiNeeded } from "../ci-pool/select.mjs";
 import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
 
 const L = "modelplan-mac-gui", now = Date.parse("2026-12-02T12:00:00Z");
@@ -226,6 +226,11 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const output = path.join(dir, "output");
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
+  // The deferral scenario needs the hosted leg to do real work: a manifest without the hostedGuiLeg switch.
+  const split = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  delete split.hostedGuiLeg;
+  env.PARTITION_MANIFEST = path.join(dir, "split-manifest.json");
+  fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify(split));
   const timestamp = Date.now();
   const stub = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
   await main(env);
@@ -306,4 +311,38 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
   const desktop = read(".github/workflows/desktop.yml");
   assert.match(job_(desktop, "native-hosted"), /partition_aligned == 'true'/);
   assert.match(job_(desktop, "gui-owner-unavailable"), /partition_aligned != 'true'/);
+});
+
+test("hosted GUI leg disabled: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
+  const off = { hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["S1GalleryTests"] } } };
+  assert.equal(hostedGuiDisabled(off), true);
+  assert.equal(hostedGuiDisabled({ packages: {} }), false);
+  assert.equal(ownerGuiNeeded("SettingsWindowHostTests", off), true, "a hosted-share class now runs on the owner leg");
+  assert.equal(ownerGuiNeeded("full", off), true);
+  assert.equal(ownerGuiNeeded("none", off), false, "nothing selected, nothing to run");
+  assert.equal(ownerGuiNeeded("SettingsWindowHostTests", { packages: off.packages }), false, "switch absent: the old split");
+  const real = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  assert.equal(hostedGuiDisabled(real), true, "the repository manifest disables the hosted leg");
+});
+
+test("hosted GUI leg disabled: the owner leg is never deferred to the nightly run (it is the only GUI coverage)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "output");
+  const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
+  const timestamp = Date.now();
+  let jobsRead = false;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    let body = { workflow_runs: [] };
+    if (parsed.pathname.endsWith("/rules.mjs")) body = { content: Buffer.from('export const GUI_OWNER_DEFER_MARKER = "D530-v1";').toString("base64") };
+    else if (parsed.pathname.endsWith("/1/jobs")) { jobsRead = true; body = { jobs: [job("queued", 40, { created_at: new Date(timestamp - 40 * 60000).toISOString() })] }; }
+    else if (parsed.searchParams.get("status") === "queued") body = { workflow_runs: [{ id: 1 }] };
+    return { ok: true, json: async () => body };
+  });
+  await main(env);
+  const out = fs.readFileSync(output, "utf8");
+  assert.match(out, /^owner_gui=true$/m);
+  assert.match(out, /^deferred=false$/m);
+  assert.equal(jobsRead, false, "the deferral probe is not even run");
 });

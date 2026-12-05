@@ -392,9 +392,15 @@ jobs:
           PY
       - name: Check smoke assertions and release identity negative controls
         run: python3 -m unittest discover -s desktop/native/tools/app-smoke -p 'test_*.py' -v
+      - name: Cache the approved credential helper archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: credential-helper-${{ hashFiles('desktop/native/credential-agent-artifact-pin.json') }}
       - name: Fetch the approved prebuilt credential helper
         env:
           GH_TOKEN: ${{ github.token }}
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
       - name: Fetch the current plugin CLI pin for the unverified smoke build
         run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin codex/cli-pin.json --output "$RUNNER_TEMP/smoke-cli-archives"
@@ -712,7 +718,7 @@ jobs:
       matrix:
         os:
         - macos-latest
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: native
       os: ${{ matrix.os }}
@@ -733,7 +739,7 @@ jobs:
       matrix:
         os:
         - macos-15
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: native-hosted-gui
       os: ${{ matrix.os }}
@@ -746,7 +752,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: native-owner-gui
       os: macos-latest
@@ -760,14 +766,14 @@ jobs:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
     if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: native-headless
       os: macos-latest
 
   runner-probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@f8b0dbc4795720ef51dcb86638c6156305ebbaa9
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}
       os: macos-latest

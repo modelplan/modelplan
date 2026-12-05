@@ -97,9 +97,17 @@ jobs:
         env:
           TMPDIR: ${{ github.workspace }}/.tmp/engine-drive
         run: python3 -m unittest discover -s tools/u14/engine_drive -p 'test_*.py' -v
+      # WP2: each pinned release is fetched once per (tag, commit, platform) and reused; release.py re-checks the
+      # checksums and binary on every use, so the cache is never trusted for integrity.
+      - name: Cache ordinary old released writers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: released-writers-${{ runner.os }}-${{ runner.arch }}-v0.5.46-3602d410b17f-v0.5.47-f830589cc613
       - name: Fetch ordinary old released writers
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: |
           python3 tools/u14/engine_drive/release.py --tag v0.5.46 --commit 3602d410b17f9376278413633abeec6e3572ee56 --output .tmp/engine-drive/old46
           python3 tools/u14/engine_drive/release.py --tag v0.5.47 --commit f830589cc613daf16267c692b735c3a240ec4d2e --output .tmp/engine-drive/old47

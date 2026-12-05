@@ -875,7 +875,13 @@ export function queueRunScope(repo) {
 
 // D314 (hosted.mjs): with hosted = true, a run whose jobs were read (run.jobs) is judged without its GitHub-hosted
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
-export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false } = {}) {
+// WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
+// finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
+// retry's own completion re-evaluates. Past the grace (no retry came) the failure is published as before. Cancelled runs are never retried.
+export const RERUN_GRACE_MS = 10 * 60 * 1000;
+export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
+  && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
+export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
   for (const r of latest) {
@@ -888,6 +894,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     if (r.status !== "completed") waiting.push(r.name);
     else if (r.conclusion === "cancelled") failed.push(`${r.name} cancelled upstream (timed out or stopped; re-run it)`);
+    else if (rerunPending(r, now)) waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
     else if (!OK_CONCLUSIONS.has(r.conclusion)) failed.push(`${r.name} ${r.conclusion}`);
   }
   for (const s of statuses) {
@@ -1142,20 +1149,27 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
     if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
     else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
   };
+  // AUD-05: the Jobs API is read after the Checks API and its record of a job (check run id = job id) is the fresher one. A job the Checks
+  // snapshot still shows queued can already be running (or done) in the Jobs record: the job's own, newer status and timestamp decide.
+  const freshJob = new Map();
+  for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) if (j && typeof j === "object" && j.id != null) freshJob.set(j.id, j);
+  const seenJobs = new Set();
+  const jobSince = (j) => t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at));
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
     covered.add(run);
+    const j = freshJob.get(c.id);
+    if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j)); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
   }
   // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
   // after its upstream finished): it counts too, from its own created_at.
-  const seenJobs = new Set();
   for (const r of counted) for (const j of [...(r.jobs ?? []), ...jobs.filter((x) => x.run_id === r.id)]) {
     if (seenJobs.has(j.id ?? j)) continue;
     seenJobs.add(j.id ?? j);
     covered.add(r);
-    if (j.status !== "completed") judge(j.name, j.status, t(j.status === "in_progress" ? j.started_at : (j.created_at ?? j.started_at)));
+    if (j.status !== "completed") judge(j.name, j.status, jobSince(j));
   }
   for (const r of counted) {
     // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
@@ -1334,6 +1348,13 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
+// The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
+// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+export function ownerGuiList(manifest) {
+  if (manifest?.hostedGuiLeg === "disabled") return null;
+  return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);
+}
+
 export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
