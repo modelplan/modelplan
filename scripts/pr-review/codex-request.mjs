@@ -39,7 +39,7 @@ async function one(n, triggerSha = "") {
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
   const items = feed(comments, reviews);
-  const { tier, cls } = prRoute(pr, files, items, codexOn);
+  const { tier, cls, codexDecided } = prRoute(pr, files, items, codexOn);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=pull_request&per_page=20`)).workflow_runs ?? [];
@@ -73,7 +73,7 @@ async function one(n, triggerSha = "") {
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
   const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, log: (x) => console.log(JSON.stringify(x)) })).state);
-  const next = codexNext({ pr, comments, routine: cls === "normal" && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
+  const next = codexNext({ pr, comments, routine: (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.
   if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);

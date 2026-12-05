@@ -41,13 +41,13 @@ const pr = await gh.get(`/pulls/${n}`);
 const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
 const files = await gh.all(`/pulls/${n}/files`);
 const prAfter = await gh.get(`/pulls/${n}`);
-const check = { items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn };
+const check = { items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
 const tierNow = prRoute(pr, files, items, codexOn).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
   // The prepared scope no longer fits the trusted tier: post a non-counting notice once, never a verdict.
   if (!scopeNoted(items, head)) {
-    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, runUrl: env.RUN_URL });
+    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn), runUrl: env.RUN_URL });
     await gh.post(`/issues/${n}/comments`, { body: note });
     console.log(`::warning::${note.split("\n")[0]}`);
   }

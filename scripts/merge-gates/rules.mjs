@@ -16,7 +16,7 @@ import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
-import { CODEX_LANE } from "./codex.mjs";
+import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
@@ -279,55 +279,59 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // (path tier 0) still needs an exact-head Sol verdict. A NORMAL tier-0 PR keeps needing none.
 //
 // D566 (owner 2026-12-05): with the official Codex review on (codexDecides: vars.CODEX_REVIEW_MODE "on"), an IMPORTANT head that
-// is not "sensitive" (sensitiveReview below) is judged like a NORMAL one: Codex decides it, with the same GLM/Sol fallback, and its
-// tier keeps the importantMinTier floor. Sensitive heads, an explicit label or REVIEW-TIER request and an unreadable file list stay
-// IMPORTANT (Sol required). Without codexDecides nothing changes.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false } = {}) {
+// is not "sensitive" (sensitiveReview below) is decided by Codex first. Until the Codex fallback (fallback: the CODEX-FALLBACK marker
+// for this head) it stays IMPORTANT for lane purposes, so an earlier advisory GLM verdict neither counts nor suppresses the
+// Codex request; codexDecided marks it for the gate (the Codex lane counts) and for the reviewer workflow (leave it to Codex).
+// After the fallback it is routed as NORMAL (GLM counts). The tier keeps the importantMinTier floor. Sensitive heads, an
+// explicit label or REVIEW-TIER request and an unreadable file list stay IMPORTANT (Sol required). With the mode on, a head
+// D482 calls NORMAL (a desktop.yml edit) whose diff changes CI trust (sensitiveReview kind "ci") becomes IMPORTANT too.
+// Without codexDecides nothing changes.
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
   const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
-  if (codexDecides && route.cls === IMPORTANT && !EXPLICIT_IMPORTANT.test(route.why) && Array.isArray(files) && files.length) {
-    const s = sensitiveReview({ files });
-    if (!s.sensitive) return { tier, cls: NORMAL, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+  if (codexDecides && Array.isArray(files)) {
+    const s = files.length ? sensitiveReview({ files }) : null;
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
+      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
   }
   return { tier, cls: route.cls, why: route.why };
 }
 // Reasons that always keep Sol: an explicit label or REVIEW-TIER request, or no usable file list (reviewClass whys).
 const EXPLICIT_IMPORTANT = /^(label |REVIEW-TIER|no file list)/;
 
-// D566: the heads that keep Sol (and only Sol) required whatever Codex says. Returns { sensitive, why }. Fail closed: a file
-// list that may be truncated, or a CI file whose diff GitHub did not return, is sensitive.
+// D566: the heads that keep Sol (and only Sol) required whatever Codex says. Returns { sensitive, why, kind } (kind "ci" for a
+// CI-trust finding from the diff). Fail closed: a file list that may be truncated, or a CI file record without a diff (either
+// path of a rename, a mode-only change, a binary or oversized diff), is sensitive.
 //  - credentials/tokens: the review-routing areas credentials (credential helpers, keychain, auth/login, token and key code),
 //    pins of credential helpers and CLIs, and any path with an auth or token word;
 //  - privacy/consent: the review-routing areas privacy and consent, reader allow-lists and the readers' privacy docs;
 //  - CI permissions/secrets/runner trust: trusted-mac.yml, runner groups, and a changed line (either side of the diff) in a
-//    workflow, action, gate or reviewer script that names permissions:, environment(s), secrets, an id-token, a runner group
-//    or a self-hosted runner.
+//    workflow, action, gate or reviewer script that names permissions (the key, or a scope entry such as "contents: read", which
+//    a hunk may show without its mapping header), environment(s), secrets, an id-token, a runner group or a self-hosted runner.
 // Test files never match a path rule (rules.mjs TEST_RE), as for the D482 areas.
 const SENSITIVE_AREAS = new Set(["consent", "privacy", "credentials"]);
 const SENSITIVE_PATH = [
-  { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i },
+  { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i, not: /\.(css|md|svg|png)$/i },
   { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
-  { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i },
+  { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
-const CI_TRUST_LINE = /\bpermissions\s*:|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*(read|write|none)\s*$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
 export function sensitiveReview({ files = [] } = {}) {
   if (!files.length) return { sensitive: true, why: "no file list" };
   if (files.length >= FILE_LIST_LIMIT) return { sensitive: true, why: "file list may be truncated" };
+  for (const f of files) {
+    const ci = [f.filename, f.previous_filename].filter((x) => x && CI_FILE.test(x) && !TEST_RE.test(x));
+    if (!ci.length) continue;
+    if (typeof f.patch !== "string") return { sensitive: true, kind: "ci", why: `ci-trust: no diff for ${ci[0]}` };
+    const line = f.patch.split("\n").find((l) => /^[+-](?![+-]{2})/.test(l) && CI_TRUST_LINE.test(l.slice(1)));
+    if (line) return { sensitive: true, kind: "ci", why: `ci-trust: ${ci[0]}` };
+  }
   for (const p of prPaths(files).filter((x) => !TEST_RE.test(x))) {
     for (const a of ROUTING_AREAS) if (SENSITIVE_AREAS.has(a.area) && a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
-    for (const a of SENSITIVE_PATH) if (a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
-  }
-  for (const f of files) {
-    if (TEST_RE.test(f.filename) || !CI_FILE.test(f.filename)) continue;
-    if (typeof f.patch !== "string") {
-      // GitHub omits the patch of a very large or binary diff; for a CI file a rename or mode-only change has none either.
-      if (f.status === "renamed" || f.status === "removed" || f.status === "added" || (f.changes ?? 1) > 0) return { sensitive: true, why: `ci-trust: no diff for ${f.filename}` };
-      continue;
-    }
-    const line = f.patch.split("\n").find((l) => /^[+-](?![+-]{2})/.test(l) && CI_TRUST_LINE.test(l.slice(1)));
-    if (line) return { sensitive: true, why: `ci-trust: ${f.filename}` };
+    for (const a of SENSITIVE_PATH) if (a.re.test(p) && !a.not?.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
   }
   return { sensitive: false, why: "no credential, privacy or CI-trust change" };
 }
@@ -1057,7 +1061,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex });
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head) });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
@@ -1076,7 +1080,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && route.cls === NORMAL && (tier === 1 || tier === 2) && !dataSync;
+  const codexCounts = !!codex && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2) && !dataSync;
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or

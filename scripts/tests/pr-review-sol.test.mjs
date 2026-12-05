@@ -1537,7 +1537,8 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
   const gate = [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
   assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
-  assert.equal(S.prRoute(pr(), gate, [], true).cls, R.NORMAL);
+  assert.equal(S.prRoute(pr(), gate, [], true).cls, R.IMPORTANT, "Codex first: still IMPORTANT for lanes until the fallback");
+  assert.equal(S.prRoute(pr(), gate, [], true).codexDecided, true);
   assert.equal(S.prRoute(pr(), gate, [], true).tier, S.prRoute(pr(), gate, [], false).tier);
   for (const files of [t1, t2, [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
     assert.equal(S.prRoute(pr(), files, [], true).cls, R.IMPORTANT, files[0].filename);
@@ -1547,7 +1548,23 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
   const sens = d({ files: t1 });
   assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
-  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, [], true).tier }), null, "the GLM fallback verdict may post on it");
+  const fb = [comment(C.fallbackBody("timeout", H))];
+  assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, R.feed(fb), true).tier }), null, "the GLM fallback verdict may post on it");
+  // macrevb-1508-3: before the fallback the head is still IMPORTANT for lanes, so an old advisory GLM merge settles nothing and the sweep asks Codex.
+  const old = R.feed([comment(v("merge", H, "ghglm"))]);
+  const pre = S.prRoute(pr(), gate, old, true);
+  assert.equal(pre.cls, R.IMPORTANT); assert.equal(pre.codexDecided, true);
+  assert.equal(C.reviewSettled(R.verdicts(old, H, []), pre.tier, pre.cls, []), false, "an advisory GLM merge does not settle it");
+  assert.equal(C.codexNext({ pr: pr(), comments: [], routine: pre.codexDecided, ciGreen: true, reviewed: false, now: 0 }).action, "request");
+  const post = S.prRoute(pr(), gate, R.feed([...fb, ...old]), true);
+  assert.equal(post.cls, R.NORMAL, "after the fallback marker GLM counts");
+  assert.equal(S.decideSol({ pr: pr(), files: gate, items: old, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, comments: [] }).review, false, "no workflow review before the fallback");
+  // macrevb-1508-4: a delta prepared for a NORMAL head is rejected once an explicit label makes it IMPORTANT at the same tier.
+  const labelled = pr({ labels: [{ name: "review:codex" }] });
+  const tier = S.prRoute(pr(), gate, R.feed(fb), true).tier;
+  assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), null);
+  assert.match(S.postProblem({ pr: labelled, items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), /^scope changed, full review required/);
+  assert.match(S.renderScopeNote({ head: H, lane: "ghsol", preparedTier: tier, tier, preparedCls: "normal", cls: "important" }), /\(important\)/);
 });
 
 test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {
