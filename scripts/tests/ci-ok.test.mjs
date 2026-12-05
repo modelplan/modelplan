@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
-import { CHECKS, FAILURE, PENDING, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, parseVerdict, requiredQueue, verdictLine } from "../ci-ok/judge.mjs";
+import { CHECKS, FAILURE, FINAL_JOB, PENDING, REUSE_STEP, SUCCESS, SELF_WORKFLOW, TABLE, classOf, judgeCommit, judgeGroup, judgePr, judgeProducerRun, judgeReuse, parseVerdict, producers, requiredQueue, verdictLine } from "../ci-ok/judge.mjs";
+import { finalVerdict } from "../ci-ok/final.mjs";
 import { ENFORCE_AFTER_GROUPS, compareVerdicts, readiness } from "../ci-ok/compare.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -31,7 +32,11 @@ const check = (run, name, { conclusion = "success", status = "completed" } = {})
 const queue = (over = {}) => R.QUEUE_WORKFLOWS.map((p) => qrun(p, over[p] ?? {}));
 const job = (name, conclusion = "success", steps = []) => ({ id: nextId++, name, status: "completed", conclusion, steps: steps.map((s) => ({ name: s, conclusion: "success" })), started_at: new Date(T0).toISOString() });
 const desktopRun = (runs) => runs.find((r) => r.path === R.DESKTOP_WORKFLOW);
-const commit = (cls, runs, extra = {}) => judgeCommit({ cls, sha: G, queueRuns: runs, queueCheckRuns: runs.map((r) => check(r, "build")), repo: REPO, now: NOW, ...extra });
+// WP3.1: the jobs of each Linux producer run: its scope job and its final result job, green unless overridden per workflow path.
+const scopeJobOf = (path) => TABLE.producers[path]?.scope;
+const producerJobs = (r, over = {}) => over[r.path] ?? [...(scopeJobOf(r.path) ? [job(scopeJobOf(r.path))] : []), job(FINAL_JOB)];
+const jobsFor = (runs, over = {}) => Object.fromEntries(runs.filter((r) => TABLE.producers[r.path]).map((r) => [r.id, producerJobs(r, over)]));
+const commit = (cls, runs, extra = {}) => judgeCommit({ cls, sha: G, queueRuns: runs, queueCheckRuns: runs.map((r) => check(r, "build")), jobsByRun: jobsFor(runs), repo: REPO, now: NOW, ...extra });
 
 // ---- the class table ----
 const workflowFiles = readdirSync(wfDir).filter((f) => f.endsWith(".yml"));
@@ -66,7 +71,10 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   assert.match(on, /^ {2}workflow_run:/m);
   assert.doesNotMatch(on, /paths/, "scope is decided inside the workflows, never by paths:");
   assert.doesNotMatch(text, /^\s+if:/m, "neither job may be skipped");
-  assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok", "mac-ok"]);
+  assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n(?: {4}name: .*\n)? {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok-judge", "mac-ok"]);
+  // WP3.1: the only check run named linux-ok is the published one; the job computing it carries another name.
+  assert.match(text, /^ {2}linux-ok-judge:\n {4}name: linux-ok judge\n/m);
+  assert.doesNotMatch(text, /^ {4}name: linux-ok\s*$/m);
   assert.equal((text.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g) ?? []).length, 2);
   assert.equal((text.match(/persist-credentials: false/g) ?? []).length, 2);
   assert.match(text, /run\.mjs --check linux-ok/);
@@ -137,17 +145,21 @@ test("desktop jobs not read is pending, never green", () => {
 });
 
 test("a cancelled run or a cancelled job blocks its check only", () => {
-  const runs = queue({ ".github/workflows/u11-cockpit.yml": { conclusion: "cancelled" } });
-  const r = commit("linux", runs);
+  const cockpit = ".github/workflows/u11-cockpit.yml";
+  const runs = queue({ [cockpit]: { conclusion: "cancelled" } });
+  const cancelled = { [cockpit]: [job("queue-scope"), job("webkit", "cancelled"), job(FINAL_JOB, "cancelled")] };
+  const r = commit("linux", runs, { jobsByRun: jobsFor(runs, cancelled) });
   assert.equal(r.state, FAILURE);
   assert.match(r.why, /cancelled/);
   assert.equal(commit("mac", runs, { desktopJobs: notNeeded(), desktopRunId: desktopRun(runs).id }).state, SUCCESS);
+  // WP3.1: a cancelled Linux job fails linux-ok even when the final job (which may not need it) is green.
   const green = queue();
-  const ci = green.find((x) => x.path === R.ANCHOR_WORKFLOW);
-  const checks = [...green.map((x) => check(x, "build")), check(ci, "checks", { conclusion: "cancelled" })];
-  const j = judgeCommit({ cls: "linux", sha: G, queueRuns: green, queueCheckRuns: checks, repo: REPO, now: NOW });
+  const j = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("checks", "cancelled"), job(FINAL_JOB)] }) });
   assert.equal(j.state, FAILURE);
   assert.match(j.why, /checks cancelled/);
+  // A cancelled macOS leg of ci.yml is mac-ok's, not linux-ok's.
+  const macLeg = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("claude-code-macos", "cancelled"), job("mac-tail / defer"), job(FINAL_JOB)] }) });
+  assert.equal(macLeg.state, SUCCESS, macLeg.why);
 });
 
 test("a missing required workflow is pending, and a failure past the queued cap", () => {
@@ -166,7 +178,7 @@ test("stricter than the gate: a required queue run that ran nothing (skipped) fa
   assert.equal(R.ciState(runs, [], { required: R.QUEUE_WORKFLOWS, scope: R.queueRunScope(REPO) }).state, R.SUCCESS, "the gate reads it as green");
   const r = commit("linux", runs);
   assert.equal(r.state, FAILURE);
-  assert.match(r.why, /required run skipped/);
+  assert.match(r.why, /run skipped \(no result job ran\)/);
 });
 
 test("statuses are split by context: mac-compile goes to mac-ok", () => {
@@ -194,8 +206,9 @@ const prun = (path, conclusion = "success", over = {}) => ({ id: nextId++, workf
 const docs = [{ filename: "docs/x.md" }];
 
 test("an out-of-scope PR (docs only, no desktop run) gets both checks green", () => {
-  const runs = [prun(R.ANCHOR_WORKFLOW), prun(".github/workflows/repo-checks.yml")];
-  assert.equal(judgePr({ cls: "linux", pr, runs, files: docs }).state, SUCCESS);
+  // WP3.1: every producer runs on every PR (scope inside the workflow): out of scope = scope job green, tests skipped, result green.
+  const runs = producers().map((p) => prun(p));
+  assert.equal(judgePr({ cls: "linux", pr, runs, files: docs, jobsByRun: jobsFor(runs) }).state, SUCCESS);
   const mac = judgePr({ cls: "mac", pr, runs, files: docs });
   assert.equal(mac.state, SUCCESS);
 });
@@ -213,7 +226,8 @@ test("a native PR needs a green mac-compile for mac-ok; a failed one or a failed
   assert.equal(judgePr({ cls: "mac", pr, runs, files: native, statuses: [{ context: "mac-compile", state: "failure" }] }).state, FAILURE);
   const red = [prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW, "cancelled")];
   assert.equal(judgePr({ cls: "mac", pr, runs: red, files: native, statuses: [{ context: "mac-compile", state: "success" }] }).state, FAILURE);
-  assert.equal(judgePr({ cls: "linux", pr, runs: red, files: native }).state, SUCCESS, "desktop.yml is mac-ok's");
+  const linuxRed = [...producers().map((p) => prun(p)), prun(R.DESKTOP_WORKFLOW, "cancelled")];
+  assert.equal(judgePr({ cls: "linux", pr, runs: linuxRed, files: native, jobsByRun: jobsFor(linuxRed) }).state, SUCCESS, "desktop.yml is mac-ok's");
 });
 
 test("a PR GUI dispatch run at the head is not judged as the PR's desktop run (as in the gate)", () => {
@@ -308,7 +322,7 @@ function runCiOk(check, eventName, event, routes, { repoDir } = {}) {
 const routes = JSON.parse(readFileSync(${JSON.stringify(join(dir, "routes.json"))}, "utf8"));
 globalThis.fetch = async (url, opts = {}) => {
   const key = new URL(url).pathname.replace("/repos/${REPO}", "");
-  if (opts.method === "POST") { appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ path: key, body: JSON.parse(opts.body) }) + "\\n"); return new Response("{}", { status: 201 }); }
+  if (opts.method === "POST" || opts.method === "PATCH") { appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ method: opts.method, path: key, body: JSON.parse(opts.body) }) + "\\n"); return new Response("{}", { status: 201 }); }
   const r = routes[key] ?? { status: 200, body: { workflow_runs: [], check_runs: [], statuses: [], jobs: [] } };
   return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
 };
@@ -428,4 +442,265 @@ test("macrevb-1500-2: when the newer Jobs record still shows the job past its ru
   // and a job the Jobs record still shows queued past the queued cap fails too
   const q = macJobsReplay((ago) => ({ status: "queued", started_at: ago(172), created_at: ago(172) }));
   assert.match(q.out, /mac-ok failure[\s\S]*queued cap: native queued 172 min/, q.out);
+});
+
+// ---- WP3.1 (merge-pipeline-v2): Linux result. Each producing workflow ends in an always-run final job; linux-ok believes only
+// that job, re-verifies merge-group reuse, and is one check run per tested commit. The canaries below are the PR's evidence. ----
+const producerFiles = producers().map((p) => p.split("/").pop());
+const wfText = (f) => readFileSync(join(wfDir, f), "utf8");
+// A job block of a workflow: from "  <id>:" to the next job.
+const jobBlock = (text, id) => new RegExp("^  " + id.replace(/[-]/g, "\\-") + ":\\n((?: {4}.*\\n|\\s*\\n|#.*\\n| {2}#.*\\n)+?)(?=^  [a-z][\\w-]*:|(?![\\s\\S]))", "m").exec(text)?.[1] ?? null;
+const jobIds = (text) => [...text.slice(text.indexOf("\njobs:\n")).matchAll(/^ {2}([a-z][\w-]*):\s*$/gm)].map((m) => m[1]);
+const needsOf = (block) => (/^ {4}needs: \[([^\]]*)\]/m.exec(block)?.[1] ?? /^ {4}needs: (\S+)/m.exec(block)?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const expectOf = (block) => { const m = /EXPECT: >-\n((?: {12}.*\n)+)/.exec(block); return m ? m[1].split("\n").map((l) => l.trim()).join(" ").trim() : null; };
+// The GitHub expression subset the EXPECT values use (==, !=, &&, ||, parentheses, strings, needs.<job>.outputs.<o>, github.event_name),
+// evaluated with the language's value semantics (&& and || return an operand).
+function ghExpr(src, ctx) {
+  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name)|(==|!=)/g, (m, s, id, op) =>
+    s !== undefined ? JSON.stringify(s.replace(/''/g, "'")) : id ? "ctx(" + JSON.stringify(id) + ")" : op + "=");
+  return new Function("ctx", "return (" + js + ");")((k) => ctx[k] ?? "");
+}
+// The EXPECT JSON of a workflow's result job, for an event and the scope job's outputs.
+function expectFor(text, event, outputs = {}) {
+  const raw = expectOf(jobBlock(text, "result"));
+  const ctx = { "github.event_name": event };
+  for (const [k, v] of Object.entries(outputs)) ctx[k] = v;
+  return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
+}
+
+test("WP3.1: every Linux queue workflow is a producer with an always-run result job over all its Linux jobs", () => {
+  assert.deepEqual(producers().sort(), requiredQueue("linux").sort());
+  for (const f of producerFiles) {
+    const text = wfText(f), spec = TABLE.producers[".github/workflows/" + f];
+    const block = jobBlock(text, "result");
+    assert.ok(block, f + ": result job");
+    assert.match(block, /^ {4}if: \$\{\{ always\(\) \}\}$/m, f + ": the result job always runs");
+    assert.match(block, /^ {6}- name: Every expected job ended as expected\n {8}if: \$\{\{ always\(\) \}\}$/m, f + ": its verdict step always runs");
+    assert.match(block, /NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
+    assert.match(block, /run: node scripts\/ci-ok\/final\.mjs/);
+    const others = jobIds(text).filter((j) => j !== "result" && !spec.mac.includes(j));
+    assert.deepEqual(needsOf(block).sort(), others.sort(), f + ": the result job needs every Linux job (none omitted)");
+    const exp = expectFor(text, "pull_request", {});
+    assert.deepEqual(Object.keys(exp).sort(), others.sort(), f + ": every needed job has an expectation");
+    for (const m of spec.mac) assert.ok(jobIds(text).includes(m), f + ": mac job " + m + " exists");
+    if (spec.scope) assert.ok(jobIds(text).includes(spec.scope), f + ": scope job " + spec.scope);
+    const on = onBlock(text);
+    assert.match(on, /^ {2}pull_request:/m, f);
+    assert.match(on, /^ {2}merge_group:/m, f);
+    const pr = /^ {2}pull_request:\n((?: {4}.*\n)*)/m.exec(on)?.[1] ?? "";
+    assert.doesNotMatch(pr, /paths/, f + ": scope is decided inside the workflow, never by paths:");
+    if (spec.scope === "queue-scope") assert.doesNotMatch(jobBlock(text, "queue-scope"), /^ {4}if:/m, f + ": the scope job runs on every event");
+  }
+});
+
+test("WP3.1 canary: final.mjs is red on a failed, cancelled, unexpectedly skipped or omitted job, green when all ended as expected", () => {
+  const ok = (r) => ({ result: r });
+  assert.equal(finalVerdict({ s: ok("success"), t: ok("success") }, { s: "success", t: "success" }).ok, true);
+  assert.equal(finalVerdict({ s: ok("success"), t: ok("skipped") }, { s: "success", t: "skipped" }).ok, true, "out of scope: skipped as expected");
+  const cases = [
+    [{ s: ok("success"), t: ok("failure") }, { s: "success", t: "success" }, /t: failure/],
+    [{ s: ok("success"), t: ok("cancelled") }, { s: "success", t: "success" }, /t: cancelled/],
+    [{ s: ok("success"), t: ok("skipped") }, { s: "success", t: "success" }, /unexpected skip/],
+    [{ s: ok("success"), t: ok("cancelled") }, { s: "success", t: "skipped" }, /t: cancelled/],
+    [{ s: ok("success"), t: ok("success") }, { s: "success", t: "skipped" }, /ran although/],
+    [{ s: ok("success") }, { s: "success", t: "success" }, /expected but not needed/],
+    [{ s: ok("success"), t: ok("success") }, { s: "success" }, /needed but has no expectation/],
+    [{ s: ok("success"), t: ok("skipped") }, { s: "success", t: "unreadable" }, /expectation unreadable/],
+    [{}, {}, /judges nothing/],
+    [null, { s: "success" }, /NEEDS/],
+  ];
+  for (const [needs, expect, why] of cases) {
+    const v = finalVerdict(needs, expect);
+    assert.equal(v.ok, false, JSON.stringify([needs, expect]));
+    assert.match(v.problems.join("; "), why);
+  }
+  // The script itself: exit code and annotation, no input echoed but job names.
+  const run = (env) => spawnSync(process.execPath, [join(root, "scripts/ci-ok/final.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+  assert.equal(run({ NEEDS: JSON.stringify({ a: ok("success") }), EXPECT: '{"a": "success"}' }).status, 0);
+  const red = run({ NEEDS: JSON.stringify({ a: ok("skipped") }), EXPECT: '{"a": "success"}' });
+  assert.equal(red.status, 1);
+  assert.match(red.stdout, /::error title=workflow result::a: skipped although it had to run/);
+  assert.equal(run({ NEEDS: "not json", EXPECT: "{}" }).status, 1);
+});
+
+test("WP3.1 canary: the real EXPECT of every producer, per event and scope output", () => {
+  const scopeOut = (f, run, extra = {}) => {
+    const s = TABLE.producers[".github/workflows/" + f].scope;
+    if (!s) return {};
+    const o = { ["needs." + s + ".outputs.run"]: run };
+    if (f === "u11-cockpit.yml") o["needs." + s + ".outputs.visual"] = extra.visual ?? run;
+    return o;
+  };
+  for (const f of producerFiles) {
+    const text = wfText(f), spec = TABLE.producers[".github/workflows/" + f];
+    const tests = Object.keys(expectFor(text, "pull_request", scopeOut(f, "true"))).filter((j) => j !== spec.scope);
+    // in scope: every test job must succeed
+    for (const ev of ["pull_request", "merge_group", "push"]) {
+      const e = expectFor(text, ev, scopeOut(f, "true"));
+      for (const j of tests) assert.equal(e[j], "success", f + " " + ev + " " + j);
+    }
+    if (!spec.scope) continue;
+    assert.equal(expectFor(text, "merge_group", scopeOut(f, "true"))[spec.scope], "success", f + ": the scope job must succeed in a group");
+    // out of scope (or reuse): the tests must be skipped, never "anything goes"
+    const out = expectFor(text, "merge_group", scopeOut(f, "false", { visual: "false" }));
+    for (const j of tests) assert.equal(out[j], "skipped", f + " " + j);
+    // a missing scope output (the scope job failed or printed nothing) is unreadable, never "skipped"
+    const none = expectFor(text, "merge_group", {});
+    for (const j of tests) assert.equal(none[j], "unreadable", f + " " + j + " with no scope output");
+    // ci.yml keeps its PR behaviour: queue-reuse runs only in the queue, the tests always run on a PR
+    if (f === "ci.yml") {
+      assert.equal(expectFor(text, "pull_request", {})["queue-reuse"], "skipped");
+      for (const j of tests) assert.equal(expectFor(text, "pull_request", {})[j], "success");
+    } else {
+      const prOut = expectFor(text, "pull_request", scopeOut(f, "false", { visual: "false" }));
+      for (const j of tests) assert.equal(prOut[j], "skipped", f + ": an out-of-scope PR skips " + j);
+      assert.equal(prOut[spec.scope], "success");
+    }
+    // end to end through final.mjs: in scope, one test job skipped (an omitted or mis-conditioned job) is red
+    const e = expectFor(text, "merge_group", scopeOut(f, "true"));
+    const needs = Object.fromEntries(Object.keys(e).map((j) => [j, { result: "success" }]));
+    assert.equal(finalVerdict(needs, e).ok, true, f);
+    needs[tests[0]] = { result: "skipped" };
+    assert.equal(finalVerdict(needs, e).ok, false, f + ": skipped in scope");
+    needs[tests[0]] = { result: "cancelled" };
+    assert.equal(finalVerdict(needs, e).ok, false, f + ": cancelled");
+  }
+});
+
+// A producer run and its jobs for judgeProducerRun.
+const prodRun = (path, over = {}) => ({ id: nextId++, workflow_id: path, path, name: path.split("/").pop(), status: "completed", conclusion: "success", run_attempt: 2,
+  head_sha: G, head_repository: { full_name: REPO }, head_branch: "gh-readonly-queue/main/pr-7-" + M, event: "merge_group", created_at: new Date(T0).toISOString(), updated_at: new Date(T0).toISOString(), ...over });
+const running = (name) => ({ id: nextId++, name, status: "in_progress", conclusion: null, steps: [] });
+
+test("WP3.1 canary: linux-ok believes only the result job; a cancelled or omitted job cannot turn it green; running work stays pending", () => {
+  const cockpit = ".github/workflows/u11-cockpit.yml", spec = TABLE.producers[cockpit];
+  const v = (jobs, over = {}) => judgeProducerRun(prodRun(cockpit, over), jobs, spec, { now: NOW });
+  assert.equal(v([job("queue-scope"), job("webkit"), job("visual"), job(FINAL_JOB)]).state, SUCCESS);
+  // running work: the result job has not finished, or has not started, or a job outside its needs still runs
+  assert.equal(v([job("queue-scope"), running("webkit"), running(FINAL_JOB)], { status: "in_progress", conclusion: null }).state, PENDING);
+  assert.equal(v([job("queue-scope"), running("webkit")], { status: "in_progress", conclusion: null }).state, PENDING);
+  assert.equal(v([job("queue-scope"), running("webkit"), job(FINAL_JOB)], { status: "in_progress", conclusion: null }).state, PENDING);
+  assert.equal(v(null).state, PENDING, "jobs not read is pending, never green");
+  // cancelled: the job, the result job, or both
+  assert.equal(v([job("queue-scope"), job("webkit", "cancelled"), job(FINAL_JOB, "failure")], { conclusion: "cancelled" }).state, FAILURE);
+  assert.equal(v([job("queue-scope"), job("webkit", "cancelled"), job(FINAL_JOB)], { conclusion: "cancelled" }).state, FAILURE, "a cancelled job left out of the result's needs");
+  assert.equal(v([job("queue-scope"), job("webkit"), job(FINAL_JOB, "cancelled")], { conclusion: "cancelled" }).state, FAILURE);
+  // omitted: the run ended without a result job, the result job was skipped, or the run ran nothing
+  assert.equal(v([job("queue-scope"), job("webkit")]).state, FAILURE);
+  assert.equal(v([job("queue-scope"), job("webkit"), job(FINAL_JOB, "skipped")]).state, FAILURE);
+  assert.equal(v([], { conclusion: "skipped" }).state, FAILURE);
+  assert.equal(v([job("queue-scope"), job(FINAL_JOB), job(FINAL_JOB)]).state, FAILURE, "two result jobs are ambiguous");
+  // a first-attempt failure is pending while rerun-once may still retry it; a later attempt's failure is final
+  const first = { run_attempt: 1, conclusion: "failure", updated_at: new Date(NOW - 60000).toISOString() };
+  assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], first).state, PENDING);
+  assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], { conclusion: "failure" }).state, FAILURE);
+  // the macOS legs of ci.yml are not linux-ok's: a failed claude-code-macos leaves linux-ok green
+  const ciSpec = TABLE.producers[R.ANCHOR_WORKFLOW];
+  assert.equal(judgeProducerRun(prodRun(R.ANCHOR_WORKFLOW, { conclusion: "failure" }), [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer"), job("claude-code-macos", "failure"), job(FINAL_JOB)], ciSpec, { now: NOW }).state, SUCCESS);
+});
+
+test("WP3.1 canary: a group cannot turn green with a cancelled or missing producer run, and fails on a consumer's red result", () => {
+  const runs = queue();
+  assert.equal(commit("linux", runs).state, SUCCESS, "control: all results green");
+  // missing: one producer never started (no run at all) is pending, then fails at the queued cap; never green
+  const missing = runs.filter((r) => r.path !== ".github/workflows/transport-fuzz.yml");
+  assert.equal(commit("linux", missing).state, PENDING);
+  assert.equal(commit("linux", missing, { now: T0 + R.QUEUED_WAIT_MS + 60000 }).state, FAILURE);
+  // jobs of one producer not read: pending
+  const unread = jobsFor(runs); delete unread[runs.find((r) => r.path === ".github/workflows/u14-harness.yml").id];
+  assert.equal(commit("linux", runs, { jobsByRun: unread }).state, PENDING);
+  // PyYAML canary on the combined SHA: a scripts-only change to scripts/workflow-policy.mjs breaks the folded-if text fallback;
+  // transport-fuzz (it runs check-source-policy.mjs, which imports workflow-policy.mjs, without PyYAML) is now in scope, runs
+  // its job and fails; its result job fails, and so does linux-ok on the group commit.
+  const fuzz = ".github/workflows/transport-fuzz.yml";
+  const red = commit("linux", runs, { jobsByRun: jobsFor(runs, { [fuzz]: [job("queue-scope"), job("linux", "failure"), job(FINAL_JOB, "failure")] }) });
+  assert.equal(red.state, FAILURE);
+  assert.match(red.why, /transport-fuzz\.yml: linux failure/);
+});
+
+test("WP3.1 canary: a merge-group reuse of the PR head's result is verified, never trusted", () => {
+  const cockpit = ".github/workflows/u11-cockpit.yml", spec = TABLE.producers[cockpit];
+  const reuseJobs = [job("queue-scope", "success", [REUSE_STEP]), job("webkit", "skipped"), job("visual", "skipped"), job(FINAL_JOB)];
+  const prRun = prodRun(cockpit, { event: "pull_request", head_sha: H });
+  const green = [job("queue-scope"), job("webkit"), job("visual"), job(FINAL_JOB)];
+  const ok = { headSha: H, treeEqual: true, baseContained: true, prRun, prJobs: green };
+  assert.equal(judgeReuse("u11-cockpit.yml", ok, spec, { now: NOW }).state, SUCCESS);
+  assert.equal(judgeReuse("u11-cockpit.yml", null, spec, { now: NOW }).state, PENDING, "not verified yet");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, treeEqual: false }, spec, { now: NOW }).state, FAILURE, "a tree that is not the head's");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, baseContained: false }, spec, { now: NOW }).state, FAILURE, "a head without the base");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prRun: null }, spec, { now: NOW }).state, PENDING, "the head's run is missing");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prJobs: [job("queue-scope"), job("webkit", "failure"), job("visual"), job(FINAL_JOB, "failure")] }, spec, { now: NOW }).state, FAILURE, "the head's result is red");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prJobs: [job("queue-scope"), running("webkit"), running(FINAL_JOB)] }, spec, { now: NOW }).state, PENDING, "the head's run still runs");
+  // through the group judge: the claim alone (no verification read) is pending, a refuted one fails
+  const runs = queue();
+  const id = runs.find((r) => r.path === cockpit).id;
+  const jobsByRun = { ...jobsFor(runs), [id]: reuseJobs };
+  assert.equal(commit("linux", runs, { jobsByRun }).state, PENDING);
+  assert.equal(commit("linux", runs, { jobsByRun, reused: { [cockpit]: { ...ok, treeEqual: false } } }).state, FAILURE);
+  assert.equal(commit("linux", runs, { jobsByRun, reused: { [cockpit]: ok } }).state, SUCCESS);
+});
+
+test("WP3.1 canary: a genuinely out-of-scope change still reports green (PR and group)", () => {
+  const runs = queue();
+  const outOfScope = Object.fromEntries(producers().filter((p) => TABLE.producers[p].scope === "queue-scope").map((p) => {
+    const text = wfText(p.split("/").pop());
+    const tests = jobIds(text).filter((j) => !["queue-scope", "result"].includes(j));
+    return [p, [job("queue-scope"), ...tests.map((t) => job(t, "skipped")), job(FINAL_JOB)]];
+  }));
+  assert.equal(commit("linux", runs, { jobsByRun: jobsFor(runs, outOfScope) }).state, SUCCESS);
+  const prRuns = producers().map((p) => prun(p));
+  assert.equal(judgePr({ cls: "linux", pr, runs: prRuns, jobsByRun: jobsFor(prRuns, outOfScope) }).state, SUCCESS);
+  // and a PR missing one producer run (it never started) is pending, never green
+  assert.equal(judgePr({ cls: "linux", pr, runs: prRuns.slice(1), jobsByRun: jobsFor(prRuns.slice(1)) }).state, PENDING);
+});
+
+// The scripts a workflow runs and everything they import (relative ESM imports, Python sibling modules): its scope must cover them,
+// or a scripts-only change to a shared policy script skips the workflow that would have caught it (the PyYAML canary).
+function scriptClosure(text) {
+  const starts = new Set();
+  for (const m of text.matchAll(/\b(?:node(?: --test)?|python3(?: -I)?|bash)\s+((?:scripts|tools|desktop)\/[\w./-]+\.(?:mjs|js|py|sh))/g)) starts.add(m[1]);
+  for (const m of text.matchAll(/node --test ((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) for (const p of m[1].trim().split(/\s+/)) starts.add(p);
+  for (const m of text.matchAll(/unittest discover -s ([\w./-]+) -p ([\w.-]+\.py)/g)) starts.add(m[1] + "/" + m[2]);
+  const seen = new Set(), todo = [...starts].filter((p) => { try { readFileSync(join(root, p)); return true; } catch { return false; } });
+  while (todo.length) {
+    const p = todo.pop();
+    if (seen.has(p)) continue;
+    seen.add(p);
+    const src = readFileSync(join(root, p), "utf8"), dir = p.split("/").slice(0, -1).join("/");
+    const rel = p.endsWith(".py")
+      ? [...src.matchAll(/^(?:from|import) ([\w]+)/gm)].map((m) => dir + "/" + m[1] + ".py")
+      : [...src.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)].map((m) => new URL(m[1], "file:///" + p).pathname.slice(1));
+    for (const r of rel) { try { readFileSync(join(root, r)); todo.push(r); } catch { /* stdlib or package */ } }
+  }
+  return [...seen].sort();
+}
+test("WP3.1: shared policy scripts are in their consumers' scope (every script a scoped workflow runs, and its imports)", () => {
+  for (const f of producerFiles) {
+    const text = wfText(f), qp = /^\s+QUEUE_PATHS: (.+)$/m.exec(text)?.[1];
+    if (!qp) continue;
+    // The result job always runs, whatever the scope, so its own script is not a scoped input.
+    const re = new RegExp(qp), closure = scriptClosure(text.replace(jobBlock(text, "result"), ""));
+    assert.ok(closure.length, f + ": found the scripts it runs");
+    for (const p of closure) assert.match(p, re, f + ": " + p + " is run or imported but outside QUEUE_PATHS");
+  }
+  // control: check-source-policy.mjs imports workflow-policy.mjs, which transport-fuzz.yml now watches
+  assert.ok(scriptClosure(wfText("transport-fuzz.yml")).includes("scripts/workflow-policy.mjs"));
+  assert.doesNotMatch("scripts/workflow-policy.mjs", new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(wfText("u11a-aggregate.yml"))[1]), "control: an unrelated workflow does not watch it");
+});
+
+test("WP3.1: linux-ok is one check run per commit: created once, then updated in place", () => {
+  const prBody = { number: 7, state: "open", user: ME, head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } };
+  const event = { workflow_run: { name: "ci", event: "pull_request", head_sha: H, head_branch: "feature/x", pull_requests: [{ number: 7 }] } };
+  const first = runCiOk("linux-ok", "workflow_run", event, { "/pulls/7": { body: prBody } });
+  assert.deepEqual(first.published.map((p) => [p.method, p.path, p.body.name, p.body.output.title]), [["POST", "/check-runs", "linux-ok", "linux-ok pending"]], first.out);
+  const existing = { ["/commits/" + H + "/check-runs"]: { body: { check_runs: [{ id: 41, name: "linux-ok", app: { slug: "github-actions" } }, { id: 40, name: "linux-ok", app: { slug: "someone-else" } }] } } };
+  const again = runCiOk("linux-ok", "workflow_run", event, { "/pulls/7": { body: prBody }, ...existing });
+  assert.deepEqual(again.published.map((p) => [p.method, p.path]), [["PATCH", "/check-runs/41"]], again.out);
+  assert.match(again.published[0].body.output.summary, /^linux-ok pending sha=a{40} mode=shadow: /);
+  // pull_request and merge_group evaluations publish too (the job is "linux-ok judge", never a second "linux-ok")
+  const onPr = runCiOk("linux-ok", "pull_request", { pull_request: prBody }, { "/pulls/7": { body: prBody } });
+  assert.equal(onPr.published.length, 1, onPr.out);
+  // mac-ok is unchanged here (WP3.2)
+  const mac = runCiOk("mac-ok", "pull_request", { pull_request: prBody }, { "/pulls/7/files": { body: [] } });
+  assert.deepEqual(mac.published, [], mac.out);
 });

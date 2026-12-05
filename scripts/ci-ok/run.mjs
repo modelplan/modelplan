@@ -19,8 +19,8 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import * as G from "../merge-gates/git.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
-import { GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, queueRunScope } from "../merge-gates/rules.mjs";
-import { CHECKS, FAILURE, PENDING, SUCCESS, VERDICT_TITLE, judgeCommit, judgeGroup, judgePr, verdictLine } from "./judge.mjs";
+import { GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prRunScope, queueRunScope } from "../merge-gates/rules.mjs";
+import { CHECKS, FAILURE, PENDING, SUCCESS, VERDICT_TITLE, claimsReuse, judgeCommit, judgeGroup, judgePr, producerRuns, producerSpec, verdictLine } from "./judge.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -58,10 +58,10 @@ async function req(path) {
     return out;
   }
 }
-async function post(path, body) {
+async function post(path, body, method = "POST") {
   const url = API + "/repos/" + repo + path;
-  const r = await fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!r.ok) throw new SafeError("POST " + endpointClass(url) + ": HTTP " + r.status);
+  const r = await fetch(url, { method, headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new SafeError(method + " " + endpointClass(url) + ": HTTP " + r.status);
 }
 const get = async (path) => (await req(path)).json;
 async function all(path, key, max = 3000) {
@@ -106,6 +106,31 @@ async function readGuiCover(groupSha, jobs) {
   } catch (e) { console.log("cover unreadable: " + safeReason(e)); return null; }
 }
 
+// WP3.1: the jobs of each producing workflow's newest run (its final "result" job decides), keyed by run id.
+async function readJobs(runs) {
+  const out = {};
+  await Promise.all(runs.map(async (r) => { out[r.id] = await all("/actions/runs/" + r.id + "/jobs?filter=latest", "jobs", 500); }));
+  return out;
+}
+
+// WP3.1: a merge-group run whose scope job claims it reused the PR head's result is re-verified here, never trusted: the group
+// commit's tree must be its second parent's (the PR head), the head must contain the first parent (the queue base), and the
+// same workflow's newest pull_request run at that head (this repository, a PR into main) must itself be green.
+async function reuseRead(sha, run) {
+  if (!G.ensure(cwd, sha)) return null;
+  const ps = G.parents(cwd, sha);
+  if (ps.length !== 2 || !G.ensure(cwd, ps[1])) return { treeEqual: false, baseContained: false, headSha: ps[1] ?? null };
+  const [base, head] = ps;
+  const v = { headSha: head, treeEqual: G.tree(cwd, sha) === G.tree(cwd, head), baseContained: G.isAncestor(cwd, base, head), prRun: null, prJobs: null };
+  if (!v.treeEqual || !v.baseContained) return v;
+  const path = String(run.path).split("@")[0];
+  const prRuns = (await all("/actions/runs?event=pull_request&head_sha=" + head, "workflow_runs", 500)).filter((r) => String(r.path).split("@")[0] === path
+    && r.head_repository?.full_name === repo && r.head_sha === head && (r.pull_requests ?? []).some((p) => p.base?.ref === "main"));
+  v.prRun = prRuns.sort((a, b) => b.id - a.id)[0] ?? null;
+  if (v.prRun) v.prJobs = await all("/actions/runs/" + v.prRun.id + "/jobs?filter=latest", "jobs", 500);
+  return v;
+}
+
 async function commitResult(sha) {
   const [queueRuns, combined, queueCheckRuns] = await Promise.all([
     all("/actions/runs?head_sha=" + sha, "workflow_runs", 500),
@@ -113,6 +138,13 @@ async function commitResult(sha) {
     all("/commits/" + sha + "/check-runs", "check_runs", 1000),
   ]);
   const input = { cls, sha, queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, repo, now: Date.now() };
+  if (cls === "linux") {
+    const producing = producerRuns(queueRuns, queueRunScope(repo));
+    const jobsByRun = await readJobs(producing);
+    const reused = {};
+    for (const r of producing) if (claimsReuse(jobsByRun[r.id], producerSpec(r))) reused[String(r.path).split("@")[0]] = await reuseRead(sha, r);
+    return judgeCommit({ ...input, jobsByRun, reused });
+  }
   // macrevb-1500-2: the Jobs read is newer than the Checks read, and the timeout rule prefers it (AUD-05). The mac check therefore reads the
   // desktop run's jobs BEFORE the first judgement, so a stale queued Checks record never fails the group on its own.
   const desktop = cls === "mac" ? queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0] : null;
@@ -141,6 +173,8 @@ async function prResult(pr) {
   const head = pr.head.sha;
   const [runs, combined] = await Promise.all([all("/actions/runs?head_sha=" + head, "workflow_runs", 500), get("/commits/" + head + "/status")]);
   const statuses = combined.statuses ?? [];
+  // WP3.1: linux-ok needs the producers' jobs, not the file list (scope is decided inside the workflows).
+  if (cls === "linux") return judgePr({ cls, pr, runs, statuses, jobsByRun: await readJobs(producerRuns(runs, prRunScope(pr))), now: Date.now() });
   const r = judgePr({ cls, pr, runs, statuses, files: null });
   if (r.state === PENDING && r.why !== "changed files not read") return r;
   // Decided without the file list, or waiting only for it: read the files once, and the jobs of hosted-leg workflows that are
@@ -162,13 +196,32 @@ async function report(sha, result, { publish = false, readError = false } = {}) 
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, "**" + check + "** " + result.state + " (" + mode + ") at " + sha + "\n\n" + String(result.why).replace(/`/g, "'") + "\n");
   const failing = mode === "enforce" && result.state !== SUCCESS;
   if (publish && readError) console.log("::warning title=ci-ok not published::" + sha + " " + result.why);
-  else if (publish) {
+  else if (publish && check === "linux-ok") {
+    try { await publishOne(sha, result, line); } catch (e) { console.log("::warning title=ci-ok publish::" + safeReason(e)); process.exitCode = 1; }
+  } else if (publish) {
     try {
       await post("/check-runs", { name: check, head_sha: sha, status: "completed", conclusion: failing ? "failure" : "success",
         output: { title: check + " " + result.state, summary: line, annotations: [{ path: ".github", start_line: 1, end_line: 1, annotation_level: "notice", title: VERDICT_TITLE, message: line }] } });
     } catch (e) { console.log("::warning title=ci-ok publish::" + safeReason(e)); process.exitCode = 1; }
   }
   if (failing) process.exitCode = 1;
+}
+
+// WP3.1: one linux-ok check run per tested commit. The first evaluation creates it, every later one updates it in place
+// (PATCH), so there is never a second linux-ok check run with an older verdict beside it; if two evaluations raced and
+// both created one, each later evaluation updates all of them alike. The verdict line is the output summary (annotations
+// accumulate across updates; compare.mjs reads the summary). Shadow (the default): the check run stays green and its title
+// and summary carry the verdict. Enforce: pending is in_progress (never green while work runs), failure is red.
+async function publishOne(sha, result, line) {
+  const pending = result.state === PENDING;
+  const state = mode === "enforce"
+    ? (pending ? { status: "in_progress" } : { status: "completed", conclusion: result.state === SUCCESS ? "success" : "failure" })
+    : { status: "completed", conclusion: "success" };
+  const output = { title: check + " " + result.state, summary: line };
+  const mine = (await all("/commits/" + sha + "/check-runs?check_name=" + check + "&filter=all", "check_runs", 100))
+    .filter((c) => c.name === check && c.app?.slug === "github-actions");
+  if (!mine.length) return post("/check-runs", { name: check, head_sha: sha, ...state, output });
+  for (const c of mine) await post("/check-runs/" + c.id, { ...state, output }, "PATCH");
 }
 
 // Queue groups that sit above commit sha (their group judges sha as an earlier entry): when sha's workflows finish last,
@@ -198,7 +251,8 @@ const event = env.GITHUB_EVENT_NAME;
 const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
 const QUEUE_REF = "refs/heads/gh-readonly-queue/main/";
 // plan() resolves to the commits to judge: [{ sha, once }]; once() resolves to a verdict, or null for a stale head.
-let plan, publish = false;
+// WP3.1: linux-ok is published as its own check run on every event (the job that computes it is "linux-ok judge").
+let plan, publish = check === "linux-ok";
 const groupTarget = (sha) => ({ sha, once: () => groupResult(sha) });
 const prTarget = (pr) => ({ sha: pr.head.sha, once: () => prResult(pr) });
 if (event === "merge_group") {

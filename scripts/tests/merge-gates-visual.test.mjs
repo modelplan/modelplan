@@ -211,10 +211,14 @@ function scopeScript() {
 }
 
 test("queue-scope: the visual path list is the gate's; the visual job runs on the group's own watched changes", () => {
+  // WP3.1: the visual job's own scope list (VISUAL_PATHS) mirrors the gate's; QUEUE_PATHS (the other checks) may add the shared
+  // scripts they import, so it must cover every visual path too.
+  const visualPaths = /VISUAL_PATHS: (.*)$/m.exec(workflow)[1];
+  assert.equal(visualPaths, V.VISUAL_PATHS, "VISUAL_PATHS mirrors u11-cockpit.yml's visual scope");
   const queuePaths = /QUEUE_PATHS: (.*)$/m.exec(workflow)[1];
-  assert.equal(queuePaths, V.VISUAL_PATHS, "VISUAL_PATHS mirrors u11-cockpit.yml QUEUE_PATHS");
+  for (const part of V.VISUAL_PATHS.slice(2, -1).split("|")) assert.ok(queuePaths.includes(part), part + " is in QUEUE_PATHS too");
   const visualJob = workflow.slice(workflow.indexOf("\n  visual:\n"));
-  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && \(github\.event_name != 'merge_group' \|\| needs\.queue-scope\.outputs\.visual == 'true'\) \}\}/);
+  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && needs\.queue-scope\.outputs\.visual == 'true' \}\}/);
   assert.doesNotMatch(visualJob.split("\n").slice(0, 6).join("\n"), /outputs\.run/, "the visual job never follows the tree-equal reuse");
 });
 
@@ -224,7 +228,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, QUEUE_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -239,7 +243,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", H);
     assert.equal(g("rev-parse", "HEAD^{tree}"), g("rev-parse", `${H}^{tree}`), "tree-equal group");
-    assert.deepEqual(scope(B), { visual: "true", run: "false" }, "other checks reuse the head; the visual job runs against B");
+    assert.deepEqual(scope(B), { visual: "true", run: "false", reuse: "true" }, "other checks reuse the head (linux-ok verifies it); the visual job runs against B");
     // a group whose head changes no watched path against its base skips the visual job
     g("checkout", "-q", "--detach", B); writeFileSync(join(dir, "README.md"), "b\n"); g("commit", "-qam", "docs"); const D = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", D);
