@@ -72,9 +72,15 @@ func pendingResetAt(d *digest.Digest, s store.State, now time.Time) time.Time {
 }
 
 // scheduledPublicationSyncDue is the shared background-sync gate for base; the cached state of
-// another source carries no deadline, spacing or backoff for it (AUD-03).
-func scheduledPublicationSyncDue(d *digest.Digest, s store.State, base string, now time.Time) bool {
+// another source carries no deadline, spacing or backoff for it (AUD-03), and d (the displayed
+// publication) counts only when it is base's own: otherwise base's own verified copy decides
+// (macrevb-1515-3).
+func scheduledPublicationSyncDue(st *store.Store, d *digest.Digest, s store.State, base string, now time.Time) bool {
+	displayed := s.Base
 	s = publication.StateFor(s, base)
+	if displayed != s.Base {
+		d, _ = publication.LoadOwn(st, s, false)
+	}
 	if now.Before(s.NextCheckAt) {
 		return false
 	}
@@ -227,9 +233,8 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 	return a
 }
 
-// observe records the state a pass decides on and returns this source's part of it.
-func (a *appPublication) observe(s store.State) store.State {
-	own := publication.StateFor(s, a.base)
+// observe records the state a pass decides on: this source's own part (StateFor).
+func (a *appPublication) observe(own store.State) store.State {
 	a.seen, a.seenSet = ownStateKey(own), true
 	return own
 }
@@ -240,7 +245,11 @@ func (a *appPublication) ownStateChanged() bool {
 	return err != nil || !a.seenSet || ownStateKey(publication.StateFor(s, a.base)) != a.seen
 }
 
+// ownStateKey leaves out lastError: the displayed record also reports another source's last failure (a shared
+// diagnostic, see mergeState), which never moves this source's schedule; its own failure changes its attempt,
+// deadline and failure count, which the key keeps (macrevb-1515-4).
 func ownStateKey(s store.State) string {
+	s.LastError = ""
 	b, _ := json.Marshal(s)
 	return string(b)
 }
@@ -282,7 +291,8 @@ func (a *appPublication) run(ctx context.Context) {
 // pass reads the verified cache, makes at most one sync, and returns the delay before
 // the next look. An empty cache can bootstrap immediately once the persisted deadline passes.
 func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration {
-	d, s, _ := publication.Load(a.st)
+	// This source's own publication, not the displayed one: another source's reset feed never sets its cadence.
+	d, s, _ := publication.LoadFor(a.st, a.base)
 	s = a.observe(s)
 	now := a.now()
 	if delay := s.NextCheckAt.Sub(now); delay > 0 {
@@ -304,7 +314,7 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 		// Another client can write a later deadline after this pass reads the cache.
 		// Keep the retry and interval until a check actually runs.
 		after, _ := a.st.State()
-		after = a.observe(after)
+		after = a.observe(publication.StateFor(after, a.base))
 		if delay := after.NextCheckAt.Sub(now); delay > 0 {
 			return delay
 		}
@@ -314,7 +324,7 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 	a.resetAfter = 0 // redraw after every check
 	a.retryAt = time.Time{}
 	if err == nil {
-		d, s, _ = publication.Load(a.st)
+		d, s, _ = publication.LoadFor(a.st, a.base)
 		s = a.observe(s)
 		if d != nil {
 			*failures = 0
@@ -322,7 +332,7 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 		}
 	} else {
 		s, _ = a.st.State()
-		s = a.observe(s)
+		s = a.observe(publication.StateFor(s, a.base))
 	}
 	eligibleIn := s.NextCheckAt.Sub(now)
 	if d != nil {

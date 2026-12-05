@@ -115,6 +115,25 @@ func (s *Store) PutObject(hash string, b []byte) error {
 	return writeAtomic(p, b)
 }
 
+// ManifestCopyPath is one source's verified manifest, kept by its hash beside manifest.json: two sources can
+// publish the same publication ID with different manifest bytes (macrevb-1515-2), and manifest.json holds only
+// the displayed one.
+func (s *Store) ManifestCopyPath(publicationID, manifestHash string) string {
+	return filepath.Join(s.Dir, "releases", publicationID, manifestHash+".json")
+}
+
+// PutManifestCopy stores manifest bytes whose hash the caller has verified. Copies are immutable.
+func (s *Store) PutManifestCopy(publicationID, manifestHash string, b []byte) error {
+	p := s.ManifestCopyPath(publicationID, manifestHash)
+	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, b) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return writeAtomic(p, b)
+}
+
 func (s *Store) PutManifest(publicationID string, b []byte) error {
 	p := s.ManifestPath(publicationID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

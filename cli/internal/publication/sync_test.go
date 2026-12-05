@@ -882,3 +882,88 @@ func TestTwoSuccessfulSourcesKeepOwnScheduleAndETag(t *testing.T) {
 		t.Fatalf("displayed publication no longer loads: %v", err)
 	}
 }
+
+// macrevb-1515-2: two healthy sources publish the same content ID with different manifest bytes (here a
+// different publishedAt). Each source keeps its own verified manifest, so a due check of either is a 304 on its
+// own ETag that neither downloads again nor takes the display over, and the displayed manifest stays readable.
+func TestSameIDDifferentManifestsStayPerSource(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	id := publish(fa, "shared", 50, false)
+	if publish(fb, "shared", 50, false) != id {
+		t.Fatal("fixtures do not share an ID")
+	}
+	fb.manifest = bytes.Replace(fb.manifest, []byte("2026-10-11T00:00:00Z"), []byte("2026-10-12T00:00:00Z"), 1)
+	fb.pointer = canonical(map[string]any{"schemaVersion": 1, "publicationId": id, "manifestHash": hashOf(fb.manifest)})
+	fb.etag = `W/"` + hashOf(fb.pointer) + `"`
+	if hashOf(fa.manifest) == hashOf(fb.manifest) {
+		t.Fatal("fixtures share a manifest")
+	}
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	if _, err := a.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	if res, err := b.Sync(context.Background(), false); err != nil || !res.Switched {
+		t.Fatalf("B: %+v %v", res, err)
+	}
+	displayed := func() store.State {
+		t.Helper()
+		d, s, err := Load(st)
+		if err != nil || d.PublicationID != id {
+			t.Fatalf("displayed publication does not load: %v", err)
+		}
+		if mb, err := os.ReadFile(st.ManifestPath(id)); err != nil || hashOf(mb) != s.ManifestHash {
+			t.Fatal("manifest.json does not hold the displayed source's manifest")
+		}
+		return s
+	}
+	if s := displayed(); s.Base != b.Base {
+		t.Fatalf("B's new publication is not displayed: %s", s.Base)
+	}
+	manifestPath := "/publications/releases/" + id + "/manifest.json"
+	for round := 0; round < 2; round++ {
+		for _, c := range []struct {
+			cl *Client
+			f  *fakeServer
+		}{{a, fa}, {b, fb}} {
+			clock = StateFor(func() store.State { s, _ := st.State(); return s }(), c.cl.Base).NextCheckAt.Add(time.Second)
+			before := c.f.hits[manifestPath]
+			res, err := c.cl.Sync(context.Background(), false)
+			if err != nil || !res.NotModified || res.Switched {
+				t.Fatalf("round %d %s: %+v %v (want a 304 on its own ETag)", round, c.cl.Base, res, err)
+			}
+			if c.f.hits[manifestPath] != before {
+				t.Fatalf("round %d %s fetched its manifest again", round, c.cl.Base)
+			}
+			if s := displayed(); s.Base != b.Base || s.ManifestHash != hashOf(fb.manifest) {
+				t.Fatalf("round %d: an unchanged pointer moved the display to %s", round, s.Base)
+			}
+		}
+	}
+	s, _ := st.State()
+	if own := StateFor(s, a.Base); own.ManifestHash != hashOf(fa.manifest) || own.ETag != fa.etag {
+		t.Fatalf("A lost its own verified copy: %+v", own)
+	} else if _, err := loadOwn(st, own, false); err != nil {
+		t.Fatalf("A's own copy no longer verifies: %v", err)
+	}
+}

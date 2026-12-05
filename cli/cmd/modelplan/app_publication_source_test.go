@@ -22,13 +22,13 @@ func TestPublicationScheduleIsPerSource(t *testing.T) {
 	if err != nil || d == nil {
 		t.Fatal(d, err)
 	}
-	if scheduledPublicationSyncDue(d, s, a, now) {
+	if scheduledPublicationSyncDue(st, d, s, a, now) {
 		t.Error("source A is inside its own backoff")
 	}
-	if !scheduledPublicationSyncDue(d, s, b, now) {
+	if !scheduledPublicationSyncDue(st, d, s, b, now) {
 		t.Error("source A's backoff held back source B (background CLI entry points)")
 	}
-	if !scheduledPublicationSyncDue(d, s, b+"/", now) == scheduledPublicationSyncDue(d, s, b, now) {
+	if !scheduledPublicationSyncDue(st, d, s, b+"/", now) == scheduledPublicationSyncDue(st, d, s, b, now) {
 		t.Error("a trailing slash changed the schedule")
 	}
 
