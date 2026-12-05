@@ -319,7 +319,11 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileStatus([], repo).why, "no mac-compile status");
   assert.equal(S.compileStatus([st({ state: "failure" }), st()], repo).why, "mac-compile is failure", "the newest entry wins");
   assert.equal(S.compileStatus([{ context: "modelplan-gates", state: "success" }, st()], repo).ok, true);
-  assert.equal(S.compileStatus([st({ creator: ME })], repo).why, "mac-compile status not posted by GitHub Actions");
+  assert.equal(S.compileStatus([st({ creator: ME })], repo).why, "mac-compile status not posted by GitHub Actions or the modelplan-gates App");
+  // 1507-1: the report job posts with the modelplan-gates App token, so its status is created by that App's bot user
+  assert.deepEqual(S.compileStatus([st({ creator: { ...S.GATES_APP_BOT } })], repo), { ok: true, runId: 55 });
+  assert.equal(S.compileStatus([st({ creator: { login: S.GATES_APP_BOT.login, id: 1 } })], repo).ok, false, "login alone is not the App");
+  assert.equal(S.compileStatus([st({ creator: { login: "other[bot]", id: S.GATES_APP_BOT.id } })], repo).ok, false, "id alone is not the App");
   assert.equal(S.compileStatus([st({ target_url: "https://github.com/evil/modelplan/actions/runs/55" })], repo).ok, false);
   assert.equal(S.compileStatus([st({ target_url: `https://github.com/${repo}/actions/runs/55/x` })], repo).ok, false);
   const run = (over = {}) => ({ id: 55, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml", head_branch: "main", event: "workflow_run", status: "completed", conclusion: "success", display_title: `mac-compile ${H}`, ...over });

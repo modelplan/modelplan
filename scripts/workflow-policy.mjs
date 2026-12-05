@@ -271,30 +271,73 @@ const significant = (block) => (block ?? "").split("\n").filter((l) => l.trim() 
 
 const GATES_APP_SECRET_LINES_MC = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
 
+// Step-ownership rules on the parsed document (reviewer 1507-2; same approach as mergeGatesProblems): the App token is minted by
+// exactly one pinned step of the report job with exactly the two secrets, consumed only as that job's status step GH_TOKEN, and no
+// other step, job or string reads a secret, the minted token or an environment.
+export function macCompileAppProblems(doc) {
+  const problems = [];
+  const jobsObj = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? doc.jobs : {};
+  const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
+  const isMint = (st) => typeof st?.uses === "string" && /^actions\/create-github-app-token@/i.test(st.uses);
+  const TOKEN = "${{ steps.gates_app.outputs.token || github.token }}";
+  const mints = [];
+  for (const [name, job] of Object.entries(jobsObj)) for (const st of stepsOf(job)) if (isMint(st)) mints.push([name, job, st]);
+  if (mints.length !== 1 || mints[0][0] !== "report") problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
+  else {
+    const [, job, st] = mints[0];
+    if (job.environment !== "merge-gates") problems.push("the mac-compile report job runs in the merge-gates environment");
+    if (!GATES_APP_ACTION.test(st.uses)) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
+    const w = st.with ?? {};
+    if (st.id !== "gates_app" || Object.keys(w).length !== 2 || Object.entries(GATES_APP_SECRETS).some(([k, v]) => w[k] !== v)) problems.push("the mac-compile App-token step must be id gates_app with exactly the two gates App secrets");
+  }
+  for (const [name, job] of Object.entries(jobsObj)) if (name !== "report" && job && typeof job === "object" && Object.hasOwn(job, "environment")) problems.push("only the mac-compile report job may use an environment");
+  for (const [name, job] of Object.entries(jobsObj)) {
+    if (job && typeof job === "object" && Object.hasOwn(job, "secrets")) problems.push("mac-compile.yml may not use secrets");
+    for (const st of stepsOf(job)) {
+      const own = isMint(st) && name === "report";
+      const rest = own ? { ...st, with: undefined } : st;
+      const hasSecret = strings(rest).some((v) => { const i = v.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(v.slice(i)); });
+      if (hasSecret) problems.push("mac-compile.yml may not use secrets");
+      const hits = strings(st).filter((v) => /gates_app\.outputs/.test(v));
+      const ok = name === "report" && typeof st.run === "string" && st.env?.GH_TOKEN === TOKEN && hits.length === 1 && !/\$\{\{/.test(st.run);
+      if (hits.length && !ok) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
+    }
+  }
+  const topStrings = strings({ ...doc, jobs: undefined });
+  if (topStrings.some((v) => /\bsecrets\b/i.test(v.slice(Math.max(v.indexOf("${{"), 0))) && v.includes("${{"))) problems.push("mac-compile.yml may not use secrets");
+  return [...new Set(problems)];
+}
+
 export function macCompileProblems(text) {
   const problems = [];
   const keys = onKeys(text);
   if (keys.join(",") !== "workflow_run,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run and workflow_dispatch");
   if (!/^ {4}workflows: \[mac-compile trigger\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml's workflow_run must follow only the mac-compile trigger workflow");
   if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("mac-compile.yml needs top-level permissions: contents: read");
-  // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only).
-  const nonSecretLines = text.split("\n").filter((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES_MC.test(l));
-  if (nonSecretLines.some((l) => /\bsecrets(?:\.|\s*\[)/.test(l))) problems.push("mac-compile.yml may not use secrets");
+  // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only). With a parsed
+  // document the rules follow step ownership (macCompileAppProblems); the line rules are the fallback without PyYAML.
+  const parsed = parseWorkflowYaml(text);
+  const useParsed = !parsed.error && !parsed.unavailable && parsed.doc;
+  if (parsed.error) problems.push("mac-compile.yml requires a valid parsed YAML document");
+  if (useParsed) problems.push(...macCompileAppProblems(parsed.doc));
+  else if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES_MC.test(l) && /\bsecrets(?:\.|\s*\[)/.test(l))) problems.push("mac-compile.yml may not use secrets");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every mac-compile.yml checkout must set persist-credentials: false");
   const jobs = jobBlocks(text);
   const writes = text.split("\n").filter((l) => !/^\s*#/.test(l) && /:\s*write\b/.test(l));
   const writer = jobs.filter((j) => j.lines.some((l) => /:\s*write\b/.test(l)));
   const appUseLine = /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/;
-  const appJobs = jobs.filter((j) => j.lines.some((l) => appUseLine.test(l)));
-  if (appJobs.length !== 1 || appJobs[0].name !== "report" || writer.length !== 1 || writer[0] !== appJobs[0]) problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
-  else {
-    const r = appJobs[0].lines;
-    if (!r.some((l) => l === "    environment: merge-gates")) problems.push("the mac-compile report job runs in the merge-gates environment");
-    if (r.some((l) => appUseLine.test(l) && !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
+  if (!useParsed) {
+    const appJobs = jobs.filter((j) => j.lines.some((l) => appUseLine.test(l)));
+    if (appJobs.length !== 1 || appJobs[0].name !== "report" || writer.length !== 1 || writer[0] !== appJobs[0]) problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
+    else {
+      const r = appJobs[0].lines;
+      if (!r.some((l) => l === "    environment: merge-gates")) problems.push("the mac-compile report job runs in the merge-gates environment");
+      if (r.some((l) => appUseLine.test(l) && !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
+    }
+    if (jobs.some((j) => j.name !== "report" && j.lines.some((l) => /^    environment:/.test(l)))) problems.push("only the mac-compile report job may use an environment");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
   }
-  if (jobs.some((j) => j.name !== "report" && j.lines.some((l) => /^    environment:/.test(l)))) problems.push("only the mac-compile report job may use an environment");
-  if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
   if (writes.some((l) => l !== "      statuses: write") || writes.length > 1) problems.push("mac-compile.yml may ask only for statuses: write, in one job");
   else if (writer.length === 1 && writer[0].lines.some((l) => l.trim() === MAC_COMPILE_ROUTE || (/^\s*(?:-\s*)?(?:uses|working-directory):/.test(l) && !/^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))))
     problems.push("the statuses: write job may not check out or run repository code, nor run on the compile runners");
