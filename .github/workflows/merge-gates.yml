@@ -128,9 +128,13 @@ jobs:
     # evaluation takes its own group per head sha: the cancel of an old head after a push must not cancel the
     # live evaluation of the new head. A runner probe (D547) takes a group of its own (its run id), whatever pr or group_sha it
     # carries, so it can never cancel the gate it would otherwise share a key with (macrevb-1456-1).
+    # Group evaluations (D547 b9-owner-113) are keyed by the immutable queue SHA (workflow_run.head_sha of a merge_group run, or
+    # the group_sha input) and never cancel: a cancelled in-flight evaluation dropped the final group verdict. One evaluator
+    # finishes, GitHub keeps at most one pending run per group (older pending duplicates are replaced, i.e. coalesced), and each
+    # run reads current evidence when it starts. A cancelled merge_group run shares the same key for the same reason.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || github.event.workflow_run.conclusion == 'cancelled' && format('cancelled-{0}', github.event.workflow_run.head_sha) || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.event.issue.number || inputs.pr || inputs.group_sha || github.run_id }}
-      cancel-in-progress: true
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.event != 'merge_group' && format('cancelled-{0}', github.event.workflow_run.head_sha) || inputs.group_sha || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.event.issue.number || inputs.pr || github.run_id }}
+      cancel-in-progress: ${{ !(github.event.workflow_run.event == 'merge_group' || inputs.group_sha != '') }}
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
     # dispatch from any other ref (not main's definition) stays hosted. A workflow_dispatch with runner_probe=true (D547, the
