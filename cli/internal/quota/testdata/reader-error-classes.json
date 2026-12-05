@@ -1,0 +1,162 @@
+{
+ "_comment": "WP9 A1 (final-spec s7 item 3): every reader error code maps to exactly one result class (ok and stale are never error codes) and one wording key that every surface renders. Surfaces adopt the keys in a later PR.",
+ "classes": [
+  "ok",
+  "stale",
+  "unavailable",
+  "needs-consent",
+  "not-configured"
+ ],
+ "rows": [
+  {
+   "code": "policy_pending",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.policy_pending"
+  },
+  {
+   "code": "consent_required",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.consent_required"
+  },
+  {
+   "code": "keychain_unset",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.keychain_unset"
+  },
+  {
+   "code": "keychain_denied",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.keychain_denied"
+  },
+  {
+   "code": "keychain_canceled",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.keychain_canceled"
+  },
+  {
+   "code": "keychain_confirmation_needed",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.keychain_confirmation_needed"
+  },
+  {
+   "code": "no_key",
+   "class": "not-configured",
+   "wordingKey": "reader_error.no_key"
+  },
+  {
+   "code": "no_plan",
+   "class": "not-configured",
+   "wordingKey": "reader_error.no_plan"
+  },
+  {
+   "code": "not_signed_in",
+   "class": "not-configured",
+   "wordingKey": "reader_error.not_signed_in"
+  },
+  {
+   "code": "runtime_missing",
+   "class": "not-configured",
+   "wordingKey": "reader_error.runtime_missing"
+  },
+  {
+   "code": "codex_custom_provider",
+   "class": "not-configured",
+   "wordingKey": "reader_error.codex_custom_provider"
+  },
+  {
+   "code": "team_unsupported",
+   "class": "not-configured",
+   "wordingKey": "reader_error.team_unsupported"
+  },
+  {
+   "code": "region_refused",
+   "class": "not-configured",
+   "wordingKey": "reader_error.region_refused"
+  },
+  {
+   "code": "login_expired",
+   "class": "unavailable",
+   "wordingKey": "reader_error.login_expired"
+  },
+  {
+   "code": "unsupported_login",
+   "class": "unavailable",
+   "wordingKey": "reader_error.unsupported_login"
+  },
+  {
+   "code": "file_missing",
+   "class": "unavailable",
+   "wordingKey": "reader_error.file_missing"
+  },
+  {
+   "code": "file_unreadable",
+   "class": "unavailable",
+   "wordingKey": "reader_error.file_unreadable"
+  },
+  {
+   "code": "parse_error",
+   "class": "unavailable",
+   "wordingKey": "reader_error.parse_error"
+  },
+  {
+   "code": "schema_changed",
+   "class": "unavailable",
+   "wordingKey": "reader_error.schema_changed"
+  },
+  {
+   "code": "http_401",
+   "class": "unavailable",
+   "wordingKey": "reader_error.http_401"
+  },
+  {
+   "code": "http_403",
+   "class": "unavailable",
+   "wordingKey": "reader_error.http_403"
+  },
+  {
+   "code": "http_429",
+   "class": "unavailable",
+   "wordingKey": "reader_error.http_429"
+  },
+  {
+   "code": "http_5xx",
+   "class": "unavailable",
+   "wordingKey": "reader_error.http_5xx"
+  },
+  {
+   "code": "network",
+   "class": "unavailable",
+   "wordingKey": "reader_error.network"
+  },
+  {
+   "code": "timeout",
+   "class": "unavailable",
+   "wordingKey": "reader_error.timeout"
+  },
+  {
+   "code": "not_found",
+   "class": "unavailable",
+   "wordingKey": "reader_error.not_found"
+  },
+  {
+   "code": "rpc_error",
+   "class": "unavailable",
+   "wordingKey": "reader_error.rpc_error"
+  },
+  {
+   "code": "closed",
+   "class": "unavailable",
+   "wordingKey": "reader_error.closed"
+  },
+  {
+   "code": "keychain_unavailable",
+   "class": "unavailable",
+   "wordingKey": "reader_error.keychain_unavailable"
+  },
+  {
+   "code": "other",
+   "class": "unavailable",
+   "wordingKey": "reader_error.other"
+  }
+ ]
+}
