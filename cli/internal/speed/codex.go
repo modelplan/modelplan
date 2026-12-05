@@ -16,17 +16,19 @@ var cxHeader = regexp.MustCompile(`^\{"timestamp":"([^"]+)"(?:,"ordinal":\d+)?,"
 // after that; it ends with its token usage, the first usage record after the request started (Codex
 // writes a usage record and a token_count notice for the same response).
 type cxTurn struct {
-	off   int64
-	at    time.Time
-	cfg   config
-	reqs  []request
-	out   int64
-	skip  bool
-	cwd   string
-	start time.Time // the current request's
-	first int64     // its first token, unix ms; 0 unknown
-	used  bool      // its usage was counted
-	base  *cxUsage  // the cumulative usage when the turn started
+	off          int64
+	at           time.Time
+	cfg          config
+	reqs         []request
+	out          int64
+	skip         bool
+	cwd          string
+	start        time.Time // the current request's
+	first        int64     // its first token, unix ms; 0 unknown
+	used         bool      // its usage was counted
+	base         *cxUsage  // the cumulative usage when the turn started
+	tierAtStart  string
+	explicitTier bool
 }
 
 type codexParser struct {
@@ -35,6 +37,7 @@ type codexParser struct {
 	thread   string // its thread id, from its session_meta
 	done     []turn
 	total    *cxUsage
+	tier     string
 	record   *cxUsage // the last usage record whose token_count notice has not been seen yet (G3-101)
 	probe    liveProbe
 	liveOnly bool
@@ -66,7 +69,7 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 	t := p.cur
 	switch {
 	case event == "task_started" || event == "turn_started":
-		p.cur = &cxTurn{off: off, at: ts, start: ts, cwd: p.cwd, base: p.total}
+		p.cur = &cxTurn{off: off, at: ts, start: ts, cwd: p.cwd, base: p.total, tierAtStart: p.tier}
 	case kind == "session_meta":
 		var c struct {
 			Payload struct {
@@ -78,6 +81,22 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 			p.cwd = c.Payload.Cwd
 			if p.thread == "" && len(c.Payload.ID) <= 64 {
 				p.thread = c.Payload.ID
+			}
+		}
+	case event == "thread_settings_applied":
+		var c struct {
+			Payload struct {
+				ThreadID string `json:"thread_id"`
+				Settings *struct {
+					ServiceTier *string `json:"service_tier"`
+				} `json:"thread_settings"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(b, &c) == nil && (c.Payload.ThreadID == "" || c.Payload.ThreadID == p.thread || p.thread == "") &&
+			c.Payload.Settings != nil && c.Payload.Settings.ServiceTier != nil {
+			p.tier = clip(*c.Payload.Settings.ServiceTier)
+			if t != nil && !t.explicitTier {
+				t.cfg.speed = speedMode(p.tier)
 			}
 		}
 	case t == nil:
@@ -101,7 +120,12 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 			if e == "" {
 				e = c.Payload.Mode.Settings.Effort
 			}
-			t.cfg = config{clip(c.Payload.Model), clip(e), speedMode(clip(c.Payload.ServiceTier))}
+			tier := clip(c.Payload.ServiceTier)
+			t.explicitTier = tier != ""
+			if !t.explicitTier {
+				tier = p.tier
+			}
+			t.cfg = config{clip(c.Payload.Model), clip(e), speedMode(tier)}
 			t.skip = autoReview(c.Payload.Model)
 			if c.Payload.Cwd != "" {
 				t.cwd = c.Payload.Cwd
@@ -225,12 +249,12 @@ func (p *codexParser) finish() ([]turn, int64) {
 
 // resume and carry keep the cumulative usage baseline across runs: a cumulative-only usage record
 // appended after a read is measured from the total at the cursor, not dropped.
-func (p *codexParser) resume(c Cursor) { p.total = c.Total }
+func (p *codexParser) resume(c Cursor) { p.total, p.tier = c.Total, c.CodexTier }
 
 func (p *codexParser) carry(next *Cursor, commit int64) {
-	next.Total = p.total
+	next.Total, next.CodexTier = p.total, p.tier
 	if p.cur != nil && commit == p.cur.off {
-		next.Total = p.cur.base // the unfinished turn is read again from its start
+		next.Total, next.CodexTier = p.cur.base, p.cur.tierAtStart // the unfinished turn is read again from its start
 	}
 }
 
