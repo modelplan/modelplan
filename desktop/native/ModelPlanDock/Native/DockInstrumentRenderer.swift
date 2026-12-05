@@ -27,6 +27,15 @@ public enum DockClockDotPlacement {
         return (snapped, max(radius, unit * CGFloat(0.5).squareRoot()))
     }
 }
+/// D535: the time ring keeps lit = remaining; its boundary dot (the last lit one, the current position) is slightly
+/// larger and, drawn twice over the same ink, brighter, like the cockpit bar's current-position dot.
+public enum DockClockBoundaryDot {
+    public static let radiusScale: CGFloat = 1.2
+    public static func isBoundary(index: Int, litCount: Int) -> Bool { litCount > 0 && index == litCount - 1 }
+    public static func radius(_ base: CGFloat, index: Int, litCount: Int) -> CGFloat { isBoundary(index: index, litCount: litCount) ? base * radiusScale : base }
+    /// How many times a dot is painted: the boundary dot twice (80 % white over itself reads about 96 %).
+    public static func passes(index: Int, litCount: Int) -> Int { isBoundary(index: index, litCount: litCount) ? 2 : 1 }
+}
 /// Optional native equivalent of a supplied CSS radial alpha overlay.
 public struct DockRadialOverlayRecipe: Codable, Sendable {public var radius: CGFloat; public var alphas: [CGFloat]}
 public struct DockTextRecipe: Codable, Sendable {public var fontResource:String?;public var systemFontName:String?;public var useSystemUIFont:Bool?;public var language:String?;public var size:CGFloat,weight:Double}
@@ -271,8 +280,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // Pulse UsageRingView (v1.12.4) trims a Circle and strokes with round caps. The rounded ends
-                    // overlap when the remaining arc is shorter than the stroke, so near-full quota rings close.
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
                     c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
@@ -408,11 +417,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                 c.strokeEllipse(in:CGRect(x:station.centre.x-rr,y:station.centre.y-rr,width:2*rr,height:2*rr))
                 try ring(station.outer,reading.outer,station.centre,plugin:reading.pluginRing,faint:reading.pluginRing?.outerFaint ?? 0)
                 if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing,isInner:true)}
-                if station.notchWidth>0 {
-                    c.setLineWidth(station.notchWidth);c.setStrokeColor(try ink("notch"))
-                    c.move(to:CGPoint(x:station.centre.x,y:station.centre.y-station.diameter/2))
-                    c.addLine(to:CGPoint(x:station.centre.x,y:station.centre.y-radius));c.strokePath()
-                }
+                // b9-owner-79: the skin's `notchWidth` used to stroke a dark radial line across the ring at twelve o'clock,
+                // which read as a broken notch or tick on every ring, even a 100 % one. Pulse's UsageRingView draws no
+                // such marker, so none is drawn: the arc starts at twelve and the rest is a plain track.
                 if reading.pluginRing != nil {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
@@ -446,8 +453,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     c.setFillColor(try ink("clock"))
                     let toDevice=c.userSpaceToDeviceSpaceTransform
                     for i in 0..<count {let a=Double(i)*2 * .pi/Double(clock.positions)
-                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:clock.dotRadius,snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
-                        c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}
+                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:DockClockBoundaryDot.radius(clock.dotRadius,index:i,litCount:count),snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
+                        for _ in 0..<DockClockBoundaryDot.passes(index:i,litCount:count){c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}}
                 }
             }
         }

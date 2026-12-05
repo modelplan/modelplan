@@ -6,10 +6,11 @@ import {secondaryLink} from './public-helpers.js';
 //   记录: header; 重置记录 with sources (自然到期 / 官方 / 额外重置 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
-import {esc, tok, dhm, hm, when, stamp, until, md, bar10, level, chip, clockIcon, tip, fill, relativeMoment, resetMoment} from './fmt.js';
+import {esc, tok, dhm, hm, when, md, bar10, level, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
+import {levelOf, plentyHint} from '../engine-model.js';
+import {timeLeft} from '../window-time.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
 import {fillColour} from '../colour-mode.js';
-import {RUN_OUT_TONE} from '../strings/run-out-words.js';
 
 const VIA = {native: 'mfd.viaNative', codexbar: 'mfd.viaCodexbar', manual: 'mfd.viaManual'};
 const tightest = a => [...a.windows].filter(w => w.remaining != null).sort((x, y) => x.remaining - y.remaining)[0] || a.windows[0];
@@ -19,68 +20,125 @@ const lvOf = (r, ui) => r === 0 ? 'low' : level(r, ui.redAt); // used up is red;
 const qbar = (r, lv, colour) => { const f = fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
 
 const subscriptionMarks = {cursor: 'cursor.svg', copilot: 'copilot.svg', opencode: 'opencode.svg'};
-export function glyph(a) {
+// Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
+export function glyph(a, white = false) {
   const logo = a.logo || (Object.hasOwn(subscriptionMarks, a.vendor) ? subscriptionMarks[a.vendor] : '');
   if (!logo) return '';
   return (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(logo))
     ? `<img class="mg orig" src="assets/brands/${esc(logo)}" alt="">`
-    : `<i class="mg" style="--v:${a.colour};-webkit-mask-image:url('assets/brands/${esc(logo)}');mask-image:url('assets/brands/${esc(logo)}')"></i>`;
+    : `<i class="mg" style="--v:${white ? 'var(--lcd-ink)' : a.colour};-webkit-mask-image:url('assets/brands/${esc(logo)}');mask-image:url('assets/brands/${esc(logo)}')"></i>`;
 }
 
 function header(a, ui) {
-  const age = a.ageMin == null ? t('mfd.ageNow') : a.ageMin >= 60 ? t('age.hours', {h: Math.round(a.ageMin / 60)}) : t('mfd.ageMin', {m: a.ageMin});
-  return `<div class="sp-h">${glyph(a)}<b>${esc(a.name)}</b>${a.vendor === 'unknown' ? '' : secondaryLink(planUrl(a.vendor),websiteWords(ui.lang).plans)}</div><div class="sp-sub"><em class="pl">${esc(a.plan)}</em><em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${a.state === 'ok' ? '' : 'amber'}">${t(VIA[a.source] || 'mfd.viaNative')} · ${esc(age)}</em></div>`;
+  // D535 / b8-owner-45: line 1 = mark, name, plan link; line 2 = "{plan} · {n} 分钟前更新" (the plan is dropped when the name already says it).
+  const ok = a.state === 'ok', age = a.ageMin;
+  // D516 empty state: a subscription with no current or retained reading says so and offers Settings; it is not stale and not loading.
+  const none = a.state === 'none';
+  const upd = none ? t('mfd.subNoData') : !ok ? t('mfd.subStale', {t: dhm(age ?? 0)}) : age == null || age < 1 ? t('mfd.subUpdatedNow') : age >= 60 ? t('mfd.subUpdatedH', {h: Math.round(age / 60)}) : t('mfd.subUpdatedM', {m: Math.floor(age)});
+  const plan = a.plan && !String(a.name).toLowerCase().includes(String(a.plan).toLowerCase()) ? a.plan : '';
+  return `<div class="sp-h" style="--acc:${a.colour}"><i class="acc" aria-hidden="true"></i>${glyph(a, true)}<b>${esc(a.name)}</b>${a.vendor === 'unknown' ? '' : secondaryLink(planUrl(a.vendor),websiteWords(ui.lang).plans)}<div class="sp-sub">${plan ? `<em class="pl">${esc(plan)}</em>` : ''}<em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${ok ? '' : 'stale'}">${esc(upd)}</em>${none ? `<button type="button" class="sp-set" data-settings>${esc(t('openSettings'))}</button>` : ''}</div></div>`;
 }
 
 /* ---------- 概况 ---------- */
-// 专项: one line per extra quota under the subscription's windows (name with period, bar, %, reset, countdown or run-out).
-function extraLine(w, ui, stale, colour) {
-  const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
-  const cd = w.trend != null && w.trend < 0 && w.runOutMin != null ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(w.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
-  return `<div class="sp-w x ${stale ? 'stale' : ''}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
+const PER = {'5h': '5h', day: 'day', daily: 'day', week: 'week', weekly: 'week', month: 'month', monthly: 'month'};
+const LEN = {'5h': 300, day: 1440, week: 10080, month: 43200};
+// STANDARD 4.8: ten days or more read as whole days ("24d"); below that the shared d/h/m form (30h is "1d6h").
+const span = m => m == null ? '--' : m >= 14400 ? `${Math.floor(m / 1440)}d` : dhm(m);
+// The facts of one window, by the engine table's own rules (levelOf: red at the line / used up / drawing, amber = run-out before the reset).
+function winInfo(a, w, extra, ui, runOutW) {
+  const r = w.remaining ?? null, grey = a.state !== 'ok';
+  const est = extra ? (w.trend != null && w.trend < 0 && w.runOutMin != null ? w.runOutMin : null) : (w === runOutW ? a.forecast.runOutMin : null);
+  const runOutBefore = !grey && est != null && r != null && r > 0 && (w.resetIn == null || est < w.resetIn);
+  const drawing = r === 0 && !grey && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
+  return {w, extra, r, per, grey, usedUp: r === 0, drawing, runOutBefore, est: runOutBefore ? est : null,
+    lv: levelOf(r, ui.redAt, {runOutBefore, drawing}),
+    plenty: !grey && plentyHint({period: per, remaining: r, resetIn: w.resetIn ?? null, runOutBefore})};
+}
+const lit = (r, n) => r == null || r <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(r / (100 / n))));
+// n segments (hero 20, others 10); the empty track of a used-up window is tinted red, not grey (Fable: used up = dark-red track).
+function segs(i, n) {
+  const on = lit(i.r, n);
+  return `<span class="sg n${n} lv-${i.lv}${i.usedUp ? ' dead' : ''}">${Array.from({length: n}, (_, k) => k < on ? '<i class="on"></i>' : '<i></i>').join('')}</span>`;
+}
+// D535: time progress is dots only. One dot under each bar segment; lit dots = the time that remains (as the widget ring); the
+// last lit dot is the current position (slightly larger and brighter). Only a good reading has them.
+export function timeDots(f, n) {
+  const on = f == null ? null : f <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(f * n)));
+  return on == null ? '' : `<span class="td n${n}" data-frac="${f}" aria-hidden="true">${Array.from({length: n}, (_, k) => `<i class="${k < on ? 'on' : ''}${k === on - 1 ? ' now' : ''}"></i>`).join('')}</span>`;
+}
+function rowTip(i, ui, f) {
+  const w = i.w, at = w.resetIn != null ? when(ui.now + w.resetIn * 60000, ui) : '';
+  const dots = f != null && i.r != null ? t('mfd.subDotTip', {e: Math.round((1 - f) * 100), u: 100 - i.r}) + (i.est != null ? ' · ' + t('mfd.runOut', {t: dhm(i.est)}) : i.usedUp ? '' : ' · ' + t('mfd.subPace')) : '';
+  return tip([`${w.label} · ${i.r == null ? '--' : t('mfd.subLeft', {r: i.r})}${at ? ' · ' + t('mfd.subResetAt', {at}) : ''}`, dots]);
+}
+// One window row (16 px): label, 10 segments with their dots, %, one reset phrase (or the word that replaces it: used up, narrow run-out).
+function winRow(i, a, ui) {
+  const w = i.w, f = i.grey ? null : timeLeft(w);
+  const rst = i.usedUp && !i.grey ? `<em class="crit">${t('mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOutNarrow', {t: dhm(i.est)})}</em>` : `<em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em>`;
+  return `<div class="sp-w ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><span class="bd">${segs(i, 10)}${timeDots(f, 10)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : i.r + '%'}</b>${rst}</div>`;
+}
+// The limiting window gets the hero row: the only row with words about state, so a run-out is said once on the page.
+function heroRow(i, a, ui) {
+  const w = i.w, f = i.grey ? null : timeLeft(w);
+  const state = i.grey ? '' : i.usedUp ? `<em class="crit">${t(i.drawing ? 'mfd.subUsedDraw' : 'mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOut', {t: dhm(i.est)})}</em>` : i.plenty ? `<em class="good">${t('mfd.subPlenty')}</em>` : '';
+  return `<div class="sp-w hero ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : `${i.r}<small>%</small>`}</b><span class="st">${state}</span><em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em><span class="bd">${segs(i, 20)}${timeDots(f, 20)}</span></div>`;
+}
+const rankOf = i => i.r == null ? [3, 0] : i.usedUp ? [0, 0] : i.runOutBefore ? [1, i.r] : [2, i.r];
+const heroOf = list => list.reduce((best, i) => { const x = rankOf(i), y = rankOf(best); return x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]) ? i : best; });
+export function heroState(a, ui) {
+  const runOutW = a.forecast ? a.windows.find(w => w.trend != null && w.trend < 0) : null;
+  const main = a.windows.map((w, k) => [w, k]).sort((x, y) => (LEN[PER[x[0].kind]] ?? 1e9) - (LEN[PER[y[0].kind]] ?? 1e9) || x[1] - y[1]).map(x => winInfo(a, x[0], false, ui, runOutW));
+  const list = [...main, ...a.extras.map(w => winInfo(a, w, true, ui, runOutW))];
+  return {list, hero: list.length ? heroOf(list) : null};
 }
 function windows(a, ui) {
-  const runOutW = a.forecast ? a.windows.find(w => w.trend != null && w.trend < 0) : null;
-  return a.windows.map(w => {
-    const r = w.remaining, lv = lvOf(r, ui), abs = resetMoment(w,ui);
-    const cd = w === runOutW ? `<em class="${RUN_OUT_TONE}">${t('mfd.runOut', {t: dhm(a.forecast.runOutMin)})}</em>` : `<em>${w.resetIn != null ? dhm(w.resetIn) : ''}</em>`;
-    return `<div class="sp-w ${a.state === 'ok' ? '' : 'stale'}"><span class="lbl">${esc(w.label)}</span>${qbar(r, lv, a.colour)}<b class="v lv-${lv}">${r == null ? '--' : r + '%'}</b><span class="abs">${esc(abs)}</span>${cd}</div>`;
-  }).join('') + a.extras.map(w => extraLine(w, ui, a.state !== 'ok', a.colour)).join('');
+  const {list, hero} = heroState(a, ui);
+  return hero ? heroRow(hero, a, ui) + list.filter(i => i !== hero).map(i => winRow(i, a, ui)).join('') : '';
 }
-// CodexBar's reset credits: "可用 N 张", a clock, up to four compact expiries and "+N"; hover lists every card.
-export function cardsBlock(a, ui) {
-  const cards = a.cards;
-  if (!cards.length) return '';
-  const near = c => (c.expiresAt - ui.now) / 3600e3 <= 48, anyNear = cards.some(near);
-  const shown = cards.slice(0, 4), more = cards.length - shown.length;
-  const lines = cards.map(c => `${t('mfd.cardExp', {d: relativeMoment(c.expiresAt,ui,true)})}${near(c) ? ' ●' : ''}`);
-  return `<div class="rc ${anyNear ? 'near' : ''}" data-tip="${tip(lines)}" aria-label="${esc(t('mfd.cardsAria', {n: cards.length, d: relativeMoment(Math.min(...cards.map(c=>c.expiresAt)),ui,true)}))}">
-    <span class="lbl">${t('mfd.cards')}</span><b class="${anyNear ? 'amber' : ''}">${t('mfd.cardsN', {n: cards.length})}</b>${clockIcon()}
-    <span class="rc-exp">${shown.map(c => `<i class="${near(c) ? 'amber' : ''}">${until(c.expiresAt, ui)}</i>`).join('<s>·</s>')}${more ? `<i class="more">+${more}</i>` : ''}</span></div>`;
+// Banked resets as a chip (glossary: 额外重置 {n} 次 · {t} 后到期). Within 48 h the expiry is a notice (--trial), never amber.
+// count: the reported number (null = reported but unknown, shown "--"); times: the known expiries in ms. Zero banked = no chip.
+export function bankedChip(count, times, ui) {
+  const list = [...times].filter(Number.isFinite).sort((x, y) => x - y);
+  if (count === 0 || (count === undefined && !list.length)) return '';
+  const n = count ?? null, first = list[0];
+  const near = first != null && (first - ui.now) / 3600e3 <= 48, k = first == null ? 0 : list.filter(x => x === first).length;
+  const exp = first == null ? '' : (list.length > 1 && k < list.length ? t('mfd.subBankedExpK', {k, n: k, t: span(Math.max(0, (first - ui.now) / 6e4))}) : t('mfd.subBankedExp', {t: span(Math.max(0, (first - ui.now) / 6e4))}));
+  const lines = list.map(x => `${t('mfd.cardExp', {d: relativeMoment(x, ui, true)})}${(x - ui.now) / 3600e3 <= 48 ? ' ●' : ''}`);
+  const word = n == null ? t('mfd.subBankedUnknown') : t('mfd.subBanked', {n});
+  return `<span class="pill rc ${near ? 'near' : ''}"${lines.length ? ` data-tip="${tip(lines)}"` : ''} aria-label="${esc(first == null ? word : t('mfd.cardsAria', {n: n ?? list.length, d: relativeMoment(first, ui, true)}))}">${word}${exp ? ` · <em>${exp}</em>` : ''}</span>`;
 }
-// Credits: balance + reading time; used / limit / remaining and its reset when reported; 30 daily bars + total;
-// the used-up state.
+export const cardsBlock = (a, ui) => a.cards.length ? bankedChip(a.cards.length, a.cards.map(c => c.expiresAt), ui) : '';
+// Credits chip: the balance; the read time is in the tooltip only when it differs from the header age by more than 5 min.
+export function creditsChipHtml(balance, readAt, drawing, ui, ageMin, saidDrawing = false) {
+  if (balance == null) return '';
+  const old = readAt != null && ageMin != null && Math.abs((ui.now - readAt) / 6e4 - ageMin) > 5;
+  return `<span class="pill cr"${old ? ` data-tip="${tip([t('mfd.creditsRead', {t: relativeMoment(readAt, ui)})])}"` : ''}>${t('mfd.subCredits', {c: `<b class="cr-bal">${esc(formatCredits(balance, ui.lang))}</b>`})}${drawing && !saidDrawing ? ` · <em class="crit">${t('mfd.subDrawingChip')}</em>` : ''}</span>`;
+}
+const creditsChip = (a, ui, said) => a.credits ? creditsChipHtml(a.credits.balance, a.credits.readAt, a.credits.drawing, ui, a.ageMin, said) : '';
+// The reserve row ("储备"): the chips for banked resets and credits; the deck adds the personal ones (reset cards, reported balance) into .chips.
+export const reserveRowHtml = chips => `<div class="sp-rs"><span class="lbl">${t('mfd.subReserve')}</span><span class="chips">${chips}</span></div>`;
+// Credits with a limit or a 30-day series keep their sub-lines under the chips (label column empty).
 export function creditsBlock(a, ui) {
   const c = a.credits;
-  // The cockpit's list-only credits ({balance, drawing}, set under 全部) has no daily series: the expanded page draws its own line (b7-owner-19).
   if (!c || !Array.isArray(c.daily30)) return '';
-  // polish A: the 30 daily bars take the screen's width (label 40, the total about 64)
   const W = Math.max(120, Math.min(240, fill(ui, 'page', {w: 330, h: 170}).w - 16 - 40 - 64 - 12));
   const max = Math.max(...c.daily30, 1), bw = W / 30, sum = c.daily30.reduce((s, v) => s + v, 0);
   const bars = c.daily30.map((v, i) => `<rect data-tip="${tip([t('mfd.credits'),formatCredits(v,ui.lang),relativeMoment(ui.now-(29-i)*864e5,ui)])}" x="${(i * bw + .5).toFixed(1)}" y="${(14 - v / max * 13).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${(v / max * 13 + .6).toFixed(1)}"/>`).join('');
   const left = c.limit ? Math.round((c.limit - c.used) / c.limit * 100) : null;
-  return `<div class="cr-l"><span class="lbl">${t('mfd.credits')}</span><b class="cr-bal">${esc(formatCredits(c.balance,ui.lang))}</b><em>${t('mfd.creditsRead', {t: relativeMoment(c.readAt,ui)})}</em></div>
-    ${c.limit ? `<div class="cr-l sub"><span class="lbl"></span><span class="lv-${level(left, ui.redAt)}">${esc(t('mfd.creditsLimit', {u: formatCredits(c.used,ui.lang), l: formatCredits(c.limit,ui.lang), r: left}))}</span>${c.resetsAt ? `<em>${t('mfd.creditsReset', {t: dhm((c.resetsAt - ui.now) / 6e4)})}</em>` : ''}</div>` : ''}
-    <div class="cr-l sub"><span class="lbl"></span><svg class="cr-30" viewBox="0 0 ${W} 15" width="${W}" height="15" aria-hidden="true">${bars}</svg><em>${esc(t('mfd.credits30', {n: formatCredits(sum,ui.lang)}))}</em></div>
-    ${c.drawing ? `<div class="cr-l sub draw"><span class="lbl"></span><b class="lv-low">${t('mfd.drawing')}</b>${c.drawingSince ? `<em>${t('mfd.drawingFor', {t: dhm((ui.now - c.drawingSince) / 6e4)})}</em>` : ''}</div>` : ''}`;
+  return `${c.limit ? `<div class="cr-l sub"><span class="lbl"></span><span class="lv-${level(left, ui.redAt)}">${esc(t('mfd.creditsLimit', {u: formatCredits(c.used,ui.lang), l: formatCredits(c.limit,ui.lang), r: left}))}</span>${c.resetsAt ? `<em>${t('mfd.creditsReset', {t: dhm((c.resetsAt - ui.now) / 6e4)})}</em>` : ''}</div>` : ''}
+    <div class="cr-l sub"><span class="lbl"></span><svg class="cr-30" viewBox="0 0 ${W} 15" width="${W}" height="15" aria-hidden="true">${bars}</svg><em>${esc(t('mfd.credits30', {n: formatCredits(sum,ui.lang)}))}</em></div>`;
 }
 function peak(a, ui) {
   if (!a.peak) return '';
   const day = new Date(ui.now); day.setHours(0, 0, 0, 0);
   const x = ms => ((ms - day.getTime()) / 864e5 * 80).toFixed(1), live = ui.now >= a.peak.from && ui.now < a.peak.until;
-  return `<div class="pk-l"><span class="lbl">${t('mfd.peak')}</span><span>${hm(a.peak.from)}–${hm(a.peak.until)}</span>
-    <svg class="pk-strip" viewBox="0 0 80 8" width="80" height="8" aria-hidden="true"><rect class="tr" x="0" y="3" width="80" height="2"/><rect class="band" x="${x(a.peak.from)}" y="2" width="${(x(a.peak.until) - x(a.peak.from)).toFixed(1)}" height="4"/><rect class="now" x="${x(ui.now)}" y="0" width="1" height="8"/></svg>
-    <em>${live ? t('mfd.peakNow') : t('mfd.peakIn', {t: dhm((a.peak.from - ui.now) / 6e4)})}</em></div>`;
+  const soon = !live && a.peak.from > ui.now && (a.peak.from - ui.now) / 6e4 <= 720;
+  const word = live ? `<em class="live">${t('mfd.subPeakLive', {at: hm(a.peak.until)})}</em>` : `<em class="${soon ? 'near' : ''}">${t('mfd.subPeakIn', {t: dhm((a.peak.from - ui.now) / 6e4)})}</em>`;
+  return `<div class="pk-l"><span class="lbl">${t('mfd.subPeak')}</span><span class="pill">${hm(a.peak.from)}–${hm(a.peak.until)}</span><svg class="pk-strip" viewBox="0 0 80 8" width="80" height="8" aria-hidden="true"><rect class="tr" x="0" y="3" width="80" height="2"/><rect class="band" x="${x(a.peak.from)}" y="2" width="${(x(a.peak.until) - x(a.peak.from)).toFixed(1)}" height="4"/><rect class="now" x="${x(ui.now)}" y="0" width="1" height="8"/></svg>${word}</div>`;
+}
+function reserve(a, ui, saidDrawing) {
+  const chips = cardsBlock(a, ui) + creditsChip(a, ui, saidDrawing);
+  return chips ? reserveRowHtml(chips) : '';
 }
 
 /* ---------- 记录 ---------- */
@@ -133,18 +191,46 @@ function list(d, ui) {
 
 const cycleKind = (a, ui) => a.windows.some(w => w.kind === ui.cycle) ? ui.cycle : a.windows[0]?.kind;
 
-// Exact v0.5.33 token kinds; unknown stays --, explicit zero stays 0. No cache-write double count.
-export function usageBlock(a,ui){
- // CKP-SHELL-50: the app's range; the statistics have 7- and 30-day figures, so Today says so (until WP-02).
- if(rangeOf(ui)==='today')return `<div class="sp-stats" data-days="today"><p class="mp-empty">${t('mfd.rangeNoToday')}</p></div>`;
- const days=rangeOf(ui)==='30d'?30:7,w=a.usageStats?.[`recent${days}d`],s=w?.sums,rate=w?.metrics?.generationTps;
- const hit=s?.inputTokens!=null&&s?.cacheReadTokens!=null&&s.inputTokens+s.cacheReadTokens>0?s.cacheReadTokens/(s.inputTokens+s.cacheReadTokens):null;
- // b7-owner-4: the big figure is the total: input + output + cache read + cache write. One unreported kind makes it unknown.
- const kinds=s?[s.inputTokens,s.observedOutputTokens,s.cacheReadTokens,s.cacheWriteTokens]:[],total=kinds.length&&kinds.every(v=>typeof v==='number'&&Number.isFinite(v))?kinds.reduce((p,v)=>p+v,0):null;
- const rows=s?[[t('mfd.statInput'),tok(s.inputTokens)],[t('mfd.statOutput'),tok(s.observedOutputTokens)],
-  [t('mfd.statCache'),tok(s.cacheReadTokens)],[t('mfd.statWrite'),tok(s.cacheWriteTokens)],
-  [t('mfd.statHit'),hit==null?'--':`${Math.round(hit*100)}%`],[t('mfd.statSpeed'),rate?.status==='ok'?`${Math.round(rate.value)} t/s`:'--']]:[];
- return `<div class="sp-stats" data-days="${days}"><span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle',{d:days})} · ${t('mfd.statsScope')}</span>${total!=null?`<span class="stat-total"><span>${t('mfd.statTotal')}</span><b>${esc(tok(total))}</b></span>`:''}${rows.length?rows.map(([k,v])=>`<span class="stat"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join(''):`<span class="missing">${t('mfd.statsMissing')}</span>`}</div>`;
+// D535 / b8-owner-45 (STANDARD, Fable §8.2): this range's tokens: total + ≈cost, a split bar by kind (accent family), a legend of the
+// non-zero kinds largest first, cache hit and speed, and the daily ≈cost mini bars. No info-less zero.
+export function usageBlock(a, ui, d) {
+ if (rangeOf(ui) === 'today') return `<div class="sp-stats sp-use" data-days="today"><p class="mp-empty">${t('mfd.subNoToday')}</p></div>`;
+ const days = rangeOf(ui) === '30d' ? 30 : 7, w = a.usageStats?.[`recent${days}d`], s = w?.sums, rate = w?.metrics?.generationTps;
+ const head = `<span class="stat-h" title="${esc(t('mfd.statsBasis'))}">${t('mfd.statsTitle', {d: days})} · ${t('mfd.statsScope')}</span>`;
+ if (!s) return `<div class="sp-stats sp-use" data-days="${days}"><div class="u-h">${head}</div><span class="missing">${t('mfd.statsMissing')}</span></div>`;
+ const hit = s.inputTokens != null && s.cacheReadTokens != null && s.inputTokens + s.cacheReadTokens > 0 ? s.cacheReadTokens / (s.inputTokens + s.cacheReadTokens) : null;
+ const ok = v => typeof v === 'number' && Number.isFinite(v);
+ const kinds = [['in', 'mfd.statInput', s.inputTokens], ['cr', 'mfd.statCache', s.cacheReadTokens], ['cw', 'mfd.statWrite', s.cacheWriteTokens], ['out', 'mfd.statOutput', s.observedOutputTokens]];
+ // b7-owner-4: the figure is the total of the four kinds; one unreported kind makes it unknown.
+ const total = kinds.every(k => ok(k[2])) ? kinds.reduce((p, k) => p + k[2], 0) : null;
+ const shown = kinds.filter(k => ok(k[2]) && k[2] > 0), share = v => total > 0 ? v / total : 0;
+ const pct = v => share(v) < .005 ? esc('<1%') : Math.round(share(v) * 100) + '%';
+ const series = d?.cost?.daily?.find(x => x.accountId === a.id), vals = series ? series.values.slice(-days) : [];
+ const sum = vals.reduce((p, v) => p + (ok(v) ? v : 0), 0), cost = approxCost(sum), partial = !!series && (series.unpriced || []).slice(-days).some(v => v > 0);
+ const bars = (() => {
+  if (!series || !vals.some(ok) || !(sum > 0)) return '';
+  const W = 84, H = 14, bw = W / days, max = Math.max(...vals.filter(ok), 1e-9);
+  return `<svg class="u-cost" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(`${cost} / ${days}`)}">${vals.map((v, i) => {
+   const x = (i * bw + (days > 7 ? .3 : .5)).toFixed(1), bwd = (bw - (days > 7 ? .6 : 1)).toFixed(1), ms = ui.now - (vals.length - 1 - i) * 864e5;
+   if (!ok(v) || v <= 0) return `<rect class="e" x="${x}" y="${H - 1}" width="${bwd}" height="1"/>`;
+   const h = Math.max(1, v / max * (H - 1));
+   return `<rect class="${i === vals.length - 1 ? 'now' : ''}" data-tip="${tip([`${md(ms, ui)} · ${approxCost(v)}`])}" x="${x}" y="${(H - h).toFixed(1)}" width="${bwd}" height="${h.toFixed(1)}"/>`;
+  }).join('')}</svg>`;
+ })();
+ // The bar is an SVG (the page CSP drops inline styles): widths in percent, at least 1.2 % each (about 3 px), a 0.4 % gap.
+ const bar = (() => {
+  const min = 1.2, gap = .4, free = 100 - gap * (shown.length - 1);
+  let w = shown.map(k => Math.max(min, share(k[2]) * free)); const over = w.reduce((x, y) => x + y, 0) - free;
+  if (over > 0) { const big = w.indexOf(Math.max(...w)); w[big] -= over; }
+  let x = 0;
+  return shown.map((k, i) => { const r = `<rect class="k-${k[0]}"${k[0] === 'cw' ? ' fill="url(#sp-hatch)"' : ''} x="${x.toFixed(2)}" width="${w[i].toFixed(2)}" y="0" height="6"/>`; x += w[i] + gap; return r; }).join('');
+ })();
+ // With one kind unreported the total (and so the bar and the shares) is unknown; the legend still lists what was reported, "--" for the rest.
+ const legend = total != null ? [...shown].sort((x, y) => y[2] - x[2]) : [...kinds.filter(k => ok(k[2]) && k[2] > 0).sort((x, y) => y[2] - x[2]), ...kinds.filter(k => !ok(k[2]))];
+ const lgHtml = legend.length ? `<div class="u-lg">${legend.map(k => `<span class="lg"><i class="k-${k[0]}"></i><span>${t(k[1])}</span><b>${ok(k[2]) ? esc(tok(k[2])) : '--'}</b><em>${total != null ? pct(k[2]) : ''}</em></span>`).join('')}</div>` : `<span class="missing">${t('mfd.subNoUsage')}</span>`;
+ const split = (total > 0 ? `<svg class="u-bar" viewBox="0 0 100 6" preserveAspectRatio="none" width="100%" height="6" role="img" aria-label="${esc(`${t('mfd.statsTitle', {d: days})} ${tok(total)} token: ${shown.map(k => t(k[1]) + ' ' + tok(k[2])).join(', ')}`)}"><defs><pattern id="sp-hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="3" fill="var(--acc)" fill-opacity=".38"/><rect width="1.4" height="3" fill="var(--acc)"/></pattern></defs>${bar}</svg>` : '') + lgHtml;
+ return `<div class="sp-stats sp-use" data-days="${days}"><div class="u-h">${head}${total != null ? `<span class="stat-total"><b>${esc(tok(total))}</b><small>token</small>${cost ? `<em${partial ? ` title="${esc(t('mfd.subPartial'))}"` : ''}>${cost}</em>` : ''}</span>` : `<span class="stat-total"><b>--</b></span>`}</div>
+  ${split}<div class="u-aux"><span>${t('mfd.statHit')} <b>${hit == null ? '--' : Math.round(hit * 100) + '%'}</b> · ${t('mfd.statSpeed')} <b>${rate?.status === 'ok' ? `${Math.round(rate.value)} t/s` : '--'}</b></span>${bars}</div></div>`;
 }
 
 // CKP-MFD-64 (V1-FINAL 8.2): the subscription the page expands. A chosen scope wins; with fewer than 3 subscriptions
@@ -169,9 +255,10 @@ export const plans = {
       return `${header(a, ui)}<div class="sec"><span class="lbl">${t('mfd.resets')}</span><em>${esc(w?.label || '')}</em></div>${resets(a, ui, k)}
         ${cy ? `<div class="sec"><span class="lbl">${t('mfd.cycles')}</span><em>${esc(w?.label || '')}</em></div><div class="mfd-fill" data-fill="cyc">${cy}</div>` : ''}`;
     }
-    // polish A: the blocks spread over the screen's height (spacers of 4–24 px between them)
-    const blocks = [`<div class="sp-ws"${a.extras.length ? ' style="--lbw:54px"' : ''}>${windows(a, ui)}</div>`, cardsBlock(a, ui), creditsBlock(a, ui), peak(a, ui), usageBlock(a,ui)].filter(Boolean);
-    return `<div class="sp-now">${header(a, ui)}${VG}${blocks.join(VG)}</div>`;
+    // b8-owner-45: one grid. "Now" (windows, reserve, peak) never follows the range; the usage block sits at the bottom, right above the range key.
+    const {hero} = heroState(a, ui), said = !!hero && hero.usedUp && hero.drawing && !hero.grey;
+    const now = [`<div class="sp-ws">${windows(a, ui)}</div>`, reserve(a, ui, said), creditsBlock(a, ui), peak(a, ui)].filter(Boolean).join('');
+    return `<div class="sp-now" style="--acc:${a.colour}${a.extras.length ? ';--sp-lbl:54px' : ''}">${header(a, ui)}<i class="sp-rule"></i>${now}${usageBlock(a, ui, d)}</div>`;
   },
   onClick(act, val, ui, d) {
     if (act === 'scope') return {scope: val};
