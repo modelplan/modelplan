@@ -2090,7 +2090,7 @@ test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never b
   assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(src, /strictGui \? \{ maps: await guiMaps\(pr, files\), error: null \} : await advisoryMaps\(/);
-  assert.match(src, /await prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
+  assert.match(src, /\(\) => prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
   assert.match(src, /await prResult\(number\);|await prResult\(number\)/, "the PR-head path is advisory");
 });
 
@@ -2697,9 +2697,9 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   let n = 0; const flaps = [];
   await R.postSettled(async () => ({ state: n++ % 2 ? R.SUCCESS : R.PENDING }), async (r) => flaps.push(r.state));
   assert.equal(flaps.length, 1 + R.SETTLE_ROUNDS);
-  // The evaluator posts group statuses only through postSettled.
+  // The evaluator posts group statuses only through group-pass.mjs settleStack (the same contract for a stack of commits).
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /await postSettled\(\(\) => groupResult\(groupSha\), \(r\) => post\(groupSha, r\)\)/);
+  assert.match(src, /await settleStack\(shas, \(sha, reads\) => groupResult\(sha, reads\), \(sha, r\) => post\(sha, r\)/);
   assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
 });
 
