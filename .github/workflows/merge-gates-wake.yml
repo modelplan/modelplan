@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Wakes a rate-limited merge-gates evaluation. When a merge-gates run fails because the GitHub API budget ran out, the evaluator
+# (scripts/merge-gates/evaluate.mjs) leaves a wake note in its failure annotation: the group commit or PR it was evaluating and the
+# time the budget returns. This workflow waits until then and dispatches the same evaluation once (scripts/merge-gates-wake.mjs), so the
+# last completing workflow of a merge group is never lost to a rate limit. Hosted runner: the wait must not hold the gates runner.
+#
+# Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code). The default token needs
+# actions: write (the merge-gates workflow_dispatch) and checks: read (annotations); it is a separate budget from the gates App's.
+name: merge-gates wake
+on:
+  workflow_run:
+    workflows: [merge-gates]
+    types: [completed]
+permissions:
+  contents: read
+  actions: write
+  checks: read
+concurrency:
+  group: merge-gates-wake-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  wake:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75   # waits for the hourly API budget reset (at most 65 minutes), then dispatches
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/merge-gates-wake.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
