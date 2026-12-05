@@ -40,7 +40,7 @@ func compileDefinitions() []ScopeDefinition {
 	var out []ScopeDefinition
 	for _, id := range []string{
 		ScopeOpenCodeV2LocalHistory, ScopeClaudeLocalHistory, ScopeClaudeAccountUsageSavedLogin,
-		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage,
+		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage, ScopeCodexAccountUsageSavedLogin,
 		ScopeCursorLocalHistory, ScopeCursorAccountUsageSavedLogin,
 		ScopeGeminiLocalHistory, ScopeGeminiAccountUsageSavedLogin, ScopeGeminiAccountUsageTokenRefresh,
 		ScopeGrokLocalHistory, ScopeGrokAccountUsageSavedLogin,
@@ -67,6 +67,13 @@ func compileDefinitions() []ScopeDefinition {
 		}
 		if id == ScopeOpenCodeV2LocalHistory {
 			d.DefaultCheck = false
+		}
+		// b9-owner-105: Codex's saved sign-in extends its runtime scope (a runtime revoke also stops
+		// it). D564 (owner 2026-12-04): on by default like Claude Code's saved login (D27); while it
+		// is undecided the app shows a one-time notice with Turn off, and new installs see it on the
+		// consent page. A recorded refusal, Passive mode and a reset store still win.
+		if id == ScopeCodexAccountUsageSavedLogin {
+			d.Requires, d.DefaultCheck = ScopeCodexRuntimeUsage, true
 		}
 		// The GLM Coding Plan key a user saved in their own tool (ZCode's provider file)
 		// is a standard route, on by default (owner decision 2026-11-06, G3-21).

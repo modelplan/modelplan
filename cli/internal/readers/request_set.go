@@ -46,6 +46,22 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		default:
 			valid = false
 		}
+	case consent.ScopeCodexAccountUsageSavedLogin:
+		// b9-owner-105: one usage read with Codex's saved sign-in (CodexBar a26ca57b5
+		// CodexOAuthUsageFetcher.fetchUsage); the account header only when the sign-in names one.
+		// Then the reset-card inventory on the same host (fetchRateLimitResetCredits, stage 1), which
+		// adds OpenAI-Beta and originator as CodexBar sends them.
+		p.limit = 2
+		p.headers = append(p.headers, "ChatGPT-Account-Id")
+		valid = host == "chatgpt.com"
+		switch path {
+		case "/backend-api/wham/usage":
+		case "/backend-api/wham/rate-limit-reset-credits":
+			p.stage = 1
+			p.headers = append(p.headers, "OpenAI-Beta", "Originator")
+		default:
+			valid = false
+		}
 	case consent.ScopeKimiAccountUsageAPIKey:
 		valid = (host == "api.kimi.com" || host == "api.kimi.ai") && path == "/coding/v1/usages"
 	case consent.ScopeKimiAccountUsageSavedLogin:
