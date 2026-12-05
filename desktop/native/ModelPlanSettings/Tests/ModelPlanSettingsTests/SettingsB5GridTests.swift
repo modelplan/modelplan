@@ -16,6 +16,12 @@ import ModelPlanWire
     }
     private func texts(_ root: NSView) -> [String] { all(root).compactMap { ($0 as? NSTextField)?.stringValue } }
     private func rect(_ view: NSView, in root: NSView) -> NSRect { view.convert(view.bounds, to: root) }
+    /// Auto Layout places the alignment rect, not the frame: a bezelled button or popup draws its shadow/bezel padding outside it,
+    /// and that padding differs by macOS version (hosted macOS 15 adds 7 pt of width and 4 pt on the right against the owner's Mac).
+    /// Layout assertions on controls therefore measure the alignment rect, which is what the constraints set.
+    private func aligned(_ view: NSView, in root: NSView) -> NSRect {
+        root.convert(view.alignmentRect(forFrame: view.frame), from: view.superview)
+    }
 
     private func controller() throws -> ScopeConsentController {
         let commands = EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
@@ -214,7 +220,7 @@ import ModelPlanWire
         XCTAssertEqual(toggle.title, "受支持，未安装（2）")
         let add = try XCTUnwrap(find(view, "subscriptions.add.cursor", NSButton.self))
         // Point 7: Add is on the right edge, on the control column's right edge.
-        XCTAssertEqual(rect(add, in: view).maxX, view.bounds.maxX, accuracy: 2)
+        XCTAssertEqual(aligned(add, in: view).maxX, view.bounds.maxX, accuracy: 2)
     }
 
     /// Quota Widget page: every dropdown is 150 pt in the 230 pt control column; the percentage window is a list of
@@ -234,10 +240,10 @@ import ModelPlanWire
                   target: NSApplication.shared, snapshot: snapshot, context: context, holdAvailable: false, hasHost: false, onEdit: { _, _ in }, onSurfaceAction: { _, _ in }, onDraftCleared: { _ in })
         row.frame = NSRect(x: 0, y: 0, width: 760, height: 400); row.layoutSubtreeIfNeeded()
         XCTAssertEqual(SettingsNativeRow.dropdownWidth, 150)
-        XCTAssertEqual(Set(row.choices.values.map { rect($0, in: row).width.rounded() }), [150])
+        XCTAssertEqual(Set(row.choices.values.map { aligned($0, in: row).width.rounded() }), [150])
         XCTAssertTrue(row.subList.arrangedSubviews.count == 2 && !row.subList.isHidden, "one indented line per subscription")
         XCTAssertTrue(row.controls.arrangedSubviews.isEmpty, "the dropdowns are not stacked in the control column")
-        let edges = row.choices.values.map { rect($0, in: row).maxX }
+        let edges = row.choices.values.map { aligned($0, in: row).maxX }
         XCTAssertEqual(Set(edges.map { $0.rounded() }).count, 1, "dropdowns end on one right edge")
         XCTAssertEqual(edges[0], row.bounds.maxX - 8, accuracy: 2, "that edge is the control column's right edge")
         for line in row.subList.arrangedSubviews { XCTAssertGreaterThan((line as? NSStackView)?.edgeInsets.left ?? 0, 0, "indented") }

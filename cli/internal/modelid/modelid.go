@@ -161,6 +161,15 @@ func (x *Index) Resolve(source, raw string) (string, bool) {
 	if x.ids[raw] {
 		return raw, true
 	}
+	if source != "" {
+		// A tool's own id names a board identity through the shared alias table (D541).
+		if slug, ok := ToolAlias(source, raw); ok {
+			raw = slug
+			if x.ids[raw] {
+				return raw, true
+			}
+		}
+	}
 	k := Key(raw)
 	if id, seen := x.keys[k]; seen {
 		return id, id != ""

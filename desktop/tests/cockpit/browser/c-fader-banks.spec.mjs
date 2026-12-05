@@ -63,11 +63,11 @@ test('build 14c: a trial on a fader with no live session draws the trial and the
  const idle=page.locator('.fd-ch:not(.empty)').nth(2);await expect(idle.locator('.fd-strip')).toHaveAttribute('aria-label',/^Synthetic lineup-1:/);
  await idle.locator('.fd-strip').click();const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
  await screen.locator('.cmp-lad [data-mfd="try:Low"]').click();
- await expect(screen.locator('.cmp-note')).toContainText('unreported · vs ★');
- const bars=screen.locator('svg.cmp-bars');
- await expect(bars.locator('[data-role="current"]')).toHaveCount(0);
- // Low against the top effort (Med: ability 40, cost 2): 75 % and 50 %.
- await expect(bars.locator('.pc-num[data-role="trial"]')).toHaveText(['75%','50%']);
+ await expect(screen.locator('.er-now.ref')).toContainText('Ref ★');
+ const gauges=screen.locator('.er-cols');
+ await expect(gauges.locator('[data-role="current"]')).toHaveCount(0);
+ // Low against the top effort (Med: ability 40, cost 2): cost 50 %, ability 75 %.
+ await expect(gauges.locator('.ev[data-role="trial"]')).toHaveText(['50%','75%']);
  const chart=screen.locator('svg.cmp-chart');await expect(chart).toHaveCount(1);
  expect(await chart.locator('polyline').count()).toBeGreaterThan(0);
  await expect(chart.locator('.pc-band-trial')).toHaveCount(1);await expect(chart.locator('.pc-star[data-role="rec"]')).toHaveCount(1);
