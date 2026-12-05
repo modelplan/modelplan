@@ -290,6 +290,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 						Output *int64 `json:"output"`
 						Read   *int64 `json:"input_cache_read"`
 						Write  *int64 `json:"input_cache_creation"`
+						Total  *int64 `json:"total"`
 					} `json:"token_usage"`
 				} `json:"payload"`
 			} `json:"message"`
@@ -326,7 +327,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			at = time.UnixMilli(int64(r.At * 1000)).UTC()
 		}
 		// StatusUpdate has no model: do not splice session settings into old steps.
-		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
 	case "copilot":
 		return decodeCopilotEvent(b, state, "")
 	case "grok":

@@ -505,12 +505,12 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	prog := &importProgress{fn: o.Progress}
 	for _, j := range active {
 		if len(j.ranges) > 0 {
-			j.list = j.files(j.earliest())
+			j.list = j.files(ctx, j.earliest())
 			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)
 			byKey := map[string]string{}
-			found, complete := j.walk(time.Time{})
+			found, complete := j.walk(ctx, time.Time{})
 			for _, f := range found {
 				byKey[RetryKey(f)] = f
 			}
@@ -819,21 +819,21 @@ var (
 	importOpen    = openLog
 )
 
-// files lists the source's logs modified since `since`, in a stable order. Links, directories and
+// files lists the source's logs that may hold records since `since`. Links, directories and
 // the harness's sub-agent folders are not followed.
-func (j *importJob) files(since time.Time) []string {
-	out, _ := j.walk(since)
+func (j *importJob) files(ctx context.Context, since time.Time) []string {
+	out, _ := j.walk(ctx, since)
 	return out
 }
 
 // walk is files plus whether the scan saw every log: false when a folder could not be listed or the
 // scan stopped at its cap. A missing root is complete (there are no logs).
-func (j *importJob) walk(since time.Time) ([]string, bool) {
+func (j *importJob) walk(ctx context.Context, since time.Time) ([]string, bool) {
 	var out []string
 	visited, complete := 0, true
 	for _, dir := range j.dirs {
 		var ok bool
-		out, visited, ok = j.walkDir(filepath.Join(j.root.Dir, dir), since, out, visited)
+		out, visited, ok = j.walkDir(ctx, filepath.Join(j.root.Dir, dir), since, out, visited)
 		complete = complete && ok
 	}
 	sort.Strings(out)
@@ -841,13 +841,13 @@ func (j *importJob) walk(since time.Time) ([]string, bool) {
 }
 
 // walkDir adds one folder's logs to out; visited counts entries across all of a source's folders.
-func (j *importJob) walkDir(root string, since time.Time, out []string, visited int) ([]string, int, bool) {
+func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, out []string, visited int) ([]string, int, bool) {
 	if !filepath.IsAbs(root) {
 		return out, visited, true
 	}
 	complete := true
 	_ = importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if visited++; visited > maxImportFiles {
+		if visited++; visited > maxImportFiles || ctx.Err() != nil {
 			complete = false
 			return fs.SkipAll
 		}
@@ -866,8 +866,21 @@ func (j *importJob) walkDir(root string, since time.Time, out []string, visited 
 		if d.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(path, ".jsonl") || !strings.HasPrefix(d.Name(), j.prefix) {
 			return nil
 		}
-		if fi, e := d.Info(); e != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(since) {
+		fi, err := d.Info()
+		if err != nil || !fi.Mode().IsRegular() {
 			return nil
+		}
+		if fi.ModTime().Before(since) {
+			if j.source != "claude-code" {
+				return nil
+			}
+			if j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch) {
+				complete = false
+				return fs.SkipAll
+			}
+			if newest := claudeTailTimestamp(root, path); !newest.IsZero() && newest.Before(since) {
+				return nil
+			}
 		}
 		out = append(out, path)
 		return nil
