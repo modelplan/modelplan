@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"net"
@@ -560,6 +561,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			reported = append(reported, slug)
 		}
 	}
+	var slugs []string
+	first := len(e.Windows)
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
 		if id == "" || seen[id] || m.Quota == nil {
@@ -575,7 +578,22 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			continue
 		}
 		used := 100 * (1 - *remaining)
-		e.Windows = append(e.Windows, Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		w := Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+		// A22: each per-model quota is scoped to its model and named on the row (one quota per model, as Antigravity
+		// and Token Monitor list them), never two "Other limit" rows. Only a reviewed enum (modelid.ToolAlias) names
+		// it; the picker label is vendor text and never becomes a label (macrevb-1407-5).
+		enumSlug, _ := modelid.ToolAlias("native:antigravity", m.Model.Model)
+		slugs = append(slugs, enumSlug)
+		e.Windows = append(e.Windows, w)
+	}
+	for i, name := range antigravityWindowNames(slugs) {
+		ids := []string{"unknown"}
+		if slugs[i] != "" {
+			ids = rows.SanitizeModelIDs([]string{slugs[i]})
+		}
+		w := &e.Windows[first+i]
+		// G8: a model without a reviewed enum is an "Other model" (其他模型) on the row, numbered there when there are two.
+		w.ModelIDs, w.ScopeKnown, w.ScopeName, w.OtherModel = ids, true, name, slugs[i] == ""
 	}
 	if len(e.Windows) > 0 {
 		e.Status = "ok"
@@ -649,6 +667,64 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 	return nil
 }
 
+// antigravityWindowNames gives each per-model quota of one reading its own label, whatever the order. A slug the
+// rows vocabulary reviews keeps its fixed label (rows.ScopeLabel, e.g. "gemini-2.5-flash" Flash), reserved first so
+// no other quota can take it (macrevb-1407-4); a reviewed enum's slug gives its model word; a model without a reviewed
+// enum gets no name here: the row labels it "Other model" / 其他模型 (rows.otherModelLabel). A repeated name takes a digit
+// ("Flash", "Flash2").
+func antigravityWindowNames(slugs []string) []string {
+	names := make([]string, len(slugs))
+	used := map[string]bool{}
+	for i, slug := range slugs {
+		if slug == "" {
+			continue
+		}
+		if ids := rows.SanitizeModelIDs([]string{slug}); len(ids) == 1 && ids[0] != "unknown" {
+			if label, ok := rows.ScopeLabel(ids[0]); ok {
+				names[i], used[label] = label, true
+			}
+		}
+	}
+	for i, slug := range slugs {
+		if names[i] == "" && slug != "" {
+			names[i] = antigravityScopeName(slug, used)
+		}
+	}
+	return names
+}
+
+// antigravityScopeName is the short label (at most six characters, rows.SafeScopeName) for a reviewed model slug: the
+// model's own word after the vendor and version ("claude-opus-5-5" Opus, "gemini-3.1-pro" Pro, "gpt-oss-120b-medium"
+// GPT). A name already used in this reading takes a digit ("Flash", "Flash2").
+func antigravityScopeName(slug string, used map[string]bool) string {
+	parts := strings.Split(slug, "-")
+	word := ""
+	if parts[0] == "gpt" {
+		word = "GPT"
+	} else {
+		for _, p := range parts[1:] {
+			if p != "" && strings.Trim(p, "0123456789.") != "" {
+				word = strings.ToUpper(p[:1]) + p[1:]
+				break
+			}
+		}
+	}
+	if word == "" {
+		word = strings.ToUpper(parts[0][:1]) + parts[0][1:]
+	}
+	name := rows.SafeScopeName(word)
+	for n := 2; used[name] && n < 100; n++ {
+		base := []rune(rows.SafeScopeName(word))
+		suffix := strconv.Itoa(n)
+		if len(base) > 6-len(suffix) {
+			base = base[:6-len(suffix)]
+		}
+		name = string(base) + suffix
+	}
+	used[name] = true
+	return name
+}
+
 // antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
 // (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Any provider name is kept
 // (D541, replacing the b8-owner-15 gemini-/claude-/gpt- rule) once it passes the display sanitiser: letters, digits,
@@ -691,4 +767,3 @@ func antigravityEffortVariant(label, slug string) string {
 	}
 	return slug + "-" + level
 }
-

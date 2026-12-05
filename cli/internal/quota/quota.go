@@ -60,6 +60,9 @@ type Window struct {
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
 	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
 	ScopeName string `json:"scopeName,omitempty"`
+	// OtherModel marks a per-model quota whose model has no reviewed name (G8): the row labels it "Other model",
+	// numbered when an account has two or more. No provider text is kept for it.
+	OtherModel bool `json:"otherModel,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
 	ScopeKnown    bool       `json:"scopeKnown,omitempty"`
 	Kind          string     `json:"kind"` // five_hour | weekly | monthly | spend | unknown
