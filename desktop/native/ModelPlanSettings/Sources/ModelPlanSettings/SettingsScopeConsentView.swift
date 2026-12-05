@@ -229,6 +229,7 @@ import ModelPlanWire
                     "zai": "Z.ai", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][scope.tool]
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
         if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }
+        if scope.scope == CodexSavedLogin.scope { return Self.codexSavedLoginTitle }
         if ScopeConsentController.separateOptInScopes.contains(scope.scope) {
             // D232: the separate refresh choice names the endpoint it reaches.
             return .init(tool.english + " · Renew the Gemini CLI sign-in when it lapses (Google's token endpoint; the new token stays in memory)",
@@ -429,6 +430,10 @@ import ModelPlanWire
             column.addArrangedSubview(optInBox); wrappingButtons.append(optInBox)
             optInBox.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
+        // D564: new installs see the default-on Codex saved sign-in on the consent page.
+        if id == "codex", controller.codexSavedLoginScope?.defaultCheck == true {
+            line(Self.codexSavedLoginFirstRunLine, id: prefix + "savedlogin." + id)
+        }
         let right = NSStackView(); right.orientation = .vertical; right.alignment = .trailing; right.spacing = 2
         right.translatesAutoresizingMaskIntoConstraints = false
         right.widthAnchor.constraint(equalToConstant: Self.cardRightWidth).isActive = true
@@ -588,6 +593,14 @@ import ModelPlanWire
     /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
     static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded)",
                                               "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）")
+    /// b9-owner-105: the D35-revised wording for Codex's saved sign-in (own checkbox, off until ticked).
+    static let codexSavedLoginTitle = SettingsText("Codex \u{00B7} Read Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) to ask \(CodexSavedLogin.host) for usage and banked resets; never refreshed, stored or sent elsewhere",
+                                                   "Codex \u{00B7} 读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读）向 \(CodexSavedLogin.host) 查询用量和额外重置次数；不刷新、不保存、不发往别处")
+    /// D564: the one-time Settings notice and the first-run line for the default-on Codex saved sign-in.
+    static let codexSavedLoginNotice = SettingsText("ModelPlan now reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) and sends it only to \(CodexSavedLogin.host) to look up usage. You can turn it off here at any time.",
+                                                    "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
+    static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
+                                                          "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
@@ -708,6 +721,13 @@ import ModelPlanWire
             label(Self.zcodeKeychainLine)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
             line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: "zai") }])
+        }
+        if controller.codexSavedLoginNoticePending {
+            // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
+            label(Self.codexSavedLoginNotice)
+            arrangedSubviews.last?.setAccessibilityIdentifier("scope.notice.codexSavedLogin")
+            line([button(.init("Keep on", "保持开启"), id: "scope.notice.codexSavedLogin.keep", enabled: controller.canMutate) { [weak self] in await self?.controller.keepCodexSavedLogin() },
+                  synchronousButton(.init("Turn off", "关闭"), id: "scope.notice.codexSavedLogin.off", enabled: controller.canMutate) { [weak self] in self?.controller.turnOffCodexSavedLogin() }])
         }
         switch controller.notice {
         case .none: break

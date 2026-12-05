@@ -28,6 +28,7 @@ tests. Services that require HTTP/2 cannot be read through this guarded path.
 | `grok.account_usage.saved_login` | `cli-chat-proxy.grok.com` | GET `/v1/billing?format=credits` | 1 |
 | `gemini.account_usage.saved_login` | `cloudcode-pa.googleapis.com` | optional POST `/v1internal:loadCodeAssist`, POST `/v1internal:retrieveUserQuota` | 2 |
 | `gemini.account_usage.token_refresh` (D232, extends the saved-login scope) | `oauth2.googleapis.com` | POST `/token`, form body with exactly the refresh-grant fields and the published Gemini CLI client, no bearer, only when the saved access token lapsed | 1 |
+| `codex.account_usage.saved_login` (b9-owner-105, extends the runtime scope) | `chatgpt.com` | GET `/backend-api/wham/usage`, then GET `/backend-api/wham/rate-limit-reset-credits` (adds OpenAI-Beta, Originator); bearer from Codex's saved sign-in, never refreshed | 2 |
 | `cursor.account_usage.saved_login` | `cursor.com`, then `api2.cursor.sh` | optional POST `/api/dashboard/get-plan-info`, POST `/aiserver.v1.DashboardService/GetCurrentPeriodUsage` | 2 |
 
 The owner approved exactly the Gemini Code Assist and Cursor POST sets on
