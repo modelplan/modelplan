@@ -725,7 +725,10 @@ function jobRunsMacos(lines) {
   return lines.some((l) => /^\s*runs-on:[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform):[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform|matrix):\s*\$\{/i.test(l))
-    || lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l));
+    || (lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l))
+      // D547: a caller whose only runner input is the literal ubuntu-latest (the Linux half of a split job) never reaches a Mac;
+      // any other form, expression or matrix value stays a macOS job.
+      && !lines.some((l) => /^\s+os: ubuntu-latest\s*$/.test(l)));
 }
 
 function jobDraftGuarded(lines) {

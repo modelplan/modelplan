@@ -98,13 +98,27 @@ jobs:
           python3 -m unittest discover -s tools/u10/tests -v
           python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
           python3 -m unittest discover -s tools/u14/tests -p test_harness.py -v
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u10-candidate.yml
+      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
+
   candidate:
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     permissions:
       contents: read
       actions: read
     # Drafts run portable contracts first; macOS starts when ready, or by manual dispatch.
-    needs: [queue-scope, contracts]
+    needs: [queue-scope, mac-tail, contracts]
     runs-on: macos-latest
     timeout-minutes: 35
     env:
