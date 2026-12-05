@@ -44,6 +44,8 @@ func productionHistoryRoot(home, tool string) string {
 		return filepath.Join(root, "amp", "threads")
 	case "droid":
 		return filepath.Join(home, ".factory", "sessions")
+	case "kiro":
+		return filepath.Join(home, ".kiro", "sessions", "cli")
 	case "kimi":
 		return kimiHistoryRoot(home)
 	case "copilot":

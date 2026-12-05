@@ -55,6 +55,10 @@ Outer request set: two RPCs, one data query; no HTTP method/host/path/header pin
 - Owner-shaped case: exact executable/version/hash, all supported authentication states, initialization versus usage errors, expired login, old/new ACP capability sets, EOF/timeout, concurrent shared-home clients, revoke and reset.
 - Required seam: recorded child RPC **plus** native credential/config/Keychain write and prompt events and vendor-network recording at initialization and usage. Include expired-login and error-path canaries. Current outer fake supplies none of that inner proof.
 
+## Local history (L2, D542)
+
+Scope `kiro.local_history` (separate from `kiro.runtime_usage`): the `<uuid>.json` session headers in `~/.kiro/sessions/cli` give per-turn input and output tokens per model; see [local-history-readers.md](../local-history-readers.md). Port of Pulse `KiroReader.swift` at 8f56b6fc. Local files only, no network, no runtime started. Evidence: `cli/internal/localusage/kiro_history.go`, `cli/internal/localusage/kiro_history_test.go`, `cli/internal/localusage/testdata/kiro-session.json`. Not-run: a real Kiro session tree on a Mac.
+
 ## Known gaps and unknowns
 
 The P1 runtime side-effect gap is reported for coordinator routing. The current native writer already sanitizes Kiro failure text; this is distinct from the separately documented Codex account-snapshot error path. No installed runtime is certified; no general no-refresh, no-write, no-paid-call or two-vendor-request proof exists here. Owner-shaped L2, native prompts, live vendors and L3 are not-run. Unknowns remain unknown; this card is not permission to promote the path.
