@@ -10,11 +10,18 @@
 //  - a required queue workflow whose whole run concluded "skipped" or "neutral" fails (no job ran: an unexpected skip);
 // Every unknown is pending (run.mjs never waits: a later workflow_run event judges again): nothing here ever answers
 // success for lack of evidence.
+//
+// WP3.1 (merge-pipeline-v2, Linux result): linux-ok no longer reads a run's conclusion or skipped jobs as green. Each
+// Linux-producing workflow (checks.json producers) ends in an always-run final job "result" (final.mjs) that knows which of
+// its jobs the in-workflow scope expected; linux-ok believes that job only, re-checks that no other Linux job of the run
+// failed or was cancelled, and re-verifies every merge-group claim to reuse the PR head's result (same tree, base contained,
+// and the PR head's own result green). A missing producer run, a result job that has not finished, and an unverified reuse
+// are pending; the macOS legs of ci.yml and repo-checks.yml are mac-ok's (AUD-03 is WP3.2's).
 import { readFileSync } from "node:fs";
 import {
   ANCHOR_WORKFLOW, COMPILE_CONTEXT, CONTEXT, DATA_SYNC, FAILURE, FILE_LIST_LIMIT, PENDING, QUEUE_WORKFLOWS, QUEUED_WAIT_MS, REPO,
   SUCCESS, ciState, dataSyncRunId, groupTimeout, guiLegState, isPrGuiRun, latestRuns, needsCompile, prPaths, prRunScope, queueCheckState,
-  queueRunScope,
+  queueRunScope, rerunPending,
 } from "../merge-gates/rules.mjs";
 import { touchesWorkflows } from "../merge-gates/hosted.mjs";
 
@@ -25,6 +32,10 @@ export const SELF_WORKFLOW = ".github/workflows/ci-ok.yml";
 export const VERDICT_TITLE = "ci-ok verdict";
 
 export const TABLE = JSON.parse(readFileSync(new URL("./checks.json", import.meta.url), "utf8"));
+// WP3.1: the final job every producing workflow ends in, and the scope step that records a merge-group reuse.
+export const FINAL_JOB = "result";
+export const REUSE_STEP = "scope: PR head results reused";
+const BAD_JOB = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required", "stale"]);
 
 const wfPath = (r) => String(r?.path ?? r ?? "").split("@")[0];
 // The class of a workflow path: "linux", "mac", or null for an ignored one. Unknown workflows are linux (fail closed).
@@ -38,16 +49,109 @@ const ofClass = (cls, table) => (r) => classOf(r, table) === cls;
 const statusesOf = (cls, statuses, table) => (statuses ?? []).filter((s) => s.context !== CONTEXT && statusClass(s.context, table) === cls);
 export const requiredQueue = (cls, table = TABLE) => QUEUE_WORKFLOWS.filter((p) => classOf(p, table) === cls);
 
+// ---- WP3.1: Linux producers ----
+export function producerSpec(path, table = TABLE) {
+  const p = wfPath(path);
+  return p.startsWith(".github/") && Object.hasOwn(table.producers ?? {}, p) ? table.producers[p] : null;
+}
+export const producers = (table = TABLE) => Object.keys(table.producers ?? {}).filter((p) => p.startsWith(".github/"));
+// A macOS leg (or its tail plumbing) of a producing workflow: mac-ok's, never linux-ok's.
+export const isMacJob = (spec, name) => (spec?.mac ?? []).some((m) => name === m || String(name ?? "").startsWith(m + " / "));
+// Whether the run's scope job recorded a merge-group reuse of the PR head's result (a claim linux-ok re-verifies).
+export function claimsReuse(jobs, spec) {
+  if (!spec?.scope || !Array.isArray(jobs)) return false;
+  return jobs.some((j) => j.name === spec.scope && (j.steps ?? []).some((s) => s.name === REUSE_STEP && s.conclusion === "success"));
+}
+
+// One producing workflow's run (the newest for its workflow) and its jobs (GET /actions/runs/{id}/jobs?filter=latest; null =
+// not read). -> {state, why, reuse}. The final job decides; any other Linux job that ended failed or cancelled also fails it
+// (a job left out of the final job's needs cannot hide); a Linux job still running after the final job keeps it pending.
+// A first-attempt failure stays pending while rerun-once may still retry it (WP7), as in the gate's ciState.
+export function judgeProducerRun(run, jobs, spec, { now = Date.now() } = {}) {
+  const name = run?.name ?? wfPath(run);
+  if (run.status === "completed" && ["skipped", "neutral", "startup_failure", "action_required"].includes(run.conclusion))
+    return { state: FAILURE, why: name + ": run " + run.conclusion + " (no result job ran)" };
+  if (!Array.isArray(jobs)) return { state: PENDING, why: name + ": jobs not read" };
+  const retry = () => run.run_attempt === 1 && (run.status !== "completed" || rerunPending(run, now));
+  const finals = jobs.filter((j) => j.name === FINAL_JOB);
+  if (finals.length > 1) return { state: FAILURE, why: name + ": more than one " + FINAL_JOB + " job" };
+  const others = jobs.filter((j) => j.name !== FINAL_JOB && !isMacJob(spec, j.name));
+  const bad = others.filter((j) => j.status === "completed" && BAD_JOB.has(j.conclusion));
+  const final = finals[0];
+  if (bad.length) {
+    if (!bad.some((j) => j.conclusion === "cancelled") && retry()) return { state: PENDING, why: name + ": " + bad.map((j) => j.name + " " + j.conclusion).join(", ") + " (first attempt; one automatic retry may follow)" };
+    return { state: FAILURE, why: name + ": " + bad.map((j) => j.name + " " + j.conclusion).join(", ") };
+  }
+  if (!final) return run.status === "completed" ? { state: FAILURE, why: name + ": the run ended without its " + FINAL_JOB + " job" } : { state: PENDING, why: name + ": " + FINAL_JOB + " job not started" };
+  if (final.status !== "completed") return { state: PENDING, why: "running: " + name };
+  if (final.conclusion !== "success") {
+    if (final.conclusion === "failure" && retry()) return { state: PENDING, why: name + ": " + FINAL_JOB + " failure (first attempt; one automatic retry may follow)" };
+    return { state: FAILURE, why: name + ": " + FINAL_JOB + " " + final.conclusion };
+  }
+  const unfinished = others.filter((j) => j.status !== "completed");
+  if (unfinished.length) return { state: PENDING, why: name + ": " + unfinished.map((j) => j.name).join(", ") + " still running" };
+  return { state: SUCCESS, why: name + " result green", reuse: claimsReuse(jobs, spec) };
+}
+
+// A merge-group run that claims reuse: v = {treeEqual, baseContained, headSha, prRun, prJobs} read by run.mjs (null = not read).
+export function judgeReuse(name, v, spec, { now = Date.now() } = {}) {
+  if (!v) return { state: PENDING, why: name + ": reuse claim not verified yet" };
+  if (!v.treeEqual || !v.baseContained) return { state: FAILURE, why: name + ": claims to reuse the PR head's result, but the group commit's tree is not the head's or the head lacks the base" };
+  if (!v.prRun) return { state: PENDING, why: name + ": waiting for its run at PR head " + String(v.headSha ?? "").slice(0, 8) + " (reused)" };
+  const r = judgeProducerRun(v.prRun, v.prJobs, spec, { now });
+  if (r.state === SUCCESS && r.reuse) return { state: FAILURE, why: name + ": the reused PR head run itself claims reuse" };
+  return r.state === SUCCESS ? { state: SUCCESS, why: name + " reused PR head " + String(v.headSha).slice(0, 8) + " (verified)" } : { ...r, why: "PR head " + String(v.headSha ?? "").slice(0, 8) + " " + r.why };
+}
+
+// linux-ok over one commit's runs. runs: every workflow run at the commit; jobsByRun: {runId: jobs}; reused: {path: reuse
+// read} for runs that claim reuse; required: the producer workflows that must have a run here.
+export function judgeLinux({ runs = [], jobsByRun = {}, statuses = [], required = [], scope, reused = {}, now = Date.now(), table = TABLE }) {
+  const latest = latestRuns((runs ?? []).filter(ofClass("linux", table)), scope);
+  const failed = [], waiting = [];
+  for (const r of latest) {
+    const spec = producerSpec(r, table);
+    if (!spec) {
+      // A Linux-class workflow that is not a producer (review-label.yml, an unknown one): its run conclusion, as the gate reads it.
+      const c = ciState([r], [], { required: [], scope: () => true, now });
+      if (c.state === FAILURE) failed.push(c.why.replace(/^failed: /, ""));
+      else if (c.state === PENDING) waiting.push(r.name);
+      continue;
+    }
+    let v = judgeProducerRun(r, jobsByRun[r.id] ?? null, spec, { now });
+    if (v.state === SUCCESS && v.reuse) v = judgeReuse(r.name, reused[wfPath(r)] ?? null, spec, { now });
+    if (v.state === FAILURE) failed.push(v.why);
+    else if (v.state === PENDING) waiting.push(v.why);
+  }
+  for (const s of statusesOf("linux", statuses, table)) {
+    if (s.state === "pending") waiting.push(s.context);
+    else if (s.state !== "success") failed.push(s.context + " " + s.state);
+  }
+  if (failed.length) return { state: FAILURE, why: "failed: " + failed.join("; ") };
+  const missing = required.filter((p) => !latest.some((r) => wfPath(r) === p));
+  if (missing.length) return { state: PENDING, why: "waiting for " + missing.join(", ") + " to start" };
+  if (waiting.length) return { state: PENDING, why: waiting.join("; ") };
+  return { state: SUCCESS, why: "linux results green" };
+}
+// The producer runs at a commit whose jobs linux-ok must read (the newest run per workflow, in scope).
+export const producerRuns = (runs, scope, table = TABLE) => latestRuns((runs ?? []).filter(ofClass("linux", table)), scope).filter((r) => producerSpec(r, table));
+// Check runs of macOS legs, kept out of linux-ok's timeout rule.
+export const linuxCheckRuns = (checkRuns, table = TABLE) => (checkRuns ?? []).filter((c) => !producers(table).some((p) => isMacJob(table.producers[p], c.name)));
+
 // ---- Pull request head ----
 // pr: the pull request (number, user, head {sha, ref}, base {repo}); runs: every workflow run at the head; statuses: the
 // head's commit statuses; files: the PR's changed files (null = not read yet).
-export function judgePr({ cls, pr, runs, statuses = [], files = null, table = TABLE }) {
+export function judgePr({ cls, pr, runs, statuses = [], files = null, jobsByRun = {}, now = Date.now(), table = TABLE }) {
   const dataSync = dataSyncRunId(pr) != null;
+  // WP3.1: every producer runs on every pull request (scope inside the workflow), so all are required; a data-sync PR (opened by
+  // the Actions bot, which starts no pull_request workflow) keeps the gate's admission pair. No file list: scope is the workflows'.
+  if (cls === "linux")
+    return judgeLinux({ runs: (runs ?? []).filter((r) => !isPrGuiRun(r)), jobsByRun, statuses, scope: prRunScope(pr), now, table,
+      required: dataSync ? [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] : producers(table) });
   const paths = files ? prPaths(files) : [];
   // D314 as in the gate: hosted macOS legs never start on a pull request, so they are set aside unless the PR changes a
   // workflow (or its file list was cut off). Unknown files: not exempt.
   const hosted = !!files && !touchesWorkflows(paths) && files.length < FILE_LIST_LIMIT;
-  const required = cls === "linux" ? (dataSync ? [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] : [ANCHOR_WORKFLOW]) : [];
+  const required = [];
   const own = statusesOf(cls, statuses, table);
   const ci = ciState((runs ?? []).filter((r) => !isPrGuiRun(r)).filter(ofClass(cls, table)), own, { required, scope: prRunScope(pr), hosted });
   if (ci.state !== SUCCESS) return ci;
@@ -61,10 +165,20 @@ export function judgePr({ cls, pr, runs, statuses = [], files = null, table = TA
 // ---- One merge-queue commit ----
 // The gate's queueCommitState for one class: its required queue workflows, their runs and check runs, and (mac-ok) the GUI leg
 // of desktop.yml with its verified cover. desktopJobs: the desktop run's jobs (null only when there is no desktop run).
-export function judgeCommit({ cls, sha, queueRuns = [], queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, desktopRunId = null, repo = REPO, now = Date.now(), table = TABLE }) {
+export function judgeCommit({ cls, sha, queueRuns = [], queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, desktopRunId = null, jobsByRun = {}, reused = {}, repo = REPO, now = Date.now(), table = TABLE }) {
   const runs = queueRuns.filter(ofClass(cls, table));
   const required = requiredQueue(cls, table);
   const scope = queueRunScope(repo);
+  if (cls === "linux") {
+    const ci = judgeLinux({ runs, jobsByRun, statuses: queueStatuses, required, scope, reused, now, table });
+    if (ci.state !== PENDING) return ci;
+    const fired = groupTimeout(runs, linuxCheckRuns(queueCheckRuns, table), repo, now, []);
+    if (fired) return { state: FAILURE, why: "timed out (" + fired + "); " + ci.why };
+    const starts = runs.filter(scope).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
+    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS)
+      return { state: FAILURE, why: "timed out (queued cap: " + ci.why + ")" };
+    return ci;
+  }
   // Stricter: a required workflow's run that ran no job at all is an unexpected skip, not a pass.
   const skipped = latestRuns(runs, scope).filter((r) => required.includes(wfPath(r)) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion));
   if (skipped.length) return { state: FAILURE, why: "required run skipped: " + skipped.map((r) => r.name).join(", ") };

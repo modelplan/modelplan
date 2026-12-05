@@ -1,14 +1,7 @@
 name: Transport fuzz
 on:
+  # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
-    paths:
-      - cli/internal/appserver/**
-      - cli/internal/swiftwire/**
-      - clients/swift/ModelPlanEngineClient/**
-      - clients/swift/ModelPlanWire/**
-      - schema/app-cli/captures/**
-      - scripts/test-transport-fuzz.sh
-      - .github/workflows/transport-fuzz.yml
   push:
     branches: [main]
     paths:
@@ -18,6 +11,12 @@ on:
       - clients/swift/ModelPlanWire/**
       - schema/app-cli/captures/**
       - scripts/test-transport-fuzz.sh
+      - scripts/check-source-policy.mjs
+      - source-policy.json
+      - scripts/workflow-policy.mjs
+      - scripts/check-porthole-pack.mjs
+      - scripts/check-font-pack.mjs
+      - scripts/visual-pack-format.mjs
       - .github/workflows/transport-fuzz.yml
   # Merge queue (D112): merge_group has no paths filter; queue-scope applies the list above.
   merge_group:
@@ -28,15 +27,16 @@ concurrency:
   group: transport-fuzz-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Merge queue only (D112): run the checks below on the group commit ("PR + latest main") when the group
-  # changes a path from the pull_request list, unless the group commit's tree is the PR head's tree (the head
-  # contains the base and its own run tested exactly this). Linux only; no Mac time in the queue.
+  # D112 / WP3.1: the scope of every run, decided here and never by a paths: filter. pull_request: the PR's change against its
+  # base. merge_group: the group commit ("PR + latest main") against the queue base, unless the group commit's tree is the PR
+  # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
+  # head's result). push (path-filtered by its trigger): always. Linux only; no Mac time.
   queue-scope:
-    if: ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      reuse: ${{ steps.scope.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,31 +45,56 @@ jobs:
           sparse-checkout: .github
       - id: scope
         env:
+          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(cli/internal/appserver/|cli/internal/swiftwire/|clients/swift/ModelPlanEngineClient/|clients/swift/ModelPlanWire/|schema/app-cli/captures/|scripts/test-transport-fuzz\.sh$|\.github/workflows/transport-fuzz\.yml$)
+          QUEUE_PATHS: ^(cli/internal/appserver/|cli/internal/swiftwire/|clients/swift/ModelPlanEngineClient/|clients/swift/ModelPlanWire/|schema/app-cli/captures/|scripts/test-transport-fuzz\.sh$|scripts/check-source-policy\.mjs$|source-policy\.json$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|\.github/workflows/transport-fuzz\.yml$)
         run: |
           set -eu
-          # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
-          # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
+          # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
+          # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
-            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            git diff --no-renames --name-only -z "$1" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare with $2"; exit 2; }
             rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
-          if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
-            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-          elif queue_paths_changed; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
-          fi
+          case "${EVENT:-}" in
+            pull_request)
+              # A pull_request checkout is the merge commit: its first parent is the base, so the diff is this PR's change.
+              if queue_paths_changed HEAD^1 "the PR base"; then
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "PR changes watched paths: running checks"
+              else
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR changes no watched path"
+              fi
+              ;;
+            merge_group)
+              read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
+              if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
+                && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
+                # linux-ok verifies this claim itself (same tree, base contained) and requires the PR head's own result.
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "reuse=true" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
+              elif queue_paths_changed "$BASE" "the queue base"; then
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+              else
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
+              fi
+              ;;
+            push|workflow_dispatch)
+              # push is path-filtered by the trigger itself.
+              echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: running checks"
+              ;;
+            *)
+              echo "::error::unexpected event '${EVENT:-}'"; exit 2
+              ;;
+          esac
+      # linux-ok (scripts/ci-ok/judge.mjs REUSE_STEP) reads this step: it then verifies the reuse and the PR head's own result.
+      - name: "scope: PR head results reused"
+        if: ${{ steps.scope.outputs.reuse == 'true' }}
+        run: echo "the group commit's tree is the PR head's tree; linux-ok requires the PR head's result"
 
   linux:
     needs: queue-scope
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -106,3 +131,25 @@ jobs:
       - name: Remove this run's completed scratch
         if: always()
         run: rm -rf -- .tmp
+
+  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
+  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
+  # needs every other job of this workflow (scripts/tests/ci-ok.test.mjs checks that none is left out).
+  result:
+    needs: [queue-scope, linux]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        if: ${{ always() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"queue-scope": "success",
+            "linux": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs

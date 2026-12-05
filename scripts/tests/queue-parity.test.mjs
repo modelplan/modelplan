@@ -237,7 +237,8 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
     sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
-    const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    // WP3.1: the Linux scope jobs read EVENT (merge_group here; the pull_request cases follow below). Other scope steps ignore it.
+    const run = (b, event = "merge_group") => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
     commit("docs/unwatched-note.txt");
     const unwatched = run(base);
@@ -251,7 +252,59 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const bad = run("deadbeef".repeat(5));
     assert.notEqual(bad.status, 0, `${f}: an unreadable base fails the step`);
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
+    if (!/case "\$\{EVENT:-\}" in/.test(script)) continue;
+    // WP3.1: the same scope on a pull request (the checkout is the merge commit; its first parent is the base). A PR that touches
+    // only a shared script the workflow imports runs it; an unrelated PR skips it; an unknown event fails closed.
+    const pr = (file) => {
+      sh(repo, "git", "checkout", "-q", "-B", "base", base); sh(repo, "git", "checkout", "-q", "-B", "head", base);
+      commit(file);
+      sh(repo, "git", "checkout", "-q", "base");
+      sh(repo, "git", "merge", "-q", "--no-ff", "-m", "merge", "head");
+      return run("", "pull_request");
+    };
+    const prOut = pr("docs/another-unwatched-note.txt");
+    assert.equal(prOut.status, 0, `${f}: unwatched PR succeeds`);
+    assert.match(prOut.out, /run=false/, `${f}: unwatched PR skips`);
+    assert.doesNotMatch(prOut.out, /run=true|reuse=/, `${f}: unwatched PR neither runs nor claims reuse`);
+    const prIn = pr(sample(paths[0]));
+    assert.equal(prIn.status, 0);
+    assert.match(prIn.out, /run=true/, `${f}: watched PR runs`);
+    if (["u11-cockpit.yml", "official-visuals.yml", "transport-fuzz.yml"].includes(f)) {
+      const shared = pr("scripts/workflow-policy.mjs");
+      assert.match(shared.out, /run=true/, `${f}: a scripts-only change to scripts/workflow-policy.mjs (imported by check-source-policy.mjs) runs it`);
+    }
+    assert.notEqual(run(base, "").status, 0, `${f}: no event fails the step`);
+    assert.notEqual(run(base, "schedule").status, 0, `${f}: an unexpected event fails the step`);
+    assert.match(run(base, "push").out, /run=true/, `${f}: push (path-filtered by its trigger) runs`);
   }
+});
+
+test("WP3.1: a group whose tree is the PR head's claims reuse (which linux-ok verifies); any other group does not", () => {
+  const text = readFileSync(join(dir, "u14-harness.yml"), "utf8");
+  const script = scopeScript(text), qp = queuePaths(text);
+  const repo = mkdtempSync(join(tmpdir(), "reuse-"));
+  sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
+  writeFileSync(join(repo, "a.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "main");
+  const main = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  sh(repo, "git", "checkout", "-q", "-b", "pr");
+  mkdirSync(join(repo, "tools/u14"), { recursive: true }); writeFileSync(join(repo, "tools/u14/x.py"), "x"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "pr");
+  const head = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  // the queue's group commit: main + the PR head, same tree as the head
+  const group = sh(repo, "git", "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", "group").stdout.trim();
+  sh(repo, "git", "checkout", "-q", group);
+  const out = join(repo, "out.txt");
+  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: main, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+  const r = go();
+  assert.equal(r.status, 0);
+  assert.match(r.out, /run=false/);
+  assert.match(r.out, /reuse=true/);
+  // a group whose tree differs from the head (main moved): runs, no reuse claim
+  sh(repo, "git", "checkout", "-q", "pr"); writeFileSync(join(repo, "b.txt"), "main moved"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "moved");
+  const other = sh(repo, "git", "commit-tree", "HEAD^{tree}", "-p", main, "-p", head, "-m", "group2").stdout.trim();
+  sh(repo, "git", "checkout", "-q", other);
+  const r2 = go();
+  assert.match(r2.out, /run=true/);
+  assert.doesNotMatch(r2.out, /reuse=/);
 });
 
 test("gate replay: a failed scope job fails the run, so the queue gate cannot pass it", () => {

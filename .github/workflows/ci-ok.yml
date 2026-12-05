@@ -2,6 +2,8 @@
 # WP3 (owner D551-D554, 2026-12-03), phase 1: shadow. Two fail-closed checks, linux-ok and mac-ok, on every pull request
 # head and every merge-queue commit. No paths: filter on purpose: whether a change is in a workflow's scope is decided inside
 # the workflows (their queue-scope / pr-scope jobs), so an out-of-scope change still gets both checks, and green.
+# WP3.1: linux-ok believes only the always-run final job "result" of each Linux-producing workflow (scripts/ci-ok/final.mjs) and
+# re-verifies merge-group reuse of a PR head's result; it is one check run per tested commit, published on every event.
 # Each job judges the runs and commit statuses of its class of workflows (scripts/ci-ok/checks.json) at the same commit, and in
 # the merge queue at every earlier entry of the group too: any failed, cancelled, timed-out, unexpectedly skipped or missing
 # required job fails it; anything still undecided is reported pending, never waited for (scripts/ci-ok/judge.mjs).
@@ -72,9 +74,16 @@ concurrency:
   group: ci-ok-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  linux-ok:
+  # WP3.1 (merge-pipeline-v2): this job computes linux-ok and publishes it as the one check run "linux-ok" of the tested commit
+  # (created once, then updated in place; run.mjs publishOne), on pull_request and merge_group events too. The job itself is
+  # named "linux-ok judge" so no second check run carries the name. Evaluations of one commit run one after another.
+  linux-ok-judge:
+    name: linux-ok judge
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    concurrency:
+      group: ci-ok-linux-${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.group_sha || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
