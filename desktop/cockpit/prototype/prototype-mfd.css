@@ -68,6 +68,8 @@
 .mfd-alerts.all li span{white-space:normal}
 /* D516/D519 hint levels: alert (red and amber rows), notice (blue rows), normal (grey rows, cockpit.css); one colour token each */
 .pct-basis{display:block;text-align:right;font:10px/12px var(--f-silk);color:var(--lcd-muted)}
+/* D516 2.4: on the subscription page the caption borrows the top padding and a thinner line, so the 320x185 body still fits without a scroll. */
+.sp-now .pct-basis{margin-top:-2px;line-height:9px}
 .al-red,.al-amber{color:var(--hint-alert)}.al-blue{color:var(--hint-notice)}
 /* D519: the run-out segment of an alert sentence is red TEXT (var(--st-crit-text)); the reset segment stays neutral. */
 .mfd-alerts .al-out{color:var(--st-crit-text)}.mfd-alerts .al-reset{color:var(--lcd-muted)}
