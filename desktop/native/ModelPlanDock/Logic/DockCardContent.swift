@@ -39,7 +39,7 @@ public enum DockPlentyHint {
 }
 /// The second line of a quota row, before its colour is known (the projection colours it from the window's status).
 public struct DockCardSecondLine:Equatable,Sendable {
-    public enum Kind:Equatable,Sendable {case estimate,usedUp,plenty}
+    public enum Kind:Equatable,Sendable {case estimate,usedUp,plenty,full}
     public let kind:Kind,text:String
     public init(kind:Kind,text:String){self.kind=kind;self.text=text}
 }
@@ -93,6 +93,7 @@ public enum DockCardProjection {
                 case .estimate: row.secondLineTone = RunOutWording.tone
                 case .usedUp: row.secondLineTone = .critical
                 case .plenty: row.secondLineTone = .unknown; row.secondLinePlenty = true
+                case .full: row.secondLineTone = .unknown
                 }
             }
             rows.append(row)

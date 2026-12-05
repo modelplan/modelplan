@@ -45,7 +45,7 @@ func compileDefinitions() []ScopeDefinition {
 		ScopeGeminiLocalHistory, ScopeGeminiAccountUsageSavedLogin, ScopeGeminiAccountUsageTokenRefresh,
 		ScopeGrokLocalHistory, ScopeGrokAccountUsageSavedLogin,
 		ScopeKimiLocalHistory, ScopeKimiAccountUsageSavedLogin, ScopeKimiAccountUsageAPIKey,
-		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
+		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage, ScopeCopilotAccountUsageDeviceLogin,
 		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
 		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
 		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
@@ -61,6 +61,9 @@ func compileDefinitions() []ScopeDefinition {
 			d.Class, d.Route = Credential, "saved_login_api"
 		case "account_usage.api_key":
 			d.Class, d.Route = ExplicitKey, "api_key_api"
+		case "account_usage.device_login":
+			// D563: a sign-in ModelPlan itself holds (GitHub device flow); never pre-selected.
+			d.Class, d.Route = Credential, "device_login_api"
 		case "account_usage.token_refresh":
 			// Same saved-login route, one more pinned request; never pre-selected (D232).
 			d.Class, d.Route, d.Requires = Credential, "saved_login_api", ScopeGeminiAccountUsageSavedLogin
@@ -84,7 +87,9 @@ func compileDefinitions() []ScopeDefinition {
 		// D380: ZCode 3.19+ keeps its credential-store key in the macOS Keychain. Reading it is
 		// the saved-login scope's own recorded Keychain choice, unset (off) until the user allows
 		// it, exactly as for Claude Code (D41).
-		d.Keychain = id == ScopeClaudeAccountUsageSavedLogin || id == ScopeZaiAccountUsageSavedLogin
+		// D563: the Copilot device sign-in's token is the app's own Keychain item; reading it is
+		// the scope's Keychain choice, which the sign-in itself records.
+		d.Keychain = id == ScopeClaudeAccountUsageSavedLogin || id == ScopeZaiAccountUsageSavedLogin || id == ScopeCopilotAccountUsageDeviceLogin
 		out = append(out, d)
 	}
 	return out

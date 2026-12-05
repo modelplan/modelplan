@@ -331,6 +331,27 @@ type ReaderKeyResult struct {
 	Outcome       ReaderKeyOutcome `json:"outcome"`
 }
 
+// CopilotLoginParams is the input of copilotlogin/start (empty loginId), copilotlogin/poll and
+// copilotlogin/cancel (D563). It carries no secret; GitHub's device code stays in the engine.
+type CopilotLoginParams struct {
+	LoginID string `json:"loginId" schema:"maxLength=64"`
+}
+
+// CopilotLoginResult is the output of copilotlogin/*. start fills UserCode, VerificationURI (GitHub's
+// own device page, never with the code in it), ExpiresIn and Interval; poll answers one outcome.
+// AccessToken is set only by the poll that answers "ok": the app stores it in its own Keychain item
+// at once and the engine keeps no copy. It is never echoed: see CopilotLoginResult.String.
+type CopilotLoginResult struct {
+	SchemaVersion   int                 `json:"schemaVersion" schema:"minimum=1,maximum=1"`
+	Outcome         CopilotLoginOutcome `json:"outcome"`
+	LoginID         string              `json:"loginId" schema:"maxLength=64"`
+	UserCode        string              `json:"userCode" schema:"maxLength=32"`
+	VerificationURI string              `json:"verificationUri" schema:"maxLength=256"`
+	ExpiresIn       int                 `json:"expiresIn" schema:"minimum=0,maximum=900"`
+	Interval        int                 `json:"interval" schema:"minimum=0,maximum=60"`
+	AccessToken     string              `json:"accessToken" schema:"maxLength=4096"`
+}
+
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the
 // harness logs on this machine). Days is 7, 30 or 90 (1..371 accepted); FirstRun marks the import
 // that follows the first-run consent, which runs once.

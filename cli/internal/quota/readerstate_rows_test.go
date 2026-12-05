@@ -778,7 +778,8 @@ func TestManagedReaderSubscriptionBasisPairs(t *testing.T) {
 		})
 	}
 	for provider, reader := range nativeReaders {
-		if reader.Managed != nil && !covered[provider] {
+		// The D563 Copilot device route binds no subscription (no identity request is allowed).
+		if reader.staticManaged() && !covered[provider] {
 			t.Errorf("managed reader %s has no allocation/binding pair regression", provider)
 		}
 	}

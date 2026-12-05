@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "outcome": "started",
+  "loginId": "synthetic",
+  "userCode": "synthetic",
+  "verificationUri": "synthetic",
+  "expiresIn": 1,
+  "interval": 1,
+  "accessToken": "TOKEN-CANARY-U4"
+}

@@ -1,0 +1,1 @@
+Copilot can be read through an opt-in GitHub sign-in that ModelPlan holds itself (D563, engine side): one request to GitHub's Copilot quota endpoint, no imported tokens, no redirects, and a refused sign-in is never retried.

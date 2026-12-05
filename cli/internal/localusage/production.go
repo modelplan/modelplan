@@ -109,6 +109,8 @@ func HistoryDetected(tool, root string) bool {
 	switch tool {
 	case "kimi":
 		return HistoryRootLive(true, root)
+	case "copilot":
+		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case "gemini":
 		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
 		if safePath(root, true) != nil {
@@ -152,7 +154,11 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		mode = consent.Off
 	}
 	root := productionHistoryRoot(home, tool)
-	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
+	rootLive := HistoryRootLive(tool == "kimi", root)
+	if tool == "copilot" {
+		rootLive = HistoryDetected(tool, root)
+	}
+	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !rootLive {
 		return root, a
 	}
 	if (err != nil || setting.Key == "") && createKey {
@@ -230,7 +236,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 func ProductionHistoryDue(home, cache string, now time.Time) bool {
 	for _, tool := range HistoryProviders() {
 		root, a := ProductionHistoryAccess(home, tool, false)
-		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryRootLive(tool == "kimi", root) {
+		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryDetected(tool, root) {
 			continue
 		}
 		if len(a.Key) != 32 {

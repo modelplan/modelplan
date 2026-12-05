@@ -11,6 +11,7 @@ import (
 type requestPin struct {
 	stage, limit int
 	crossHost    bool
+	githubToken  bool // D563: Authorization must use GitHub's "token" scheme with JSON accepted
 	headers      []string
 	body         string
 }
@@ -110,6 +111,22 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		method, p.body = http.MethodPost, "gemini_refresh"
 		p.headers = []string{"Accept", "Content-Type", "User-Agent"}
 		valid = host == "oauth2.googleapis.com" && path == "/token"
+	case consent.ScopeCopilotAccountUsageDeviceLogin:
+		// D563: one quota read with ModelPlan's own device-flow token; GitHub's "token" scheme and
+		// the editor headers the reference apps send (CodexBar CopilotUsageFetcher.addCommonHeaders).
+		p.headers = append(p.headers, "Editor-Version", "Editor-Plugin-Version", "X-Github-Api-Version")
+		p.githubToken = true
+		valid = host == "api.github.com" && path == "/copilot_internal/user"
+	case CopilotDeviceCodeRoute:
+		// D563 sign-in, user-started only: ask GitHub for a device code. Closed form body.
+		method, p.body = http.MethodPost, "copilot_device_code"
+		p.headers = []string{"Accept", "Content-Type", "User-Agent"}
+		valid = host == "github.com" && path == "/login/device/code"
+	case CopilotDeviceTokenRoute:
+		// One poll of the device grant; each poll is its own one-request transport.
+		method, p.body = http.MethodPost, "copilot_device_token"
+		p.headers = []string{"Accept", "Content-Type", "User-Agent"}
+		valid = host == "github.com" && path == "/login/oauth/access_token"
 	case consent.ScopeCursorAccountUsageSavedLogin:
 		p.limit, p.crossHost, method, p.body = 2, true, http.MethodPost, "cursor"
 		switch {
@@ -153,12 +170,17 @@ func (p requestPin) validHeaders(r *http.Request) bool {
 			}
 		}
 		contentType := "application/json"
-		if p.body == "gemini_refresh" {
+		if p.body == "gemini_refresh" || p.body == "copilot_device_code" || p.body == "copilot_device_token" {
 			contentType = "application/x-www-form-urlencoded"
 		}
 		if r.Header.Get("Content-Type") != contentType || r.Header.Get("Accept") != "application/json" || r.Header.Get("User-Agent") != "modelplan" {
 			return false
 		}
+	}
+	if p.githubToken {
+		// The Copilot quota read: GitHub's token scheme only (Bearer is refused upstream) and JSON.
+		auth := r.Header.Get("Authorization")
+		return strings.HasPrefix(auth, "token ") && len(auth) > len("token ") && r.Header.Get("Accept") == "application/json"
 	}
 	if p.body == "cursor" {
 		if p.stage == 0 {

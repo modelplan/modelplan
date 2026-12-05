@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,7 +22,10 @@ import (
 // wire contract (github/copilot-sdk, 538675843887643ce471c874a3a9870ebda3f6f4).
 // Authentication stays with the installed runtime. No session, turn, login, token import,
 // credential-file read/write, or inferred entitlement is needed.
-var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+// D563: Managed is the opt-in GitHub device sign-in (copilot_device.go). While its grant stands it is
+// this provider's only route; without it the runtime route below runs as before.
+var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot,
+	Managed: collectCopilotDevice, Profiles: copilotDeviceProfiles, OptInScope: consent.ScopeCopilotAccountUsageDeviceLogin}
 
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {
@@ -249,6 +254,9 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			Remaining *float64 `json:"remainingPercentage"`
 			Reset     string   `json:"resetDate"`
 			Unlimited bool     `json:"isUnlimitedEntitlement"`
+			// SDK AccountQuotaSnapshot: overage counts requests beyond the entitlement; the bool says whether use may continue.
+			Overage        *float64 `json:"overage"`
+			OverageAllowed *bool    `json:"overageAllowedWithExhaustedQuota"`
 		} `json:"quotaSnapshots"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
@@ -278,6 +286,22 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 				used := float64(*q.Used) / float64(*q.Limit) * 100
 				w.UsedPercent = &used
 			}
+			// A seat above its allowance (350/300) is 100% plus an honest overrun, never 117%.
+			if w.UsedPercent != nil && *w.UsedPercent > 100 {
+				hundred := 100.0
+				w.UsedPercent = &hundred
+			}
+			var over float64
+			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
+				over = float64(*w.Requests.Used - *q.Limit)
+			}
+			if o := finite(q.Overage, 0, math.MaxFloat64); o != nil && *o > over {
+				over = *o
+			}
+			if over > 0 {
+				w.Requests.Over = &over
+			}
+			w.OverageAllowed = q.OverageAllowed
 		} else if q.Unlimited || (q.Limit != nil && *q.Limit == -1) {
 			if w.Requests == nil {
 				w.Requests = &RequestUsage{}

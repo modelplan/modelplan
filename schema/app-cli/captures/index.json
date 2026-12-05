@@ -1994,6 +1994,29 @@
       ]
     },
     {
+      "file": "WireCopilotLoginParams.json",
+      "type": "WireCopilotLoginParams",
+      "optional": [],
+      "required": [
+        "loginId"
+      ]
+    },
+    {
+      "file": "WireCopilotLoginResult.json",
+      "type": "WireCopilotLoginResult",
+      "optional": [],
+      "required": [
+        "schemaVersion",
+        "outcome",
+        "loginId",
+        "userCode",
+        "verificationUri",
+        "expiresIn",
+        "interval",
+        "accessToken"
+      ]
+    },
+    {
       "file": "WireCredentialRequest.json",
       "type": "WireCredentialRequest",
       "optional": [],

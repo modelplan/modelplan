@@ -4678,6 +4678,139 @@ public enum WireConsentState: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public enum WireCopilotLoginOutcome: Codable, Sendable, Equatable {
+    case `started`
+    case `pending`
+    case `slowDown`
+    case `ok`
+    case `denied`
+    case `expired`
+    case `canceled`
+    case `failed`
+    case `unavailable`
+    case `consentRequired`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "started": self = .`started`
+        case "pending": self = .`pending`
+        case "slow_down": self = .`slowDown`
+        case "ok": self = .`ok`
+        case "denied": self = .`denied`
+        case "expired": self = .`expired`
+        case "canceled": self = .`canceled`
+        case "failed": self = .`failed`
+        case "unavailable": self = .`unavailable`
+        case "consent_required": self = .`consentRequired`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`started`: return "started"
+        case .`pending`: return "pending"
+        case .`slowDown`: return "slow_down"
+        case .`ok`: return "ok"
+        case .`denied`: return "denied"
+        case .`expired`: return "expired"
+        case .`canceled`: return "canceled"
+        case .`failed`: return "failed"
+        case .`unavailable`: return "unavailable"
+        case .`consentRequired`: return "consent_required"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public struct WireCopilotLoginParams: Codable, Sendable {
+    public let `loginId`: String
+    private enum CodingKeys: String, CodingKey {
+        case `loginId`
+    }
+    public init(`loginId`: String) throws {
+        self.`loginId` = `loginId`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`loginId` = try c.decode(String.self, forKey: .`loginId`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`loginId`, forKey: .`loginId`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireCopilotLoginResult: Codable, Sendable {
+    public let `schemaVersion`: Int
+    public let `outcome`: WireCopilotLoginOutcome
+    public let `loginId`: String
+    public let `userCode`: String
+    public let `verificationUri`: String
+    public let `expiresIn`: Int
+    public let `interval`: Int
+    public let `accessToken`: String
+    private enum CodingKeys: String, CodingKey {
+        case `schemaVersion`
+        case `outcome`
+        case `loginId`
+        case `userCode`
+        case `verificationUri`
+        case `expiresIn`
+        case `interval`
+        case `accessToken`
+    }
+    public init(`schemaVersion`: Int, `outcome`: WireCopilotLoginOutcome, `loginId`: String, `userCode`: String, `verificationUri`: String, `expiresIn`: Int, `interval`: Int, `accessToken`: String) throws {
+        self.`schemaVersion` = `schemaVersion`
+        self.`outcome` = `outcome`
+        self.`loginId` = `loginId`
+        self.`userCode` = `userCode`
+        self.`verificationUri` = `verificationUri`
+        self.`expiresIn` = `expiresIn`
+        self.`interval` = `interval`
+        self.`accessToken` = `accessToken`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`schemaVersion` = try c.decode(Int.self, forKey: .`schemaVersion`)
+        self.`outcome` = try c.decode(WireCopilotLoginOutcome.self, forKey: .`outcome`)
+        self.`loginId` = try c.decode(String.self, forKey: .`loginId`)
+        self.`userCode` = try c.decode(String.self, forKey: .`userCode`)
+        self.`verificationUri` = try c.decode(String.self, forKey: .`verificationUri`)
+        self.`expiresIn` = try c.decode(Int.self, forKey: .`expiresIn`)
+        self.`interval` = try c.decode(Int.self, forKey: .`interval`)
+        self.`accessToken` = try c.decode(String.self, forKey: .`accessToken`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`schemaVersion`, forKey: .`schemaVersion`)
+        try c.encode(`outcome`, forKey: .`outcome`)
+        try c.encode(`loginId`, forKey: .`loginId`)
+        try c.encode(`userCode`, forKey: .`userCode`)
+        try c.encode(`verificationUri`, forKey: .`verificationUri`)
+        try c.encode(`expiresIn`, forKey: .`expiresIn`)
+        try c.encode(`interval`, forKey: .`interval`)
+        try c.encode(`accessToken`, forKey: .`accessToken`)
+    }
+    private func validate() throws {
+        guard `schemaVersion` >= 1 else { throw WireDecodeError.invalidBound }
+        guard `schemaVersion` <= 1 else { throw WireDecodeError.invalidBound }
+        guard `expiresIn` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `expiresIn` <= 900 else { throw WireDecodeError.invalidBound }
+        guard `interval` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `interval` <= 60 else { throw WireDecodeError.invalidBound }
+    }
+}
+
 public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `ok`
     case `canceled`
@@ -5018,6 +5151,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
     case `onTrack`
     case `surplus`
     case `exhausted`
+    case `full`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -5025,6 +5159,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
         case "on_track": self = .`onTrack`
         case "surplus": self = .`surplus`
         case "exhausted": self = .`exhausted`
+        case "full": self = .`full`
         default: self = .unknown(rawValue)
         }
     }
@@ -5034,6 +5169,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
         case .`onTrack`: return "on_track"
         case .`surplus`: return "surplus"
         case .`exhausted`: return "exhausted"
+        case .`full`: return "full"
         case .unknown(let value): return value
         }
     }

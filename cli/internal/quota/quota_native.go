@@ -49,6 +49,30 @@ type nativeReader struct {
 	// LoginFiles: the profile's sign-in files besides its AccountFile, stamped (never opened) so
 	// a new sign-in can end a failure back-off (G3-103). They are not part of the profile key.
 	LoginFiles func(ReaderProfile) []string
+	// OptInScope (D563): Managed is an opt-in route beside the reader's own (runtime) route, admitted only
+	// while a saved-login grant for this scope stands. Without that grant the reader is not managed.
+	OptInScope string
+}
+
+// managedRoute: reads of this provider go through Managed. A reader whose managed route is opt-in
+// (OptInScope) is managed only while its grant stands; every other site keeps its runtime semantics.
+func (n *nativeReader) managedRoute(p Paths, provider string) bool {
+	if n == nil || n.Managed == nil {
+		return false
+	}
+	if n.OptInScope == "" {
+		return true
+	}
+	if p.ReaderAccess == nil {
+		return false
+	}
+	g, ok := p.ReaderAccess.Grants[provider]
+	return ok && g.SavedLogin
+}
+
+// staticManaged: the reader is a saved-login reader in every configuration.
+func (n *nativeReader) staticManaged() bool {
+	return n != nil && n.Managed != nil && n.OptInScope == ""
 }
 
 // Shared by saved-login and existing explicitly configured key routes. Callers
@@ -87,6 +111,10 @@ func legacyNativeReader(p Paths, provider string) bool {
 	}
 	if n.Managed == nil {
 		return true
+	}
+	if n.OptInScope != "" {
+		// D563: the reader's own route runs unless the opt-in managed route's grant stands.
+		return !n.managedRoute(p, provider)
 	}
 	if n.Fetch == nil {
 		return false
@@ -641,7 +669,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 	// Sorted, so the report (and every snapshot built from it) has one order; map order
 	// changed the sources between identical reads and published a new snapshot (G3-147).
 	for _, provider := range nativeProviderIDs() {
-		if n := nativeReaders[provider]; n.Managed != nil && !legacySelections[provider] {
+		if n := nativeReaders[provider]; n.managedRoute(p, provider) && !legacySelections[provider] {
 			if _, pending := PolicyPending(provider); pending {
 				if p.ReaderAccess == nil {
 					// Legacy cache-only readers report the veto only when a retained capture

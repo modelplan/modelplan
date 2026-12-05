@@ -211,6 +211,7 @@ const (
 	ForecastOnTrack   ForecastPace = "on_track"
 	ForecastSurplus   ForecastPace = "surplus"
 	ForecastExhausted ForecastPace = "exhausted"
+	ForecastFull      ForecastPace = "full" // may run over: 100% is full, not spent (D507)
 )
 
 type ForecastBasis string
@@ -219,6 +220,23 @@ const (
 	ForecastRecentRate   ForecastBasis = "recent-rate"
 	ForecastCycleAverage ForecastBasis = "cycle-average"
 	ForecastNoBasis      ForecastBasis = "none"
+)
+
+// CopilotLoginOutcome is the one fixed word a copilotlogin/* call answers with (D563).
+type CopilotLoginOutcome string
+
+const (
+	CopilotLoginStarted     CopilotLoginOutcome = "started"
+	CopilotLoginPending     CopilotLoginOutcome = "pending"
+	CopilotLoginSlowDown    CopilotLoginOutcome = "slow_down"
+	CopilotLoginOK          CopilotLoginOutcome = "ok"
+	CopilotLoginDenied      CopilotLoginOutcome = "denied"
+	CopilotLoginExpired     CopilotLoginOutcome = "expired"
+	CopilotLoginCanceled    CopilotLoginOutcome = "canceled"
+	CopilotLoginFailed      CopilotLoginOutcome = "failed"
+	CopilotLoginUnavailable CopilotLoginOutcome = "unavailable"
+	// The device-login scope is not allowed (with its Keychain choice): nothing is sent.
+	CopilotLoginConsentRequired CopilotLoginOutcome = "consent_required"
 )
 
 // ReaderKeyProvider names a provider that takes a user-entered key (D90).

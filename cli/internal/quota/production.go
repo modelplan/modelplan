@@ -112,7 +112,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		if g.Region != "" && !contains(n.Regions, g.Region) {
 			continue
 		}
-		if n.Managed != nil {
+		if n.staticManaged() {
 			// An explicitly selected environment-key route must remain an environment-
 			// key route. Otherwise a present supported login is admitted locally.
 			if record.KeyEnv != "" {
@@ -179,7 +179,33 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		}
 	}
 	applyZCodeLogin(&p, home, state, mode, configured)
+	applyCopilotDeviceLogin(&p, state, mode)
 	return p
+}
+
+// applyCopilotDeviceLogin admits Copilot's device sign-in (D563) once the user signed in: the scope
+// is allowed with its Keychain choice Allow, both recorded by the sign-in itself. It replaces the
+// runtime route for this provider while it stands (one route, no waterfall); revoking it (Disconnect)
+// restores the runtime route and erases the readings. Nothing is opened here: the token is the app's
+// Keychain item, supplied per read by the credential broker.
+func applyCopilotDeviceLogin(p *Paths, state consent.State, mode string) {
+	scope := consent.ScopeCopilotAccountUsageDeviceLogin
+	if p.Cache == "" || mode != consent.Automatic || !state.AllowsScope(scope, mode) || state.ScopeKeychainStatus(scope, mode) != "allowed" {
+		return
+	}
+	fence := state.Fence()
+	// Readings follow this scope's revocation watermark: a Disconnect and a new sign-in never show the
+	// previous sign-in's quota. Publishing still uses the full fence.
+	generation := fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":copilot-device"
+	p.ReaderAccess.Grants["copilot"] = ReaderGrant{Admission: state.CaptureStamp(scope), CaptureAllowed: func(stamp *consent.CaptureStamp) bool { return state.CaptureAllowed(stamp, scope) },
+		SavedLogin: true, Keychain: true, KeychainConsent: "allowed", KeychainPriorGrant: true,
+		Generation: generation, Profiles: []ReaderProfile{copilotDeviceProfile(p.Cache)},
+		Publish: func(write func() error) error { return consent.Publish(fence, write) },
+		StillValid: func() bool {
+			current, effective := consent.Current()
+			return effective == consent.Automatic && !nativeOff() && current.Fence() == fence &&
+				current.AllowsScope(scope, effective) && current.ScopeKeychainStatus(scope, effective) == "allowed"
+		}}
 }
 
 // applyZCodeLogin selects ZCode's QR-code sign-in (D369) when no admitted key or

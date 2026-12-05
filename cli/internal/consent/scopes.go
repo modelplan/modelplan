@@ -21,9 +21,12 @@ const (
 	ScopeKiroRuntimeUsage             = "kiro.runtime_usage"
 	ScopeCopilotLocalHistory          = "copilot.local_history"
 	ScopeCopilotRuntimeUsage          = "copilot.runtime_usage"
-	ScopeAntigravityRuntimeUsage      = "antigravity.runtime_usage"
-	ScopeZaiLocalHistory              = "zai.local_history"
-	ScopeZaiAccountUsageAPIKey        = "zai.account_usage.api_key"
+	// D563: ModelPlan's own GitHub device sign-in for Copilot's quota. Opt-in; the token
+	// lives in the app's Keychain item and only GET api.github.com/copilot_internal/user uses it.
+	ScopeCopilotAccountUsageDeviceLogin = "copilot.account_usage.device_login"
+	ScopeAntigravityRuntimeUsage        = "antigravity.runtime_usage"
+	ScopeZaiLocalHistory                = "zai.local_history"
+	ScopeZaiAccountUsageAPIKey          = "zai.account_usage.api_key"
 	// ZCode's own sign-in (QR code / OAuth), D369: opt-in, read-only, memory only.
 	ScopeZaiAccountUsageSavedLogin    = "zai.account_usage.saved_login"
 	ScopeOpenCodeGoLocalHistory       = "opencodego.local_history"
