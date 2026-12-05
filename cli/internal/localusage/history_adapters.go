@@ -101,6 +101,19 @@ func historyModel(s string) string {
 	s = cleanModel(s)
 	return s
 }
+
+// ccusage@56b9a7b6 (Grok parser) recognizes the xAI routing prefixes. The
+// remaining reported ID still identifies the exact model variant.
+func historyGrokModel(s string) string {
+	if prefix, tail, ok := strings.Cut(s, "/"); ok {
+		switch strings.ToLower(prefix) {
+		case "xai", "x-ai":
+			s = tail
+		}
+	}
+	return historyModel(s)
+}
+
 func historyAllowed(tool, rel string) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
@@ -446,7 +459,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				if only != nil {
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -454,7 +467,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				continue
 			}
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}

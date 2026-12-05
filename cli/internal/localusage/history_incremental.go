@@ -115,7 +115,8 @@ const kimiPairedReadVersion = 2
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
-const grokDecoderVersion = 2
+// Version 3 also accepts the xAI routing prefix when projecting the raw model.
+const grokDecoderVersion = 3
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
