@@ -1049,6 +1049,34 @@ test("merge-gates: group evaluations are keyed by queue SHA, never cancelled, an
   assert.ok(readdirSync(dir).length > 0);
 });
 
+// Expression-level routing (macrevc-1511-1, macrevb-1511-1): the job's concurrency group and cancel flag, evaluated for each event shape.
+test("merge-gates: concurrency routing by event shape (group_sha wins over pr; group never cancels)", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const g = /^      group: merge-gates-\$\{\{ (.+) \}\}$/m.exec(gates)[1];
+  const c = /^      cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(gates)[1];
+  const js = (e) => e.replace(/\.(?=[A-Za-z_])/g, "?.").replace(/\[0\]/g, "?.[0]");
+  const fmt = (f, a) => f.replace("{0}", a);
+  const run = (e, ctx) => new Function("github", "inputs", "format", `return (${js(e)});`)(ctx.github ?? { event: {}, run_id: 999 }, { runner_probe: false, pr: "", group_sha: "", ...ctx.inputs }, fmt);
+  const SHA = "a".repeat(40);
+  const wr = (o) => ({ github: { run_id: 999, event: { workflow_run: { head_sha: SHA, pull_requests: [], conclusion: "success", event: "merge_group", ...o } } } });
+  const key = (ctx) => run(g, ctx), cancel = (ctx) => run(c, ctx);
+  // completed and cancelled merge-group runs: queue SHA key, no cancel
+  for (const conclusion of ["success", "cancelled", "failure"]) {
+    assert.equal(key(wr({ conclusion })), SHA); assert.equal(cancel(wr({ conclusion })), false);
+  }
+  // group dispatch, alone and with pr: the same queue SHA key, no cancel
+  const disp = { github: { run_id: 999, event: {} } };
+  assert.equal(key({ ...disp, inputs: { group_sha: SHA } }), SHA);
+  assert.equal(key({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), SHA);
+  assert.equal(cancel({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), false);
+  // controls: PR dispatch and PR-run events keep the PR key and cancel; a cancelled PR run keeps its own key; a probe keeps its own key
+  assert.equal(key({ ...disp, inputs: { pr: "7" } }), "7"); assert.equal(cancel({ ...disp, inputs: { pr: "7" } }), true);
+  assert.equal(key(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), 7);
+  assert.equal(cancel(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), true);
+  assert.equal(key(wr({ event: "pull_request", conclusion: "cancelled" })), "cancelled-" + SHA);
+  assert.equal(key({ ...disp, inputs: { runner_probe: true, group_sha: SHA, pr: "7" } }), "probe-999");
+});
+
 // ---- data-sync admission ----
 const BOT = { login: "github-actions[bot]", id: 41898282, type: "Bot" };
 const RUN_ID = 4242;
