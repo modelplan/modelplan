@@ -25,6 +25,8 @@ import ModelPlanWire
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
+  /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
+  var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
   var entersWithRack: Bool { get }
   /// CKP-SHELL-20: build and load the page without showing it or taking focus.
@@ -77,6 +79,7 @@ public extension CockpitPageSurface {
   var onDisplayAbandoned: (() -> Void)? { get { nil } set {} }
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
   var cockpitFrame: CGRect? { nil }
+  var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
   func requestClose() { discard() }
@@ -342,6 +345,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
+  /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
+  public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 
   public init(downstream: (any EngineClientEventConsumer)? = nil, makePage: @escaping PageFactory) {
     self.downstream = downstream
