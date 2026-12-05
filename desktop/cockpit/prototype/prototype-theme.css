@@ -99,3 +99,6 @@
 :root[data-theme="day"] .dk-fad .st-vend b[style*="#eef2f6" i],
 :root[data-theme="day"] .chip[style*="#eef2f6" i],
 :root[data-theme="day"] .mg:not(.orig)[style*="#eef2f6" i]{background:color-mix(in srgb,#6f7782 40%,#000)}
+
+/* The subscription card stays on dark LCD glass in both themes. */
+.sp-h .mg{filter:brightness(0) invert(1)}
