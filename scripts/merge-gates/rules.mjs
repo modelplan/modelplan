@@ -837,7 +837,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1229,7 +1229,7 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // with gui-defer.mjs COVER_MARKER. D524: bumped from D488-v1 because the cover now also needs the head's native-headless
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
-export const GUI_COVER_MARKER = "D524-v2";
+export const GUI_COVER_MARKER = "D547-v1";
 // D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
@@ -1260,6 +1260,8 @@ export function coverCandidate(run, { repo = REPO, runId = null, groupSha = null
 }
 // D524: the deferred group skipped native-headless too, so the covering run's native-headless must also be green.
 export const HEADLESS_JOB = /^native-headless \([^)$]*\) \/ native-headless \([^)$]*\)$/;
+// D547: cockpit-spi-tests and app-smoke (hosted macOS legs of desktop.yml) are deferred together with native-headless.
+export const DESKTOP_HOSTED_JOBS = Object.freeze(["cockpit-spi-tests", "app-smoke"]);
 // The covering run's own GUI leg: gui-scope green and one pool green (a "not needed" declaration never covers).
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
@@ -1274,6 +1276,11 @@ export function coverGuiState(jobs) {
   const bad = H.filter((j) => j.conclusion !== "success");
   if (bad.length) return { state: FAILURE, why: `covering run's ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
   if (!H.length) return { state: PENDING, why: "covering run's native-headless has not run" };
+  for (const name of DESKTOP_HOSTED_JOBS) {
+    const J = jobs.filter((j) => j.name === name);
+    if (J.some((j) => j.conclusion !== "success")) return { state: FAILURE, why: `covering run's ${name} ${J.map((j) => j.conclusion).join(", ")}` };
+    if (!J.length) return { state: PENDING, why: `covering run's ${name} has not run` };
+  }
   return leg;
 }
 export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
@@ -1283,6 +1290,8 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   if (!coverCandidate(r, { repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group desktop run of ${repo}`);
   if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  // macrev2-1467-1: the whole covering run must have succeeded, not only its listed jobs.
+  if (r.status !== "completed" || r.conclusion !== "success") return no(`run ${r.id} is ${r.status === "completed" ? r.conclusion : "not finished"}`);
   const leg = coverGuiState(cover.jobs);
   if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
@@ -1339,6 +1348,13 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   this gate's full set (full: every class of its maps); "sha256:<hash>:<n>" must equal setHash and the size of the
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
+// The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
+// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+export function ownerGuiList(manifest) {
+  if (manifest?.hostedGuiLeg === "disabled") return null;
+  return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);
+}
+
 export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
   const names = bareNames(classes);
   const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
@@ -1370,6 +1386,85 @@ export function prGuiState(runs, pr, classes, full = classes, ownerGui = null) {
 }
 
 // One queue commit's own CI: its merge_group runs, their jobs (check runs) and its GUI leg, with the group wait timeout.
+// ---- Merge-queue macOS legs for the last entry that needs them only (D547, owner 2026-12-03; D488 for the GUI leg) ----
+// The workflows in MAC_TAIL_WORKFLOWS call the reusable mac-tail.yml (job "mac-tail / defer", mac-tail.mjs) before their macOS
+// jobs. An entry whose own diff touches the workflow's watched paths runs its macOS legs only when no later queue entry
+// that touches them is left to run them; otherwise it waits (bounded) for a later merge_group run of the same workflow
+// whose commit contains this group commit and whose macOS legs ran green, and records the step MAC_COVERED_STEP. The gate
+// never takes that claim alone: macCoverState re-verifies the covering run (evaluate.mjs readMacCover reads it).
+// MAC_COVER_MARKER is the exact line main's rules.mjs must carry before any group defers (mac-tail.mjs mainSupportsMacCover).
+export const MAC_COVER_MARKER = "D547-mac-v1";
+export const MAC_TAIL_JOB = "mac-tail / defer";
+export const MAC_RAN_STEP = "macOS legs run in this group";
+export const MAC_COVERED_STEP = "macOS legs covered by a later group";
+export const MAC_TAIL_WORKFLOWS = Object.freeze([
+  ".github/workflows/ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml",
+  ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml",
+  ".github/workflows/u11-native.yml", ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml",
+  ".github/workflows/u4-swift-wire.yml", ".github/workflows/u4b-engine-client.yml", ".github/workflows/u6-engine-store-core.yml",
+  ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
+  ".github/workflows/verification-pointer-helper.yml",
+]);
+const macStep = (jobs, step) => (Array.isArray(jobs) ? jobs : []).some((j) => j.name === MAC_TAIL_JOB && j.conclusion === "success"
+  && (j.steps ?? []).some((s) => s.name === step && s.conclusion === "success"));
+export const macCovered = (jobs) => macStep(jobs, MAC_COVERED_STEP);
+export const macRan = (jobs) => macStep(jobs, MAC_RAN_STEP);
+// A run that can cover another group's macOS legs of `workflow`, without the containment proof (callers add it).
+export function macCoverCandidate(run, { workflow, repo = REPO, runId = null, groupSha = null } = {}) {
+  return !!run && Number.isInteger(run.id) && run.id !== Number(runId)
+    && String(run.path ?? "").split("@")[0] === workflow && run.event === "merge_group"
+    && run.head_repository?.full_name === repo && queuePrOf(run.head_branch) != null
+    && SHA.test(run.head_sha ?? "") && run.head_sha !== groupSha;
+}
+// macrev2-1467-4: the macOS jobs a run of each MAC_TAIL_WORKFLOWS workflow must have actually run (display names as the jobs API
+// reports them). The defer job's step only records that the legs were selected; a skipped or missing leg is no cover.
+export const MAC_LEG_JOBS = Object.freeze({
+  ...Object.fromEntries(HOSTED_MAC_LEGS.map((l) => [l.workflow, []])),
+  ".github/workflows/u4b-engine-client.yml": [],
+  ".github/workflows/u6-engine-store-core.yml": [],
+});
+for (const l of HOSTED_MAC_LEGS) MAC_LEG_JOBS[l.workflow].push(l.name);
+MAC_LEG_JOBS[".github/workflows/u4b-engine-client.yml"].push(/^transport \/ transport(?: \(macos-15\))?$/);
+MAC_LEG_JOBS[".github/workflows/u6-engine-store-core.yml"].push(/^sequences \/ sequences(?: \(macos-15\))?$/);
+// The covering run's own state: completed green, its macOS legs actually run and green (a "covered" or "not needed" run never
+// covers, and neither does a marker without the jobs it announced).
+export function macCoverRunState(run, jobs, workflow = String(run?.path ?? "").split("@")[0]) {
+  if (!run || run.status !== "completed") return { state: PENDING, why: "covering run has not finished" };
+  if (run.conclusion !== "success") return { state: FAILURE, why: `covering run ${run.id} ${run.conclusion}` };
+  if (!macRan(jobs)) return { state: FAILURE, why: `covering run ${run.id} did not run its macOS legs` };
+  const legs = MAC_LEG_JOBS[workflow];
+  if (!legs?.length) return { state: FAILURE, why: `no macOS leg is known for ${workflow}` };
+  for (const re of legs) {
+    const J = (jobs ?? []).filter((j) => re.test(j.name));
+    if (!J.length) return { state: FAILURE, why: `covering run ${run.id} has no job matching ${re}` };
+    const bad = J.filter((j) => j.conclusion !== "success");
+    if (bad.length) return { state: FAILURE, why: `covering run ${run.id}: ${bad.map((j) => `${j.name} ${j.conclusion}`).join(", ")}` };
+  }
+  return { state: SUCCESS, why: "covering run green" };
+}
+export function macCoverState(cover, { workflow, groupSha = null, runId = null, repo = REPO } = {}) {
+  const no = (why) => ({ state: FAILURE, why: `macOS legs of ${workflow} deferred (D547) but ${why}` });
+  if (!cover?.run) return no("no covering run could be found");
+  const r = cover.run;
+  if (!macCoverCandidate(r, { workflow, repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group run of ${workflow}`);
+  if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
+  const s = macCoverRunState(r, cover.jobs, workflow);
+  if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
+  return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
+}
+// Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
+export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
+  for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
+    const workflow = String(r.path ?? "").split("@")[0];
+    if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
+    if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
+    if (!macCovered(r.jobs)) continue;
+    const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
+    if (s.state !== SUCCESS) return s;
+  }
+  return { state: SUCCESS, why: "macOS covers verified" };
+}
+
 // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
 // PRs still set them aside (hosted legs never start on a pull request).
 export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
@@ -1377,6 +1472,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
   if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+  if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   if (ci.state === PENDING) {
     const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };

@@ -300,6 +300,42 @@ run exists whose tree contains its head, either its own run or a verified later 
 `trusted-mac.yml` and its pin are unchanged. The PR-stage GUI leg (D481) and the nightly and
 dispatch rules (D169) are not affected.
 
+### macOS legs for the last entry that needs them only (D547)
+
+Owner decision 2026-12-03, step 1: in the merge queue only the group tail runs the macOS jobs; an earlier entry skips
+them because a later group's tree contains its own. On 2026-12-03 one group of four queued about 30 macOS jobs on the five
+hosted macOS slots and nothing merged for two and a half hours. D488's rule for the GUI leg now covers the other macOS legs:
+
+- `desktop.yml`: `cockpit-spi-tests` and `app-smoke` follow `gui-defer` exactly like `native-headless` (D524): only a
+  `gui-defer` that succeeded with `own=false` skips them, and `coverGuiState` requires the covering run's `cockpit-spi-tests`
+  and `app-smoke` to be green as well (`GUI_COVER_MARKER` is `D547-v1`).
+- Every other workflow with a macOS job in the queue (`MAC_TAIL_WORKFLOWS` in `rules.mjs`: `ci.yml` claude-code-macos,
+  `repo-checks.yml` notices-macos, dock-host-port, macos-distribution, official-dock, u10-candidate, u11-native,
+  u14-engine-drive, u14-macos, u4-swift-wire, u4b-engine-client, u6-engine-store-core, u7-credential-agent, u7-helper-producer,
+  verification-pointer-helper) calls `.github/workflows/mac-tail.yml` as job `mac-tail` (hosted ubuntu,
+  `scripts/merge-gates/mac-tail.mjs`) and its macOS legs run only when `needs.mac-tail.outputs.mac == 'true'`. In u14-engine-drive
+  and the trusted-mac matrices (u4b, u6) only the macOS matrix entry follows it; the Linux leg still follows `queue-scope`.
+  The decision looks at the group window (merge base with main up to this commit), not only the entry's own diff: a window
+  that touches no watched path runs nothing, as before. The tail runs the legs whenever the window touches one, even when its
+  own PR changes only docs, so an earlier entry that changes watched paths is always covered by the tail's run. An entry with
+  changes of its own runs the legs only when no later active queue entry is left; otherwise it polls (90 s, 70 min deadline)
+  for a later `merge_group` run of the same workflow that contains this group commit, finished green and ran its macOS legs,
+  then records the step `macOS legs covered by a later group`. A later entry that fails or leaves the queue stops being waited
+  for, so the earlier entry runs its own legs. An entry with nothing of its own and a later entry runs nothing. Leaving the
+  queue without a cover fails the job. Push and pull-request runs are unchanged. `desktop.yml`'s `queue-scope` judges
+  `gui`, `hosted` and the new `headless` (native-headless) by the entry's own diff OR the window's, so a docs-only tail, or one
+  that restores the file, still runs the GUI share, `native-headless`, `cockpit-spi-tests` and `app-smoke` that `gui-defer` covered
+  earlier entries with. `run`, which the Linux jobs follow, stays the entry's own diff. If every later entry's desktop run has
+  finished without covering an entry (failed, or ran no GUI leg), `gui-defer` and `mac-tail` let that entry run its own legs.
+  Linux never follows the Mac decision: `engine-drive`, `transport` and `sequences` are split into a `-linux` job (own scope
+  only) and a macOS job (`mac-tail` only). A cover must be a finished, successful workflow run (a failed Linux job in it
+  disqualifies it), and `MAC_LEG_JOBS` lists the macOS jobs it must have run green: the `mac-tail / defer` step is only the
+  selection record, so a skipped or missing leg is no cover
+- `modelplan-gates` (`macCoversState`, read by `evaluate.mjs` `readMacCovers`) never takes the step alone: for each deferred
+  run of the group and of every member it re-finds the covering run and checks the same four things as for the GUI cover. Until
+  main's `rules.mjs` carries `MAC_COVER_MARKER` (`D547-mac-v1`), `mac-tail` answers `mac=true` and nothing defers.
+- Invariant: every merge-queue entry's macOS legs are either run or covered by a successful later run that contains its tree.
+
 ## Affected GUI tests on PRs, full suite in the queue and nightly (D169)
 
 Owner decision D169 (2026-11-11). `pull_request` events never start a GUI leg; a ready PR head gets

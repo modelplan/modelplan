@@ -927,7 +927,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
   // The shipped comparison function (D508: fail closed), then a call to it.
-  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
+  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\nqueue_paths_changed() { paths_changed "$BASE"; }\nqueue_paths_changed';
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -939,7 +939,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, WINDOW_BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -989,9 +989,17 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     assert.ok(names.includes("queue-scope") && names.length >= 2, `${path}: queue-scope plus the checked job(s)`);
     for (const job of names.filter((n) => n !== "queue-scope")) {
       const body = new RegExp(`^  ${job}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)[1];
-      assert.match(body, /needs: (queue-scope|\[queue-scope, [\w-]+\])/, `${path}: ${job} must wait for queue-scope`);
+      if (job === "mac-tail") {
+        // D547: the reusable tail decision, called with this workflow's own file and watched paths.
+        assert.match(body, /uses: \.\/\.github\/workflows\/mac-tail\.yml\n/, `${path}: mac-tail calls the reusable workflow`);
+        assert.ok(body.includes(`workflow: ${path}\n`), `${path}: mac-tail names this workflow`);
+        assert.ok(body.includes(`paths: ${/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]}\n`), `${path}: mac-tail watches the queue-scope paths`);
+        assert.match(body, /needs: queue-scope\n/);
+        continue;
+      }
+      assert.match(body, /needs: (queue-scope|\[queue-scope(?:, [\w-]+)+\])/, `${path}: ${job} must wait for queue-scope`);
       // D489 (macrevb-1320-3): U11's visual job follows queue-scope's own `visual` output, which never reuses the PR head's run.
-      const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'/;
+      const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'|needs\.mac-tail\.outputs\.mac == 'true'/;
       assert.match(body, gate, `${path}: ${job} must follow queue-scope`);
     }
   }
@@ -2105,6 +2113,16 @@ test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its reco
   assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
 });
 
+test("hosted GUI leg disabled: the gate counts no class as skippable and reads the repository manifest that way (macrevb-1485-6)", () => {
+  assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
+  assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
+  const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  assert.equal(R.ownerGuiList(real), null);
+  const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
+  const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "a hosted-only run no longer covers the GUI classes");
+});
+
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
   const waiting = evalGui();
   assert.equal(waiting.state, R.PENDING);
@@ -2287,9 +2305,9 @@ const GUI_JOB = "native (macos-latest) / native (macos-latest)";
 const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
 const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
 const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
-  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
+  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", status: "completed", conclusion: "success", ...over });
 const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
-const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success")];
+const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success"), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
   djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
 
@@ -2307,7 +2325,7 @@ test("D524: native-headless waits for gui-defer and skips only on an explicit ow
   assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
   assert.equal(runs("success", "true"), true);
   // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
-  assert.equal(R.GUI_COVER_MARKER, "D524-v2");
+  assert.equal(R.GUI_COVER_MARKER, "D547-v1");
   assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
 });
 
@@ -2426,7 +2444,7 @@ test("D488 defer: a non-tail entry is covered only by a later group containing i
   const queue = [[entry(1302, 1), entry(1306, 2)]];
   // Covered at the third poll: the later group's GUI leg finishes then.
   const gh = stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } },
-    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null)] } });
+    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")] } });
   const covered = await runDefer(gh);
   assert.equal(covered.own, false, covered.why);
   assert.equal(covered.cover.id, 902);
@@ -2903,4 +2921,13 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
     const plain = await probe({ runner_probe: false });
     assert.equal(plain.code, 0, plain.out); assert.deepEqual(calls, []);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN", () => {
+  const env = G.gitEnv({ GITHUB_TOKEN: "canary-a", GH_TOKEN: "canary-b", PATH: process.env.PATH });
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.GH_TOKEN, undefined);
+  assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
+  process.env.GITHUB_TOKEN = "canary-a";
+  try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
 });
