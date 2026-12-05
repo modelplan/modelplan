@@ -318,7 +318,15 @@ const SENSITIVE_PATH = [
   { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
-const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*(read|write|none)\s*$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+// D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
+// fallback review runs fresh. The feed without the (ghglm) verdict comments that precede the newest CODEX-FALLBACK marker of
+// this head; unchanged when there is none.
+export function withoutStaleGlm(items, head) {
+  const i = items.findLastIndex((x) => fallbackMarked([x], head));
+  if (i < 0) return items;
+  return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
+}
 export function sensitiveReview({ files = [] } = {}) {
   if (!files.length) return { sensitive: true, why: "no file list" };
   if (files.length >= FILE_LIST_LIMIT) return { sensitive: true, why: "file list may be truncated" };
@@ -1063,6 +1071,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // IMPORTANT one only Sol does.
   const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head) });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
+  if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)

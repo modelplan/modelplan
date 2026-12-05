@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the coordinator's sol-consult.sh policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
@@ -104,7 +104,8 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
+  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);
+  if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
   // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
@@ -456,7 +457,9 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   if (String(pr.head?.sha ?? "").toLowerCase() !== head) return `head moved to ${pr.head?.sha ?? "?"} after the review of ${head}`;
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
-  const tier = files ? prRoute(pr, files, items, codex).tier : Number(preparedTier);
+  const route = files ? prRoute(pr, files, items, codex) : null;
+  if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const tier = route ? route.tier : Number(preparedTier);
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
   const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;

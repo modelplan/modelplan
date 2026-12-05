@@ -2788,6 +2788,11 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(ev(wait, gateRule, [comment(v("merge", H, "ghglm"))]).state, R.PENDING, "an old advisory GLM merge stays advisory until the fallback");
   assert.equal(ev(wait, gateRule, [comment(C.fallbackBody("timeout", H)), comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "after the CODEX-FALLBACK the GLM verdict lands it");
   assert.equal(ev(wait, gateRule, [comment(C.fallbackBody("quota", H)), comment(v("merge", H, "ghglm"))]).state, R.SUCCESS);
+  // D567 (macrevb-1508-3): an advisory GLM verdict posted BEFORE the fallback never becomes binding; the fallback review is fresh.
+  assert.equal(ev(wait, gateRule, [comment(v("merge", H, "ghglm")), comment(C.fallbackBody("timeout", H))]).state, R.PENDING, "stale advisory GLM merge at the fallback");
+  assert.equal(ev(wait, gateRule, [comment(v("merge", H, "ghglm")), comment(C.fallbackBody("quota", H)), comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "the fresh fallback verdict counts");
+  assert.equal(ev(wait, gateRule, [comment(v("merge", H, "ghsol")), comment(C.fallbackBody("timeout", H))]).state, R.SUCCESS, "a Sol verdict stays binding");
+  assert.deepEqual([...R.withoutStaleGlm(R.feed([comment(v("block", H, "ghglm")), comment(C.fallbackBody("timeout", H))]), H)].length, 1);
   assert.equal(ev(wait, gateRule, [comment(C.fallbackBody("timeout", OLD)), comment(v("merge", H, "ghglm"))]).state, R.PENDING, "a fallback of another head does not count");
   assert.equal(ev(pass, gateRule, [comment(v("block", H, "ghsol"))]).state, R.FAILURE, "a Sol block still blocks");
   const harmlessWorkflow = [wf(".github/workflows/ci.yml", "@@ -1 +1 @@\n-      - run: npm test\n+      - run: npm run test")];
@@ -2830,6 +2835,11 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     "@@ -3,4 +3,3 @@\n permissions:\n   contents: read\n-  actions: read\n jobs:",
     "@@ -9,4 +9,4 @@\n     permissions:\n-      contents: read\n+      contents: write\n     steps:",
     "@@ -9,3 +9,4 @@\n     permissions:\n       contents: read\n+      pull-requests: write\n     steps:",
+    // D567 (macrevb-1508-1): trailing YAML comments and quoted values
+    "@@ -3,4 +3,4 @@\n permissions:\n-  contents: read # least privilege\n+  contents: write # needed for release\n jobs:",
+    "@@ -3,3 +3,4 @@\n permissions:\n   contents: read\n+  actions: write   #x\n jobs:",
+    "@@ -3,3 +3,4 @@\n permissions:\n   contents: read\n+  actions: 'write' # x\n jobs:",
+    "@@ -3,3 +3,3 @@\n jobs:\n-  permissions: {} # none\n+  steps: []",
   ]) {
     assert.equal(R.sensitiveReview({ files: perm(hunk) }).sensitive, true, hunk);
     assert.equal(ev(pass, perm(hunk)).state, R.PENDING, "a Codex pass is advice on a permissions edit");
