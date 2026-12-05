@@ -47,6 +47,8 @@ import ModelPlanWire
     private var rowsSignature: String?
     private var rowsView: SubscriptionRowsView?
     private var notInstalledExpanded = false
+    /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
+    private var expandedDetails: Set<String> = []
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
     /// The row whose ⌥↑ / ⌥↓ move is in flight: the keyboard selection returns to it after the list is redrawn.
@@ -935,9 +937,18 @@ import ModelPlanWire
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
         handlers.resetOrder = { [weak self] in self?.rowActions.resetOrder?() }
-        handlers.fix = { [weak self] row in self?.performFix(row) }
+        handlers.fix = { [weak self] row in self?.performFix(row.withCapabilityFix) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.toggleDetails = { [weak self] id in
+            guard let self else { return }
+            if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
+            self.render()
+        }
+        handlers.reportIssue = { [weak self] tool in
+            if let report = self?.rowActions.reportIssue { report(tool) }
+            else if let url = URL(string: "https://github.com/modelplan/modelplan/issues/new") { NSWorkspace.shared.open(url) }
+        }
         handlers.toggleNotInstalled = { [weak self] in
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
@@ -945,8 +956,9 @@ import ModelPlanWire
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
-            fixAvailable: { [weak self] row in self?.canPerformFix(row) ?? false },
+            fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
+            expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) }))
         rowsView = view
@@ -959,6 +971,7 @@ import ModelPlanWire
         switch fix.target {
         case .allowKeychain: return controller.canMutate
         case .retry: return rowActions.retry != nil
+        case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
@@ -972,6 +985,7 @@ import ModelPlanWire
         switch fix.target {
         case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
+        case .checkUpdate: rowActions.checkUpdate?()
         case .addKey:
             // Open the entry on this row, then put the cursor in its field.
             keyEntryOpen.insert(row.tool); render()
@@ -1024,6 +1038,10 @@ public struct SubscriptionRowActions {
     /// A subscription id and -1 (up) or +1 (down).
     public var move: (@MainActor (String, Int) -> Void)?
     public var retry: (@MainActor (String) -> Void)?
+    /// b8-owner-56 / D531: check for a newer ModelPlan (the fix for a reading format that changed). Nil: the button is not drawn.
+    public var checkUpdate: (@MainActor () -> Void)?
+    /// D533: open the feedback channel for one tool's reading problem. Nil: "Report issue" is not drawn.
+    public var reportIssue: (@MainActor (String) -> Void)?
     public var resetOrder: (@MainActor () -> Void)?
     /// D371: the editable alias field for a verified subscription's row (the window owns the field).
     public var aliasField: (@MainActor (String) -> NSView?)?

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import XCTest
+import ModelPlanWire
+@testable import ModelPlanSettings
+
+/// b8-owner-56 (D549): the Subscriptions row names quota, usage history and sessions apart; only a tool with a problem gets a second line.
+final class SubscriptionCapabilitiesTests: XCTestCase {
+    private let name = SettingsText("Tool", "工具")
+    private func status(_ tool: String, scopes: [String], consent: RowsConsent? = .allowed, code: String? = nil, stale: Bool = false,
+                        waiting: Bool = false, age: Int? = nil, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
+        let fix = code.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: "Tool") }
+        return SubscriptionCapabilities.status(tool: tool, toolName: name, scopes: scopes, consent: consent, quotaCode: code, quotaStale: stale,
+                                               quotaWaiting: waiting, quotaAgeSeconds: age, existingFix: fix, extra: extra)
+    }
+    private func words(_ s: CapabilityStatus) -> [String] { s.cells.map { $0.word.chinese } }
+
+    func testAllPartsFineSaysNothingExtra() {
+        let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180)
+        XCTAssertEqual(words(s), ["3m 前", "已同步", "已同步"])
+        XCTAssertEqual(s.cells.map(\.mark), [.filled, .filled, .filled])
+        XCTAssertNil(s.line, "silence means fine (D522)")
+        XCTAssertNil(s.fix)
+        XCTAssertFalse(s.hasProblem)
+    }
+
+    func testTransientQuotaFailureOffersRetryQuotaOnly() throws {
+        let s = status("claude", scopes: ["claude.local_history", "claude.sessions"], code: "http_5xx")
+        XCTAssertEqual(words(s), ["暂时读不到", "已同步", "已同步"])
+        XCTAssertEqual(s.cells.map(\.mark), [.hollow, .filled, .filled])
+        XCTAssertEqual(s.line?.chinese.hasPrefix("额度暂时读不到 · "), true)
+        XCTAssertEqual(s.line?.chinese.contains("自动重试"), true)
+        XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.retryQuota)
+        XCTAssertEqual(s.fix?.target, .retry)
+        XCTAssertEqual(s.line?.english.hasPrefix("Quota: temporarily unavailable"), true)
+    }
+
+    func testPermissionNeededOffersAllowReading() throws {
+        let s = status("zai", scopes: ["zai.local_history"], consent: .unset, code: "consent_required")
+        XCTAssertEqual(s.cells[0].word.chinese, "需要授权")
+        XCTAssertEqual(s.line?.chinese, "额度需要授权")
+        XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.allowReading)
+        XCTAssertEqual(s.fix?.target, .openSettings)
+        let keychain = status("claude", scopes: [], code: "keychain_unset")
+        XCTAssertEqual(keychain.fix?.action, SubscriptionCapabilities.allowKeychain)
+        XCTAssertEqual(keychain.fix?.target, .allowKeychain)
+    }
+
+    func testChangedFormatChecksForUpdatesAndNotProvidedPartsSayWhy() throws {
+        let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
+        XCTAssertEqual(words(s), ["读不到", "— 不提供", "— 不提供"])
+        XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
+        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
+        XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
+        XCTAssertEqual(s.fix?.target, .checkUpdate, "a retry cannot fix a changed format")
+        XCTAssertEqual(s.diagnosis, "kiro · schema_changed")
+        XCTAssertTrue(SubscriptionCapabilities.diagnosticsText(tool: "kiro", status: s).contains("diagnosis: kiro · schema_changed"))
+        // Codex keeps its own rule: the CLI is outdated.
+        let codex = status("codex", scopes: [], code: "schema_changed")
+        XCTAssertNotEqual(codex.fix?.target, .checkUpdate)
+    }
+
+    func testOldAntigravityReadingHasNoFakeButton() {
+        let s = status("antigravity", scopes: [], code: "runtime_missing", stale: true)
+        XCTAssertEqual(s.cells[0].mark, .half)
+        XCTAssertEqual(s.cells[0].word.chinese, "读数过期")
+        XCTAssertNil(s.fix, "nothing to press: it reads once the app is open")
+        XCTAssertEqual(s.line?.chinese.hasSuffix("打开后会自动读取"), true)
+        let running = status("antigravity", scopes: [], code: "runtime_missing")
+        XCTAssertNil(running.fix)
+        XCTAssertEqual(running.line?.chinese, "额度读不到 · 打开后会自动读取")
+    }
+
+    func testReaderFactsForHistoryAndSessionsOverrideTheToolLevelState() {
+        let s = status("claude", scopes: ["claude.local_history", "claude.sessions"],
+                       extra: [.history: .init(state: .stale, code: nil, ageSeconds: 7200), .session: .init(state: .failed, code: "timeout")])
+        XCTAssertEqual(s.cells[1].word.chinese, "读数过期")
+        XCTAssertEqual(s.cells[2].word.chinese, "暂时读不到")
+        XCTAssertEqual(s.line?.chinese.hasPrefix("用量记录读数过期"), true, "the first broken part names the line")
+        XCTAssertNil(s.fix, "the spec's buttons are for quota; a history or session cause gets none to retry")
+    }
+
+    func testDeniedPermissionOnHistoryNamesThatPart() {
+        let s = status("codex", scopes: ["codex.local_history"], consent: .denied)
+        XCTAssertEqual(s.cells[1].word.chinese, "需要授权")
+        XCTAssertEqual(s.line?.chinese, "用量记录需要授权")
+        XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.allowReading)
+    }
+
+    func testRowModelCarriesTheStatusAndTheCapabilityFixReachesTheHost() {
+        let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .unavailable, causeCode: "http_5xx")
+        let tool = FirstRunTool(tool: "claude", scopes: ["claude.local_history"], routes: [], block: nil, promptsKeychain: false)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["claude"], hiddenIDs: [], tools: [tool], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let row = model.added[0]
+        XCTAssertEqual(row.capability?.cells.count, 3)
+        XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
+        XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重试额度")
+    }
+
+    func testCalmRowKeepsItsOwnFixAndNoSecondLine() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        XCTAssertNil(model.added[0].capability?.line)
+        XCTAssertEqual(model.added[0].withCapabilityFix, model.added[0])
+    }
+}

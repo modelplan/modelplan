@@ -15,6 +15,10 @@ import AppKit
         var fix: (SubscriptionRow) -> Void = { _ in }
         var add: (String) -> Void = { _ in }
         var toggleNotInstalled: () -> Void = {}
+        /// b8-owner-56: open or close one row's reading details.
+        var toggleDetails: (String) -> Void = { _ in }
+        /// D533: report a reading problem for this tool (the host opens the feedback channel).
+        var reportIssue: (String) -> Void = { _ in }
     }
     struct Configuration {
         var model: SubscriptionRowModel
@@ -34,6 +38,8 @@ import AppKit
         var handlers: Handlers
         /// A row the host wants the user to see (a widget card's reason links here).
         var highlightedID: String?
+        /// Rows whose reading details are open (Kiro-style: diagnosis code, Copy diagnostics, Report issue).
+        var expandedDetails: Set<String> = []
         /// D90 / SET-9-41: the optional key entry the host mounts under a key-only tool's row (nil: none).
         var keyEntry: (SubscriptionRow) -> NSView? = { _ in nil }
         /// D371: the editable alias field of a verified subscription (the host owns it, so a draft survives a redraw).
@@ -128,6 +134,7 @@ import AppKit
         heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
         note(.init("The order sets the Quota Widget rings and the cockpit columns. An alias changes only the displayed name.",
                    "顺序同时决定额度挂件的圈和驾驶舱的列。别名只改显示名。"), id: "subscriptions.added.note")
+        if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
         }
@@ -186,21 +193,38 @@ import AppKit
         let title = NSStackView(views: titleViews); title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 8
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
         // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
-        let status = NSTextField(wrappingLabelWithString: text(row.status))
-        status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? .systemOrange : .secondaryLabelColor
-        status.setAccessibilityIdentifier(prefix + "status." + row.id)
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        wrappingLabels.append(status)
-        var statusViews: [NSView] = [status]
-        if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
-        let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
-        column.addArrangedSubview(statusLine)
-        statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
+        // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
+        let capability = row.position == nil ? nil : row.capability
+        let lineText: SettingsText? = capability != nil ? capability?.line : row.status
+        if let lineText {
+            let status = NSTextField(wrappingLabelWithString: text(lineText))
+            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention || capability?.hasProblem == true ? .labelColor : .secondaryLabelColor
+            status.setAccessibilityIdentifier(prefix + "status." + row.id)
+            status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            wrappingLabels.append(status)
+            var statusViews: [NSView] = [status]
+            if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
+            if let capability, capability.hasProblem {
+                let open = configuration.expandedDetails.contains(row.id)
+                let toggle = button(open ? .init("Hide details ▾", "收起详情 ▾") : .init("Details ▸", "详情 ▸"), id: prefix + "details." + row.id, enabled: true) {
+                    [handlers = configuration.handlers] in handlers.toggleDetails(row.id)
+                }
+                SettingsGrid.styleAsLink(toggle); statusViews.append(toggle)
+            }
+            let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
+            column.addArrangedSubview(statusLine)
+            statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        if let capability, capability.hasProblem, configuration.expandedDetails.contains(row.id) {
+            let details = detailsBlock(row, capability: capability, prefix: prefix)
+            column.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
         if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
-            field.font = .systemFont(ofSize: 11); field.textColor = .systemOrange; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
+            field.font = .systemFont(ofSize: 11); field.textColor = .labelColor; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -222,8 +246,75 @@ import AppKit
         return line
     }
 
+    // MARK: reading parts (b8-owner-56)
+
+    private func capabilityHeader() -> NSView {
+        let flex = NSView(); flex.translatesAutoresizingMaskIntoConstraints = false
+        flex.setContentHuggingPriority(.init(1), for: .horizontal); flex.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [SettingsGrid.spacer(SettingsGrid.mark), flex]
+        for part in ReaderCapability.allCases {
+            let label = SettingsGrid.headerLabel(text(part.title), width: SettingsGrid.capability, alignment: .left)
+            label.setAccessibilityIdentifier("subscriptions.header." + part.rawValue); views.append(label)
+        }
+        views.append(SettingsGrid.spacer(SettingsGrid.trailingColumns - SettingsGrid.gap))
+        let header = NSStackView(views: views); header.orientation = .horizontal; header.alignment = .centerY; header.spacing = SettingsGrid.gap
+        return header
+    }
+
+    /// The three aligned cells of an added row: a dot (filled fine, hollow a problem, half an old reading) and a few words.
+    private func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
+        guard let capability = row.capability else { return [] }
+        return capability.cells.map { cell in
+            let word = NSTextField(labelWithString: text(cell.word))
+            word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
+            word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
+            word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            var views: [NSView] = []
+            let glyph: String
+            switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
+            if !glyph.isEmpty {
+                let dot = NSTextField(labelWithString: glyph)
+                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? .systemGreen : (cell.isProblem ? .labelColor : .secondaryLabelColor)
+                dot.setAccessibilityElement(false); views.append(dot)
+            }
+            views.append(word)
+            let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline; stack.spacing = 4
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
+            stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
+            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
+            return stack
+        }
+    }
+
+    /// Expanded details: each part with its state, the diagnosis code, Copy diagnostics and Report issue (D533).
+    private func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
+        let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
+        block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
+        for cell in capability.cells {
+            let line = NSTextField(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
+            line.font = .systemFont(ofSize: 11); line.textColor = .secondaryLabelColor; block.addArrangedSubview(line)
+        }
+        if let diagnosis = capability.diagnosis {
+            let code = NSTextField(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
+            code.font = .monospacedSystemFont(ofSize: 11, weight: .regular); code.textColor = .secondaryLabelColor
+            code.isSelectable = true; code.setAccessibilityIdentifier(prefix + "diagnosis." + row.id); block.addArrangedSubview(code)
+        }
+        let diagnostics = SubscriptionCapabilities.diagnosticsText(tool: row.tool, status: capability)
+        let copy = button(.init("Copy diagnostics", "复制诊断信息"), id: prefix + "copyDiagnostics." + row.id, enabled: true) {
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(diagnostics, forType: .string)
+        }
+        let report = button(.init("Report issue ↗", "报告问题 ↗"), id: prefix + "reportIssue." + row.id, enabled: true) { [handlers = configuration.handlers, tool = row.tool] in
+            handlers.reportIssue(tool)
+        }
+        SettingsGrid.styleAsLink(copy); SettingsGrid.styleAsLink(report)
+        let actions = NSStackView(views: [copy, report]); actions.orientation = .horizontal; actions.spacing = 12
+        block.addArrangedSubview(actions)
+        return block
+    }
+
     private func fixButton(_ row: SubscriptionRow, prefix: String) -> ConnectionButton? {
-        guard let fix = row.fix, !fix.isInformational else { return nil }
+        guard let fix = row.withCapabilityFix.fix, !fix.isInformational else { return nil }
         let available = configuration.fixAvailable(row)
         // An action the app cannot perform is not offered (no dead buttons); the status line still says what to do.
         // Keychain and key entry stay visible while they wait for a moment when the engine can take the change.
@@ -284,7 +375,7 @@ import AppKit
         visibility.translatesAutoresizingMaskIntoConstraints = false
         visibility.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
         let line = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."),
-                            cells: [alias, visibility, handle, up, down])
+                            cells: capabilityCells(row) + [alias, visibility, handle, up, down])
         guard editable else { return }
         let move = configuration.handlers.move
         line.onDrop = { source, target in
