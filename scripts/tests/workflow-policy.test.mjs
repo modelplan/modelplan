@@ -1135,7 +1135,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["4deed09e82cbd57cdf864ff917735b237cfa6822"]);
+  assert.deepEqual([...pins], ["8efa0a84f0f7910484854cf74f4ecf4175c60a83"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1275,8 +1275,8 @@ test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports 
   if (!parsed.doc) return;
   const steps = parsed.doc.jobs.native.steps;
   const step = steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
-  assert.match(String(step["timeout-minutes"]), /native.*45.*15/);
-  assert.match(step.env.GUI_STEP_BUDGET_S, /2700.*900/);
+  assert.equal(step["timeout-minutes"], "${{ inputs.task == 'native' && 45 || inputs.task == 'native-owner-gui' && 30 || 15 }}");
+  assert.equal(step.env.GUI_STEP_BUDGET_S, "${{ inputs.task == 'native' && 2700 || inputs.task == 'native-owner-gui' && 1800 || 900 }}");
   assert.match(step.run, /deadline=\$\(\(GUI_STEP_BUDGET_S - 90 - SECONDS\)\)/, "derived from the budget");
   assert.doesNotMatch(step.run, /deadline=120/, "no fixed floor that can outlast the Actions budget");
   assert.match(step.run, /gui-watchdog\.pl "\$deadline" "\$@"/, "the watchdog stops the whole process group");
