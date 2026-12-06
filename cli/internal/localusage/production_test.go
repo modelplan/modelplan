@@ -32,7 +32,7 @@ var productionHistoryTests = map[string]productionHistoryFixture{
 
 func TestProductionHistoryInventory(t *testing.T) {
 	for _, tool := range HistoryProviders() {
-		if _, ok := productionHistoryTests[tool]; !ok {
+		if _, ok := productionHistoryTests[tool]; !ok && tool != antigravityTool { // SQLite source: TestAntigravityProduction*
 			t.Error("no production admission test for history adapter", tool)
 		}
 	}
