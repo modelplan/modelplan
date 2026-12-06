@@ -614,7 +614,7 @@ var tokenPrices = {
 };
 var modelPriceSchema = z3.object({
   ...tokenPrices,
-  source: z3.enum(["litellm", "modelsdev"]),
+  source: z3.enum(["litellm", "modelsdev", "official"]),
   asOf: isoDay,
   // Applies per request: a request whose input tokens exceed aboveInputTokens is priced at
   // these rates as a whole. Readers only validate; they never choose the tier.
@@ -640,7 +640,7 @@ var harnessIdsSchema = z3.object({
   grok: ids2.optional(),
   copilot: ids2.optional(),
   kimi: ids2.optional()
-}).strict();
+}).catchall(z3.unknown());
 var clientAliasRegistrySchema = z3.object({
   revision: text3,
   checkedAt: text3,
@@ -651,7 +651,9 @@ var clientAliasRegistrySchema = z3.object({
       harnessIds: harnessIdsSchema,
       sourceUrls: z3.array(z3.url()),
       qualification: text3,
-      requiredEndpoints: z3.record(z3.string(), z3.url())
+      requiredEndpoints: z3.record(z3.string(), z3.url()),
+      // D541: a provisional alias resolves for display only; the producer never ranks it. Optional, so older registries validate.
+      provisional: z3.boolean().optional()
     }).strict()
   )
 }).strict();
@@ -712,7 +714,9 @@ var clientDigestSchema = z3.object({
         checkedAt: text3,
         sourceUrls: z3.array(z3.url()),
         qualification: text3,
-        requiredEndpoints: z3.record(z3.string(), z3.url())
+        requiredEndpoints: z3.record(z3.string(), z3.url()),
+        // D541: a provisional alias is displayed (still unindexed) and never ranked.
+        provisional: z3.boolean().optional()
       }).strict().nullable(),
       efforts: z3.array(
         z3.object({
@@ -844,7 +848,7 @@ var clientDigestSchema = z3.object({
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)
-      if (m.modelId !== null && !models.get(m.modelId)?.harnessIds[t.harness].includes(m.vendorModelId))
+      if (m.modelId !== null && !(models.get(m.modelId)?.harnessIds[t.harness] ?? []).includes(m.vendorModelId))
         fail("invalid_speed_tier_model");
   for (const m of d.models) {
     if (!d.developers.some((v) => v.id === m.developerId) || !unique(m.efforts.map((e) => e.effort)) || m.recommended !== null && !m.efforts.some((e) => e.effort === m.recommended))

@@ -18,6 +18,18 @@ func loadPriceFixture(t *testing.T) []byte {
 
 // WP-06 / COST-50: the client-v1.6 price fields, read per model. A bad price drops that
 // model's price only; the publication and every other model's price stay.
+// D541: a vendor-published price carries source "official" and is kept, not dropped.
+func TestClientV16OfficialPriceSourceIsKept(t *testing.T) {
+	raw := strings.Replace(string(loadPriceFixture(t)), `"source":"litellm"`, `"source":"official"`, 1)
+	d, err := Parse("client", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := d.Price("opus"); p == nil || p.Source != "official" || p.Input != 5 {
+		t.Fatalf("official price = %+v", p)
+	}
+}
+
 func TestClientV16PricesAreReadPerModel(t *testing.T) {
 	d, err := Parse("client", loadPriceFixture(t))
 	if err != nil {

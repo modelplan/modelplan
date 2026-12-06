@@ -91,6 +91,8 @@ test('model prices are strict: positive input and output, non-null cache rates, 
     p => { p.longContext = {aboveInputTokens: 200000, input: 1, output: 1, cacheRead: null}; },
   ]) await assert.rejects(async () => verifyClientDigest(await publication(d => edit(model(d, id).price))));
   await verifyClientDigest(await publication(d => { delete model(d, id).price.cacheRead; delete model(d, id).price.cacheWrite; }));
+  // D541: a vendor-published price carries source "official" with the same fields.
+  await verifyClientDigest(await publication(d => { model(d, id).price.source = 'official'; }));
 });
 
 test('usageTrend keys are published models, every array covers the days, and it fits 8192 bytes', async () => {

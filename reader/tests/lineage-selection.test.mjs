@@ -125,14 +125,29 @@ test('provisional accepts only true, and other unknown effort fields stay reject
   }
 });
 
-test('harnessIds accept the optional per-tool keys and still reject unknown keys', async () => {
+test('harnessIds accept the optional per-tool keys and tolerate unknown keys (D541)', async () => {
   const keys = ['gemini', 'antigravity', 'grok', 'copilot', 'kimi'];
   const ok = await publication(c => {
     for (const k of keys) c.data.models[0].harnessIds[k] = ['synthetic-slug'];
   });
   await verifyClientDigest(ok);
-  const bad = await publication(c => { c.data.models[0].harnessIds['unknown-tool'] = ['x']; });
-  await assert.rejects(() => verifyClientDigest(bad));
+  const future = await publication(c => { c.data.models[0].harnessIds['future-tool'] = ['x']; });
+  await verifyClientDigest(future);
+});
+
+test('a provisional alias evidence flag and an unknown harness key never break the client (D541)', async () => {
+  const value = await publication(c => {
+    const m = c.data.models[0];
+    m.harnessIds.antigravity = ['synthetic-slug'];
+    m.harnessIds['brand-new-harness'] = ['synthetic-slug'];
+    m.harnessEvidence = {checkedAt: '2026-12-03', sourceUrls: ['https://example.invalid/doc'], qualification: 'synthetic', requiredEndpoints: {}, provisional: true};
+  });
+  await verifyClientDigest(value);
+  assert.equal(value.component.data.models[0].harnessEvidence.provisional, true);
+  const bad = await publication(c => {
+    c.data.models[0].harnessEvidence = {checkedAt: 'x', sourceUrls: [], qualification: 'q', requiredEndpoints: {}, provisional: 'yes'};
+  });
+  await assert.rejects(() => verifyClientDigest(bad), /publication_invalid_data_client/);
 });
 
 const projection = (data, version) => Object.assign(data, {

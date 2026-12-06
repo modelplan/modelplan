@@ -13,6 +13,7 @@ test('an unlisted model shows the observed effort with no comparison rows',()=>{
  const f={id:'unlisted:Glm 5.4',unlisted:true,name:'Glm 5.4',short:'Glm 5.4',rec:'',e:[],current:'High',currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:[],sessions:[]};
  const channel=faderModel({faders:[f],accounts:[]},{bank:0,bankSize:3,selModel:null,previews:{},view:null}).channels[0];
  assert.equal(channel.card.state,'unlisted');
+ assert.deepEqual(channel.card.use,['价格未公布']); // D541: never blank or $0
  assert.equal(channel.card.eff?.cur,'High');
  assert.equal(channel.card.eff?.rec,'');
  assert.deepEqual(channel.levels,[]);
