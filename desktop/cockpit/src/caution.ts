@@ -17,7 +17,7 @@ import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
-import {currentWindow,runOutMinutes} from './prototype-data-adapter.js';
+import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
 import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,type Both} from '../study/rocket-r1/alert-sentence.js';
 import {tables} from '../study/rocket-r1/i18n.js';
 import {relativeMoment,dhm} from '../study/rocket-r1/mfd-pages/fmt.js';
@@ -104,6 +104,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
   const extra=available(key,unstable),detail=extra?{detail:resetsAvailable(extra.partial?null:extra.n)}:{};
   for(const w of account.windows){
    if(!currentWindow(account,w,now)||w.remainingPercent===null)continue;
+   if(w.remainingPercent<=0&&windowIsFull(data,row.id,account,w,now))continue;// D507: full at 100%, no used-up alert
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
    const out=runOutMinutes(data,row.id,account,w,now,true);
    const s=alertSentence({kind:'quota',subscription:subscription(row),window:{en:w.label.en,zh:w.label.zh},remaining:w.remainingPercent,runOutMinutes:out,resetMinutes});

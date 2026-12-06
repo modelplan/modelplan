@@ -215,3 +215,16 @@ for(const [range,zh,en] of [['today','今天','Today'],['7d','7天','7d'],['30d'
    assert.ok(row.indexOf('qtokens')<row.indexOf('qcost')&&row.indexOf('qcost')<row.indexOf('qaverage'));
   }
  });
+
+// D507 step 3 / Pulse b22fcc3: a window that may run over is "full" at 100%, not used up (no red, no crit line).
+for(const [lang,full,usedUp] of [['en','Full · overage allowed','used up'],['zh-CN','已满 · 可超额','已用完']])
+ test(`D507 full pace is not used up (${lang})`,()=>{
+  const html=view([
+   account('over',[win('5h',0,90,{full:true}),win('week',40,3000)]),
+   account('spent',[win('5h',0,90),win('week',40,3000)])
+  ],lang);
+  const over=col(html,'over'),spent=col(html,'spent');
+  assert.ok(!lines(over).some(l=>l.full===full||l.full===usedUp),'line 2 stays empty for a full window');
+  assert.doesNotMatch(over,/qcell lv-low/);assert.ok(!lines(over).some(l=>l.full===usedUp||l.cls==='crit'));
+  assert.ok(lines(spent).some(l=>l.full===usedUp&&l.cls==='crit'));
+ });

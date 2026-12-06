@@ -30,6 +30,8 @@ public struct DockContentRow: Sendable {
     public let cardReadingState: DockCardReadingState
     /// WP-15: a window's admitted run-out forecast (WP-03), before its reset; the card row says "约40m用完" instead.
     public let runOutTimes: [String: Date]
+    /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.
+    public let fullWindowIDs: Set<String>
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
@@ -38,8 +40,8 @@ public struct DockContentRow: Sendable {
     /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
     public var officialResets: [DockNextFact] = []
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
-                plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:]) {
-        self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes
+                plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:],fullWindowIDs:Set<String>=[]) {
+        self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes; self.fullWindowIDs = fullWindowIDs
         self.originalObservedAt = originalObservedAt
         self.plan=plan;self.sourceName=sourceName;self.resetTimes=resetTimes;self.windowDescriptions=windowDescriptions;self.additionalRows=additionalRows;self.resetCountExpiry=resetCountExpiry;self.links=links
         self.windowObservations = windowObservations
@@ -115,7 +117,9 @@ public struct DockContentRow: Sendable {
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return }
             let resetDate = resetTimes[window.id] ?? window.resetsAt
             let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
-            if remaining <= 0 {
+            if remaining <= 0 && fullWindowIDs.contains(window.id) {
+                return // D522: a full window (may run over) has no second line; the ring at 100% in the normal ink says it
+            } else if remaining <= 0 {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
             } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {
                 result[window.id] = .init(kind: .plenty, text: WidgetCardText.plentyHint.value(language))

@@ -59,9 +59,11 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const r = a.state === 'loading' || a.state === 'error' || gone ? null : w.remaining ?? null;
   const runOutMin = runOut !== null ? runOut : a.forecast && w.trend != null && w.trend < 0 && w.runOutMin != null && r != null && !grey && a.state !== 'stale' ? w.runOutMin : null;
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
-  const drawing = r === 0 && !grey && !!a.credits?.drawing, level = levelOf(r, ui.redAt, {runOutBefore, drawing});
+  // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
+  const full = r === 0 && !grey && w.full === true;
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, level = full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing});
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
-    drawing, noData: r == null && a.state === 'ok', lapsed: gone,
+    drawing, full, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,
     // D522: a window that lasts to its reset has no line 2 at all (silence means fine); D504's near-reset hint is the one positive exception.
     // D504: line 2 says "Resets soon · plenty left" (teal).

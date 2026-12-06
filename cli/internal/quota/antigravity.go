@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,8 @@ type AntigravityServer struct {
 	TLS  bool
 	// Hub: Antigravity 2.34 hub mode; Port and CSRF come from its descriptor file, not argv.
 	Hub bool
+	// Kind is Token Monitor's process kind ("app", "cli" or "ide"); empty means "app".
+	Kind string
 }
 type antigravityServerKey struct{}
 
@@ -95,7 +98,7 @@ func antigravityServers(raw []byte) []AntigravityServer {
 			continue
 		}
 		if antigravityFlag(f, "--csrf_token") == "" && strings.Contains(line, "--read_host_bridge_token_from_stdin") {
-			out = append(out, AntigravityServer{PID: pid, Hub: true})
+			out = append(out, AntigravityServer{PID: pid, Hub: true, Kind: antigravityProcessKind(line)})
 			continue
 		}
 		port, err := strconv.Atoi(antigravityFlag(f, "--extension_server_port"))
@@ -108,7 +111,7 @@ func antigravityServers(raw []byte) []AntigravityServer {
 			antigravityDebug(line, "no usable csrf_token")
 			continue
 		}
-		out = append(out, AntigravityServer{PID: pid, Port: port, CSRF: token})
+		out = append(out, AntigravityServer{PID: pid, Port: port, CSRF: token, Kind: antigravityProcessKind(line)})
 	}
 	return out
 }
@@ -176,10 +179,17 @@ func antigravityCSRF(s string) bool {
 	}
 	return true
 }
+
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
+	return fetchAntigravityQuota(ctx, c, now, false)
+}
+
+func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, keepGrouped bool) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer)
-	if !ok {
+	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
+		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
+	}
+	{
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
 		if err != nil {
 			e.Error = antigravityNext("not_detected")
@@ -192,13 +202,89 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		if len(servers) != 1 {
-			e.Error = antigravityNext("not_supported_yet")
-			e.ErrorCode = "unsupported_login"
-			return e
+		// Token Monitor@0afcf6fe keeps a good grouped reading when its refresh
+		// fails. A running Hub still owns that route even if an IDE can report
+		// per-model windows. If no Hub is present, the legacy route can read.
+		if keepGrouped && slices.ContainsFunc(servers, func(s AntigravityServer) bool { return s.Hub }) {
+			servers = slices.DeleteFunc(servers, func(s AntigravityServer) bool { return !s.Hub })
 		}
-		s = servers[0]
+		// Ported from Token Monitor@0bb85fd4 src/shared/providers/antigravity/probe.js: probe() walks
+		// PROCESS_KIND_ORDER, and within a kind groupedQuotaFromCandidates runs the same-kind processes at once
+		// (firstSnapshotOrAll: the first reading ends the kind); only when every process of a kind fails does the next
+		// kind start. Source priority is semantic and independent of ps order, so one account no longer flips between
+		// the Hub's weekly pool and an IDE server's per-model pools by arrival time (b8-owner-60).
+		best := codexbarEntry{}
+		haveBest := false
+		for _, kind := range antigravityKindOrder {
+			var group []AntigravityServer
+			for _, s := range servers {
+				if k := s.Kind; k == kind || k == "" && kind == "app" {
+					group = append(group, s)
+				}
+			}
+			if len(group) == 0 {
+				continue
+			}
+			sort.SliceStable(group, func(i, j int) bool { return group[i].PID < group[j].PID })
+			// Token Monitor@0bb85fd4 probe.js bounds each stage with halfDeadlineMs() (half of the probe budget that is
+			// left), so a listening-but-hung kind cannot use up the budget a responding later kind needs.
+			budget := nativeTimeout
+			if dl, ok := ctx.Deadline(); ok {
+				budget = time.Until(dl)
+			}
+			if budget <= 0 {
+				break
+			}
+			sctx, cancel := context.WithTimeout(ctx, budget/2)
+			results := make([]codexbarEntry, len(group))
+			done := make(chan int, len(group))
+			for i, s := range group {
+				go func(i int, s AntigravityServer) {
+					results[i] = fetchAntigravityServer(sctx, c, s, now, keepGrouped)
+					done <- i
+				}(i, s)
+			}
+			var won *codexbarEntry
+			for range group {
+				if i := <-done; results[i].Status == "ok" {
+					won = &results[i]
+					break
+				}
+			}
+			if won != nil {
+				out := *won
+				cancel()
+				return out
+			}
+			cancel()
+			// Every process of the kind answered or failed: keep the most specific failure over a plain unsupported_login.
+			for _, got := range results {
+				if !haveBest || best.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login" {
+					best, haveBest = got, true
+				}
+			}
+		}
+		return best
 	}
+}
+
+// antigravityKindOrder is Token Monitor's PROCESS_KIND_ORDER. "cli" (the agy CLI) is not discovered by this reader.
+var antigravityKindOrder = []string{"app", "cli", "ide"}
+
+// antigravityProcessKind is Token Monitor's isAntigravityIdeCommand: the IDE's own language server is "ide",
+// every other Antigravity language server (Antigravity.app and its Hub) is "app".
+func antigravityProcessKind(line string) string {
+	lower := strings.ToLower(line)
+	for _, marker := range []string{"antigravity ide.app/", "--app_data_dir antigravity-ide", "--app_data_dir=antigravity-ide", "/extensions/antigravity/bin/language_server"} {
+		if strings.Contains(lower, marker) {
+			return "ide"
+		}
+	}
+	return "app"
+}
+
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)
@@ -314,15 +400,25 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 		return b, nil
 	}
 	if s.Hub {
-		// Token Monitor@417f84d2 probe.js:783-797: RetrieveUserQuotaSummary first, GetUserStatus as the fallback.
-		if b, fail := rpc("RetrieveUserQuotaSummary", `{"forceRefresh":true}`); fail == nil {
-			// A shape capture asks for both responses, so it goes on to GetUserStatus.
-			if got := parseAntigravitySummary(b, now); got.Status == "ok" && sink == nil {
+		body, fail := rpc("RetrieveUserQuotaSummary", `{"forceRefresh":true}`)
+		if fail != nil {
+			if keepGrouped || fail.Error == antigravityNext("expired_login") {
+				return *fail
+			}
+		} else if sink == nil {
+			got := parseAntigravitySummary(body, now)
+			if got.Status == "ok" {
 				return got
 			}
-		} else if fail.ErrorCode == "unauthorized" || fail.Error == antigravityNext("expired_login") {
-			return *fail
+			if keepGrouped {
+				// The reply may contain no usable buckets during a transient
+				// upstream failure. Preserve the admitted snapshot and its time.
+				got.ErrorCode, got.Error = "parse_error", antigravityNext("upstream_changed")
+				return got
+			}
 		}
+		// First reads can still use GetUserStatus for older Hub builds.
+		// The doctor can explicitly request either or both response shapes.
 	}
 	b, fail := rpc("GetUserStatus", `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`)
 	if fail != nil {

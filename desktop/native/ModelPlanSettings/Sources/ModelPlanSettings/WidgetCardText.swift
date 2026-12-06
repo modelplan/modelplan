@@ -49,6 +49,7 @@ public enum WidgetCardText {
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
     public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")
+    /// D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, not used up.
     /// G3-136: why the widget is an empty ring. A tool without permission uses the shared cause table's sentence.
     public static let stillReading = SettingsText("Still reading", "正在读取")
     public static let noSubscriptions = SettingsText("No subscriptions yet", "还没有订阅")
