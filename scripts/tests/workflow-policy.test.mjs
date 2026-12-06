@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
-import { TRUSTED_MAC_U11_ROUTE, U11_QUEUE_GATE, u11QueueRouteProblems } from "../workflow-policy.mjs";
+import { TRUSTED_MAC_U11_ROUTE, TRUSTED_MAC_U11_TIMEOUT, U11_QUEUE_GATE, u11QueueRouteProblems } from "../workflow-policy.mjs";
 import { evaluate, evaluateRoute } from "./gh-expr.mjs";
 import { spawnSync } from "node:child_process";
 
@@ -270,8 +270,10 @@ test("the hosted GUI leg reports success with a notice instead of running (todo 
 test("native GUI gets 70 minutes, native-headless a temporary 90, and other trusted Mac jobs retain their limits", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const jobs = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))/gm)];
-  const limits = Object.fromEntries(jobs.map(([, name, body]) => [name, Number(/^    timeout-minutes: (\d+)$/m.exec(body)?.[1])]));
-  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-route": 2, "u11-native": 30, probe: 5, "gui-probe": 5 });
+  // D575 (owner 05:25Z): u11-native gets 60 minutes only on the owner pool (the same predicate as its runs-on), else 30.
+  const limits = Object.fromEntries(jobs.map(([, name, body]) => [name, name === "u11-native" && body.includes("\n    " + TRUSTED_MAC_U11_TIMEOUT + "\n") ? "60 owner / 30"
+    : Number(/^    timeout-minutes: (\d+)$/m.exec(body)?.[1])]));
+  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-route": 2, "u11-native": "60 owner / 30", probe: 5, "gui-probe": 5 });
   const xcodeSteps = text.match(/Select Xcode \(26\.6 17F113 on our Macs/g) || [];
   assert.equal(xcodeSteps.length, 2, "both Swift-building jobs pin Xcode 26.6");
   assert.match(text, /version == \(26, 6\) and build == "17F113"/);
@@ -1630,4 +1632,35 @@ test("D575 canary macrevc-1534-1/-2: the target group runs its own leg without m
   // The target expression is the same exact prefix match in both jobs.
   const target = "(github.event_name == 'merge_group' && vars.D575_CANARY != '' && startsWith(github.ref, format('refs/heads/gh-readonly-queue/main/pr-{0}-', vars.D575_CANARY)))";
   assert.ok(cond("mac-tail").includes("!" + target) && cond("native").includes(target));
+});
+
+test("D575 timeout: u11-native gets 60 minutes exactly when its runs-on selects the owner pool, 30 otherwise (owner 05:25Z)", () => {
+  const u11 = d575Job(d575Reusable(), "u11-native");
+  const tline = u11.split("\n").find((l) => /^    timeout-minutes:/.test(l));
+  assert.equal(tline.trim(), TRUSTED_MAC_U11_TIMEOUT);
+  const timeout = (ctx) => evaluate(/^    timeout-minutes: \$\{\{ (.*) \}\}$/.exec(tline)[1], ctx);
+  const line = d575Line();
+  const owner = (ctx) => JSON.stringify(evaluateRoute(line, ctx)) === JSON.stringify(D575_NONGUI);
+  const pr = { ...withGithub({ event_name: "pull_request", ref: "refs/pull/1/merge", event: { pull_request: { head: { repo: { full_name: "modelplan/modelplan" } }, user: { id: 11829005 }, draft: false } } }), needs: {} };
+  const cases = [trustedQueue(), withPool("hosted"), withPool(undefined), withPool("Owner"),
+    ...["failure", "cancelled", "skipped", ""].map((result) => trustedQueue({ needs: { "u11-route": { result, outputs: { pool: "owner" } } } })),
+    withGithub({ repository: "someone/modelplan" }), withGithub({ actor: "mallory", actor_id: "1" }), withGithub({ triggering_actor: "mallory" }),
+    withGithub({ event_name: "push", ref: "refs/heads/main" }), withGithub({ workflow_ref: "modelplan/modelplan/.github/workflows/desktop.yml@" + QUEUE_REF }),
+    withGithub({ ref: "refs/heads/main" }), withVars({ MAC_CI_RUNNER_V2: "hosted" }), trustedQueue({ inputs: { task: "u11-native", os: "macos-14" } }),
+    pr, { ...pr, vars: { ...pr.vars, MAC_CI_NONGUI: "enabled" } }];
+  let owners = 0;
+  for (const ctx of cases) {
+    const o = owner(ctx);
+    // The queue owner route alone gets 60; a PR on the owner Macs through MAC_CI_NONGUI keeps 30 (owner: PR legs stay 30).
+    const queueOwner = o && ctx.github.event_name === "merge_group";
+    assert.equal(timeout(ctx), queueOwner ? 60 : 30, JSON.stringify({ ev: ctx.github.event_name, needs: ctx.needs, o }));
+    owners += queueOwner ? 1 : 0;
+  }
+  // trustedQueue() and pool "Owner" (expression == ignores case; the route step only ever writes "owner" or "hosted").
+  assert.equal(owners, 2, "only the trusted queue cases select the owner pool");
+  assert.equal(TRUSTED_MAC_U11_TIMEOUT, "timeout-minutes: ${{ (" + U11_QUEUE_GATE + ") && 60 || 30 }}", "the same predicate as the owner branch of runs-on");
+  assert.ok(TRUSTED_MAC_U11_ROUTE.startsWith("runs-on: ${{ (" + U11_QUEUE_GATE + ") && fromJSON("));
+  // The policy refuses a timeout that reads the pool output alone.
+  const loose = d575Reusable().replace(TRUSTED_MAC_U11_TIMEOUT, "timeout-minutes: ${{ needs.u11-route.outputs.pool == 'owner' && 60 || 30 }}");
+  assert.ok(u11QueueRouteProblems(loose).length > 0);
 });

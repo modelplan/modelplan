@@ -207,6 +207,9 @@ fails closed: `u11-route` fails unless it emits `pool=owner`, the `u11-native` j
 `u11-native.yml` skips `mac-tail` for that group and runs its own leg (no wait for a later group's cover, no deferral).
 Every other group, and any value that is not a PR number, behaves exactly as without the variable.
 
+Timeout (owner 2026-12-06 05:25Z): `u11-native` gets 60 minutes when the same predicate as its owner `runs-on` branch holds
+(including `u11-route` success and `pool == 'owner'`), 30 minutes on hosted and for PR legs.
+
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no
 credentials, and a final step removes `.tmp` and `node_modules` whatever the result. The runner empties its
