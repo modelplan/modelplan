@@ -58,9 +58,13 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
   }
-  v.state = "fail";
+  // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
   const plan = current.find((j) => j.name === policy.planJob);
-  if (!plan || plan.conclusion !== "success") v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + " (MAIN_TRAIN off?)");
+  if (!plan || plan.conclusion !== "success") {
+    if (!legJobs.some((j) => j.started_at || j.runner_name)) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
+    v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
+  }
+  v.state = "fail";
   for (const leg of policy.legs) {
     const found = (jobs ?? []).filter((j) => j.name === leg.job);
     const mine = found.filter(attempt);

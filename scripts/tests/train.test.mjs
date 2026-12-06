@@ -92,7 +92,8 @@ test("canary: a missing owner class, a hosted measure-only pass, a superseded at
   // Attempt 2 is the run's current attempt: attempt 1's green jobs do not count.
   const r2 = run(A, { run_attempt: 2 });
   const old = jobs({ ...r2, run_attempt: 1 });
-  const superseded = trainVerdict({ run: r2, jobs: old, sha: A });
+  assert.notEqual(trainVerdict({ run: r2, jobs: old, sha: A }).state, "pass");
+  const superseded = trainVerdict({ run: r2, jobs: [jobs(r2)[0], ...old.slice(1)], sha: A });
   assert.equal(superseded.state, "fail");
   assert.ok(superseded.failed.every((f) => f.cls === "missing" && /superseded/.test(f.why)));
   const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { u11: {} , "u11-native": { conclusion: "failure" } })], sha: A });
@@ -102,7 +103,11 @@ test("canary: a missing owner class, a hosted measure-only pass, a superseded at
   assert.equal(trainVerdict({ run: r, jobs: jobs(r, { native: { status: "queued", conclusion: null, runner_name: "", runner_group_name: null } }), sha: A }).state, "fail");
   // A leg reported at another commit, a plan that did not run (switch off), a duplicate job: fail.
   assert.equal(trainVerdict({ run: r, jobs: jobs(r, { perf: { head_sha: B } }), sha: A }).state, "fail");
+  // A green leg next to a plan that did not succeed (impossible through needs:, so a forged or edited run): fail.
   assert.equal(trainVerdict({ run: r, jobs: jobs(r).map((j) => (j.name === "plan" ? { ...j, conclusion: "skipped" } : j)), sha: A }).state, "fail");
+  // Switch off (MAIN_TRAIN unset): the plan skipped and so did every leg. No train: void, no status.
+  const off = jobs(r).map((j) => (j.name === "plan" ? { ...j, conclusion: "skipped" } : { ...j, conclusion: "skipped", started_at: null, runner_name: "" }));
+  assert.equal(trainVerdict({ run: r, jobs: off, sha: A }).state, "void");
   const dup = jobs(r); dup.push({ ...dup[1] });
   assert.equal(trainVerdict({ run: r, jobs: dup, sha: A }).state, "fail");
 });
