@@ -80,6 +80,8 @@ async function pulseVerdict(page) {
     if(r.cancelled||state==='idle')return 'cancelled';
     return 'running';});
 }
+// The visible-state gate: the named pulse is still running, or ended on its own clock. Nothing else counts.
+function pulseVisible(verdict) {return verdict==='running'||verdict==='ran-out';}
 async function finishMotion(page) {
   await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));
 }
@@ -94,12 +96,13 @@ test('real WebKit callback counts stay zero; finite opacity motion stops on ever
     await sleep(250);
     // A starved CI runner can stretch the fixed 250 ms wait past the 480 ms motion. The pulse may then be gone from the list
     // only if it finished on its own clock; one that was cancelled (or never ran) is a failed gate at any observation time.
+    // A visible state is judged from the named pulse's own tracker in one evaluate (one tick, no second snapshot);
+    // document-wide animation lists are only used where nothing may be animating.
     const verdict=expected.length>0?await pulseVerdict(page):null;
     const actual=await page.evaluate(()=>({counts:{...window.__counts},animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
     expect(actual.counts).toEqual({requests:0,callbacks:0,timeouts:0,intervals:0});
-    // Ended on its own clock: gone from the list, or still listed as finished until a frame updates style.
-    const states=actual.animations.map(a=>a.playState),ranOut=verdict==='ran-out'&&states.every(state=>state==='finished');
-    expect(ranOut?'ran-out':states).toEqual(ranOut?'ran-out':expected);
+    if(expected.length>0)expect(pulseVisible(verdict)).toBe(true);
+    else expect(actual.animations.map(a=>a.playState)).toEqual([]);
     expect(await infiniteAnimations(page)).toEqual([]);
     evidence.push({state,currentTimeBefore:before,pulse:verdict,...actual});
   }
@@ -145,18 +148,35 @@ test('real WebKit callback counts stay zero; finite opacity motion stops on ever
   await writeFile(path,JSON.stringify({profile:'headless WebKit; document.hidden controlled by test',scenarios:evidence},null,2));
   await info.attach('callback-counts',{path,contentType:'application/json'});
 });
-// Negative control for the gate above: a pulse that ends on its own clock passes even when it is observed late, a pulse
-// cancelled before its deadline fails, and it fails when it is observed after the deadline too.
-for(const [name,cancel,wait,expected] of [
-  ['finished on its own clock, observed after its deadline',false,700,'ran-out'],
-  ['cancelled before its deadline, observed at once',true,0,'cancelled'],
-  ['cancelled before its deadline, observed after the deadline',true,700,'cancelled'],
+// Negative control for the gate above, with and without an unrelated animation running in the document: a pulse that
+// ends on its own clock passes even when observed late, a pulse cancelled before its deadline fails at any observation
+// time, and an unrelated running animation never vouches for a cancelled pulse.
+for(const [name,cancel,wait,unrelated,expected] of [
+  ['finished on its own clock, observed after its deadline',false,700,false,'ran-out'],
+  ['finished on its own clock, unrelated animation still running',false,700,true,'ran-out'],
+  ['cancelled before its deadline, observed at once',true,0,false,'cancelled'],
+  ['cancelled before its deadline, observed after the deadline',true,700,false,'cancelled'],
+  ['cancelled before its deadline, unrelated animation still running',true,0,true,'cancelled'],
+  ['cancelled before its deadline, unrelated animation running, observed after the deadline',true,700,true,'cancelled'],
 ])test('pulse verdict: '+name,async({page})=>{
   const {send}=await open(page);await trackPulse(page);await display(page,send);
   await page.waitForFunction(()=>window.__pulse);
+  if(unrelated)await page.evaluate(()=>{window.__other=document.body.animate([{opacity:1},{opacity:0.99}],{duration:60000});});
   if(cancel)await page.evaluate(()=>window.__pulse.animation.cancel());
   if(wait)await sleep(wait);
-  expect(await pulseVerdict(page)).toBe(expected);
+  const verdict=await pulseVerdict(page);
+  expect(verdict).toBe(expected);
+  expect(pulseVisible(verdict)).toBe(!cancel);
+  // The old document-wide read would call this state fine; the unrelated animation is the reason it must not be used.
+  if(unrelated)expect(await page.evaluate(()=>document.getAnimations().map(a=>a.playState))).toContain('running');
+});
+// Natural completion between two reads: the verdict is one read of the pulse's own tracker, so a pulse that finishes
+// after a first look still reads as ran-out at the second.
+test('pulse verdict: natural finish between two reads passes',async({page})=>{
+  const {send}=await open(page);await trackPulse(page);await display(page,send);
+  await page.waitForFunction(()=>window.__pulse);
+  const first=await pulseVerdict(page);await sleep(700);const second=await pulseVerdict(page);
+  expect(pulseVisible(first)).toBe(true);expect(second).toBe('ran-out');expect(pulseVisible(second)).toBe(true);
 });
 test('computed animation iteration counts reject infinity, including pseudo-elements',async({page})=>{
   const {send}=await open(page);await display(page,send);
