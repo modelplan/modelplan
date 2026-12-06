@@ -4,7 +4,8 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -254,6 +255,16 @@ test("every owner-Mac route that is not a GUI task needs modelplan-mac-nongui, s
   assert.equal(pins.size, 1, [...pins].join(" "));
 });
 
+test("the hosted GUI leg reports success with a notice instead of running (todo hosted-gui-hang)", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const step = text.split("- name: App integration tests, GUI leg")[1].split("- name: Dock native resource")[0];
+  const guard = step.indexOf('if [ "$LEG" = hosted-gui ]; then');
+  assert.ok(guard > 0 && guard < step.indexOf("swift build"), "the hosted-gui guard precedes the build and test run");
+  assert.match(step, /hosted GUI leg disabled: 0\/386 green, hang under investigation \(todo hosted-gui-hang\)/);
+  assert.match(step.slice(guard, step.indexOf("swift build")), /exit 0/);
+  assert.doesNotMatch(step.slice(guard, step.indexOf("swift build")), /exit 1/, "never a failure");
+});
+
 test("native GUI gets 70 minutes, native-headless a temporary 90, and other trusted Mac jobs retain their limits", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const jobs = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))/gm)];
@@ -335,7 +346,7 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
   assert.match(resolver, /grep -qx "\$head"/, "the merge must contain the PR's current head");
   for (const name of ["app", "shell", "native-partition", "cockpit-pins", "app-smoke"]) {
     const body = job(name);
-    assert.match(body, /needs: \[queue-scope, pr-ref(?:, pr-scope)?\]/, `${name} needs pr-ref`);
+    assert.match(body, /needs: \[queue-scope, pr-ref(?:, pr-scope)?(?:, gui-defer)?\]/, `${name} needs pr-ref`);
     assert.match(body, /if: \$\{\{ !cancelled\(\) && \(!inputs\.pr \|\| needs\.pr-ref\.result == 'success'\) && /, `${name} never falls back to the dispatched ref`);
     assert.match(body, /- uses: actions\/checkout@v4\n        with:\n(?:          .*\n)*?          ref: \$\{\{ inputs\.pr && needs\.pr-ref\.outputs\.sha \|\| /, `${name} checks out the merge`);
   }
@@ -1124,7 +1135,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["f8b0dbc4795720ef51dcb86638c6156305ebbaa9"]);
+  assert.deepEqual([...pins], ["4deed09e82cbd57cdf864ff917735b237cfa6822"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1136,4 +1147,238 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.equal(evalTerm("merge_group", "skipped", ""), false);
   assert.equal(evalTerm("workflow_dispatch", "skipped", ""), true, "dispatch, PR GUI leg (D481) and nightly unchanged");
   assert.equal(evalTerm("schedule", "skipped", ""), true);
+});
+
+test("workflow policy: merge-gates.yml is the only route to the gates runner, on main's definition", () => {
+  const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
+  assert.deepEqual(mergeGatesProblems(text), []);
+  assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0, "another file cannot use the route");
+  // Default is the owner runner; the switch and a non-main ref both fall back to hosted.
+  assert.ok(MERGE_GATES_ROUTE.includes("vars.MERGE_GATES_RUNNER != 'hosted'") && MERGE_GATES_ROUTE.includes("github.ref == 'refs/heads/main'"));
+  assert.ok(MERGE_GATES_ROUTE.includes('"modelplan-gates"') && MERGE_GATES_ROUTE.endsWith("|| 'ubuntu-latest' }}"));
+  const variants = [
+    text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),
+    text.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n"),
+    text.replace("github.ref == 'refs/heads/main' && ", ""),
+    text.replace("vars.MERGE_GATES_RUNNER != 'hosted'", "true"),
+    text.replace("persist-credentials: false", "persist-credentials: true"),
+    text + "  second:\n    " + MERGE_GATES_ROUTE + "\n",
+    text.replace("GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
+    text.replace("    environment: merge-gates\n", ""),
+    text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
+    text.replace("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", "actions/create-github-app-token@v3"),
+    // macrevb-1501-1: the minted token must not be rendered into a script or read by any other step
+    text.replace(`run: 'echo "merge-gates token source - modelplan-gates App"'`, 'run: echo "${{ steps.gates_app.outputs.token }}"'),
+    text.replace("if: ${{ steps.gates_app.outcome == 'success' }}", "if: ${{ steps.gates_app.outputs.token != '' }}"),
+  ];
+  for (const v of variants) assert.ok(workflowProblems(v, MERGE_GATES_PATH).length > 0, v.slice(0, 60));
+  assert.match(text, /actions\/create-github-app-token@[0-9a-f]{40}/);
+  assert.match(text, /GITHUB_TOKEN: \$\{\{ steps\.gates_app\.outputs\.token \|\| github\.token \}\}/, "falls back to github.token");
+});
+
+
+test("merge gate runner policy rejects reserved labels and structural bypasses", { skip: !HAVE_YAML }, () => {
+  const other = ".github/workflows/other.yml";
+  for (const route of ["modelplan-gates", "[self-hosted, Linux, modelplan-gates]", "\n      - self-hosted\n      - modelplan-gates", "MODELPLAN-GATES", '"modelplan-gat\\u0065s"']) {
+    const text = `name: probe\non: push\njobs:\n  test:\n    runs-on: ${route}\n    steps:\n      - run: echo ok\n`;
+    assert.ok(workflowProblems(text, other).some((x) => /gates runner label|self-hosted/.test(x)), route);
+  }
+  const escapedKey = 'on: push\njobs:\n  test:\n    "runs\\u002don": modelplan-gates\n';
+  assert.ok(workflowProblems(escapedKey, other).some((x) => x.includes("gates runner label")));
+  const matrix = `on: push\njobs:\n  test:\n    runs-on: \${{ matrix.runner }}\n    strategy:\n      matrix:\n        runner: [ubuntu-latest, modelplan-gates]\n    steps:\n      - run: echo ok\n`;
+  assert.ok(workflowProblems(matrix, other).some((x) => x.includes("gates runner label")));
+  const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
+  const cases = [
+    [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],
+    [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('}}', secrets.EXAMPLE) }}"), "may not use secrets"],
+    [text.replace("\njobs:\n", "\njobs:\n  reuse:\n    uses: ./.github/workflows/other.yml\n    secrets: inherit\n"), "may not use secrets"],
+    [text.replace("          persist-credentials: false\n", "").replace("      - run: node scripts/merge-gates/evaluate.mjs", "      - name: unrelated\n        run: echo ok\n        with:\n          persist-credentials: false\n      - run: node scripts/merge-gates/evaluate.mjs"), "on that checkout"],
+    [text.replace("persist-credentials: false", "persist-credentials: true"), "on that checkout"],
+  ];
+  for (const [fixture, expected] of cases) assert.ok(workflowProblems(fixture, MERGE_GATES_PATH).some((x) => x.includes(expected)), expected);
+});
+
+test("D547: a trusted-mac caller with the literal ubuntu-latest is Linux-only; an output or expression can never supply the runner (macrev2-1467-5)", async () => {
+  const { draftGuardProblems, runsOnProblems } = await import("../workflow-policy.mjs");
+  const caller = (os) => `name: x\non:\n  pull_request:\n  workflow_dispatch:\njobs:\n  j:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822\n    with:\n      task: t\n      os: ${os}\n`;
+  assert.deepEqual(draftGuardProblems(caller("ubuntu-latest")), [], "literal Linux caller");
+  assert.equal(draftGuardProblems(caller("macos-15")).length, 1, "macOS caller needs the draft guard");
+  assert.equal(draftGuardProblems(caller("${{ matrix.os }}")).length, 1, "a matrix value stays a macOS job");
+  assert.equal(draftGuardProblems(caller("${{ needs.mac-tail.outputs.os }}")).length, 1, "an output stays a macOS job");
+  // A job output can never become the runner label: only literal arrays selected by github.event_name resolve statically.
+  const doc = (os) => ({ jobs: { j: { "runs-on": "${{ matrix.os }}", strategy: { matrix: { os } } } } });
+  assert.deepEqual(runsOnProblems(doc("${{ fromJSON(github.event_name != 'pull_request' && '[\"ubuntu-latest\",\"macos-latest\"]' || '[\"ubuntu-latest\"]') }}"), "x.yml"), [], "literal two-array selector");
+  for (const bad of ["${{ needs.mac-tail.outputs.os }}", "${{ fromJSON(needs.mac-tail.outputs.mac == 'true' && needs.mac-tail.outputs.os || 'ubuntu-latest') }}",
+    "${{ needs.mac-tail.outputs.mac == 'true' && '[\"macos-15\"]' || '[\"ubuntu-latest\"]' }}"])
+    assert.notEqual(runsOnProblems(doc(bad), "x.yml").length, 0, bad);
+});
+
+// CI hang review 2026-12-04: swift test / xcodebuild test steps in macOS jobs need their own timeout-minutes.
+const stepsDoc = (extra, runsOn = "macos-15") => ({ jobs: { a: { "runs-on": runsOn, steps: [{ name: "Tests", run: "swift test --package-path x", ...extra }] } } });
+
+test("a swift test step in a macOS job needs timeout-minutes", () => {
+  assert.equal(stepTimeoutProblems(stepsDoc({}), "w.yml").length, 1);
+  assert.deepEqual(stepTimeoutProblems(stepsDoc({ "timeout-minutes": 15 }), "w.yml"), []);
+  assert.equal(stepTimeoutProblems({ jobs: { a: { "runs-on": "self-hosted", strategy: { matrix: { os: ["macos-latest"] } }, steps: [{ name: "T", run: "xcodebuild -scheme X test" }] } } }, "w.yml").length, 1);
+});
+
+test("a continued xcodebuild or swift test command is seen (macrevc-1485-2)", () => {
+  const doc = (run, extra = {}) => ({ jobs: { a: { "runs-on": "macos-15", steps: [{ name: "T", run, ...extra }] } } });
+  const continued = "xcodebuild -scheme X \\\n  -destination 'platform=macOS' \\\n  test";
+  assert.equal(stepTimeoutProblems(doc(continued), "w.yml").length, 1, "multiline xcodebuild test without a timeout is rejected");
+  assert.deepEqual(stepTimeoutProblems(doc(continued, { "timeout-minutes": 10 }), "w.yml"), [], "the same step with a timeout passes");
+  assert.equal(stepTimeoutProblems(doc("swift \\\n  test --jobs 2"), "w.yml").length, 1);
+  assert.deepEqual(stepTimeoutProblems(doc("xcodebuild -scheme X \\\n  build"), "w.yml"), [], "build-only stays green");
+  assert.deepEqual(stepTimeoutProblems(doc("xcodebuild -scheme X build-for-testing"), "w.yml"), [], "build-for-testing is a build");
+  // through the real YAML parser
+  const parsed = parseWorkflowYaml("jobs:\n  a:\n    runs-on: macos-15\n    steps:\n      - name: T\n        run: |\n          xcodebuild -scheme X \\\n            test\n");
+  if (parsed.doc) assert.equal(stepTimeoutProblems(parsed.doc, "w.yml").length, 1);
+});
+
+test("swift test list, build-only steps and non-macOS jobs are not flagged", () => {
+  const doc = { jobs: { a: { "runs-on": "macos-15", steps: [{ run: "swift test list --skip-build" }, { run: "swift build --build-tests" }] }, b: { "runs-on": "ubuntu-24.04", steps: [{ run: "swift test" }] } } };
+  assert.deepEqual(stepTimeoutProblems(doc, "w.yml"), []);
+});
+
+test("the baseline spares only the unchanged step of its own job; copies and edits need a timeout (macrevc-1485-3)", () => {
+  const baseline = { "w.yml::a::Tests": stepRunHash("swift test --package-path x") };
+  assert.deepEqual(stepTimeoutProblems(stepsDoc({}), "w.yml", baseline), [], "the original passes");
+  assert.equal(stepTimeoutProblems(stepsDoc({ run: "swift test --package-path x --jobs 2" }), "w.yml", baseline).length, 1, "edited run text");
+  assert.equal(stepTimeoutProblems(stepsDoc({ name: "New tests" }), "w.yml", baseline).length, 1, "new name");
+  const step = { name: "Tests", run: "swift test --package-path x" };
+  const copiedJob = { jobs: { a: { "runs-on": "macos-15", steps: [step] }, b: { "runs-on": "macos-15", steps: [{ ...step }] } } };
+  const jobProblems = stepTimeoutProblems(copiedJob, "w.yml", baseline);
+  assert.equal(jobProblems.length, 1, "an exact copy in a new job needs its own timeout");
+  assert.match(jobProblems[0], /job b/);
+  const twice = { jobs: { a: { "runs-on": "macos-15", steps: [step, { ...step }] } } };
+  assert.equal(stepTimeoutProblems(twice, "w.yml", baseline).length, 1, "a second copy in the same job too");
+});
+
+test("the repository baseline matches the workflows: every listed step still exists unchanged", () => {
+  const baseline = JSON.parse(fs.readFileSync(new URL("../step-timeout-baseline.json", import.meta.url), "utf8"));
+  const found = new Map();
+  for (const f of fs.readdirSync(new URL("../../.github/workflows/", import.meta.url)).filter((x) => /\.ya?ml$/.test(x))) {
+    const parsed = parseWorkflowYaml(fs.readFileSync(new URL(`../../.github/workflows/${f}`, import.meta.url), "utf8"));
+    if (!parsed.doc) return;
+    for (const s of stepsNeedingTimeout(parsed.doc, `.github/workflows/${f}`)) found.set(s.key, s.hash);
+  }
+  assert.deepEqual(Object.fromEntries(found), baseline, "no stale entries, no unlisted step without a timeout");
+});
+
+test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports a hang as infrastructure", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  if (!parsed.doc) return;
+  const steps = parsed.doc.jobs.native.steps;
+  const step = steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
+  assert.match(String(step["timeout-minutes"]), /native.*45.*15/);
+  assert.match(step.env.GUI_STEP_BUDGET_S, /2700.*900/);
+  assert.match(step.run, /deadline=\$\(\(GUI_STEP_BUDGET_S - 90 - SECONDS\)\)/, "derived from the budget");
+  assert.doesNotMatch(step.run, /deadline=120/, "no fixed floor that can outlast the Actions budget");
+  assert.match(step.run, /gui-watchdog\.pl "\$deadline" "\$@"/, "the watchdog stops the whole process group");
+  for (const cmd of ['guarded "build"', 'guarded "test listing"', 'guarded "test run"']) assert.ok(step.run.includes(cmd), `${cmd} runs under the watchdog`);
+  assert.doesNotMatch(step.run.replace(/guarded\(\)[\s\S]*?\n        }\n/, ""), /^\s*swift (build|test)/m, "no swift command of the step runs outside the watchdog");
+  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung in its \$label and was stopped after/);
+  assert.match(step.run, /GUI_LEG_HANG=the \$LEG GUI leg hung before its \$label started/, "a spent budget is reported before a command that cannot finish");
+  assert.doesNotMatch(step.run.slice(step.run.indexOf("guarded() {"), step.run.indexOf('guarded "build"')), /::error|exit 1/, "the GUI step itself never fails for a hang: the log upload and the report step follow");
+  const report = steps.find((s) => /^Infrastructure: GUI leg hang/.test(s.name));
+  assert.ok(steps.indexOf(report) > steps.indexOf(step) + 1, "the report comes after the log upload");
+  assert.match(report.if, /!cancelled\(\)/);
+  assert.match(report.run, /::error title=infrastructure: GUI leg hang::infrastructure: \$GUI_LEG_HANG/);
+  assert.match(report.run, /exit 1/);
+  assert.deepEqual(stepTimeoutProblems(parsed.doc, ".github/workflows/trusted-mac.yml", {}).filter((p) => /GUI leg/.test(p)), []);
+  const upload = steps[steps.indexOf(step) + 1];
+  assert.equal(upload.uses, "actions/upload-artifact@v4");
+  assert.match(upload.if, /!cancelled\(\)/);
+  assert.match(upload.with.path, /app-integration-\*\.log/, "the GUI test log is uploaded even after a failure");
+});
+
+test("the repository manifest disables the hosted GUI leg exactly as the workflow skips it", () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const skipped = text.includes('if [ "$LEG" = hosted-gui ]; then');
+  assert.equal(manifest.hostedGuiLeg === "disabled", skipped, "the workflow skip and the manifest switch go together, so the owner leg carries the whole GUI share");
+});
+
+// Replay of the real step script with stub swift/python3 (macrevc-1485-1/-4): the hang paths end cleanly with GUI_LEG_HANG
+// recorded (the next steps upload the log and report the infrastructure failure), a real test failure keeps its own status.
+function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", swiftList = "exit 0", minRun }) {
+  const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8"));
+  if (!parsed.doc) return null;
+  const step = parsed.doc.jobs.native.steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gui-step-"));
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "swift"), `#!/bin/bash\nif [ "$1" = build ]; then echo "Compiling"; ${swiftBuild}; fi\nif [ "$1" = test ] && [ "$2" = list ]; then echo "Mod.Cls/testA"; ${swiftList}; fi\nif [ "$1" = test ] && [ "$2" != list ]; then echo "Test Case started"; ${swiftTest}; fi\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "python3"), `#!/bin/bash\nif [ "$2" = plan ]; then for a in "$@"; do [ "$prev" = --args ] && echo --skip > "$a"; prev=$a; done; fi\nif [ "$2" = verify ]; then echo verified >> ${dir}/calls; fi\nexit 0\n`, { mode: 0o755 });
+    const script = path.join(dir, "step.sh");
+    fs.writeFileSync(script, step.run);
+    fs.writeFileSync(path.join(dir, "env"), "");
+    const root = new URL("../../", import.meta.url).pathname;
+    const started = Date.now();
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", script], {
+      cwd: root, encoding: "utf8", timeout: 60000,
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_STEP_SUMMARY: path.join(dir, "summary"), LEG: "owner-gui", GUI_ONLY: "full", GUI_STEP_BUDGET_S: String(budget), ...(minRun ? { GUI_MIN_RUN_S: String(minRun) } : {}) },
+    });
+    const calls = fs.existsSync(path.join(dir, "calls")) ? fs.readFileSync(path.join(dir, "calls"), "utf8") : "";
+    return { status: r.status, out: r.stdout + r.stderr, env: fs.readFileSync(path.join(dir, "env"), "utf8"), calls, seconds: (Date.now() - started) / 1000,
+      log: fs.existsSync(path.join(dir, "app-integration-owner-gui.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.log"), "utf8") : "",
+      prep: fs.existsSync(path.join(dir, "app-integration-owner-gui.prep.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.prep.log"), "utf8") : "" };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("replay: a hung test run ends the step cleanly with the hang recorded and the log kept, long before the Actions budget", () => {
+  const r = replayGuiStep({ budget: 100, swiftTest: "sleep 300", minRun: 1 });
+  if (!r) return;
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its test run and was stopped after \d+s/m);
+  assert.match(r.log, /Test Case started/, "the log up to the hang is kept");
+  assert.equal(r.calls, "", "the share check is not run on a hung leg");
+  assert.ok(r.seconds < 30, `stopped at the derived deadline, took ${r.seconds}s`);
+});
+
+test("replay: a late start with almost no budget left is reported up front instead of running a test that cannot finish", () => {
+  const r = replayGuiStep({ budget: 95, swiftTest: "sleep 300" });
+  if (!r) return;
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung before its build started/m);
+  assert.doesNotMatch(r.log, /Test Case started/);
+});
+
+test("replay controls: a real test failure keeps its status and records no hang; a pass runs the share check", () => {
+  const failed = replayGuiStep({ budget: 600, swiftTest: "exit 1" });
+  if (!failed) return;
+  assert.equal(failed.status, 1, failed.out);
+  assert.equal(failed.env, "");
+  const passed = replayGuiStep({ budget: 600, swiftTest: "exit 0" });
+  assert.equal(passed.status, 0, passed.out);
+  assert.equal(passed.env, "");
+  assert.match(passed.calls, /verified/);
+});
+
+test("replay: a hung build or a hung test listing is stopped at the derived deadline with its output kept (macrevc-1485-1)", () => {
+  const build = replayGuiStep({ budget: 100, swiftBuild: "sleep 300", minRun: 1 });
+  if (!build) return;
+  assert.equal(build.status, 0, build.out);
+  assert.match(build.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its build and was stopped after \d+s/m);
+  assert.match(build.prep, /Compiling/, "the build output up to the hang is kept for the artifact");
+  assert.equal(build.log, "", "no tests started");
+  assert.ok(build.seconds < 30, `took ${build.seconds}s`);
+  const list = replayGuiStep({ budget: 100, swiftList: "sleep 300", minRun: 1 });
+  assert.equal(list.status, 0, list.out);
+  assert.match(list.env, /^GUI_LEG_HANG=the owner-gui GUI leg hung in its test listing and was stopped after \d+s/m);
+  assert.equal(list.calls, "");
+  assert.ok(list.seconds < 30, `took ${list.seconds}s`);
+});
+
+test("replay controls: a failing build keeps its status, no hang is recorded", () => {
+  const r = replayGuiStep({ budget: 600, swiftBuild: "exit 2" });
+  if (!r) return;
+  assert.equal(r.status, 2, r.out);
+  assert.equal(r.env, "");
 });

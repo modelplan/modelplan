@@ -13,6 +13,8 @@ import AppKit
         var keyboardMoved: (String) -> Void = { _ in }
         var resetOrder: () -> Void = {}
         var fix: (SubscriptionRow) -> Void = { _ in }
+        /// b8-owner-38: the row's second choice, the manual key entry (D90), when its fix offers one.
+        var addKey: (SubscriptionRow) -> Void = { _ in }
         var add: (String) -> Void = { _ in }
         var toggleNotInstalled: () -> Void = {}
     }
@@ -73,6 +75,10 @@ import AppKit
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
+    /// b8-owner-55: scroll a section heading or control into view by its accessibility identifier.
+    func scrollToIdentifier(_ id: String) {
+        if let view = arrangedSubviews.first(where: { $0.accessibilityIdentifier() == id }) { view.scrollToVisible(view.bounds) }
+    }
     /// Scroll the row into view (after the host showed the pane).
     func scrollToRow(_ id: String) { if let view = rowViews[id] { view.scrollToVisible(view.bounds) } }
     /// Put the keyboard selection back on a row after the host redrew the list (a ⌥↑ / ⌥↓ move rebuilds every row).
@@ -190,6 +196,11 @@ import AppKit
         wrappingLabels.append(status)
         var statusViews: [NSView] = [status]
         if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
+        if fix != nil, row.fix?.alternateKey == true {
+            // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
+            let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
+            SettingsGrid.styleAsLink(key); statusViews.append(key)
+        }
         let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
         column.addArrangedSubview(statusLine)
         statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true

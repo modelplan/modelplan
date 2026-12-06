@@ -9,6 +9,7 @@ import {memberColours} from './session-binding.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {exact,record} from './schema.js';
 import {newsLive} from './news-clock.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
 
 export interface CalendarSub {readonly abbr:string;readonly colour:string;readonly name:{readonly en:string;readonly zh:string}}
 /** A published peak window; `to` is null when the publication shows no end inside its horizon. */
@@ -137,7 +138,7 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
   spans.push({sub,kind:'cards',from:now,to:facts.expiries[0]??null,count:facts.count});
  });
  // Announced (or confirmed) public resets for the user's rows, still current.
- for(const e of data.details?.resetEvents??[]){
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // A plan-scoped announcement belongs to that plan's subscription only (as the alert list and the key dot join it).
   const found=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id))),sub=found<0?null:found;
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);

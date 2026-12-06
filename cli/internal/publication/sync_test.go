@@ -532,6 +532,57 @@ func TestFailedSyncFromAnotherBaseKeepsVerifiedPublication(t *testing.T) {
 	}
 }
 
+// macrev2-1471-1: a failing source B keeps its own attempt and backoff beside A's verified publication, A's
+// schedule is untouched, and B's retry deadline holds on every later look (what a state-change wake does).
+func TestFailedSyncFromAnotherBaseKeepsOwnScheduleApart(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publish(f, "first", 50, false)
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	a, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Now = func() time.Time { return clock }
+	a.Jitter = func() time.Duration { return 0 }
+	if _, err := a.Sync(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.State()
+	clock = clock.Add(time.Minute)
+	b, err := New("http://127.0.0.1:1", st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Now = func() time.Time { return clock }
+	b.Jitter = func() time.Duration { return 0 }
+	if _, err := b.Sync(context.Background(), false); err == nil {
+		t.Fatal("unreachable base synced")
+	}
+	after, _ := st.State()
+	if !after.LastAttemptAt.Equal(before.LastAttemptAt) || !after.NextCheckAt.Equal(before.NextCheckAt) || after.Failures != before.Failures || after.Base != a.Base {
+		t.Fatalf("B's failure changed A's schedule: before %+v after %+v", before, after)
+	}
+	own := StateFor(after, b.Base)
+	if own.Failures != 1 || !own.LastAttemptAt.Equal(clock) || !own.NextCheckAt.After(clock) {
+		t.Fatalf("B's own attempt and backoff were not kept: %+v", own)
+	}
+	if got := StateFor(after, a.Base); !got.NextCheckAt.Equal(before.NextCheckAt) {
+		t.Fatalf("A lost its deadline: %+v", got)
+	}
+	// A second look before B's deadline makes no attempt.
+	res, err := b.Sync(context.Background(), false)
+	if err != nil || !res.Skipped {
+		t.Fatalf("B retried before its backoff: skipped=%v err=%v", res.Skipped, err)
+	}
+}
+
 func resetsJSON(f *fakeServer) string {
 	if f.resets == "" {
 		return "[]"

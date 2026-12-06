@@ -11,6 +11,9 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 
 ## Source, data, visual and license changes
 
+PR-body rules (Reference:, Ported from:, Deviations:, Decisions:/Supersedes:, Scenarios:) have one source, the code the merge gate runs. Write the PR body to `.pr-body.md` (gitignored) or set `PR_BODY_FILE`, then `node scripts/check-pr-body.mjs --body-file <file> [--base origin/main]` prints each problem with the exact fix.
+`node scripts/preflight.mjs` runs it when a body file exists and fails on errors; without one it prints a one-line reminder. Do not copy rules into scripts or docs; extend `bodyVerdict` in `scripts/merge-gates/rules.mjs`.
+
 Before adding/exporting source, changing a dependency or license, editing visual assets, or changing a workflow, read [docs/source-policy.md](docs/source-policy.md). Run `node scripts/check-source-policy.mjs` before pushing. In reader, detection, widget/Dock, menu-bar and native-shell areas (scripts/merge-gates/reference-map.json; each carries its own AGENTS.md), also run `node scripts/merge-gates/check-reference.mjs --diff origin/main --body <file with the PR body>` so the PR names the reference app it follows. The root MIT license covers its declared software scope; per-file data and third-party notices govern their own material.
 
 Public clients render published verdicts. Method explanations and source weights stay public. Production scoring/recommendation implementation, full calibration records and model entry/exit automation stay private. Do not export these, client-specific scorers, raw benchmark fixtures or collection/review/publishing/deployment machinery here.

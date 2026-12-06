@@ -558,14 +558,14 @@ extension CommunityCockpitEntryTests {
             XCTAssertEqual(painted["root"]!, 905, accuracy: 0.5, "\(name): the full root")
             // The whole canvas, root plus the flame reserve, is laid out at 636 CSS px and fits the window.
             XCTAssertEqual(painted["width"]!, 636, accuracy: 1, name)
-            XCTAssertEqual(painted["height"]!, 1017, accuracy: 1, name)
+            XCTAssertEqual(painted["height"]!, 905 + Double(CockpitShellLayout.baseReserve), accuracy: 1, name) // 1033: root plus the 128 px flame reserve (#1432)
             // Whole-point window frames (fit rounds up) leave under 1 pt of transparent slack below the page: up to 1/scale CSS px.
             let reserve = painted["height"]! - painted["rootBottom"]!
-            XCTAssertGreaterThanOrEqual(reserve, 111, "\(name): the whole flame reserve is inside the window")
-            XCTAssertLessThanOrEqual(reserve, 112 + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
+            XCTAssertGreaterThanOrEqual(reserve, Double(CockpitShellLayout.baseReserve) - 1, "\(name): the whole flame reserve is inside the window")
+            XCTAssertLessThanOrEqual(reserve, Double(CockpitShellLayout.baseReserve) + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
             // The window server places borderless panels on whole points.
             XCTAssertEqual(window.frame.width, 636 * scale, accuracy: 1, name)
-            XCTAssertEqual(window.frame.height, 1017 * scale, accuracy: 1, name)
+            XCTAssertEqual(window.frame.height, (905 + CockpitShellLayout.baseReserve) * scale, accuracy: 1, name)
             // Placement on the requested screen (the hosted runner's real display is smaller, so the window
             // server may move the panel; its size is what the test can hold it to).
             XCTAssertEqual(layout.frame.maxY, usable.maxY - CockpitShellLayout.menuBarGap, accuracy: 1e-6, name)

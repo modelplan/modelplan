@@ -66,7 +66,7 @@ test('a cleared page hidden and shown again waits the same grace, a quick displa
  expect(await visibility(c,false,gen(43))).toBe(true);await frames(page,1000);
  expect(await visibility(c,true,gen(43))).toBe(true);
  expect(await c.receive(c.send('display',{...gen(43),data:empty()}))).toBe(true);
- await expect(page.locator('.ec-empty-open')).toBeVisible();
+ await expect(page.locator('.ck-eng .ec-empty-title')).toBeVisible();
  expect(await opacity(page)).toBe(1);
  // A clear on a page that already shows a display has no show race: the line is visible at once and runs no animation.
  expect(await c.receive(c.send('clear',gen(44)))).toBe(true);
