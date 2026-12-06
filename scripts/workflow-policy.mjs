@@ -225,7 +225,9 @@ export function requiresMainGate(cond) {
 export function reviewerCredentialProblems(text, path = "") {
   const problems = new Set();
   const dec = decodedVariant(text);
-  if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => /REVIEWER_APP_|create-github-app-token/i.test(t)))
+  // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
+  const credRe = path === MERGE_GATES_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => credRe.test(t)))
     problems.add("the reviewer App credentials outside pr-review-sol.yml");
   let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
   const parsed = /environment/i.test(dec) ? parseWorkflowYaml(text) : null;
