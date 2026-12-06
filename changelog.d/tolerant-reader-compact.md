@@ -1,0 +1,1 @@
+The publication reader now also accepts calendar events without `uid` (derived as `id@modelplan.ai`) and a compact `service-table-v1` form of `registry.catalog.services`, decoding both to today's records; the published shapes are unchanged.
