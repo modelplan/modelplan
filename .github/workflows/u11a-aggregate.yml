@@ -63,12 +63,13 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
       # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
-      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Keep the step names.
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
       - name: "Queue scope decision: run=true"
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: echo "scope decision run=true - the jobs behind it run on this group commit"
       - name: "Queue scope decision: run=false"
-        if: ${{ steps.scope.outputs.run != 'true' }}
+        if: ${{ steps.scope.outputs.run == 'false' }}
         run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
   synthetic-samples:

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
+import * as Hs from "../merge-gates/hosted.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -448,7 +449,7 @@ test("desktop.yml queue-scope: train mode turns every macOS and GUI selection of
 
 // Runs one workflow's real scope step (job `job`, step id `id`) in a scratch repo and returns its outputs and the decision steps the
 // job then records (each "Queue scope decision" step's `if` evaluated against those outputs).
-function realScope(path, job, id, commits, { base = "parent" } = {}) {
+function realScope(path, job, id, commits, { base = "parent", dropOutputs = [] } = {}) {
   const text = wfText(path);
   const block = text.slice(text.indexOf(`\n  ${job}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
   const step = block.split(`\n      - id: ${id}\n`)[1];
@@ -473,13 +474,14 @@ function realScope(path, job, id, commits, { base = "parent" } = {}) {
   const out = join(repo, "out.txt"); writeFileSync(out, "");
   const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
-  const outputs = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("=")));
+  const outputs = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("=")).filter(([k]) => !dropOutputs.includes(k)));
   const steps = [];
-  for (const m of block.matchAll(/- name: "(Queue scope decision: ([a-z]+)=(true|false))"\n {8}if: \$\{\{ steps\.([a-z]+)\.outputs\.([a-z]+) (==|!=) 'true' \}\}/g)) {
+  for (const m of block.matchAll(/- name: "(Queue scope decision: ([a-z]+)=(true|false))"\n {8}if: \$\{\{ steps\.([a-z]+)\.outputs\.([a-z]+) == '(true|false)' \}\}/g)) {
     assert.equal(m[4], id, `${path}: decision step reads its scope step`);
     assert.equal(m[2], m[5], `${path}: decision step names its output`);
-    const val = outputs[m[5]] === "true";
-    if (m[6] === "==" ? val : !val) steps.push({ name: m[1], conclusion: "success" });
+    assert.equal(m[3], m[6], `${path}: the ${m[3]} record fires only on an explicit ${m[3]}`);
+    // GitHub's == ignores case; an absent output is '' and matches neither record.
+    if (String(outputs[m[5]] ?? "").toLowerCase() === m[6]) steps.push({ name: m[1], conclusion: "success" });
   }
   return { outputs, steps };
 }
@@ -509,7 +511,78 @@ test("every scope job behind a TRAIN_LINUX gate records each output it decides, 
     const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
     const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];
     assert.ok(id, `${e.workflow} ${e.gate.scope}: job output ${e.gate.out}`);
-    for (const [v, op] of [[true, "=="], [false, "!="]])
-      assert.ok(block.includes(`- name: "${Q.SCOPE_DECISION(e.gate.out, v)}"\n        if: \${{ steps.${id}.outputs.${e.gate.out} ${op} 'true' }}`), `${e.workflow} ${e.gate.scope}: ${e.gate.out}=${v} step`);
+    for (const v of [true, false])
+      assert.ok(block.includes(`- name: "${Q.SCOPE_DECISION(e.gate.out, v)}"\n        if: \${{ steps.${id}.outputs.${e.gate.out} == '${v}' }}`), `${e.workflow} ${e.gate.scope}: ${e.gate.out}=${v} step only on an explicit ${v}`);
+    assert.ok(!/Queue scope decision[^\n]*\n {8}if: [^\n]*!=/.test(block), `${e.workflow} ${e.gate.scope}: no record from a negated condition`);
   }
+});
+
+// macrevb-1541-1 round 4: the production reader. queue-mac.mjs readQueueJobs is what evaluate.mjs readQueueCommit calls for the
+// head and every member; here it reads through a fake gh.runJobs from runs as the runs API lists them (no jobs attached).
+async function readerGroup({ scopeSteps, linuxConclusion = "skipped", mode = "train", asMember = false }) {
+  const TF = ".github/workflows/transport-fuzz.yml";
+  const build = (sha, pr) => {
+    const c = commit({ sha, pr, over: { "transport-fuzz.yml:queue-scope": () => ({ steps: scopeSteps }), "transport-fuzz.yml:linux": () => ({ status: "completed", conclusion: linuxConclusion }) } });
+    const tf = c.queueRuns.find((r) => r.path === TF);
+    assert.equal(tf.conclusion, "success", "a skipped Linux job leaves the run green");
+    // As the runs API returns them: no job lists; the reader fetches them (desktop's is read separately by evaluate.mjs).
+    const lists = new Map(c.queueRuns.map((r) => [r.id, r.jobs]));
+    for (const r of c.queueRuns) if (r.path !== DESKTOP) delete r.jobs;
+    return { c, lists };
+  };
+  const read = async ({ c, lists }) => {
+    const fetched = [];
+    await Q.readQueueJobs(c.queueRuns.filter((r) => r.path !== DESKTOP), { queueMac: mode, runJobs: async (r) => { fetched.push(r.path); return lists.get(r.id); } });
+    return fetched;
+  };
+  const head = build(G, 7);
+  const headFetched = await read(head);
+  if (!asMember) return { result: group(head.c, { mode }), fetched: headFetched };
+  const clean = build(G, 7);
+  for (const r of clean.c.queueRuns) if (r.path === TF) { clean.lists.get(r.id).find((j) => j.name === "linux").conclusion = "success"; clean.lists.get(r.id).find((j) => j.name === "queue-scope").steps = decided({ run: true }); }
+  await read(clean);
+  const mem = build(M1, 6);
+  const memFetched = await read(mem);
+  return { result: group(clean.c, { mode, members: [{ ...mem.c, pr: 6, sha: M1 }] }), fetched: memFetched };
+}
+
+test("macrevb-1541-1 round 4 (production reader): a completed green transport-fuzz run with linux skipped under run=true fails head and member", async () => {
+  const TF = ".github/workflows/transport-fuzz.yml";
+  const watched = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]]);
+  assert.deepEqual(watched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", true)]);
+  for (const asMember of [false, true]) {
+    const { result, fetched } = await readerGroup({ scopeSteps: watched.steps, asMember });
+    assert.ok(fetched.includes(TF), "train mode reads the green transport-fuzz run's jobs");
+    assert.equal(fetched.length, R.QUEUE_WORKFLOWS.length - 1, "train mode reads every queue run but desktop's");
+    assert.equal(result.state, R.FAILURE, `${asMember ? "member" : "head"}: ${result.why}`);
+    assert.match(result.why, /linux skipped although queue-scope decided run=true/);
+  }
+  // The recorded false decision (unwatched change) is the only exemption.
+  const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
+  for (const asMember of [false, true]) assert.equal((await readerGroup({ scopeSteps: unwatched.steps, asMember })).result.state, R.SUCCESS);
+  // Legacy mode reads only the D314 hosted workflows, as before.
+  const legacy = await readerGroup({ scopeSteps: watched.steps, mode: "legacy" });
+  assert.ok(legacy.fetched.length && legacy.fetched.every((p) => Hs.HOSTED_WORKFLOWS.includes(p)), "legacy: hosted workflows only");
+  assert.ok(!legacy.fetched.includes(TF));
+});
+
+test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps head and member pending; an unreadable job list too", async () => {
+  const TF = ".github/workflows/transport-fuzz.yml";
+  const absent = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]], { dropOutputs: ["run"] });
+  assert.deepEqual(absent.steps, [], "no output: neither record fires");
+  for (const asMember of [false, true]) {
+    const r = (await readerGroup({ scopeSteps: absent.steps, asMember })).result;
+    assert.equal(r.state, R.PENDING, r.why);
+    assert.match(r.why, /linux skipped and queue-scope recorded no run decision/);
+  }
+  // A green run whose job list the reader could not load: pending in train mode, never green.
+  const c = commit();
+  const runs = c.queueRuns.filter((r) => r.path !== DESKTOP);
+  for (const r of runs) delete r.jobs;
+  await Q.readQueueJobs(runs, { queueMac: "train", runJobs: async () => { throw new Error("HTTP 502"); } });
+  const r = group(c);
+  assert.equal(r.state, R.PENDING);
+  assert.match(r.why, /jobs not read/);
+  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
+  assert.match(src, /await readQueueJobs\(others, \{ queueMac, runJobs: \(r\) => gh\.runJobs\(r\)/, "evaluate.mjs readQueueCommit reads through readQueueJobs");
 });

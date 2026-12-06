@@ -24,7 +24,7 @@
 //  3. No job outside the table may depend on a job in it (scripts/tests/queue-mac.test.mjs reads main's workflows), so a
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
-import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
 export const QUEUE_MAC_VARIABLE = "QUEUE_MAC_MODE";
 export const TRAIN = "train";
@@ -160,13 +160,10 @@ export function linuxEvidence(path, jobs) {
 // {state, failed, waiting, hosted (the set-aside legs that are not green)} or null = judge the whole run as before.
 export function runWithoutTrainLegs(run) {
   if (!run || run.conclusion === "startup_failure") return null;
-  const green = run.status === "completed" && OK.has(run.conclusion);
   const jobs = run.jobs;
-  if (!Array.isArray(jobs)) {
-    // A green run needs no jobs (nothing in it failed); any other run is decided only by its jobs: unread = pending.
-    if (green) return null;
-    return { state: "pending", failed: [], waiting: [`${run.name ?? run.path}: jobs not read`], hosted: [] };
-  }
+  // Every run is decided by its jobs, a green one too (a skipped Linux job under a recorded run=true leaves the run green,
+  // macrevb-1541-1): readQueueJobs loads them all, and a list that could not be read keeps the commit pending.
+  if (!Array.isArray(jobs)) return { state: "pending", failed: [], waiting: [`${run.name ?? run.path}: jobs not read`], hosted: [] };
   if (!jobs.length) return null; // no job at all (cancelled before any started): judged whole, so it fails
   const failed = [], waiting = [], hosted = [];
   let asidePending = false;
@@ -187,6 +184,20 @@ export function runWithoutTrainLegs(run) {
   failed.push(...ev.unexpected.map((x) => `${x} (unexpected skip)`));
   waiting.push(...ev.missing);
   return { state: failed.length ? "failure" : waiting.length ? "pending" : "success", failed, waiting, hosted };
+}
+
+// The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the head and every member; desktop's
+// run is read there separately). legacy: the runs of the D314 hosted workflows, as before. train: every queue run, green ones
+// too, so every scope decision record is read (macrevb-1541-1). runJobs(run) -> jobs (gh.runJobs); rethrow(e): errors that stop
+// the evaluation (rate limit); any other read error leaves run.jobs unset, which train mode judges pending.
+export async function readQueueJobs(runs, { queueMac, runJobs, rethrow = () => false, log = () => {} }) {
+  const want = runs.filter((r) => !Array.isArray(r.jobs)
+    && (queueMac === TRAIN || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
+  await Promise.all(want.map(async (r) => {
+    try { r.jobs = await runJobs(r); }
+    catch (e) { if (rethrow(e)) throw e; log(r, e); }
+  }));
+  return want.length;
 }
 
 // Check-run ids (= job ids) of the set-aside legs among runs whose jobs were read: queueCheckState and groupTimeout skip them.

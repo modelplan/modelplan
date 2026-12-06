@@ -14,7 +14,7 @@ import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, swee
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
-import { TRAIN, queueMacMode } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodex } from "./codex.mjs";
@@ -110,10 +110,8 @@ async function readDataSync(pr) {
 // D314: the jobs of runs that may hold a GitHub-hosted macOS leg (hosted.mjs), attached as run.jobs so the rules can set
 // those legs aside. Only runs that are not already green are read. An unreadable list leaves run.jobs unset, and the
 // rules then judge the whole run as before (fail closed).
-// D587 WP1 (all = true, train mode): every queue run that is not green, whatever its workflow (queue-mac.mjs judges jobs, and an
-// unreadable list then keeps the commit pending).
-async function readJobs(runs, { all = false } = {}) {
-  await Promise.all(runs.filter((r) => all || HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
+async function readJobs(runs) {
+  await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
     try { r.jobs = await gh.runJobs(r); }
     catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
   }));
@@ -308,9 +306,10 @@ async function readQueueCommit(sha) {
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
   const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
-  await readJobs(others);
-  // Train mode: the remaining non-green runs too; no GUI or macOS cover is read (the gate does not judge one).
-  if (queueMac === TRAIN) await readJobs(others.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))), { all: true });
+  // D314 hosted workflows in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  // No GUI or macOS cover is read in train mode (the gate does not judge one).
+  await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
+    log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
   const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
