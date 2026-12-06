@@ -1138,7 +1138,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["d76662b647a189e565528daff24da2d2893da000"]);
+  assert.deepEqual([...pins], ["32377bb7fb0ca109b0a2825391be1282a574cefb"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1207,7 +1207,7 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
 
 test("D547: a trusted-mac caller with the literal ubuntu-latest is Linux-only; an output or expression can never supply the runner (macrev2-1467-5)", async () => {
   const { draftGuardProblems, runsOnProblems } = await import("../workflow-policy.mjs");
-  const caller = (os) => `name: x\non:\n  pull_request:\n  workflow_dispatch:\njobs:\n  j:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@d76662b647a189e565528daff24da2d2893da000\n    with:\n      task: t\n      os: ${os}\n`;
+  const caller = (os) => `name: x\non:\n  pull_request:\n  workflow_dispatch:\njobs:\n  j:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@32377bb7fb0ca109b0a2825391be1282a574cefb\n    with:\n      task: t\n      os: ${os}\n`;
   assert.deepEqual(draftGuardProblems(caller("ubuntu-latest")), [], "literal Linux caller");
   assert.equal(draftGuardProblems(caller("macos-15")).length, 1, "macOS caller needs the draft guard");
   assert.equal(draftGuardProblems(caller("${{ matrix.os }}")).length, 1, "a matrix value stays a macOS job");
