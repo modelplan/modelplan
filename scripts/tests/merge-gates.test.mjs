@@ -2835,8 +2835,18 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
   assert.equal(review({ reviewComments: [p1] }).state, "block");
   assert.equal(review({ reviewComments: [cxFinding("P0")] }).state, "block");
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding(null), body: "[P1] input X gives Y" }], threads: [] }).state, "block", "the AGENTS.md [P1] form");
-  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
-  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pass");
+  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector" }, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector" }, firstCommentId: p1.id }] }).state, "pass");
+  // H1 (WP4 canary 3): the author (or any other account) resolving a P0/P1 thread does not clear it.
+  const byAuthor = (f, who) => ({ resolved: true, resolvedBy: who, firstCommentId: f.id });
+  for (const who of [{ login: "guanbear" }, { login: "someone-else" }, null, undefined, { login: "chatgpt-codex-connector-fake" }]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "block", "unqualified resolver: " + JSON.stringify(who));
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "block", "resolver unknown fails closed");
+  for (const login of ["chatgpt-codex-connector", "chatgpt-codex-connector[bot]", "modelplan-reviewer", "modelplan-reviewer[bot]"]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, { login })] }).state, "pass", "qualified: " + login);
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: "guanbear" })] }).state, "pass", "P2 may be resolved by anyone");
   assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
   assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
   assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");
