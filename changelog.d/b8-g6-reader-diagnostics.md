@@ -1,0 +1,1 @@
+Doctor history rows now use each reader's own stores: Kimi with both session folders, Codex with only archived sessions, and Gemini without an Antigravity-only ~/.gemini all report detected correctly.

@@ -94,6 +94,29 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 	}, nil
 }
 
+// NormalizeBase is the base a Client built from base would use (the default when empty, no trailing slash).
+func NormalizeBase(base string) string {
+	if base == "" {
+		base = DefaultBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// StateFor is the part of the cached state that applies to base: freshness, attempt spacing and
+// backoff are per source, so the state recorded for another source is an empty one (what Sync
+// itself compares against).
+func StateFor(s store.State, base string) store.State {
+	base = NormalizeBase(base)
+	if s.Base == base {
+		return s
+	}
+	o := store.State{Base: base}
+	if s.OtherBase == base { // this source's own failed attempts, kept beside another source's publication
+		o.LastAttemptAt, o.NextCheckAt, o.Failures = s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures
+	}
+	return o
+}
+
 // DisplayBase returns a URL suitable for display, without credentials, query or fragment.
 func DisplayBase(base string) string {
 	if base == "" {
@@ -166,13 +189,13 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 		return Result{}, err
 	}
 	cached := st
-	if st.Base != c.Base { // another source: nothing cached is comparable
-		st = store.State{Base: c.Base}
+	if st.Base != c.Base { // another source: nothing cached is comparable, only its own recorded attempts
+		st = StateFor(st, c.Base)
 	}
 	now := c.Now()
 	nextCheck := st.NextCheckAt
 	if nextCheck.IsZero() { // caches written before interval jitter
-		nextCheck = st.CheckedAt.Add(minCheck())
+		nextCheck = st.CheckedAt.Add(c.checkInterval(st, now))
 	}
 	if force && !cached.LastAttemptAt.IsZero() && cached.Base == c.Base && now.Sub(cached.LastAttemptAt) < c.ForceInterval && !now.Before(cached.LastAttemptAt) {
 		// a forced refresh runs at most once per MinForceInterval per machine
@@ -194,11 +217,16 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	res, err := c.sync(ctx, &st)
 	if err != nil {
 		if cached.Base != c.Base && cached.PublicationID != "" {
-			st = cached // the failed source must not cost the verified publication
-			st.LastAttemptAt = now
-		}
-		st.LastError = err.Error()
-		if cached.Base == c.Base || cached.PublicationID == "" {
+			// The failed source must not cost the verified publication or change its schedule: keep the
+			// cached state and record this source's attempt and backoff beside it.
+			o := StateFor(cached, c.Base)
+			o.Failures++
+			st = cached
+			st.OtherBase, st.OtherAttemptAt, st.OtherFailures = c.Base, now, o.Failures
+			st.OtherNextCheckAt = now.Add(c.failureWait(o, err, now))
+			st.LastError = err.Error()
+		} else {
+			st.LastError = err.Error()
 			st.Failures++
 			st.NextCheckAt = now.Add(c.failureWait(st, err, now))
 		}
@@ -214,7 +242,7 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	return res, err
 }
 
-// checkInterval is the pointer check interval after a successful sync: PendingResetCheckInterval
+// checkInterval is the pointer check interval for a verified publication: PendingResetCheckInterval
 // while the current publication has a pending reset announcement, otherwise the ordinary interval.
 // A test cadence override always wins, and the result is never below the pointer TTL.
 func (c *Client) checkInterval(st store.State, now time.Time) time.Duration {
@@ -222,19 +250,19 @@ func (c *Client) checkInterval(st store.State, now time.Time) time.Duration {
 	if minCheckOverride > 0 || base <= PendingResetCheckInterval {
 		return base
 	}
-	if c.resetPending(st, now) {
+	if ResetPending(c.Store, st, now) {
 		return PendingResetCheckInterval
 	}
 	return base
 }
 
-// resetPending reads the verified cached client component; any problem means "not pending".
-func (c *Client) resetPending(st store.State, now time.Time) bool {
+// ResetPending checks the cached client component for a pending reset announcement.
+func ResetPending(s *store.Store, st store.State, now time.Time) bool {
 	if st.ComponentHash == "" {
 		return false
 	}
-	b, err := c.Store.Object(st.ComponentHash)
-	if err != nil {
+	b, err := s.Object(st.ComponentHash)
+	if err != nil || sum(b) != st.ComponentHash {
 		return false
 	}
 	var o struct {
@@ -242,7 +270,7 @@ func (c *Client) resetPending(st store.State, now time.Time) bool {
 			Resets []json.RawMessage `json:"resets"`
 		} `json:"data"`
 	}
-	return json.Unmarshal(b, &o) == nil && pendingReset(o.Data.Resets, now)
+	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
 }
 
 // failureWait is the delay before the next unforced check after n consecutive failures:
@@ -258,7 +286,7 @@ func (c *Client) failureWait(st store.State, err error, now time.Time) time.Dura
 	if errors.As(err, &se) && se.RetryAfter > 0 {
 		wait = max(wait, min(se.RetryAfter, MaxRetryAfter))
 	}
-	if c.resetPending(st, now) {
+	if ResetPending(c.Store, st, now) {
 		wait = max(wait, PendingResetCheckInterval)
 	}
 	return wait
@@ -284,25 +312,67 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-// pendingReset reports whether any announced or upstream reset has an effective time still ahead,
-// or a window that has not ended. A malformed entry is ignored.
-func pendingReset(resets []json.RawMessage, now time.Time) bool {
+// Reset records on the wire carry the producer's statuses: "upstream-announced" until AIhot
+// confirms, then "upstream-confirmed" (b8-owner-62: an earlier version matched only the
+// invented "announced"/"upstream", so no real announcement ever shortened the interval).
+const (
+	statusAnnounced = "upstream-announced"
+	statusConfirmed = "upstream-confirmed"
+	// awaitingConfirmation keeps an announcement pending after its window ends, until the
+	// confirmation arrives; the same 24 h the reset projector keeps it "awaiting confirmation".
+	awaitingConfirmation = 24 * time.Hour
+	// undatedPending bounds an announcement without a schedule (the projector's 48 h).
+	undatedPending = 48 * time.Hour
+)
+
+// HasPendingReset reports whether a published announcement is still waiting for its reset or its
+// confirmation: an "upstream-announced" record (or the legacy "announced") not confirmed by
+// another record, until 24 h after its window ends, or 48 h after publication when it has no
+// schedule. A malformed entry is ignored.
+func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
+	type record struct {
+		ID          string    `json:"id"`
+		Status      string    `json:"status"`
+		Confirms    string    `json:"confirms"`
+		PublishedAt time.Time `json:"publishedAt"`
+		Schedule    *struct {
+			From    time.Time `json:"from"`
+			Through time.Time `json:"through"`
+		} `json:"schedule"`
+	}
+	var announced []record
+	confirmed := map[string]bool{}
 	for _, raw := range resets {
-		var r struct {
-			Status   string `json:"status"`
-			Schedule *struct {
-				From    time.Time `json:"from"`
-				Through time.Time `json:"through"`
-			} `json:"schedule"`
-		}
-		if json.Unmarshal(raw, &r) != nil || (r.Status != "announced" && r.Status != "upstream") || r.Schedule == nil {
+		var r record
+		if json.Unmarshal(raw, &r) != nil {
 			continue
 		}
-		end := r.Schedule.Through
-		if end.IsZero() {
-			end = r.Schedule.From
+		switch r.Status {
+		case statusConfirmed:
+			if r.Confirms != "" {
+				confirmed[r.Confirms] = true
+			}
+		case statusAnnounced, "announced":
+			announced = append(announced, r)
 		}
-		if !end.IsZero() && !now.After(end) {
+	}
+	for _, r := range announced {
+		if (r.ID != "" && confirmed[r.ID]) || (!r.PublishedAt.IsZero() && r.PublishedAt.After(now)) {
+			continue
+		}
+		var until time.Time
+		if r.Schedule != nil {
+			end := r.Schedule.Through
+			if end.IsZero() {
+				end = r.Schedule.From
+			}
+			if !end.IsZero() {
+				until = end.Add(awaitingConfirmation)
+			}
+		} else if !r.PublishedAt.IsZero() {
+			until = r.PublishedAt.Add(undatedPending)
+		}
+		if !until.IsZero() && !now.After(until) {
 			return true
 		}
 	}

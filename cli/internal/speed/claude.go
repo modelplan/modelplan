@@ -59,6 +59,7 @@ type claudeParser struct {
 	done       []turn
 	sidechains bool
 	probe      liveProbe
+	responses  claudeResponses
 	// The importer's cross-file dedupe: request ids already counted from earlier files of the run
 	// (a resumed session copies its messages into a new file), and the ones this file has.
 	prior, mine map[string]bool
@@ -84,8 +85,8 @@ const (
 func newClaude(now time.Time) *claudeParser { return &claudeParser{now: now} }
 
 var (
-	ccUser      = []byte(`"type":"user"`)
-	ccAssistant = []byte(`"type":"assistant"`)
+	ccUser      = []byte(`"user"`)
+	ccAssistant = []byte(`"assistant"`)
 )
 
 func (p *claudeParser) line(off, end int64, b []byte) {
@@ -127,7 +128,7 @@ func (p *claudeParser) title() string {
 
 // lineDoc is line with the line's reduced form (claudeDoc) already made, or nil to make it here.
 func (p *claudeParser) lineDoc(off, end int64, b, doc []byte) {
-	if !bytes.Contains(b, ccUser) && !bytes.Contains(b, ccAssistant) {
+	if !bytes.Contains(b, ccUser) && !bytes.Contains(b, ccAssistant) && p.responses.nodes == nil {
 		return
 	}
 	if doc == nil {
@@ -143,6 +144,7 @@ func (p *claudeParser) lineDoc(off, end int64, b, doc []byte) {
 	if err != nil {
 		return
 	}
+	responseID := p.responses.request(doc)
 	switch l.Type {
 	case "user":
 		if l.IsMeta || l.IsCompact {
@@ -162,18 +164,22 @@ func (p *claudeParser) lineDoc(off, end int64, b, doc []byte) {
 		if t == nil || u == nil || l.Message.Model == "" || l.Message.Model == "<synthetic>" {
 			return
 		}
-		if id := l.RequestID; id != "" && p.prior != nil {
+		id := l.RequestID
+		if id == "" {
+			id = responseID
+		}
+		if id != "" && p.prior != nil {
 			if p.prior[id] && !p.mine[id] {
 				return // already counted from another file
 			}
 			p.mine[id] = true
 		}
-		if id := l.RequestID; id != "" && p.elsewhere != nil && p.elsewhere[requestKey(id)] {
+		if id != "" && p.elsewhere != nil && p.elsewhere[requestKey(id)] {
 			return // already counted from another transcript
 		}
 		n := len(t.reqs)
-		if n == 0 || t.reqs[n-1].id != l.RequestID || l.RequestID == "" {
-			t.reqs = append(t.reqs, ccRequest{id: l.RequestID, start: t.trigger, cfg: config{l.Message.Model, l.Effort, speedMode(u.Speed)}})
+		if n == 0 || t.reqs[n-1].id != id || id == "" {
+			t.reqs = append(t.reqs, ccRequest{id: id, start: t.trigger, cfg: config{l.Message.Model, l.Effort, speedMode(u.Speed)}})
 			n++
 		}
 		q := &t.reqs[n-1]

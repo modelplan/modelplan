@@ -28,7 +28,7 @@ export function visualFixture(){
   {id:'glm',name:'GLM-5.3',short:'GLM-5.3',rec:'Max',e:[['Max',49.4,4.2,424]],accounts:['study-glm'],sessions:[{ref:sessions[2].sessionRef}],use:{tokens:96e6,share:.02}},
  ];
  // WP-08: each card's use in the range (the normal entry reads it from the local history ranking).
- const accounts=[{id:'study-codex',colour:'#6aa8ff'},{id:'study-claude',colour:'#ff9a6a'},{id:'study-glm',colour:'#8f7dff'}];
+ const accounts=[{id:'study-codex',colour:'#6aa8ff'},{id:'study-claude',colour:'#ff9a6a'},{id:'study-glm',colour:'#0096ae'}];
  return {data,publication:{accounts,faders,selectedModel:'glm'}};
 }
 

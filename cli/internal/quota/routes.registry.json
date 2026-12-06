@@ -479,9 +479,21 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "env",
-      "summary": "Z_AI_API_KEY from the environment"
+      "summary": "Z_AI_API_KEY from the environment",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "zai.claude_code_settings_key",
@@ -489,9 +501,21 @@
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
       "upstream": [],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "claude-code",
-      "summary": "GLM key in Claude Code's settings.json env block"
+      "summary": "GLM key in Claude Code's settings.json env block",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "zai.manual_key",
@@ -501,9 +525,21 @@
       "upstream": [
         "Pulse"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "manual",
-      "summary": "key entered in ModelPlan (D90), wins over every other source"
+      "summary": "key entered in ModelPlan (D90), wins over every other source",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "claude.saved_login",
@@ -515,7 +551,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "covers": "usage limits, scoped weekly windows, profile"
+          }
+        ]
+      }
     },
     {
       "id": "gemini.saved_login",
@@ -527,7 +575,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Gemini/GeminiStatusProbe.swift",
+            "covers": "quota endpoint, refresh policy, consumer-tier migration"
+          }
+        ]
+      }
     },
     {
       "id": "grok.saved_login",
@@ -538,7 +598,19 @@
         "CodexBar",
         "Pulse"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/GrokUsageService.swift",
+            "covers": "billing credits request and parse"
+          }
+        ]
+      }
     },
     {
       "id": "kimi.saved_login",
@@ -550,7 +622,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
     },
     {
       "id": "kimi.api_key",
@@ -561,7 +645,19 @@
         "CodexBar",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
     },
     {
       "id": "cursor.saved_login",
@@ -573,7 +669,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/CursorUsageService.swift",
+            "covers": "get-plan-info and current-period requests"
+          }
+        ]
+      }
     },
     {
       "id": "minimax.api_key",
@@ -585,7 +693,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxUsageFetcher.swift",
+            "covers": "token_plan/remains request, region, legacy fallback"
+          }
+        ]
+      }
     },
     {
       "id": "opencodego.api_key",
@@ -597,7 +717,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoUsageFetcher.swift",
+            "covers": "fetchAPIUsage: zen/go usage request and parse"
+          }
+        ]
+      }
     },
     {
       "id": "opencodego.opencode_store",
@@ -621,7 +753,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/KiroACPClient.swift",
+            "covers": "kiro-cli acp getUsage client (our port source)"
+          }
+        ]
+      }
     },
     {
       "id": "copilot.runtime",

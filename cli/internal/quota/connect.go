@@ -332,6 +332,13 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	return out, nil
 }
 
+// ZCodeSignInIsTheCause: discovery found ZCode's sign-in (or ZCode without a readable source)
+// and recorded why it is not read (applyZCodeNoProviderFile reports it). Flags only; no file is
+// opened here. Then a missing GLM key is not the cause (b8-owner-37/38).
+func ZCodeSignInIsTheCause(p Paths) bool {
+	return p.ZCodeLoginConsent || p.ZCodeLoginDenied || p.ZCodeKeychainPending != "" || p.ZCodeNoProviderFile
+}
+
 // ReadPermitted is framework admission for existing readers. FEEDFIX owns the
 // implementations and will consume the same consent/generation contract in its
 // router. No credential-reading implementation lives here.

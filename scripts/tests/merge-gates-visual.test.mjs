@@ -292,3 +292,50 @@ test("macrevb-1320-4: the gate's base..group diff is NUL-delimited; a non-ASCII 
     assert.equal(V.visualRequiredFromDiff(() => null, base, head), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// macrevb-1445-1: HEADGREEN merges the group on the head's status, and the head's own comparison is scoped against the
+// entry below it, so pixels that entry moved never show in the head's report. Each earlier entry's own D489 comparison
+// (its commit against its own merge_group.base_sha, judged against the PRs up to it) must therefore block the head.
+test("evaluateGroup: an earlier entry's own visual comparison failing blocks the head; its green report lets it pass (macrevb-1445-1)", () => {
+  const M = "d".repeat(40);  // the earlier entry's queue commit, built on BASE; the head H is built on M
+  const qr = (path, id, head_sha, base) => runOf(path, id, { head_sha, head_branch: `gh-readonly-queue/main/pr-${id}-${base}`, event: "merge_group", pull_requests: [] });
+  const headRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1, H, M)), memberRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 101, M, BASE));
+  const vrun = (rs) => rs.find((r) => r.path === V.VISUAL_WORKFLOW);
+  const decl = (...declared) => ({ declared, present: true, accepted: false });
+  const step = (pr, visual, sha) => ({ pr, sha, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual }, mergeProof: { ok: true } });
+  const mfd = record({ "full-night-en": [box(398, 598, 4, 4, { mfd: 16 })] }).slice(1);
+  const memberReport = (over = {}) => [meta({ base: BASE, subject: M, head: M, ...over }), ...mfd];
+  const headZero = [meta({ base: M, subject: H, head: H }), ...record().slice(1)];
+  const member = (o = {}) => ({ pr: 1, sha: M, queueRuns: memberRuns, visual: { run: vrun(memberRuns), job, annotations: memberReport() }, visualRequired: true, ...o });
+  const group = (members, d1 = decl(), d2 = decl()) => R.evaluateGroup({ steps: [step(1, d1, M), step(2, d2, H)], queueRuns: headRuns, groupSha: H,
+    visual: { run: vrun(headRuns), job, annotations: headZero }, visualRequired: true, members });
+  // The reviewer's replay: the earlier commit alone fails, the head alone passes.
+  const alone = R.evaluateGroup({ steps: [step(1, decl(), M)], queueRuns: memberRuns, groupSha: M, visual: member().visual, visualRequired: true });
+  assert.equal(alone.state, R.FAILURE); assert.match(alone.why, /^group visual change outside declared areas/);
+  assert.equal(group([]).state, R.SUCCESS, "head evidence only: the hole");
+  const blocked = group([member()]);
+  assert.equal(blocked.state, R.FAILURE, "the earlier entry's undeclared change blocks the head");
+  assert.match(blocked.why, /^group member #1 visual change outside declared areas \(none\): full-night-en 398,598 4x4 \(16 px\) in mfd/);
+  assert.equal(group([member()], decl("mfd")).state, R.SUCCESS, "the entry declared it: its green report lets the group pass");
+  assert.equal(group([member()], decl(), { ...decl(), accepted: true }).state, R.FAILURE, "a later PR's accept does not cover an earlier entry's comparison");
+  assert.equal(group([member()], decl(), decl("mfd")).state, R.FAILURE, "a later PR's declaration does not cover it either");
+  // The entry's report counts only for its own base and commit.
+  for (const [why, over] of [["the head's base", { base: M }], ["another commit", { head: H }]]) {
+    const r = group([member({ visual: { run: vrun(memberRuns), job, annotations: memberReport(over) } })], decl("mfd"));
+    assert.equal(r.state, R.FAILURE, why); assert.match(r.why, /^group member #1 visual report is for another comparison/, why);
+  }
+  // A watched change since its base needs a report; none is a failure, not a pass.
+  const noRun = group([member({ visual: { run: null } })], decl("mfd"));
+  assert.equal(noRun.state, R.FAILURE); assert.match(noRun.why, /^group member #1 changes cockpit paths since its base but has no U11 cockpit run/);
+  assert.equal(group([member({ visual: { run: null }, visualRequired: false })]).state, R.SUCCESS, "no watched change in the entry: nothing to compare");
+  // The entry's visual failure outranks a head still running.
+  assert.equal(R.evaluateGroup({ steps: [step(1, decl(), M), step(2, decl(), H)], queueRuns: headRuns.slice(1), groupSha: H, members: [member()] }).state, R.FAILURE);
+});
+
+test("evaluate.mjs reads every earlier entry's own visual report and base (macrevb-1445-1)", () => {
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  // One evidence reader per queue commit (group-pass.mjs read sets): its own CI plus its own visual report, for the head and each member.
+  assert.match(src, /return \{ \.\.\.own, \.\.\.\(await readQueueVisual\(sha, own\.queueRuns\)\) \};/);
+  assert.match(src, /visual, visualRequired \} = await queueEvidence\(groupSha, reads\)/);
+  assert.match(src, /\.\.\.\(await queueEvidence\(s\.sha, reads\)\)/);
+});

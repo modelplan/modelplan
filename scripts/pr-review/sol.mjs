@@ -6,6 +6,8 @@
 import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, REVIEW_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
+import { fallbackMarked } from "../merge-gates/codex.mjs";
+import { watchFallbackMarked } from "../merge-gates/review-watch.mjs";
 
 export const SOL_LANE = "ghsol";
 export const SOL_SHADOW_LANE = "ghsolshadow";
@@ -84,7 +86,9 @@ export const blockerIds = (body) => [...new Set(String(body).replace(/\r/g, "").
 // Returns { review: true, head, tier, compile, since, earlier, record, providers } where providers lists the providers
 // whose verdict would count here ("openai" always unless (ghglm) is the assigned reviewer; "glm" on glmTiers unless
 // (ghsol) is assigned).
-export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS }) {
+// codex (WP4b): vars.CODEX_REVIEW_MODE is "on"; dispatched: the run is a workflow_dispatch (the owner's, or the Codex fallback's).
+// comments: the PR's raw issue comments (for the CODEX-FALLBACK marker, which only the trusted account's comments carry).
+export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [] }) {
   if (lane !== SOL_LANE && lane !== SOL_SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
@@ -100,6 +104,13 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   const paths = prPaths(files);
   const { tier, cls } = prRoute(pr, files, items);   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
+  // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
+  // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
+  // workflow) or on a dispatch. IMPORTANT heads (D520 risk paths) keep the Sol review; tier 0 keeps its advisory GLM review.
+  // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
+  const watchFallback = watchFallbackMarked(comments, head);
+  if (codex && cls === NORMAL && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
+    return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.
   // `compile` is reported only (the review sees the mac-compile status among the CI lines).
@@ -127,7 +138,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (lane === SOL_LANE && tier !== 0 && !outside) {
     // Counting mode spends no tokens when another lane owns or already settled this head.
     if (sticky && !eligible.includes(sticky)) return skip(`the assigned reviewer ${sticky} cannot review tier ${tier}`);
-    if (sticky && !ownCounting.includes(sticky)) return skip(`the assigned reviewer is ${sticky}`);
+    if (sticky && !ownCounting.includes(sticky) && !watchFallback) return skip(`the assigned reviewer is ${sticky}`);
     if (!force && !sticky && atHead.some(settles)) return skip("a counting verdict already exists at this head");
   }
   // Shadow runs mirror what counting would do, so the comparison is fair. A workflow assignment never narrows the provider
@@ -196,6 +207,7 @@ export function solPolicy(base, sha) {
 - Material (D364) = an outcome the owner or a user sees as wrong: wrong merge or a PR blocked for good, lost or deleted data or work, security/privacy/credential, user-visible failure. Wrong alert text, wording or an extra event is a FOLLOW-UP. Reachable = a real input can produce it; untrusted input always counts, a format our own trusted tooling never emits does not, unless the PR is what starts emitting it. A fail-closed outcome that comes with an alert (the PR waits and an event is raised) is a FOLLOW-UP, not 'blocked for good'; a wrong landing, a leak or data loss still blocks.
 - First pass (D426): list ALL blockers at once, most severe first. Ordinary blockers are capped at 5; anything beyond the fifth goes under FOLLOW-UP. A protected finding (security, privacy, credential or data loss) is never capped or demoted: each one stays a blocker even below fifth place.
 - From round 2 (R20, consults included, D426): a NEW blocker counts only if the delta introduced it AND it is at least as severe as what it repairs, or it is security, privacy, credential or data loss. Everything else is FOLLOW-UP.
+- Severity (D526, owner 2026-12-01): BLOCKER only for a realistic failure, and its trigger must be something a user, CI or the owner will plausibly hit. Fault injection, crash-between-writes, races that need contrived timing, theoretical edge cases and test-strength nits go under a final list headed 'NOTES (non-blocking)' and never block.
 - Concise output (D426): findings, then the Record block, then VERDICT. Do not restate the diff.
 - Say closed/open for every earlier finding you were given. After two failed repairs of one finding, propose a reproducer and an acceptance condition instead of another patch (R20).
 - Before the verdict write a compact Record block of at most 15 lines starting 'Record: <reviewed SHA>': each criterion as 'criterion -> disposition + evidence pointer', the open finding IDs and their closure tests. For a delta, list only the dispositions that changed plus one line 'unchanged: all other criteria as in the record at <earlier SHA>' (R19).
