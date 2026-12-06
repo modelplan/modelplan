@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -450,6 +451,8 @@ func TestThinClientAcceptsCompactComponentsAndLazyExtras(t *testing.T) {
 			m.Components[name] = r
 		}
 	}
+	// The supported calendar cache starts at rules, even when the optional object is missing.
+	rules := m.Components["rules"]
 	m.Components["display"] = component{2, strings.Repeat("b", 64), 100000}
 	m.Components["plan-value"] = component{2, strings.Repeat("c", 64), 1000000}
 	// A kind this CLI does not read is accepted and never fetched.
@@ -487,8 +490,14 @@ func TestThinClientAcceptsCompactComponentsAndLazyExtras(t *testing.T) {
 	if result.PublicationID != id {
 		t.Fatalf("wrong publication: %+v", result)
 	}
-	if len(f.hits) != 3 {
-		t.Fatalf("thin client fetched non-client components: %+v", f.hits)
+	want := map[string]int{
+		"/publications/current.json":                                     1,
+		"/publications/releases/" + id + "/manifest.json":                1,
+		"/publications/objects/" + m.Components["client"].Hash + ".json": 1,
+		"/publications/objects/" + rules.Hash + ".json":                  1,
+	}
+	if !maps.Equal(f.hits, want) {
+		t.Fatalf("thin client should only fetch the client and attempt the optional rules: %+v", f.hits)
 	}
 }
 

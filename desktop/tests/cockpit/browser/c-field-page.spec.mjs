@@ -153,8 +153,13 @@ test('build 14c: a click and Escape on the porthole leave no ring on the port or
  await page.locator('.port-big').click();await page.keyboard.press('Escape');
  v=await read();expect(v.active).not.toBe('key');expect(v.key).toBe('none');
  // Real keyboard navigation: Tab from the control just before the key lands on it and shows the gold ring.
- await page.evaluate(()=>{const k=document.querySelector('.port-big'),all=[...document.querySelectorAll('button,[tabindex="0"],a[href]')].filter(e=>e.offsetParent&&!e.disabled&&e.tabIndex>=0);
-  const i=all.indexOf(k);document.body.focus();if(i>0)all[i-1].focus();});
+ await page.evaluate(macWebKit=>{
+  const k=document.querySelector('.port-big');
+  // Opt the key into native Tab traversal on macOS for the keyboard focus-ring check.
+  if(macWebKit)k.tabIndex=0;
+  const all=[...document.querySelectorAll('button,[tabindex="0"],a[href]')].filter(e=>e.offsetParent&&!e.disabled&&e.tabIndex>=0);
+  const i=all.indexOf(k);document.body.focus();if(i>0)all[i-1].focus();
+ },process.platform==='darwin');
  for(let n=0;n<40&&(await read()).active!=='key';n++)await page.keyboard.press('Tab');
  v=await read();expect(v.active).toBe('key');expect([v.key,v.keyWidth]).toEqual(['solid','2px']);
 });
