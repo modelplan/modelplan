@@ -16,7 +16,7 @@ import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
-import { CODEX_LANE } from "./codex.mjs";
+import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
@@ -277,10 +277,71 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
 // coordinator (decide.py review_tier). An IMPORTANT PR is at least importantMinTier (1): a workflow-only or docs-only IMPORTANT PR
 // (path tier 0) still needs an exact-head Sol verdict. A NORMAL tier-0 PR keeps needing none.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false } = {}) {
+//
+// D566 (owner 2026-12-05): with the official Codex review on (codexDecides: vars.CODEX_REVIEW_MODE "on"), an IMPORTANT head that
+// is not "sensitive" (sensitiveReview below) is decided by Codex first. Until the Codex fallback (fallback: the CODEX-FALLBACK marker
+// for this head) it stays IMPORTANT for lane purposes, so an earlier advisory GLM verdict neither counts nor suppresses the
+// Codex request; codexDecided marks it for the gate (the Codex lane counts) and for the reviewer workflow (leave it to Codex).
+// After the fallback it is routed as NORMAL (GLM counts). The tier keeps the importantMinTier floor. Sensitive heads, an
+// explicit label or REVIEW-TIER request and an unreadable file list stay IMPORTANT (Sol required). With the mode on, a head
+// D482 calls NORMAL (a desktop.yml edit) whose diff changes CI trust (sensitiveReview kind "ci") becomes IMPORTANT too.
+// Without codexDecides nothing changes.
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
-  return { tier: route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base, cls: route.cls, why: route.why };
+  const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  if (codexDecides && Array.isArray(files)) {
+    const s = files.length ? sensitiveReview({ files }) : null;
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
+      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+  }
+  return { tier, cls: route.cls, why: route.why };
+}
+// Reasons that always keep Sol: an explicit label or REVIEW-TIER request, or no usable file list (reviewClass whys).
+const EXPLICIT_IMPORTANT = /^(label |REVIEW-TIER|no file list)/;
+
+// D566: the heads that keep Sol (and only Sol) required whatever Codex says. Returns { sensitive, why, kind } (kind "ci" for a
+// CI-trust finding from the diff). Fail closed: a file list that may be truncated, or a CI file record without a diff (either
+// path of a rename, a mode-only change, a binary or oversized diff), is sensitive.
+//  - credentials/tokens: the review-routing areas credentials (credential helpers, keychain, auth/login, token and key code),
+//    pins of credential helpers and CLIs, and any path with an auth or token word;
+//  - privacy/consent: the review-routing areas privacy and consent, reader allow-lists and the readers' privacy docs;
+//  - CI permissions/secrets/runner trust: trusted-mac.yml, runner groups, and a changed line (either side of the diff) in a
+//    workflow, action, gate or reviewer script that names permissions (the key, or a scope entry such as "contents: read", which
+//    a hunk may show without its mapping header), environment(s), secrets, an id-token, a runner group or a self-hosted runner.
+// Test files never match a path rule (rules.mjs TEST_RE), as for the D482 areas.
+const SENSITIVE_AREAS = new Set(["consent", "privacy", "credentials"]);
+const SENSITIVE_PATH = [
+  { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i, not: /\.(css|md|svg|png)$/i },
+  { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
+  { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
+];
+const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
+const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+// D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
+// fallback review runs fresh. The feed without the (ghglm) verdict comments that precede the newest CODEX-FALLBACK marker of
+// this head; unchanged when there is none.
+export function withoutStaleGlm(items, head) {
+  const i = items.findLastIndex((x) => fallbackMarked([x], head));
+  if (i < 0) return items;
+  return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
+}
+export function sensitiveReview({ files = [] } = {}) {
+  if (!files.length) return { sensitive: true, why: "no file list" };
+  if (files.length >= FILE_LIST_LIMIT) return { sensitive: true, why: "file list may be truncated" };
+  for (const f of files) {
+    const ci = [f.filename, f.previous_filename].filter((x) => x && CI_FILE.test(x) && !TEST_RE.test(x));
+    if (!ci.length) continue;
+    if (typeof f.patch !== "string") return { sensitive: true, kind: "ci", why: `ci-trust: no diff for ${ci[0]}` };
+    const line = f.patch.split("\n").find((l) => /^[+-](?![+-]{2})/.test(l) && CI_TRUST_LINE.test(l.slice(1)));
+    if (line) return { sensitive: true, kind: "ci", why: `ci-trust: ${ci[0]}` };
+  }
+  for (const p of prPaths(files).filter((x) => !TEST_RE.test(x))) {
+    for (const a of ROUTING_AREAS) if (SENSITIVE_AREAS.has(a.area) && a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+    for (const a of SENSITIVE_PATH) if (a.re.test(p) && !a.not?.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+  }
+  return { sensitive: false, why: "no credential, privacy or CI-trust change" };
 }
 // The GPT/GLM lanes whose verdict decides a head of this tier: Sol always; Terra on tier 1 (never on an IMPORTANT PR,
 // macrevb-1311-2); (ghglm), by D395, on every
@@ -624,6 +685,9 @@ const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
 const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+// "original -> <our path>: <reason>" marks one destination file as ModelPlan-original (no reference app to port from); the reason must be 20+ characters.
+const ORIGINAL_ENTRY = /^original\s*->\s*([^\s:]+):\s*(.*)$/i;
+const ORIGINAL_REASON_MIN = 20;
 const REASON_MARK = /(?:\b(?:because|reason:)|\s[—–-]\s)\s*[\p{L}\p{N}]/iu;   // the marker must be followed by an explanation (macrev2-1410-5)
 
 // The text lines of a block that starts at the first line matching `re`: the rest of that line, then following lines up to a
@@ -637,7 +701,7 @@ function blockLines(body, re) {
   let j = i + 1;
   if (!first) while (j < ls.length && !ls[j].trim()) j++;
   for (; j < ls.length && ls[j].trim(); j++) {
-    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim())) break;
+    if (!BULLET.test(ls[j]) && HEADER_LIKE.test(ls[j]) && !PORTED_ENTRY.test(ls[j].trim()) && !ORIGINAL_ENTRY.test(ls[j].trim())) break;
     out.push(ls[j].replace(BULLET, "").trim());
   }
   return out;
@@ -645,20 +709,29 @@ function blockLines(body, re) {
 
 const repoOf = (app) => /github\.com\/([^/]+\/[^/]+?)\/?$/.exec(REFERENCE_MAP.repos[app] ?? "")?.[1] ?? null;
 
-// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], malformed}
+// {declared, entries: [{app, repo, sha, path, fn, ours, oursFn, key}], originals: [{ours, reason}], malformed}
 export function parsePorted(body) {
   const block = blockLines(body, PORTED_LINE);
-  if (block === null) return { declared: false, entries: [], malformed: null };
-  if (!block.length) return { declared: true, entries: [], malformed: "is empty" };
+  if (block === null) return { declared: false, entries: [], originals: [], malformed: null };
+  if (!block.length) return { declared: true, entries: [], originals: [], malformed: "is empty" };
   const entries = [];
+  const originals = [];
   for (const l of block) {
+    const o = ORIGINAL_ENTRY.exec(l);
+    if (o) {
+      const reason = o[2].trim();
+      if (!/[./]/.test(o[1]) || reason.length < ORIGINAL_REASON_MIN)
+        return { declared: true, entries: [], originals: [], malformed: `has an 'original' line without a path or with a reason under ${ORIGINAL_REASON_MIN} characters '${l.slice(0, 60)}' (want original -> <our path>: <reason>)` };
+      originals.push({ ours: o[1], reason });
+      continue;
+    }
     const m = PORTED_ENTRY.exec(l);
     const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
     if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
-      return { declared: true, entries: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>)` };
+      return { declared: true, entries: [], originals: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>, or original -> <our path>: <reason>)` };
     entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
   }
-  return { declared: true, entries, malformed: null };
+  return { declared: true, entries, originals, malformed: null };
 }
 
 // {declared, none, items, malformed}
@@ -723,13 +796,15 @@ export function toolProblem(pr, paths) {
   const { declared } = parseToolDecl(pr.body);
   const unknownDecl = declared.filter((d) => !d.entry);
   const named = declared.filter((d) => d.entry).map((d) => d.entry);
-  const entries = parsePorted(pr.body).entries;
+  const { entries, originals } = parsePorted(pr.body);
+  const original = new Set(originals.map((o) => o.ours));
   const deviations = parseDeviations(pr.body);
   const notes = [];
   for (const p of scoped) {
     const own = TOOL_ASPECTS.filter((a) => a.re.some((re) => re.test(p)));
     const shared = !own.length && TOOL_SHARED.some((re) => re.test(p));
-    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;
+    if (!own.length && !shared) return `${NEW_ADAPTER}: ${p}`;   // registering a new adapter is never waived by an original line
+    if (original.has(p)) continue;   // declared ModelPlan-original: exempt from the citation rule for this file only
     if (shared && !named.length) {
       if (unknownDecl.length) return `${NEW_ADAPTER}; 'Tool: ${unknownDecl.map((d) => [d.tool, d.aspect].filter(Boolean).join("/")).join(", ")}' names no entry`;
       continue;
@@ -748,6 +823,13 @@ export function toolProblem(pr, paths) {
   return notes.length ? `per-tool reference (D507): ${notes.slice(0, 3).join("; ")}${notes.length > 3 ? `; +${notes.length - 3} more` : ""}` : null;
 }
 
+// {fail, pending: null} when an 'original' line names a path the diff does not change, else null.
+function originalStray(ported, paths) {
+  const changed = new Set(paths);
+  const stray = ported.originals.filter((o) => !changed.has(o.ours));
+  return stray.length ? { fail: `Ported from: 'original' names a path not changed in this PR: ${stray.map((o) => o.ours).join(", ")} (D507)`, pending: null } : null;
+}
+
 // {fail, pending} for a PR that touches a portGate group; null otherwise. refs: Map or object, citation key -> "ok" |
 // "missing" | "error" (unreadable); a citation without an entry stays pending, never passes.
 export function portProblem(pr, paths, refs = null) {
@@ -759,13 +841,19 @@ export function portProblem(pr, paths, refs = null) {
   if (ref.malformed) return fail(`Reference: line ${ref.malformed} (D239)`);
   if (ref.none) {
     const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === PORT_NONE_LABEL);
-    return labelled ? null : fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    if (!labelled) return fail(`Reference: none in a ${names} PR needs the ${PORT_NONE_LABEL} label (D507)`);
+    // the waiver skips the citation rules, not the form of an 'original' declaration that is supplied anyway
+    const w = parsePorted(pr.body);
+    if (w.malformed && /'original' line/.test(w.malformed)) return fail(`Ported from: block ${w.malformed} (D507)`);
+    return originalStray(w, paths);
   }
   const app = referenceProblem(pr, paths, true);
   if (app) return fail(app);
   const ported = parsePorted(pr.body);
   if (!ported.declared) return fail(`${names} PR: no Ported from: block (D507)`);
   if (ported.malformed) return fail(`Ported from: block ${ported.malformed} (D507)`);
+  const strayFail = originalStray(ported, paths);
+  if (strayFail) return strayFail;
   const dev = parseDeviations(pr.body);
   if (!dev.declared) return fail(`${names} PR: no Deviations: block (D507); write 'Deviations: none' if there are none`);
   if (dev.malformed) return fail(`Deviations: block ${dev.malformed} (D507)`);
@@ -1008,8 +1096,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head) });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
+  if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)
@@ -1027,7 +1116,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && route.cls === NORMAL && (tier === 1 || tier === 2) && !dataSync;
+  const codexCounts = !!codex && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2) && !dataSync;
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
