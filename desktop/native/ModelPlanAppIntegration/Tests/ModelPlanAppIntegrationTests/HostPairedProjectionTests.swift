@@ -294,7 +294,7 @@ actor EntrySyntheticClient: EngineClient {
         let editor = app.settingsHost.application.editor
         let original = try XCTUnwrap(editor.snapshot)
         let rows = try SettingsCatalogue.rows(preferences: original.preferences, context: editor.context)
-        for key in [SettingKey.redBelow, .showPercentages, .percentageMode, .percentagePin] {
+        for key in [SettingKey.redBelow, .yellowBelow, .showPercentages, .percentageMode, .percentagePin] {
             XCTAssertEqual(rows.first { $0.key == key }?.availability, .available, key.rawValue)
         }
         XCTAssertEqual(original.preferences.redBelow, 25)
@@ -311,12 +311,12 @@ actor EntrySyntheticClient: EngineClient {
         for option in options {
             let threshold = try XCTUnwrap(Int(option))
             _ = try await editor.commit(SettingsB20Edit.redBelow(threshold))
-            // D474 decision 2: above the red line with no estimate the ring is normal, never "under 50 %" amber.
-            XCTAssertEqual(try reading(first).status, threshold >= 25 ? .critical : .normal, option)
-            XCTAssertEqual(try reading(second).status, threshold >= 20 ? .critical : .normal, option)
+            // D539: above the red line these readings still meet the fixed warning threshold.
+            XCTAssertEqual(try reading(first).status, threshold >= 25 ? .critical : .warning, option)
+            XCTAssertEqual(try reading(second).status, threshold >= 20 ? .critical : .warning, option)
         }
         _ = try await editor.commit(SettingsB20Edit.redBelow(20))
-        XCTAssertEqual(try reading(first).status, .normal)
+        XCTAssertEqual(try reading(first).status, .warning)
         XCTAssertEqual(try reading(second).readout, "20%")
         XCTAssertEqual(try reading(second).status, .critical)
         _ = try await editor.commit(SettingsB20Edit.percentagePin(first, .fiveHour))
@@ -339,7 +339,7 @@ actor EntrySyntheticClient: EngineClient {
         let restored = try XCTUnwrap(relaunched.settingsHost.application.editor.snapshot)
         XCTAssertEqual(restored.preferences.redBelow, 20)
         let restoredReadings = relaunched.composition.dock.dockView.presentedReadingsForChecks
-        XCTAssertEqual(restoredReadings[first]?.status, .normal)
+        XCTAssertEqual(restoredReadings[first]?.status, .warning)
         XCTAssertEqual(restoredReadings[second]?.status, .critical)
         XCTAssertEqual(restoredReadings[first]?.readout, "75%")
 
@@ -369,9 +369,13 @@ actor EntrySyntheticClient: EngineClient {
             let card = try XCTUnwrap(dock.cardContent(for: id, at: wall), line: line)
             XCTAssertEqual(card.rows.first { $0.id == "quota:weekly:604800:main:main" }?.tone, expected, line: line)
         }
-        // D474 decision 2: 50 % with no estimate is normal (amber only for a run-out before the reset).
-        try assertBand(first, .normal)
+        // D539: the default warning threshold includes exactly 50%.
+        try assertBand(first, .warning)
         try assertBand(second, .normal)
+        _ = try await editor.commit(SettingsB20Edit.yellowBelow(40))
+        try assertBand(first, .normal)
+        _ = try await editor.commit(SettingsB20Edit.yellowBelow(50))
+        try assertBand(first, .warning)
 
         let delivery = try XCTUnwrap(app.composition.store.snapshot.delivery)
         var sequence = Int(fixture.sequence)
@@ -386,7 +390,7 @@ actor EntrySyntheticClient: EngineClient {
         try assertBand(first, .critical)
         try assertBand(second, .critical)
         _ = try await editor.commit(SettingsB20Edit.redBelow(10))
-        try assertBand(first, .normal)
+        try assertBand(first, .warning)
         try assertBand(second, .critical)
 
         let saved = try XCTUnwrap(editor.snapshot)
@@ -398,7 +402,7 @@ actor EntrySyntheticClient: EngineClient {
             _ = try await editor.commit(SettingsB20Edit.redBelow(threshold))
             try await deliver(weekly: Double(threshold), secondWeekly: Double(threshold) + 1)
             try assertBand(first, .critical)
-            try assertBand(second, .normal)
+            try assertBand(second, .warning)
         }
     }
 
@@ -1204,8 +1208,8 @@ actor EntrySyntheticClient: EngineClient {
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
-        let healthy = try Self.rows(weekly: 75, secondWeekly: 55)
-        let failed = try Self.rows(weekly: 75, secondWeekly: 55, sequence: 8, readerFailed: true)
+        let healthy = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55)
+        let failed = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55, sequence: 8, readerFailed: true)
         let surface = DiagnosticSettingsSurface()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,

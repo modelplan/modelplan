@@ -726,7 +726,7 @@ public enum EngineDeadlineFacts {
         let account=member.account
             let accountCurrent = rowCurrent && account.valueState == .current && (date(account.freshUntil).map { now < $0 } ?? true)
             var currentReading = false, keptReading = false
-            // Decision 2 (D474): the admitted run-out of a current window (before its reset) is what turns a ring amber.
+            // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
             for window in account.windows {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)

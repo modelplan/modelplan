@@ -42,7 +42,7 @@ test('D466 a confirmed banked reset: solid key dot and reserve +1, never a cell 
  await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveText('+1');
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
  // The weekly cell keeps its own reading; no announcement in any cell, no "已重置" anywhere on the page.
- await expect(col(page).locator('.qcell[data-row="second"] .qvalue')).toHaveText('40');
+ await expect(col(page).locator('.qcell[data-row="second"] .qvalue')).toHaveText('60');
  expect(await page.locator('#cockpit').innerText()).not.toMatch(/已重置|等读数/);
  for(const cell of await page.locator('.qcell .qtxt').all())expect(await cell.getAttribute('data-full')).not.toMatch(/已重置|等读数/);
 });

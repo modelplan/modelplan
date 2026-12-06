@@ -14,10 +14,11 @@ import {fillColour} from '../colour-mode.js';
 
 const VIA = {native: 'mfd.viaNative', codexbar: 'mfd.viaCodexbar', manual: 'mfd.viaManual'};
 const tightest = a => [...a.windows].filter(w => w.remaining != null).sort((x, y) => x.remaining - y.remaining)[0] || a.windows[0];
-const lvOf = (r, ui) => r === 0 ? 'low' : level(r, ui.redAt); // used up is red; otherwise the one rule (spec 2.1)
+const forecastBeforeReset = w => w.trend < 0 && w.runOutMin != null && (w.resetIn == null || w.runOutMin < w.resetIn);
+const lvOf = (w, ui, fresh) => levelOf(w.remaining, ui.redAt, {fresh, runOutBefore: forecastBeforeReset(w), yellowAt: ui.yellowAt});
 // round D2: the 10-segment bar's lit segments take fillColour() (status colours, or the subscription's identity colour
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
-const qbar = (r, lv, colour) => { const f = fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
+const qbar = (r, lv, colour) => { const f = lv === 'none' ? null : fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
 
 // Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
 export const glyph = (a, white = false) => (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(a.logo)) ? `<img class="mg orig" src="assets/brands/${esc(a.logo)}" alt="">`
@@ -45,7 +46,7 @@ function winInfo(a, w, extra, ui, runOutW) {
   const runOutBefore = !grey && est != null && r != null && r > 0 && (w.resetIn == null || est < w.resetIn);
   const drawing = r === 0 && !grey && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
   return {w, extra, r, per, grey, usedUp: r === 0, drawing, runOutBefore, est: runOutBefore ? est : null,
-    lv: levelOf(r, ui.redAt, {runOutBefore, drawing}),
+    lv: levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
     plenty: !grey && plentyHint({period: per, remaining: r, resetIn: w.resetIn ?? null, runOutBefore})};
 }
 const lit = (r, n) => r == null || r <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(r / (100 / n))));
@@ -171,15 +172,15 @@ export function cycles(d, a, ui, kind) {
 // scroll, as before.
 const VG = '<i class="vg" aria-hidden="true"></i>';
 // 专项 under its subscription in the list: the name with its period, the bar, the percentage and the time to the reset.
-const extraRow = (x, ui, colour) => { const lv = lvOf(x.remaining, ui); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour)}<span class="v lv-${lv}">${x.remaining == null ? '--' : x.remaining + '%'}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
+const extraRow = (x, ui, colour, fresh) => { const lv = lvOf(x, ui, fresh); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour)}<span class="v lv-${lv}">${x.remaining == null ? '--' : x.remaining + '%'}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
 function list(d, ui) {
   const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 12, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
   return `<div class="sa-list ${two ? 'two' : ''}">${d.accounts.map(a => {
-    const w = tightest(a), r = w?.remaining, lv = lvOf(r, ui), near = a.cards.some(c => (c.expiresAt - ui.now) / 3600e3 <= 48);
+    const w = tightest(a), r = w?.remaining, lv = lvOf(w ?? {remaining: r}, ui, a.state === 'ok'), near = a.cards.some(c => (c.expiresAt - ui.now) / 3600e3 <= 48);
     const reserve = [a.cards.length ? `<i class="${near ? 'amber' : ''}">↺${a.cards.length}</i>` : '', a.credits ? `<i class="${a.credits.drawing ? 'lv-low' : ''}">${esc(formatCredits(a.credits.balance,ui.lang))}</i>` : ''].join('');
     const abs = w ? resetMoment(w,ui) : '';
     const sub = two ? `<span class="sa-d">${esc([a.plan, w?.label, abs].filter(Boolean).join(' · '))}</span>` : '';
-    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour)}<span class="v lv-${lv}">${r == null ? '--' : r + '%'}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour)).join('')}`;
+    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour)}<span class="v lv-${lv}">${r == null ? '--' : r + '%'}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour, a.state === 'ok')).join('')}`;
   }).join(VG)}</div>`;
 }
 

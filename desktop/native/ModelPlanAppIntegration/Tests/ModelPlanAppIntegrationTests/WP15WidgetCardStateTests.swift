@@ -211,11 +211,11 @@ actor WP15Engine: EngineClient {
         try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base), "\(member) has a card")
     }
 
-    /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring, normal for an hour, then dim; "--" after its reset.
+    /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring without status colour and dims after an hour; "--" after its reset.
     func testRingKeepsAStaleReadingNormalForAnHourThenDimAndDashesAfterItsReset() async throws {
         let (app, _) = try await launch([.tight, .keptRecent, .keptOld, .keptReset])
         let recent = try reading(app, .keptRecent)
-        XCTAssertEqual(recent.readout, "63%"); XCTAssertEqual(recent.status, .normal); XCTAssertFalse(recent.readoutDimmed)
+        XCTAssertEqual(recent.readout, "63%"); XCTAssertEqual(recent.status, .unknown); XCTAssertFalse(recent.readoutDimmed)
         XCTAssertEqual(recent.dataState, .stale)
         let old = try reading(app, .keptOld)
         XCTAssertEqual(old.readout, "63%", "an old reading keeps its number"); XCTAssertEqual(old.status, .unknown); XCTAssertTrue(old.readoutDimmed)
@@ -288,7 +288,7 @@ actor WP15Engine: EngineClient {
         let recent = try card(app, .keptRecent)
         XCTAssertEqual(recent.sourceAndAge, "30 分钟前更新"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
-        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .normal); XCTAssertEqual(week.detail, "5d5h 后重置")
+        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5d5h 后重置")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
         XCTAssertEqual(recent.rows.first { $0.id == "kept-cause" }?.kind, .footnote)

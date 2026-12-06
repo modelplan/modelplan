@@ -12,8 +12,8 @@ package quota
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"math"
 	"os"
@@ -499,7 +499,8 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	if elapsed >= 0.1 {
+	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
