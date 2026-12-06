@@ -92,7 +92,7 @@ function syncThrust(){const prev=root.dataset.thrust,next=thrustState(ignited,na
  // (amber and red, the reserve included); no count in the first line. Unlit: no tooltip.
  function lampTip(items:readonly CautionItem[]){const worst=items.find(lights),n=items.filter(counted).length;
   if(!worst){caution.removeAttribute('title');return;}caution.title=`${locale==='en'?worst.text.en:worst.text.zh}\n${ht(locale,'host.lampHint',{n})}`;}
- caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;deck.showAlerts(deck.alertsOpen()?undefined:cautions.acknowledge());};
+ caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');if(e.detail>0)caution.blur();/* b8-owner-35: a pointer press leaves no focus (and no gold ring) on the lamp; Enter/Space (detail 0) keeps it */const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;deck.showAlerts(deck.alertsOpen()?undefined:cautions.acknowledge());};
  const head=root.querySelector<HTMLElement>('.ck-head')!;head.style.pointerEvents='auto';
  const shutter=root.querySelector<HTMLButtonElement>('[data-shutter]')!;
  const requestShutter=(closed:boolean)=>{if(active&&nativeShell&&!nativeShell.forcedClosed&&(nativeShell.profile==='closed')!==closed)action('shutterToggle');};
