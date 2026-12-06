@@ -6,6 +6,8 @@
 # head, and the run that replaces it must still check that head, or a skipped run would count as green.
 name: repo checks
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -133,6 +135,9 @@ jobs:
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: main train evidence and green ref (D587 WP2)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
