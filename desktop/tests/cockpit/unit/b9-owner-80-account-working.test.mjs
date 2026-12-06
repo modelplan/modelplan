@@ -99,6 +99,15 @@ test('-3 a running session with the unknown model does not suppress the fallback
  assert.equal(workingLampFaders(run('unknown'),NOW,faders).size,1);
  assert.equal(workingLampFaders(run('m1'),NOW,faders).size,0);
 });
+// AUD-02 (auto-audit 2026-12-06): an unknown-model running session whose unlisted fader is rendered lights that fader only.
+test('AUD-02 an unlisted fader showing the running session suppresses the fallback on the published faders',()=>{
+ const {ref}=wired([]);
+ const data=wired([{state:'running',subscriptionRef:ref,model:'unknown',modelDisplay:'Mystery 9',sessionRef:'s9',source:'codex',lastObservedAt:iso(NOW)}]).data;
+ const faders=[{id:'m1',accounts:[ref]},{id:'m2',accounts:[ref]},{id:'unlisted:Mystery 9',accounts:[ref]}];
+ assert.equal(workingLampFaders(data,NOW,faders).size,0);
+ // Without the unlisted fader the fallback still applies.
+ assert.equal(workingLampFaders(data,NOW,faders.slice(0,2)).size,2);
+});
 
 // macrev2 round 2 (#1489 @a50038c0): the running-session branch follows the same freshness cap as the account verdict.
 test('-1 a bound running session stops at the widget cutoff (freshUntil), nozzle and lamp together',async()=>{
