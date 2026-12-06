@@ -186,7 +186,10 @@ to be up, because hosted macOS backlogs pushed queue heads into the 180-minute c
 hosted Linux job `u11-route` first (merge_group runs of the task only). It reads `MAC_NONGUI_POOL_STATE`
 (`<epoch seconds>:<online count>`, published every 5 minutes by the coordinator's `mac-pool-state.sh`) through `env`, and
 outputs `pool=owner` only for exactly that shape with a stamp younger than 10 minutes (at most 60 s in the future) and a
-count of at least 1; stale, zero, missing or unparsable values give `pool=hosted`, and the step never fails.
+count of at least 1, and only when the caller is exactly `modelplan/modelplan/.github/workflows/u11-native.yml@<GITHUB_REF>`
+with `GITHUB_REF` a `refs/heads/gh-readonly-queue/main/pr-<n>-<sha>` ref, compared case-sensitively in the shell (expression
+`==` and `startsWith` ignore case, file paths do not); stale, zero, missing or unparsable values or any other caller give
+`pool=hosted`, and the step never fails.
 `u11-native` `needs: u11-route` (with `!cancelled()`, so a failed route job means hosted, not a missing leg) and picks
 `modelplan-mac-nongui` only when all of these hold: `pool == 'owner'`, event `merge_group` on
 `refs/heads/gh-readonly-queue/main/`, caller `modelplan/modelplan/.github/workflows/u11-native.yml` on that queue branch,

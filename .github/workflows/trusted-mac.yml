@@ -606,7 +606,8 @@ jobs:
   u11-route:
     # D575 (owner 2026-12-06): picks the merge-queue runner of u11-native. MAC_NONGUI_POOL_STATE is "<epoch>:<online count>",
     # published every 5 minutes by the coordinator (mac-pool-state.sh); pool=owner only when it is younger than 10 minutes
-    # with count >= 1, pool=hosted for anything else (stale, zero, future, missing or unparsable). It never fails: u11-native
+    # with count >= 1 AND the caller is exactly modelplan/modelplan/.github/workflows/u11-native.yml at the event's queue ref
+    # (case-sensitive); pool=hosted for anything else (stale, zero, future, missing or unparsable). It never fails: u11-native
     # runs whatever happens here, and without pool=owner it stays on hosted macos-15. The owner gate is in u11-native's runs-on.
     if: ${{ inputs.task == 'u11-native' && github.event_name == 'merge_group' }}
     runs-on: ubuntu-24.04
@@ -632,6 +633,14 @@ jobs:
           elif [ "$age" -ge 600 ]; then why="stale ($age s old)"
           else pool=owner why="fresh ($age s old, $count online)"
           fi
+        fi
+        # Caller identity, compared case-sensitively (expression == and startsWith ignore case; file paths do not): this
+        # repository's u11-native.yml, as the full caller ref, at the merge_group event's own queue ref of main.
+        if [ "${GITHUB_REPOSITORY-}" = "modelplan/modelplan" ] && [ "${GITHUB_EVENT_NAME-}" = "merge_group" ] && [ "${GITHUB_ACTOR_ID-}" = "11829005" ] \
+          && [[ "${GITHUB_REF-}" =~ ^refs/heads/gh-readonly-queue/main/pr-[0-9]+-[0-9a-f]{40}$ ]] \
+          && [ "${GITHUB_WORKFLOW_REF-}" = "modelplan/modelplan/.github/workflows/u11-native.yml@${GITHUB_REF-}" ]; then
+          :
+        elif [ "$pool" = owner ]; then pool=hosted why="caller is not modelplan/modelplan/.github/workflows/u11-native.yml at this queue ref"
         fi
         echo "pool=$pool" >> "$GITHUB_OUTPUT"
         echo "non-GUI pool: $pool ($why)"

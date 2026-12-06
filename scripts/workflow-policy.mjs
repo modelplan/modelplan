@@ -10,6 +10,11 @@ export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && i
 // shared route (MAC_CI_NONGUI keeps its meaning for the other events). Only u11-native carries this route.
 export const U11_QUEUE_GATE = "inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/main/') && github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && needs.u11-route.outputs.pool == 'owner'";
 export const TRUSTED_MAC_U11_ROUTE = "runs-on: ${{ (" + U11_QUEUE_GATE + ") && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || " + TRUSTED_MAC_ROUTE.slice("runs-on: ${{ ".length);
+export const U11_CALLER_CHECK = [
+  "        if [ \"${GITHUB_REPOSITORY-}\" = \"modelplan/modelplan\" ] && [ \"${GITHUB_EVENT_NAME-}\" = \"merge_group\" ] && [ \"${GITHUB_ACTOR_ID-}\" = \"11829005\" ] \\",
+  "          && [[ \"${GITHUB_REF-}\" =~ ^refs/heads/gh-readonly-queue/main/pr-[0-9]+-[0-9a-f]{40}$ ]] \\",
+  "          && [ \"${GITHUB_WORKFLOW_REF-}\" = \"modelplan/modelplan/.github/workflows/u11-native.yml@${GITHUB_REF-}\" ]; then"
+];
 const U11_ROUTE_IF = "    if: ${{ inputs.task == 'u11-native' && github.event_name == 'merge_group' }}";
 const U11_POOL_ENV = "        POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}";
 
@@ -27,6 +32,8 @@ export function u11QueueRouteProblems(text) {
   if (!route.includes(U11_ROUTE_IF)) problems.push("u11-route runs only for the merge-queue u11-native leg");
   if (route.filter((l) => /^    runs-on:/.test(l)).join("\n") !== "    runs-on: ubuntu-24.04") problems.push("u11-route runs on hosted ubuntu-24.04");
   if (!route.includes(U11_POOL_ENV)) problems.push("u11-route reads MAC_NONGUI_POOL_STATE through env");
+  // The caller check: exact (case-sensitive) repository, event, actor id, queue ref shape and full caller ref.
+  for (const l of U11_CALLER_CHECK) if (!route.includes(l)) problems.push("u11-route verifies the full caller ref case-sensitively: " + l.trim());
   const exprs = route.filter((l) => l.includes("${{"));
   const allowed = new Set([U11_ROUTE_IF, U11_POOL_ENV, "      pool: ${{ steps.pool.outputs.pool }}"]);
   if (exprs.some((l) => !allowed.has(l))) problems.push("u11-route interpolates no other expression");

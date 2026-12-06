@@ -1422,15 +1422,63 @@ test("D575 canary 1: a trusted merge group with a fresh non-GUI pool selects mod
   assert.deepEqual(guiGuardProblems(text), []);
 });
 
+// What the runner sets for the trusted queue leg (a reusable workflow sees its caller's GITHUB_WORKFLOW_REF).
+const D575_RUNNER_ENV = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_EVENT_NAME: "merge_group", GITHUB_REF: QUEUE_REF,
+  GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/u11-native.yml@" + QUEUE_REF, GITHUB_ACTOR_ID: "11829005" };
+
+test("D575 canary 3b: the route step verifies the full caller ref case-sensitively at the event's exact queue ref", () => {
+  const sh = stepScript(d575Job(d575Reusable(), "u11-route"), "Read the non-GUI pool state (D575)");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-caller-"));
+  const fresh = `${Math.floor(Date.now() / 1000) - 30}:1`;
+  const run = (caller) => {
+    const out = path.join(dir, "out"); fs.writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", sh], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, POOL_STATE: fresh, ...D575_RUNNER_ENV, ...caller } });
+    assert.equal(r.status, 0, String(r.stderr));
+    return fs.readFileSync(out, "utf8");
+  };
+  const OTHER_REF = "refs/heads/gh-readonly-queue/main/pr-1388-0123456789abcdef0123456789abcdef01234567";
+  const wf = (p, ref = QUEUE_REF) => `${p}@${ref}`;
+  try {
+    assert.equal(run({}), "pool=owner\n", "the canonical caller at the event's queue ref");
+    const bad = {
+      "case-variant workflow file": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/U11-native.yml") },
+      "case-variant extension": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.YML") },
+      "case-variant directory": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.GitHub/workflows/u11-native.yml") },
+      "case-variant repository in the caller ref": { GITHUB_WORKFLOW_REF: wf("Modelplan/modelplan/.github/workflows/u11-native.yml") },
+      "case-variant repository": { GITHUB_REPOSITORY: "Modelplan/Modelplan" },
+      "caller at another queue ref": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.yml", OTHER_REF) },
+      "event at another queue ref": { GITHUB_REF: OTHER_REF },
+      "case-variant queue ref": { GITHUB_REF: QUEUE_REF.replace("gh-readonly-queue", "GH-readonly-queue"),
+        GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.yml", QUEUE_REF.replace("gh-readonly-queue", "GH-readonly-queue")) },
+      "queue of another branch": { GITHUB_REF: "refs/heads/gh-readonly-queue/release/pr-1-0123456789abcdef0123456789abcdef01234567",
+        GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.yml", "refs/heads/gh-readonly-queue/release/pr-1-0123456789abcdef0123456789abcdef01234567") },
+      "plain branch": { GITHUB_REF: "refs/heads/main", GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.yml", "refs/heads/main") },
+      "suffix after the queue ref": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/u11-native.yml") + "x" },
+      "another caller workflow": { GITHUB_WORKFLOW_REF: wf("modelplan/modelplan/.github/workflows/desktop.yml") },
+      "a fork's caller": { GITHUB_WORKFLOW_REF: wf("someone/modelplan/.github/workflows/u11-native.yml") },
+      "push event": { GITHUB_EVENT_NAME: "push" },
+      "other actor id": { GITHUB_ACTOR_ID: "1" },
+      "missing caller ref": { GITHUB_WORKFLOW_REF: "" },
+    };
+    for (const [name, caller] of Object.entries(bad)) assert.equal(run(caller), "pool=hosted\n", name);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // The policy keeps the exact checks in the step.
+  const text = d575Reusable();
+  const loose = text.replace('[ "${GITHUB_WORKFLOW_REF-}" = "modelplan/modelplan/.github/workflows/u11-native.yml@${GITHUB_REF-}" ]', '[[ "${GITHUB_WORKFLOW_REF,,}" == *u11-native.yml* ]]');
+  assert.notEqual(loose, text, "the step carries the exact caller comparison");
+  assert.ok(u11QueueRouteProblems(loose).length > 0, "a loosened caller check fails the policy");
+});
+
 test("D575 canary 2: a stale, empty, zero, future or garbage pool state routes hosted", () => {
   const job = d575Job(d575Reusable(), "u11-route");
   const sh = stepScript(job, "Read the non-GUI pool state (D575)");
   assert.doesNotMatch(sh, /\$\{\{/, "no expression is interpolated into the script");
   assert.match(job, /POOL_STATE: \$\{\{ vars\.MAC_NONGUI_POOL_STATE \}\}/, "the variable reaches the shell only through env");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-pool-"));
-  const run = (state) => {
+  const run = (state, caller = {}) => {
     const out = path.join(dir, "out"); fs.writeFileSync(out, "");
-    const r = spawnSync("bash", ["-c", sh], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...(state === undefined ? {} : { POOL_STATE: state }) } });
+    const r = spawnSync("bash", ["-c", sh], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...D575_RUNNER_ENV, ...caller,
+      ...(state === undefined ? {} : { POOL_STATE: state }) } });
     assert.equal(r.status, 0, "the route step never fails: " + r.stderr);
     return fs.readFileSync(out, "utf8");
   };
