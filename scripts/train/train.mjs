@@ -58,14 +58,16 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = (jobs ?? []).filter(attempt);
   const legJobs = current.filter((j) => policy.legs.some((l) => l.job === j.name));
-  if (run.conclusion === "cancelled" && !legJobs.some((j) => j.started_at || j.runner_name)) {
+  // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
+  const started = legJobs.some((j) => !!j.runner_name);
+  if (run.conclusion === "cancelled" && !started) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
   }
   // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
   const plan = current.find((j) => j.name === policy.planJob);
   if (!plan || plan.conclusion !== "success") {
-    if (!legJobs.some((j) => j.started_at || j.runner_name)) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
+    if (!started) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
@@ -95,84 +97,26 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
 }
 
 // --- hosted macOS legs on main (hosted.mjs) --------------------------------------------------------------------------
-// GitHub path filters: ** any characters, * any but "/", a leading ! excludes; the last matching pattern decides. A
-// pattern with any other special character (?, +, [ ]) is not modelled and matches everything (fail closed).
-export function globRe(p) {
-  if (/[?+[\]]/.test(p)) return /^/;
-  let re = "";
-  for (let i = 0; i < p.length; i++) {
-    const c = p[i];
-    if (c === "*" && p[i + 1] === "*") {
-      if (p[i + 2] === "/") { re += "(?:.*/)?"; i += 2; } else { re += ".*"; i += 1; }
-    } else if (c === "*") re += "[^/]*";
-    else re += c.replace(/[.^$|(){}\\]/g, "\\$&");
+// Only a push run of the workflow AT the train commit is evidence (macrevb-1543-2: a workflow's push paths do not list
+// every input, so an ancestor's result is never reused). At the commit: a red leg fails the train, a running one holds it.
+// No run there (the push did not touch the workflow's paths): "absent", reported with the train but not required, since
+// nothing proves it either way; the build still needs the D553 walkthrough. jobsOf(run) -> that run's current-attempt jobs.
+export async function hostedWorkflowVerdict({ workflow, legs, runs, sha, jobsOf }) {
+  const out = { workflow, state: "absent", evidence: null, failed: [], why: "no push run at the train commit" };
+  const mine = runs.filter((r) => r.event === "push" && r.head_branch === "main" && r.head_sha === sha).sort((a, b) => b.id - a.id);
+  const r = mine.find((x) => x.status !== "completed" || !["cancelled", "skipped"].includes(x.conclusion));
+  if (!r) return out;
+  out.evidence = { run: r.id, sha, attempt: r.run_attempt ?? null };
+  if (r.status !== "completed") return { ...out, state: "pending", why: "run " + r.id + " is " + r.status };
+  const jobs = await jobsOf(r);
+  out.why = null;
+  for (const leg of legs) {
+    const j = jobs.find((x) => leg.name.test(String(x.name ?? "")));
+    if (!j || (j.status === "completed" && j.conclusion === "skipped")) continue; // the leg did not run there: nothing either way
+    if (j.status !== "completed") out.failed.push({ key: leg.key, cls: "infrastructure", why: j.status });
+    else if (j.conclusion !== "success") out.failed.push({ key: leg.key, cls: j.conclusion === "failure" ? "product" : "infrastructure", why: j.conclusion + " at " + sha.slice(0, 12) });
   }
-  return new RegExp("^" + re + "$");
-}
-export function pathMatches(path, patterns) {
-  let hit = false;
-  for (const raw of patterns) {
-    const neg = raw.startsWith("!");
-    if (globRe(neg ? raw.slice(1) : raw).test(path)) hit = !neg;
-  }
-  return hit;
-}
-// The push trigger of a parsed workflow for main: null when a push to main does not start it, else {paths, ignore}
-// (null = no filter of that kind). PyYAML reads the bare key on as true.
-export function pushFilter(doc) {
-  const on = doc?.on ?? doc?.true ?? doc?.["True"];
-  if (on === "push" || (Array.isArray(on) && on.includes("push"))) return { paths: null, ignore: null };
-  if (!on || typeof on !== "object" || Array.isArray(on) || !("push" in on)) return null;
-  const push = on.push ?? {};
-  if (push.branches && !pathMatches("main", push.branches)) return null;
-  if (push["branches-ignore"] && pathMatches("main", push["branches-ignore"])) return null;
-  if (push.tags && !push.branches) return null;
-  return { paths: push.paths ?? null, ignore: push["paths-ignore"] ?? null };
-}
-// Would a push with these changed files start the workflow?
-export function triggers(filter, names) {
-  if (!names.length) return false;
-  if (filter.paths && filter.ignore) return true; // GitHub forbids both; fail closed
-  if (filter.paths) return names.some((n) => pathMatches(n, filter.paths));
-  if (filter.ignore) return names.some((n) => !pathMatches(n, filter.ignore));
-  return true;
-}
-
-// One hosted-leg workflow for the train commit. runs: its push runs on main (any status). git: {isAncestor, distance,
-// diff -> [paths] | null}. jobsOf(run) -> that run's latest-attempt jobs. The evidence is the nearest run at sha or at an
-// ancestor E whose difference to sha touches neither the workflow file nor any of its push paths (so the inputs the
-// workflow declares are the same at E and sha). Cancelled or skipped runs say nothing.
-export async function hostedWorkflowVerdict({ workflow, legs, filter, runs, sha, git, jobsOf }) {
-  const out = { workflow, state: "pass", evidence: null, failed: [], why: null };
-  if (!filter) { out.state = "missing"; out.why = "no push trigger on main at the train commit"; return out; }
-  const near = [];
-  for (const r of runs) {
-    if (r.event !== "push" || r.head_branch !== "main" || !SHA_RE.test(r.head_sha ?? "")) continue;
-    if (r.head_sha !== sha && !git.isAncestor(r.head_sha, sha)) continue;
-    near.push({ r, d: r.head_sha === sha ? 0 : git.distance(r.head_sha, sha) });
-  }
-  near.sort((a, b) => a.d - b.d || b.r.id - a.r.id);
-  for (const { r } of near) {
-    if (r.head_sha !== sha) {
-      const names = git.diff(r.head_sha, sha);
-      if (names === null || names.includes(workflow) || triggers(filter, names)) continue;
-    }
-    if (r.status !== "completed") { out.state = "pending"; out.why = "run " + r.id + " is " + r.status; out.evidence = { run: r.id, sha: r.head_sha }; return out; }
-    if (r.conclusion === "cancelled" || r.conclusion === "skipped") continue;
-    const jobs = await jobsOf(r);
-    out.evidence = { run: r.id, sha: r.head_sha, attempt: r.run_attempt ?? null };
-    for (const leg of legs) {
-      const j = jobs.find((x) => leg.name.test(String(x.name ?? "")));
-      if (!j) { out.failed.push({ key: leg.key, cls: "missing", why: "run " + r.id + " has no " + leg.key + " job" }); continue; }
-      if (j.status !== "completed") out.failed.push({ key: leg.key, cls: "infrastructure", why: j.status });
-      else if (j.conclusion !== "success")
-        out.failed.push({ key: leg.key, cls: j.conclusion === "failure" ? "product" : j.conclusion === "skipped" ? "missing" : "infrastructure", why: j.conclusion + " at " + r.head_sha.slice(0, 12) });
-    }
-    if (out.failed.length) out.state = out.failed.every((f) => f.cls === "missing") ? "missing" : "fail";
-    return out;
-  }
-  out.state = "missing";
-  out.why = "no push run at the train commit or at an ancestor with the same inputs";
+  out.state = out.failed.length ? "fail" : "pass";
   return out;
 }
 
@@ -181,8 +125,7 @@ export function combine(train, hosted) {
   const s = hosted.map((h) => h.state);
   if (s.includes("fail")) return "fail";
   if (s.includes("pending")) return "pending";
-  if (s.includes("missing")) return "missing";
-  return "pass";
+  return "pass"; // "absent" hosted workflows are reported, not required
 }
 // The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
 // Only "success" allows anything; pending is in_progress, missing evidence is neutral.
@@ -221,11 +164,6 @@ export function gitTools(cwd = process.cwd()) {
     firstParent: (ref, n) => g("rev-list", "--first-parent", "-n", String(n), ref).stdout.split("\n").filter(Boolean),
   };
 }
-export function yamlDoc(text) {
-  const r = spawnSync("python3", ["-I", "-c", "import sys, json, yaml\nprint(json.dumps(yaml.safe_load(sys.stdin.read()), default=str))"], { input: text, encoding: "utf8" });
-  if (r.status !== 0) return null;
-  try { return JSON.parse(r.stdout); } catch { return null; }
-}
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
 export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = new Map() }) {
@@ -244,12 +182,29 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
     for (const [workflow, legs] of byWorkflow) {
       const rk = "runs:" + workflow;
       if (!cache.has(rk)) cache.set(rk, await gh.all("/actions/workflows/" + workflow.split("/").pop() + "/runs?branch=main&event=push", "workflow_runs", 100));
-      const text = git.show(sha, workflow);
-      const doc = text === null ? null : yamlDoc(text);
-      hosted.push(await hostedWorkflowVerdict({ workflow, legs, filter: doc ? pushFilter(doc) : null, runs: cache.get(rk), sha, git, jobsOf }));
+      hosted.push(await hostedWorkflowVerdict({ workflow, legs, runs: cache.get(rk), sha, jobsOf }));
     }
   }
-  return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: combine(train, hosted), train, hosted };
+  const e = { sha, tree: git.tree(sha), policy: POLICY_HASH, state: combine(train, hosted), train, hosted };
+  // macrevb-1543-1: a pass counts only if every run it read is still at that completed attempt now (a rerun started
+  // after the listing makes it pending until the new attempt is judged).
+  if (e.state === "pass" && !(await confirmAttempts(gh, evidenceRuns(e)))) {
+    e.state = "pending";
+    e.train = { ...train, reasons: [...train.reasons, "an evidence run moved to a new attempt after it was read"] };
+  }
+  return e;
+}
+
+// The runs a verdict rests on, with the attempt that was read: the train run and every hosted run at the commit.
+export const evidenceRuns = (e) => [{ id: e.train.run, attempt: e.train.attempt },
+  ...e.hosted.filter((h) => h.evidence && h.state !== "absent").map((h) => ({ id: h.evidence.run, attempt: h.evidence.attempt }))];
+// Re-read each run fresh: still completed, still that attempt.
+export async function confirmAttempts(gh, runs) {
+  for (const { id, attempt } of runs) {
+    const now = await gh.get("/actions/runs/" + id);
+    if (now?.status !== "completed" || now?.run_attempt !== attempt) return false;
+  }
+  return true;
 }
 
 export function describe(e) {
@@ -275,18 +230,47 @@ export async function readGreen(gh, policy = POLICY) {
   catch (e) { if (/HTTP 404/.test(String(e?.message))) return null; throw e; }
 }
 
-export async function publish({ gh, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {} }) {
+// A train-ok check is trusted for deduplication only when its external_id names the same train run and attempt and a
+// publisher run of train-ok.yml on main (macrevb-1543-3); anything else is republished.
+export function parseExternal(id) {
+  const m = /^train-ok:(\d+):(\d+):(\d+):(\d+)$/.exec(String(id ?? ""));
+  return m ? { publisher: Number(m[1]), publisherAttempt: Number(m[2]), run: Number(m[3]), attempt: Number(m[4]) } : null;
+}
+export const TRAIN_OK_WORKFLOW = ".github/workflows/train-ok.yml";
+export async function trustedPublisherRun(gh, id, cache = new Map()) {
+  if (!cache.has("pub:" + id)) {
+    let r = null;
+    try { r = await gh.get("/actions/runs/" + id); } catch { r = null; }
+    cache.set("pub:" + id, !!r && file(r.path) === TRAIN_OK_WORKFLOW && r.head_branch === "main" && ["workflow_run", "workflow_dispatch"].includes(r.event));
+  }
+  return cache.get("pub:" + id);
+}
+// green may move only while a ruleset protects it: no deletion and no non-fast-forward update (macrevb-1543-3). Without
+// both rules the publisher leaves green alone and says so.
+export const GREEN_RULES = Object.freeze(["deletion", "non_fast_forward"]);
+export async function greenProtected(gh, policy = POLICY) {
+  let rules = [];
+  try { rules = (await gh.get("/rules/branches/" + policy.greenRef)) ?? []; } catch { return false; }
+  const types = new Set(rules.map((r) => r.type));
+  return GREEN_RULES.every((t) => types.has(t));
+}
+export const RECHECK_MS = 24 * 3600 * 1000;
+
+export async function publish({ gh, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {}, now = Date.now() }) {
   const order = git.firstParent("HEAD", policy.window);
   const runs = latestPerSha(await gh.all("/actions/workflows/" + policy.workflow.split("/").pop() + "/runs?branch=main", "workflow_runs", 100), policy);
   const green = await readGreen(gh, policy);
   const cache = new Map();
   const passing = new Set();
   const records = [];
-  // Commits at or behind green are judged again too (a later failed attempt supersedes their success), but only
-  // while their newest train run is among the recent ones; green itself never moves back.
+  // Commits at or behind green are judged again too (a later failed attempt supersedes their success) while their
+  // newest train run changed within RECHECK_MS; green itself never moves back.
+  let behind = false;
   for (const sha of order) {
+    if (sha === green) behind = true;
     const run = runs.get(sha);
     if (!run) continue;
+    if (behind && green && run.updated_at && now - Date.parse(run.updated_at) > RECHECK_MS) continue;
     const e = await evaluateSha({ gh, git, sha, run, policy, cache });
     records.push(e);
     if (e.state === "pass") passing.add(sha);
@@ -298,21 +282,31 @@ export async function publish({ gh, git, dryRun = false, say = () => {}, summary
       details_url: publisher.url ?? run.html_url, output: { title: st.description, summary: "Train run " + run.html_url + " attempt " + run.run_attempt + ", policy " + POLICY_HASH + ", tree " + e.tree + ". Judged by " + (publisher.url ?? "a local run") + "." } };
     if (st.state === "in_progress") want.status = "in_progress";
     else Object.assign(want, { status: "completed", conclusion: st.state });
-    if (checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title) continue;
+    const ext = parseExternal(existing?.external_id);
+    if (checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title
+      && ext && ext.run === run.id && ext.attempt === run.run_attempt && (await trustedPublisherRun(gh, ext.publisher, cache))) continue;
     await gh.post("/check-runs", want);
   }
-  const next = nextGreen({ current: green, passing, order, isAncestor: git.isAncestor });
-  say({ green, next, dryRun });
+  let next = nextGreen({ current: green, passing, order, isAncestor: git.isAncestor });
+  let held = null;
+  if (next) {
+    // Right before the write: the chosen commit's evidence is still at the attempts that were judged, and green is protected.
+    const rec = records.find((e) => e.sha === next);
+    if (!(await confirmAttempts(gh, evidenceRuns(rec)))) held = "an evidence run of " + next.slice(0, 12) + " moved to a new attempt";
+    else if (!(await greenProtected(gh, policy))) held = "no ruleset protects " + policy.greenRef + " (needs " + GREEN_RULES.join(" + ") + ")";
+    if (held) next = null;
+  }
+  say({ green, next, held, dryRun });
   if (next && !dryRun) {
     // force: false makes GitHub refuse anything but a fast-forward, whatever this process believes.
     if (green) await gh.patch("/git/refs/heads/" + policy.greenRef, { sha: next, force: false });
     else await gh.post("/git/refs", { ref: "refs/heads/" + policy.greenRef, sha: next });
   }
-  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged)") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
+  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
     "| commit | tree | run/attempt | state | detail |", "|---|---|---|---|---|",
     ...records.map((e) => "| " + e.sha.slice(0, 12) + " | " + String(e.tree).slice(0, 12) + " | " + e.train.run + "/" + e.train.attempt + " | " + e.state + " | " + describe(e).replaceAll("|", "\\|") + " |"),
     "", "<details><summary>evidence</summary>", "", FENCE + "json", JSON.stringify(records, null, 1), FENCE, "</details>"].join("\n"));
-  return { green, next, records };
+  return { green, next, held, records };
 }
 
 export async function buildCheck({ gh, git, sha, walkthroughRun }) {

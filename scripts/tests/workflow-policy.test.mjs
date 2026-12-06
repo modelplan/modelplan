@@ -1144,7 +1144,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["96331b9190f4231af21cba59f2af53087fdd494b"]);
+  assert.deepEqual([...pins], ["70b643070a6eadf87934eb2519bbea761b609447"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1397,7 +1397,7 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.ok(route.startsWith("runs-on: ${{ " + TRAIN_MAC_CLAUSE + " || (inputs.task == 'u11-native'"), "the train clause comes first and leaves the rest unchanged");
   assert.equal(route.split("train.yml").length, 2, "train.yml is named once");
   for (const gate of ["github.repository == 'modelplan/modelplan'", "github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'",
-    "github.ref == 'refs/heads/main'", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
+    "github.ref == 'refs/heads/main' && github.ref_protected", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
     "inputs.os == 'macos-latest'", "((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled')"])
     assert.ok(TRAIN_MAC_CLAUSE.includes(gate), gate);
   assert.doesNotMatch(TRAIN_MAC_CLAUSE, /pull_request|merge_group|schedule/, "no PR, queue or schedule event reaches the train clause");
@@ -1407,13 +1407,23 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.ok(JSON.parse(labels[1]).includes("modelplan-mac-gui"));
   assert.deepEqual(JSON.parse(labels[2]), ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const guardStep = reusable.slice(reusable.indexOf("    - name: Train legs run on the owner Macs only, for main's train.yml only (D587)"), reusable.indexOf("        fi\n", reusable.indexOf("RUNNER_ENVIRONMENT\" = github-hosted")) + 11).replace(/^    /, "");
   for (const job of ["native", "native-headless", "u11-native", "perf"]) {
     const body = reusable.split(`\n  ${job}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-    const guard = body.indexOf("- name: Train legs run on the owner Macs only (D587)");
+    const guard = body.indexOf("- name: Train legs run on the owner Macs only, for main's train.yml only (D587)");
     assert.ok(guard > 0, job);
-    assert.ok(guard < body.indexOf("- uses: actions/checkout@v4"), `${job}: the hosted refusal precedes the checkout`);
-    assert.match(body.slice(guard), /if: \$\{\{ github\.workflow_ref == 'modelplan\/modelplan\/\.github\/workflows\/train\.yml@refs\/heads\/main' && runner\.environment == 'github-hosted' \}\}\n(?:.*\n){2,3}\s+run: \|\n.*\n\s+exit 1\n/);
+    assert.ok(guard < body.indexOf("- uses: actions/checkout@v4"), `${job}: the exact caller check precedes the checkout`);
+    assert.ok(body.slice(guard).startsWith(guardStep), `${job}: the same guard step everywhere`);
   }
+  // macrevc-1543-2: expression == ignores case, the guard compares exactly. Run its script for each identity.
+  const script = guardStep.split("run: |\n")[1].split("\n").map((l) => l.replace(/^ {8}/, "")).join("\n");
+  const exact = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_REF: "refs/heads/main", RUNNER_ENVIRONMENT: "self-hosted", TASK: "native" };
+  const runGuard = (over) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
+  assert.equal(runGuard({}), 0, "main's own train on an owner Mac");
+  for (const over of [{ GITHUB_REF: "refs/heads/MAIN" }, { GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/Train.yml@refs/heads/main" },
+    { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
+    { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
+    assert.equal(runGuard(over), 1, JSON.stringify(over));
   // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
   const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
   assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);

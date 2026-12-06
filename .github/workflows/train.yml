@@ -7,7 +7,7 @@
 # hosted macos-15 (D512). No pull request or merge-group code reaches this workflow: it runs on pushes to main and on a
 # main dispatch only.
 #
-# Coalescing: one train at a time (concurrency main-train, never cancelled). GitHub keeps one pending run and replaces it
+# Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
 # with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
 # evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
 #
@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: main-train
+  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -35,11 +35,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
+          # Expression == ignores case; only main itself is a train (a case-variant ref fails here, so no leg starts).
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: native
       os: macos-latest
@@ -48,7 +50,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: native-headless
       os: macos-latest
@@ -56,7 +58,7 @@ jobs:
   u11-native:
     name: train-u11-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: u11-native
       os: macos-latest
@@ -64,7 +66,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: perf
       os: macos-latest
@@ -72,7 +74,7 @@ jobs:
   transport:
     name: train-transport
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: transport
       os: macos-15
@@ -80,7 +82,7 @@ jobs:
   sequences:
     name: train-sequences
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@96331b9190f4231af21cba59f2af53087fdd494b
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@70b643070a6eadf87934eb2519bbea761b609447
     with:
       task: sequences
       os: macos-15

@@ -194,19 +194,24 @@ lacks or shares with the GUI Mac's session.
 
 `train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
-evidence. Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
+evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
+Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
 measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
-`sequences` on hosted `macos-15`. The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` for this
-(`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`); a train leg that lands on a hosted runner stops at once.
+`sequences` on hosted `macos-15`. The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
+ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
+ref exactly (expressions ignore case) and stops a hosted fallback.
 
-`train-ok.yml` (after each train and after each hosted-leg workflow on main) runs `scripts/train/train.mjs publish`
-from main. It judges every train commit newer than `green` from GitHub's job records against
-`scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and the
-hosted macOS legs of `scripts/merge-gates/hosted.mjs` at that commit (or at an ancestor whose difference touches none
-of the workflow's push paths). It publishes the check run `train-ok` (app github-actions, `external_id` naming the publishing `train-ok.yml` run; the newest one on a commit wins, so a later failed attempt supersedes an earlier success) and moves the branch `green` forward, fast-forward
-only, to the newest passing commit. `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>`
-allows a test build only for a commit with its own passing train, at or behind `green`, and a green
-`Test build walkthrough <sha>` run (D553).
+`train-ok.yml` (main only; after each train and after each hosted-leg workflow on main) runs
+`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and the hosted
+macOS legs of `scripts/merge-gates/hosted.mjs` that ran at that exact commit (a red one fails the train; one that did not
+run there is reported, not required). Before a success or a move of `green` every run read is re-read: a rerun started
+meanwhile makes the commit pending. It publishes the check run `train-ok` (app github-actions;
+`external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
+later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
+commit, and only while a ruleset protects `green` against deletion and non-fast-forward updates.
+`node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
+its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
