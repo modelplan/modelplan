@@ -3,7 +3,11 @@
 // commit at a time (pushes coalesce: the running train finishes, the newest pending push replaces older pending ones).
 // train-ok.yml runs this file from main after every train and after every hosted-leg workflow on main, and:
 //   - judges each recent train run from GitHub's own job records (never from a status anyone could post);
-//   - posts the commit status "train-ok" on the train commit (success / failure / pending / error);
+//   - publishes the check run "train-ok" on the train commit (success / failure / in progress / neutral = missing
+//     evidence) through the workflow token of train-ok.yml on main (app github-actions). external_id names the
+//     publishing train-ok run and the judged train run and attempt; a guard re-reads that run to bind the check to
+//     .github/workflows/train-ok.yml on main. The newest train-ok check run on a commit wins: a later failed attempt
+//     on a commit that passed before gets a new failure check run, which supersedes the earlier success;
 //   - moves the protected branch "green" forward, fast-forward only, to the newest passing train commit.
 // A coalesced-away commit (its pending run was replaced before any leg started) has no leg jobs and gets nothing.
 //
@@ -180,12 +184,19 @@ export function combine(train, hosted) {
   if (s.includes("missing")) return "missing";
   return "pass";
 }
-// The train-ok commit status for a verdict; null posts nothing (void: a coalesced-away commit acquires no evidence).
+// The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
+// Only "success" allows anything; pending is in_progress, missing evidence is neutral.
 export function statusFor(state, detail) {
-  const map = { pass: "success", fail: "failure", pending: "pending", missing: "error" };
-  if (!map[state]) return null;
-  return { state: map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
+  const map = { pass: "success", fail: "failure", pending: null, missing: "neutral" };
+  if (!(state in map)) return null;
+  return { state: state === "pending" ? "in_progress" : map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
 }
+export const GITHUB_ACTIONS_APP_ID = 15368;
+// The newest train-ok check run on a commit from the github-actions app (publisher identity), or null.
+export function latestCheck(runs, policy = POLICY) {
+  return (runs ?? []).filter((c) => c.name === policy.context && c.app?.id === GITHUB_ACTIONS_APP_ID).sort((a, b) => b.id - a.id)[0] ?? null;
+}
+export const checkKey = (c) => (c ? (c.status === "completed" ? c.conclusion : c.status) + "|" + (c.output?.title ?? "") : null);
 
 // The newest commit green may move to: passing, in main's first-parent order (newest first), and a descendant of the
 // current green (or green unset). Never backwards, never sideways.
@@ -264,15 +275,16 @@ export async function readGreen(gh, policy = POLICY) {
   catch (e) { if (/HTTP 404/.test(String(e?.message))) return null; throw e; }
 }
 
-export async function publish({ gh, git, dryRun = false, say = () => {}, summary = null, policy = POLICY }) {
+export async function publish({ gh, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {} }) {
   const order = git.firstParent("HEAD", policy.window);
   const runs = latestPerSha(await gh.all("/actions/workflows/" + policy.workflow.split("/").pop() + "/runs?branch=main", "workflow_runs", 100), policy);
   const green = await readGreen(gh, policy);
   const cache = new Map();
   const passing = new Set();
   const records = [];
+  // Commits at or behind green are judged again too (a later failed attempt supersedes their success), but only
+  // while their newest train run is among the recent ones; green itself never moves back.
   for (const sha of order) {
-    if (green && sha === green) break; // green and everything behind it were judged before
     const run = runs.get(sha);
     if (!run) continue;
     const e = await evaluateSha({ gh, git, sha, run, policy, cache });
@@ -281,9 +293,13 @@ export async function publish({ gh, git, dryRun = false, say = () => {}, summary
     const st = statusFor(e.state, describe(e));
     say({ sha, run: run.id, attempt: run.run_attempt, state: e.state, status: st?.state ?? "none" });
     if (!st || dryRun) continue;
-    const existing = ((await gh.get("/commits/" + sha + "/statuses?per_page=100")) ?? []).find((s) => s.context === policy.context);
-    if (existing && existing.state === st.state && existing.description === st.description) continue;
-    await gh.post("/statuses/" + sha, { state: st.state, context: policy.context, description: st.description, target_url: run.html_url });
+    const existing = latestCheck((await gh.get("/commits/" + sha + "/check-runs?check_name=" + policy.context + "&filter=all&per_page=100"))?.check_runs, policy);
+    const want = { name: policy.context, head_sha: sha, external_id: "train-ok:" + (publisher.run ?? "local") + ":" + (publisher.attempt ?? 0) + ":" + run.id + ":" + run.run_attempt,
+      details_url: publisher.url ?? run.html_url, output: { title: st.description, summary: "Train run " + run.html_url + " attempt " + run.run_attempt + ", policy " + POLICY_HASH + ", tree " + e.tree + ". Judged by " + (publisher.url ?? "a local run") + "." } };
+    if (st.state === "in_progress") want.status = "in_progress";
+    else Object.assign(want, { status: "completed", conclusion: st.state });
+    if (checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title) continue;
+    await gh.post("/check-runs", want);
   }
   const next = nextGreen({ current: green, passing, order, isAncestor: git.isAncestor });
   say({ green, next, dryRun });
@@ -327,7 +343,8 @@ async function main() {
   const cmd = process.argv[2];
   if (cmd === "publish") {
     const summary = env.GITHUB_STEP_SUMMARY ? (t) => appendFileSync(env.GITHUB_STEP_SUMMARY, t + "\n") : null;
-    const r = await publish({ gh, git, dryRun: process.argv.includes("--dry-run"), say, summary });
+    const publisher = { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, url: env.GITHUB_RUN_ID ? "https://github.com/" + (env.GITHUB_REPOSITORY || "modelplan/modelplan") + "/actions/runs/" + env.GITHUB_RUN_ID : null };
+    const r = await publish({ gh, git, dryRun: process.argv.includes("--dry-run"), say, summary, publisher });
     if (env.TRAIN_EVIDENCE) writeFileSync(env.TRAIN_EVIDENCE, JSON.stringify(r, null, 1));
   } else if (cmd === "verify") {
     const sha = arg("--sha");

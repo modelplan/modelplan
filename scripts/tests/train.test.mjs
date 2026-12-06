@@ -50,7 +50,7 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   assert.equal(hosted.length, HOSTED_WORKFLOWS.length);
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(text, /persist-credentials: false/);
-  assert.match(text, /permissions:\n      contents: write\n      statuses: write\n      actions: read\n/);
+  assert.match(text, /permissions:\n      contents: write\n      checks: write\n      actions: read\n/);
   assert.match(text, /concurrency:\n  group: train-ok\n  cancel-in-progress: false\n/);
   assert.match(text, /vars\.MAIN_TRAIN == 'on'/);
   assert.doesNotMatch(text, /pull_request|self-hosted/);
@@ -203,7 +203,8 @@ test("hosted legs: evidence at the commit, or at an ancestor with the same decla
 });
 
 // A fake GitHub for publish/build-check: routes by path, records writes.
-function fakeGitHub({ trainRuns, jobsByRun, green, statuses = {}, runsById = {} }) {
+function fakeGitHub({ trainRuns, jobsByRun, green, checks = {}, runsById = {} }) {
+  let checkId = 1;
   const writes = [];
   let g = green;
   const gh = {
@@ -219,17 +220,22 @@ function fakeGitHub({ trainRuns, jobsByRun, green, statuses = {}, runsById = {} 
     },
     get: async (path) => {
       if (path === "/git/ref/heads/green") { if (!g) throw new Error("GET x: HTTP 404 Not Found"); return { object: { sha: g } }; }
-      const s = /^\/commits\/([0-9a-f]{40})\/statuses/.exec(path);
-      if (s) return statuses[s[1]] ?? [];
+      const s = /^\/commits\/([0-9a-f]{40})\/check-runs\?check_name=train-ok/.exec(path);
+      if (s) return { check_runs: checks[s[1]] ?? [] };
       const r = /^\/actions\/runs\/(\d+)$/.exec(path);
       if (r) return runsById[r[1]];
       throw new Error("unexpected " + path);
     },
-    post: async (path, body) => { writes.push(["post", path, body]); if (path === "/git/refs") g = body.sha; },
+    post: async (path, body) => {
+      writes.push(["post", path, body]);
+      if (path === "/git/refs") g = body.sha;
+      if (path === "/check-runs") (checks[body.head_sha] ??= []).push({ ...body, id: checkId++, app: { id: 15368 } });
+    },
     patch: async (path, body) => { writes.push(["patch", path, body]); if (path === "/git/refs/heads/green") g = body.sha; },
   };
   return gh;
 }
+const checkWrites = (gh) => gh.writes.filter((w) => w[1] === "/check-runs").map((w) => [w[2].head_sha, w[2].conclusion ?? w[2].status]);
 const lineGit = (line) => ({
   firstParent: () => line, isAncestor: (x, y) => line.includes(x) && line.includes(y) && line.indexOf(x) >= line.indexOf(y),
   tree: (s) => "t" + s.slice(0, 5), show: () => null, diff: () => [], distance: () => 1,
@@ -241,8 +247,10 @@ test("canary: pushes A, B, C during a train: the latest pending (C) runs, B acqu
   const gh = fakeGitHub({ trainRuns: [rc, rb, ra], jobsByRun: { [ra.id]: jobs(ra), [rc.id]: jobs(rc) }, green: G0 });
   const r = await publish({ gh, git: lineGit([C, B, A, G0]), policy: noHosted });
   assert.equal(r.next, C);
-  const statusShas = gh.writes.filter((w) => w[1].startsWith("/statuses/")).map((w) => [w[1].slice(10), w[2].state]);
-  assert.deepEqual(statusShas, [[C, "success"], [A, "success"]]);
+  assert.deepEqual(checkWrites(gh), [[C, "success"], [A, "success"]]);
+  const posted = gh.writes.find((w) => w[1] === "/check-runs")[2];
+  assert.equal(posted.name, "train-ok");
+  assert.match(posted.external_id, /^train-ok:local:0:\d+:1$/, "names the publisher run and the judged train run and attempt");
   assert.ok(!gh.writes.some((w) => w[1].includes(B)), "nothing for the coalesced-away commit");
   assert.deepEqual(gh.writes.at(-1), ["patch", "/git/refs/heads/green", { sha: C, force: false }]);
 });
@@ -252,30 +260,52 @@ test("canary: while C's train is still running green stops at A; a red newest tr
   let gh = fakeGitHub({ trainRuns: [rc, ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0 });
   let r = await publish({ gh, git: lineGit([C, B, A, G0]), policy: noHosted });
   assert.equal(r.next, A);
-  assert.deepEqual(gh.writes.filter((w) => w[1] === "/statuses/" + C).map((w) => w[2].state), ["pending"]);
+  assert.deepEqual(checkWrites(gh).filter((c) => c[0] === C), [[C, "in_progress"]]);
   const rc2 = run(C);
   gh = fakeGitHub({ trainRuns: [rc2, ra], jobsByRun: { [ra.id]: jobs(ra), [rc2.id]: jobs(rc2, { native: { conclusion: "failure" } }) }, green: A });
   r = await publish({ gh, git: lineGit([C, B, A, G0]), policy: noHosted });
   assert.equal(r.next, null);
-  assert.deepEqual(gh.writes.map((w) => [w[1], w[2].state]), [["/statuses/" + C, "failure"]]);
+  assert.deepEqual(checkWrites(gh), [[C, "failure"], [A, "success"]]);
+  assert.ok(!gh.writes.some((w) => w[1].startsWith("/git/refs")), "green does not move");
   // First publish ever (no green yet) creates the branch at the newest pass.
   gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: null });
   r = await publish({ gh, git: lineGit([A, G0]), policy: noHosted });
   assert.deepEqual(gh.writes.at(-1), ["post", "/git/refs", { ref: "refs/heads/green", sha: A }]);
-  // An unchanged status is not posted again.
-  gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0, statuses: { [A]: [{ context: "train-ok", state: "success", description: "owner Mac train run " + ra.id + " attempt 1: every leg green" }] } });
+  // An unchanged check is not published again; a check from another app does not count.
+  const same = { name: "train-ok", id: 1, app: { id: 15368 }, status: "completed", conclusion: "success", output: { title: "owner Mac train run " + ra.id + " attempt 1: every leg green" } };
+  gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0, checks: { [A]: [same] } });
   await publish({ gh, git: lineGit([A, G0]), policy: noHosted });
-  assert.ok(!gh.writes.some((w) => w[1].startsWith("/statuses/")));
+  assert.deepEqual(checkWrites(gh), []);
+  gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0, checks: { [A]: [{ ...same, app: { id: 999 } }] } });
+  await publish({ gh, git: lineGit([A, G0]), policy: noHosted });
+  assert.deepEqual(checkWrites(gh), [[A, "success"]]);
 });
 
-test("canary: missing hosted-leg evidence keeps a green train off green (error status)", async () => {
+test("canary: a later failed attempt on a commit that passed supersedes its success (newest check wins); green stays", async () => {
+  const ra = run(A, { run_attempt: 2 });
+  const okCheck = { name: "train-ok", id: 1, app: { id: 15368 }, status: "completed", conclusion: "success", output: { title: "owner Mac train run " + ra.id + " attempt 1: every leg green" } };
+  const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra, { native: { conclusion: "failure" } }) }, green: A, checks: { [A]: [okCheck] } });
+  const r = await publish({ gh, git: lineGit([A, G0]), policy: noHosted });
+  assert.deepEqual(checkWrites(gh), [[A, "failure"]]);
+  assert.equal(r.next, null);
+  assert.ok(!gh.writes.some((w) => w[1].startsWith("/git/refs")), "green never moves back");
+  const { latestCheck } = await import("../train/train.mjs");
+  assert.equal(latestCheck([okCheck, { ...okCheck, id: 2, conclusion: "failure" }, { ...okCheck, id: 3, app: { id: 999 } }]).conclusion, "failure");
+  // A newer run at the same commit (a dispatch after the push) is the one judged, whatever older runs said.
+  const older = run(A), newer = run(A, { conclusion: "failure" });
+  const gh2 = fakeGitHub({ trainRuns: [older, newer], jobsByRun: { [older.id]: jobs(older), [newer.id]: jobs(newer, { perf: { conclusion: "failure" } }) }, green: G0 });
+  await publish({ gh: gh2, git: lineGit([A, G0]), policy: noHosted });
+  assert.deepEqual(checkWrites(gh2), [[A, "failure"]]);
+});
+
+test("canary: missing hosted-leg evidence keeps a green train off green (neutral check)", async () => {
   const ra = run(A);
   const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0 });
   gh.all = ((all) => async (path) => (/^\/actions\/workflows\/(?!train)/.test(path) ? [] : all(path)))(gh.all);
   const r = await publish({ gh, git: lineGit([A, G0]) });
   assert.equal(r.records[0].state, "missing");
   assert.equal(r.next, null);
-  assert.deepEqual(gh.writes.map((w) => w[2].state), ["error"]);
+  assert.deepEqual(checkWrites(gh), [[A, "neutral"]]);
 });
 
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
