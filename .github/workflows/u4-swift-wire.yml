@@ -1,5 +1,7 @@
 name: U4 Swift wire
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
@@ -69,6 +71,15 @@ jobs:
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
   generated-contract:
     needs: queue-scope
@@ -105,7 +116,7 @@ jobs:
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
     permissions:
       contents: read
       actions: read

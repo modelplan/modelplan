@@ -4,7 +4,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
@@ -242,7 +242,8 @@ test("every owner-Mac route that is not a GUI task needs modelplan-mac-nongui, s
   assert.ok(TRUSTED_MAC_ROUTE.includes("inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&"));
   // D198 for every event but the main-dispatch seed publish; D246 (merge queue on the owner Macs) was reverted.
 
-  const headless = TRUSTED_MAC_ROUTE.split("|| (inputs.os == 'ubuntu-latest'")[0].split("native-headless").length - 1;
+  // The D587 train clause (its own test below) is set aside: it admits only train.yml on main.
+  const headless = TRUSTED_MAC_ROUTE.replace(TRAIN_MAC_CLAUSE, "").split("|| (inputs.os == 'ubuntu-latest'")[0].split("native-headless").length - 1;
   assert.equal(headless, 1, "native-headless appears only in the main-dispatch exception");
   assert.ok(TRUSTED_MAC_ROUTE.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"));
   assert.ok(TRUSTED_MAC_ROUTE.includes("((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled')"), "owner GUI tasks still need MAC_CI_GUI");
@@ -269,9 +270,9 @@ test("native GUI gets 70 minutes, native-headless a temporary 90, and other trus
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const jobs = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))/gm)];
   const limits = Object.fromEntries(jobs.map(([, name, body]) => [name, Number(/^    timeout-minutes: (\d+)$/m.exec(body)?.[1])]));
-  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-native": 30, probe: 5, "gui-probe": 5 });
+  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-native": 30, perf: 45, probe: 5, "gui-probe": 5 });
   const xcodeSteps = text.match(/Select Xcode \(26\.6 17F113 on our Macs/g) || [];
-  assert.equal(xcodeSteps.length, 2, "both Swift-building jobs pin Xcode 26.6");
+  assert.equal(xcodeSteps.length, 3, "the Swift-building jobs (native, native-headless, perf) pin Xcode 26.6");
   assert.match(text, /version == \(26, 6\) and build == "17F113"/);
   assert.match(text, /xcodebuild -version/);
   // The 90 is a stopgap with a recorded way back to 60.
@@ -594,6 +595,14 @@ test("the compile runner is confined to mac-compile.yml, started only through wo
   assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
 });
 
+// D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.
+test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70; hosted stays 75", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const limits = [...text.matchAll(/^    timeout-minutes: (.+)$/gm)].map((m) => m[1]);
+  assert.ok(limits.includes("${{ needs.plan.outputs.seed == 'true' && 180 || 70 }}"), limits.join(" | "));
+  assert.ok(limits.includes("75"));
+});
+
 // D486 (owner 2026-11-28): the hosted overflow pool of mac-compile.yml.
 test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, gated like the owner job, one status job for both", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
@@ -601,7 +610,7 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   const owner = job("compile"), hosted = job("compile-hosted");
   assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n") && hosted.includes("    " + MAC_COMPILE_HOSTED_IF + "\n"));
   assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'"), "same gate, other pool");
-  assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: 70\n/, "owner cap 70, above the 49.5-minute #1289 compile");
+  assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
   assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
   // The steps are the owner job's, except that the hosted one reads no seed and writes none.
   const steps = (j) => j.slice(j.indexOf("    steps:\n")).split("\n").filter((l) => !/^\s*#/.test(l));
@@ -1045,7 +1054,7 @@ test("no workflow step asserts with a bare '! command' (bash exempts it from set
 test("Xcode selector: self-hosted needs 26.6 build 17F113, hosted keeps the image's newest", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const scripts = [...text.matchAll(/python3 - <<'PYCODE'\n([\s\S]*?)\n *PYCODE/g)].map((m) => m[1].replace(/^ {8}/gm, ""));
-  assert.equal(scripts.length, 2);
+  assert.equal(scripts.length, 3);
   const run = (apps, runnerEnv) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xcode-"));
     for (const [name, version, build] of apps) {
@@ -1135,7 +1144,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["4deed09e82cbd57cdf864ff917735b237cfa6822"]);
+  assert.deepEqual([...pins], ["b8843dd6641819d3f38ade2e193cc1d7d74f8414"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1381,4 +1390,75 @@ test("replay controls: a failing build keeps its status, no hang is recorded", (
   if (!r) return;
   assert.equal(r.status, 2, r.out);
   assert.equal(r.env, "");
+});
+
+test("D587 WP2: the train clause admits only main's train.yml, and every train leg refuses a hosted runner", () => {
+  const route = TRUSTED_MAC_ROUTE;
+  assert.ok(route.startsWith("runs-on: ${{ " + TRAIN_MAC_CLAUSE + " || (inputs.task == 'u11-native'"), "the train clause comes first and leaves the rest unchanged");
+  assert.equal(route.split("train.yml").length, 2, "train.yml is named once");
+  for (const gate of ["github.repository == 'modelplan/modelplan'", "github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'",
+    "github.ref == 'refs/heads/main' && github.ref_protected", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
+    "inputs.os == 'macos-latest'", "((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled')"])
+    assert.ok(TRAIN_MAC_CLAUSE.includes(gate), gate);
+  assert.doesNotMatch(TRAIN_MAC_CLAUSE, /pull_request|merge_group|schedule/, "no PR, queue or schedule event reaches the train clause");
+  // GUI work (native, perf) takes the GUI label; every other train task the non-GUI one.
+  const labels = /&& fromJSON\(\(inputs\.task == 'native' \|\| inputs\.task == 'perf'\) && '(\[[^\]]*\])' \|\| '(\[[^\]]*\])'\) \|\| \(inputs\.task == 'u11-native'/.exec(route);
+  assert.ok(labels, "train labels");
+  assert.ok(JSON.parse(labels[1]).includes("modelplan-mac-gui"));
+  assert.deepEqual(JSON.parse(labels[2]), ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"]);
+  const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const guardStep = reusable.slice(reusable.indexOf("    - name: Train legs run on the owner Macs only, for main's train.yml only (D587)"), reusable.indexOf("        fi\n", reusable.indexOf("RUNNER_ENVIRONMENT\" = github-hosted")) + 11).replace(/^    /, "");
+  for (const job of ["native", "native-headless", "u11-native", "perf"]) {
+    const body = reusable.split(`\n  ${job}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+    const guard = body.indexOf("- name: Train legs run on the owner Macs only, for main's train.yml only (D587)");
+    assert.ok(guard > 0, job);
+    assert.ok(guard < body.indexOf("- uses: actions/checkout@v4"), `${job}: the exact caller check precedes the checkout`);
+    assert.ok(body.slice(guard).startsWith(guardStep), `${job}: the same guard step everywhere`);
+  }
+  // macrevc-1543-2: expression == ignores case, the guard compares exactly. Run its script for each identity.
+  const script = guardStep.split("run: |\n")[1].split("\n").map((l) => l.replace(/^ {8}/, "")).join("\n");
+  const exact = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_REF: "refs/heads/main", RUNNER_ENVIRONMENT: "self-hosted", TASK: "native", OS: "macos-latest" };
+  const runGuard = (over) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
+  assert.equal(runGuard({}), 0, "main's own train on an owner Mac");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "u11-native" }), 0, "a called hosted workflow's macos-15 leg stays hosted");
+  for (const over of [{ GITHUB_REF: "refs/heads/MAIN" }, { GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/Train.yml@refs/heads/main" },
+    { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
+    { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
+    assert.equal(runGuard(over), 1, JSON.stringify(over));
+  // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
+  const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
+  assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);
+  assert.match(perf, /--filter 'CommunityCockpitEntryTests\/testWP17CockpitMeasurement'/);
+  assert.match(perf, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(perf, /persist-credentials: false/);
+  assert.doesNotMatch(perf, /MAC_GUI_LEND/);
+});
+
+test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {
+  const jobs = "jobs:\n  a:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@8a22050adc0cbcc85e4159e54cbd50647245b6c0\n";
+  const wf = (on, conc) => `name: t\n${on}\npermissions:\n  contents: read\n${conc}\n${jobs}`;
+  assert.deepEqual(macConcurrencyProblems(wf(TRAIN_ON, TRAIN_CONCURRENCY)), []);
+  assert.ok(macConcurrencyProblems(wf("on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "no pull_request with the train group");
+  assert.ok(macConcurrencyProblems(wf("on:\n  push:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "push to every branch is refused");
+  assert.ok(macConcurrencyProblems(wf(TRAIN_ON, "concurrency:\n  group: main-train\n  cancel-in-progress: true")).length, "a running train is never cancelled");
+  assert.ok(macConcurrencyProblems(wf(TRAIN_ON, "concurrency:\n  group: main-train-${{ github.ref }}\n  cancel-in-progress: false")).length);
+  const train = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  assert.ok(train.includes("\n" + TRAIN_ON + "\n") && train.includes("\n" + TRAIN_CONCURRENCY + "\n"));
+});
+
+test("train-ok.yml may mint only the pinned gates App token (merge-gates environment); reviewer App credentials stay barred", () => {
+  const path = ".github/workflows/train-ok.yml";
+  const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.deepEqual(reviewerCredentialProblems(text, path), []);
+  assert.ok(workflowProblems(text, path).every((p) => !/reviewer App/.test(p)));
+  const bad = [
+    ["the reviewer App key", text.replace("private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}", "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}")],
+    ["the reviewer App id", text.replace("app-id: ${{ secrets.GATES_APP_ID }}", "app-id: ${{ secrets.REVIEWER_APP_ID }}")],
+    ["an unpinned mint action", text.replace(/create-github-app-token@[0-9a-f]{40}/, "create-github-app-token@v3")],
+    ["another secret", text.replace("GITHUB_TOKEN: ${{ github.token }}", "GITHUB_TOKEN: ${{ secrets.OTHER }}")],
+    ["outside the merge-gates environment", text.replace("    environment: merge-gates\n", "")],
+  ];
+  for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(reviewerCredentialProblems(b, path).length > 0, why); }
+  // Any other workflow still may not mint an App token at all.
+  assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });

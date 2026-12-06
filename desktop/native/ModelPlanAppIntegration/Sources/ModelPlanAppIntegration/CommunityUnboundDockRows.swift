@@ -34,6 +34,9 @@ public struct DockContentRow: Sendable {
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
     public var hasPeakRules = false
+    /// b8-owner-65: this subscription's announced official resets with a scheduled time (`EngineResetEvent.scheduledResetFact`).
+    /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
+    public var officialResets: [DockNextFact] = []
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
                 plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:]) {
         self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes
@@ -134,6 +137,8 @@ public struct DockContentRow: Sendable {
             case .day, .other: break
             }
         }
+        // b8-owner-65: an announced official reset is a timed fact too ("明天 16:00 前 官方额度重置 · 已公告").
+        facts += officialResets.filter { $0.kind == .officialReset && $0.at > now }
         // D519: the card says the run-out once, in its quota row's second line; 接下来 does not repeat it (the cockpit
         // calendar and its Next list keep the clock form).
         return DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: hasPeakRules, now: now, english: english, inAlert: inAlert, calendar: calendar)

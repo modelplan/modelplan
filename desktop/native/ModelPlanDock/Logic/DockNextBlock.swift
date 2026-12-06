@@ -9,12 +9,17 @@ public struct DockPeakWindow: Equatable, Sendable {
 
 /// One timed fact for the card's "接下来" block.
 public struct DockNextFact: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case fiveHourReset, weeklyReset, monthlyReset, peak, runOut }
+    /// `officialReset` (b8-owner-65): a vendor-wide reset the vendor announced for a scheduled time (D519 wording).
+    public enum Kind: Equatable, Sendable { case fiveHourReset, weeklyReset, monthlyReset, peak, runOut, officialReset }
     public var kind: Kind
     public var at: Date
     /// A peak's end, when known.
     public var until: Date?
-    public init(kind: Kind, at: Date, until: Date? = nil) { self.kind = kind; self.at = at; self.until = until }
+    /// An official reset announced "before" `at` (a deadline), not at it.
+    public var byDeadline: Bool
+    public init(kind: Kind, at: Date, until: Date? = nil, byDeadline: Bool = false) {
+        self.kind = kind; self.at = at; self.until = until; self.byDeadline = byDeadline
+    }
 }
 
 /// D466 section 5 / master spec §3.2 (D474): the widget card's "接下来" / "Next" block. The same lines as the cockpit
@@ -55,6 +60,10 @@ public enum DockNextBlock {
             case .monthlyReset: return head + (english ? " monthly reset" : " 每月额度重置")
             // D514: the clock-time form of the one run-out wording ("明天 09:00 预计用完"), in the one run-out red.
             case .runOut: return RunOutWording.clock(head, english: english)
+            // D519 (2): the official reset's words with 已公告 (预计 is only for our own forecast); a deadline says 前.
+            case .officialReset:
+                if english { return (fact.byDeadline ? "By " + head : head) + " official reset · announced" }
+                return head + (fact.byDeadline ? " 前" : "") + " 官方额度重置 · 已公告"
             case .peak:
                 let span = fact.until.map { clock(fact.at) + "–" + clock($0) } ?? clock(fact.at)
                 // The date prefix is whatever `stamp` adds before the clock ("Tomorrow ", "Wed "); today adds none.

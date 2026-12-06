@@ -24,10 +24,12 @@ import ModelPlanCockpitWeb
         var seen = Set<String>()
         var result = [CockpitNewsItem]()
         for event in events.sorted(by: { $0.publishedAt > $1.publishedAt }) {
-            guard let status = CockpitNewsItem.Status(rawValue: event.status), seen.insert(event.id + "#" + event.status).inserted else { continue }
-            let anchor = status == .confirmed ? (event.confirmedAt ?? event.publishedAt) : event.publishedAt
-            let key = DockNewsClock.key(eventID: event.id, status: event.status)
-            result.append(CockpitNewsItem(id: event.id, status: status, until: clock.liveUntil(key, anchor: anchor, at: now)))
+            // b8-owner-65: the answer is keyed by the clock id (`<id>~due` in an announcement's due phase); the page's
+            // `newsIdentity` derives the same id.
+            let identity = event.newsIdentity(at: now)
+            guard let status = CockpitNewsItem.Status(rawValue: event.status), seen.insert(identity.id + "#" + event.status).inserted else { continue }
+            let key = DockNewsClock.key(eventID: identity.id, status: event.status)
+            result.append(CockpitNewsItem(id: identity.id, status: status, until: clock.liveUntil(key, anchor: identity.anchor, at: now)))
             if result.count == 64 { break }
         }
         return result

@@ -87,6 +87,7 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes int64                    `json:"validationBytes"`
 	SchemaVersion   int                      `json:"schemaVersion"`
@@ -259,6 +260,9 @@ func historyCaptureAllowed(tool string, a HistoryAccess, stamp *consent.CaptureS
 // ReadHistoryCache opens ModelPlan's sanitised cache only. It does not discover
 // tools, stat their logs, read credentials, invoke commands or make requests.
 func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return ReadAntigravityCache(cache, a, now).HistoryResult
+	}
 	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: "UTC", Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
 	if blocked := historyAdmission(tool, a); blocked != "" {
 		r.Availability = blocked
@@ -637,6 +641,9 @@ func (r historyCountReader) Read(b []byte) (int, error) {
 // Immutable files are skipped, JSONL resumes at its last complete line, and
 // changed JSON snapshots replace keyed rows without rescanning other files.
 func RefreshHistory(ctx context.Context, tool, root, cache string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return refreshAntigravity(ctx, root, cache, a, now).HistoryResult
+	}
 	if tool == projectionTool {
 		return HistoryResult{Availability: "not_supported_yet"}
 	}
@@ -715,6 +722,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.GrokDecoder = grokDecoderVersion
+	}
+	if tool == "amp" && s.AmpDecoder == 0 {
+		// Refresh reachable snapshots once. Whole-file replacement preserves
+		// retained entries while their source cannot be reread.
+		for k, c := range s.Files {
+			c.Retry = true
+			s.Files[k] = c
+		}
+		s.AmpDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
