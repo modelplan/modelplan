@@ -10,7 +10,8 @@
 //     judged train run and attempt. The newest train-ok check run on a commit wins: a later failed attempt or a newer run
 //     on a commit that passed gets a new check that supersedes the earlier success;
 //   - moves "green" forward, fast-forward only, with the modelplan-gates App token, to the newest passing commit, only
-//     while green's ruleset lets nobody but that App create or update it.
+//     while green's creation, update, deletion and non_fast_forward rules are readable and active (the coordinator
+//     verifies with admin credentials that the App is their only bypass actor).
 // Every success (check, green move, build authorization) is decided by a last read: the train runs at that exact commit
 // are listed again and the newest one must still be the judged run, completed, at the judged attempt.
 // A coalesced-away commit (its pending run was replaced before any leg started) has no leg jobs and gets nothing.
@@ -213,33 +214,30 @@ export async function trustedPublisherRun(gh, id, cache = new Map()) {
   return cache.get("pub:" + id);
 }
 
-// macrevb-1543-3: green moves only while it is publisher-only. Read back: the effective rules on green include creation,
-// update, deletion and non_fast_forward; every ruleset they come from refuses bypass to the workflow token
-// (current_user_can_bypass "never": an ordinary writer cannot create or advance it) and allows it to the publisher's
-// gates App token ("always"); a readable bypass list names only the modelplan-gates App. Anything unreadable: not
-// publisher-only.
+// macrevb-1543-3 (coordinator ruling, round 4): green moves only while its four protecting rules are readable and
+// active on it: creation, update, deletion and non_fast_forward (GET /rules/branches/green lists only active rules), and
+// every ruleset they come from reads back as enforcement "active". That the modelplan-gates App is the sole bypass actor
+// is verified by the coordinator with admin credentials (a daily config check): neither publisher token can read the
+// bypass list. Anything unreadable or missing: hold.
 export const GREEN_RULES = Object.freeze(["creation", "update", "deletion", "non_fast_forward"]);
 export async function greenPublisherOnly({ gh, app, policy = POLICY }) {
   if (!app) return { ok: false, why: "no gates App token (GREEN_TOKEN)" };
   let rules;
-  try { rules = (await gh.get("/rules/branches/" + policy.greenRef)) ?? []; } catch { return { ok: false, why: "rules of " + policy.greenRef + " unreadable" }; }
+  try { rules = await gh.get("/rules/branches/" + policy.greenRef); } catch { return { ok: false, why: "rules of " + policy.greenRef + " unreadable" }; }
+  if (!Array.isArray(rules)) return { ok: false, why: "rules of " + policy.greenRef + " unreadable" };
   const types = new Set(rules.map((r) => r.type));
   const missing = GREEN_RULES.filter((t) => !types.has(t));
   if (missing.length) return { ok: false, why: policy.greenRef + " lacks " + missing.join(", ") };
-  for (const id of new Set(rules.map((r) => r.ruleset_id).filter(Boolean))) {
-    let mine, theirs;
-    try { mine = await gh.get("/rulesets/" + id); theirs = await app.get("/rulesets/" + id); } catch { return { ok: false, why: "ruleset " + id + " unreadable" }; }
-    if (mine?.current_user_can_bypass !== "never") return { ok: false, why: "ruleset " + id + " lets the workflow token bypass (" + mine?.current_user_can_bypass + ")" };
-    if (theirs?.current_user_can_bypass !== "always") return { ok: false, why: "ruleset " + id + " does not let the gates App bypass (" + theirs?.current_user_can_bypass + ")" };
-    const actors = theirs.bypass_actors ?? mine.bypass_actors;
-    if (Array.isArray(actors) && actors.some((a) => !(a.actor_type === "Integration" && a.actor_id === GATES_APP_ID)))
-      return { ok: false, why: "ruleset " + id + " has a bypass actor other than the modelplan-gates App" };
+  for (const id of new Set(rules.map((r) => r.ruleset_id))) {
+    let rs;
+    try { rs = id ? await gh.get("/rulesets/" + id) : null; } catch { rs = null; }
+    if (rs?.enforcement !== "active") return { ok: false, why: "ruleset " + id + " is not readable as active" };
   }
   return { ok: true, why: null };
 }
 export const RECHECK_MS = 24 * 3600 * 1000;
 
-// gh: the workflow token (reads, check runs). app: the gates App token, used only to read its own bypass and to write green.
+// gh: the workflow token (reads, check runs). app: the gates App token, used only to write green.
 export async function publish({ gh, app = null, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {}, now = Date.now() }) {
   const order = git.firstParent("HEAD", policy.window);
   const runs = latestPerSha(await gh.all("/actions/workflows/" + policy.workflow.split("/").pop() + "/runs?branch=main", "workflow_runs", 100), policy);

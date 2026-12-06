@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, greenPublisherOnly, GATES_APP_ID,
+import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   latestPerSha, publish, buildCheck, parseExternal } from "../train/train.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 
@@ -193,7 +193,8 @@ function fakeGitHub({ trainRuns, jobsByRun, green, checks = {}, runsById = {}, r
       if (path === "/git/ref/heads/green") { hooks.green?.(); if (!state.g) throw new Error("GET x: HTTP 404 Not Found"); return { object: { sha: state.g } }; }
       if (/^\/commits\/[0-9a-f]{40}\/check-runs\?check_name=train-ok/.test(path)) { hooks.checks?.(); return { check_runs: checks[path.slice(9, 49)] ?? [] }; }
       if (path === "/rules/branches/green") { hooks.rules?.(); return rules; }
-      if (/^\/rulesets\/\d+$/.test(path)) return ruleset ?? { current_user_can_bypass: "never" };
+      if (/^\/rulesets\/\d+$/.test(path)) { if (ruleset === "unreadable") throw new Error("GET x: HTTP 404"); return ruleset ?? { id: 28870739, enforcement: "active" }; }
+      if (path === "/rules/branches/green" && rules === "unreadable") throw new Error("GET x: HTTP 403");
       const r = /^\/actions\/runs\/(\d+)$/.exec(path);
       if (r) { hooks.run?.(r[1]); return runsById[r[1]] ?? trainRuns.find((x) => String(x.id) === r[1]); }
       throw new Error("unexpected " + path);
@@ -340,7 +341,7 @@ test("canary: a newer run or a rerun at the commit appearing at any read before 
   assert.equal(await confirmNewest(gh, { state: "pass", sha: A, train: { run: ra.id, attempt: 1 } }), true);
 });
 
-test("canary: green moves only while it is publisher-only: creation+update+deletion+non_fast_forward, bypass for the gates App alone (macrevb-1543-3)", async () => {
+test("canary: green moves only while its four rules are readable and active; sole-bypass is the coordinator's admin check (macrevb-1543-3, round-4 ruling)", async () => {
   const ra = run(A);
   const held = async (over, app = "default") => {
     const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0, ...over });
@@ -348,21 +349,24 @@ test("canary: green moves only while it is publisher-only: creation+update+delet
     assert.deepEqual(checkWrites(gh), [[A, "success"]], "the check still reports the train");
     return [r.next, r.held, refWrites(gh).length];
   };
-  // The two generic rules without publisher-only creation/update: an ordinary writer could fast-forward it.
+  // The two generic rules without creation/update: an ordinary writer could create or fast-forward it.
   let [next, why, n] = await held({ rules: PUBLISHER_ONLY.filter((r) => r.type === "deletion" || r.type === "non_fast_forward") });
   assert.deepEqual([next, n], [null, 0]); assert.match(why, /lacks creation, update/);
-  [next, why, n] = await held({ ruleset: { current_user_can_bypass: "always" } });
-  assert.deepEqual([next, n], [null, 0]); assert.match(why, /lets the workflow token bypass/);
-  [next, why, n] = await held({ appRuleset: { current_user_can_bypass: "never" } });
-  assert.deepEqual([next, n], [null, 0]); assert.match(why, /does not let the gates App bypass/);
-  [next, why, n] = await held({ appRuleset: { current_user_can_bypass: "always", bypass_actors: [{ actor_id: GATES_APP_ID, actor_type: "Integration" }, { actor_id: 5, actor_type: "RepositoryRole" }] } });
-  assert.deepEqual([next, n], [null, 0]); assert.match(why, /other than the modelplan-gates App/);
+  for (const type of ["creation", "update", "deletion", "non_fast_forward"]) {
+    [next, why, n] = await held({ rules: PUBLISHER_ONLY.filter((r) => r.type !== type) });
+    assert.deepEqual([next, n], [null, 0], type); assert.match(why, new RegExp("lacks " + type));
+  }
+  [next, why, n] = await held({ rules: "unreadable" });
+  assert.deepEqual([next, n], [null, 0]); assert.match(why, /unreadable/);
+  [next, why, n] = await held({ ruleset: { id: 28870739, enforcement: "evaluate" } });
+  assert.deepEqual([next, n], [null, 0]); assert.match(why, /not readable as active/);
+  [next, why, n] = await held({ ruleset: "unreadable" });
+  assert.deepEqual([next, n], [null, 0]); assert.match(why, /not readable as active/);
   [next, why, n] = await held({}, null);
   assert.deepEqual([next, n], [null, 0]); assert.match(why, /no gates App token/);
   [next, why, n] = await held({});
-  assert.deepEqual([next, why, n], [A, null, 1], "control: publisher-only green moves");
+  assert.deepEqual([next, why, n], [A, null, 1], "control: four active rules, the gates App writes green");
 });
-
 test("canary: replaced-pending and switch-off trains with timestamped, never-assigned skipped legs get no check (macrevb-1543-4)", async () => {
   const unassigned = { status: "completed", conclusion: "skipped", started_at: "2026-12-06T13:00:00Z", completed_at: "2026-12-06T13:00:00Z", runner_name: "", runner_group_name: null, labels: [] };
   const over = Object.fromEntries([...POLICY.legs.map((l) => l.key), ...hostedLegs().map((l) => l.key)].map((k) => [k, unassigned]));
@@ -401,4 +405,18 @@ test("train.yml and train-ok.yml run for main only, compared exactly (macrevb-15
   const steps = publishJob.split("\n      - ");
   assert.match(steps[1], /^name: Main only/, "the exact ref check is the first step, before the checkout, the token and the write");
   assert.ok(steps[1].includes('[ "$GITHUB_REF" = refs/heads/main ]'));
+});
+
+test("e2e-journey runs when main's train calls it (push or dispatch), so a passing journey satisfies its train leg (round-4 ruling)", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/e2e-journey.yml", import.meta.url), "utf8");
+  const cond = /\n  e2e-journey:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n/.exec(text)[1];
+  assert.equal(cond, "(github.event_name == 'workflow_dispatch' || (github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main')) && github.event_name != 'pull_request'");
+  // A tiny evaluator for exactly this expression (== ignores case in Actions; the strings here are exact).
+  const evalIf = (ctx) => (ctx.event_name === "workflow_dispatch" || (ctx.workflow_ref === "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" && ctx.ref === "refs/heads/main")) && ctx.event_name !== "pull_request";
+  assert.ok(evalIf({ event_name: "push", workflow_ref: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", ref: "refs/heads/main" }), "main push train");
+  assert.ok(!evalIf({ event_name: "push", workflow_ref: "modelplan/modelplan/.github/workflows/e2e-journey.yml@refs/heads/main", ref: "refs/heads/main" }), "its own push trigger stays off");
+  assert.ok(!evalIf({ event_name: "pull_request", workflow_ref: "modelplan/modelplan/.github/workflows/e2e-journey.yml@refs/pull/1/merge", ref: "refs/pull/1/merge" }));
+  const r = run(A), key = "e2e-journey:e2e-journey";
+  assert.equal(trainVerdict({ run: r, jobs: jobs(r), sha: A }).state, "pass", "a passing journey satisfies the train");
+  assert.equal(trainVerdict({ run: r, jobs: jobs(r, { [key]: { conclusion: "skipped" } }), sha: A }).state, "fail", "skipping it still holds");
 });

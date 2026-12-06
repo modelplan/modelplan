@@ -23,7 +23,8 @@ jobs:
     # Legacy (beta07-architecture) app journey. That app is frozen by foundation v2, and its consent contract
     # no longer matches the CLI (schema-2 consent). It now runs only on manual dispatch. The U14 runner
     # (tools/u14) carries the engine scenarios, and the new app's UI scenarios replace this job in U6/U8/U10.
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    # D587 WP2: also whenever main's train calls this workflow (the caller's push or dispatch event on main).
+    if: ${{ (github.event_name == 'workflow_dispatch' || (github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main')) && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
