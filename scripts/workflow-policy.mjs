@@ -226,11 +226,26 @@ export function requiresMainGate(cond) {
   if (c.length === 1 && c[0] === "false") return true;
   return MAIN_GATE.split(" && ").every((part) => c.includes(part));
 }
+// D587 WP2: the train publisher's one App token. Every create-github-app-token use is the pinned action with exactly the
+// gates App's two secrets, in a job bound to the merge-gates environment (main only), and no other secret is named.
+export const TRAIN_OK_WORKFLOW_PATH = ".github/workflows/train-ok.yml";
+export function trainOkAppProblems(text) {
+  const problems = [];
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.some((n) => !["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"].includes(n)) || named.length !== 2) problems.push("train-ok.yml may name only the gates App's two secrets, once each");
+  const uses = [...text.matchAll(/uses:\s*(\S*create-github-app-token\S*)/gi)].map((m) => m[1]);
+  if (uses.length !== 1 || !GATES_APP_ACTION.test(uses[0])) problems.push("train-ok.yml mints one gates App token with the pinned create-github-app-token");
+  const jobs = jobBlocks(text).filter((j) => j.lines.some((l) => /create-github-app-token|secrets\./i.test(l)));
+  if (jobs.some((j) => !j.lines.includes("    environment: merge-gates"))) problems.push("train-ok.yml mints the gates App token only in the merge-gates environment");
+  return problems;
+}
 export function reviewerCredentialProblems(text, path = "") {
   const problems = new Set();
   const dec = decodedVariant(text);
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
-  const credRe = path === MERGE_GATES_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
+  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
   if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => credRe.test(t)))
     problems.add("the reviewer App credentials outside pr-review-sol.yml");
   let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
