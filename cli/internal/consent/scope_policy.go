@@ -46,7 +46,7 @@ func compileDefinitions() []ScopeDefinition {
 		ScopeGrokLocalHistory, ScopeGrokAccountUsageSavedLogin,
 		ScopeKimiLocalHistory, ScopeKimiAccountUsageSavedLogin, ScopeKimiAccountUsageAPIKey,
 		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
-		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
+		ScopeAntigravityRuntimeUsage, ScopeAntigravityLocalHistory, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
 		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
 		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
 	} {

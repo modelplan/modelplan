@@ -567,11 +567,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		s.Base = publication.DisplayBase(s.Base)
-		if s.LastError != "" {
-			s.LastError = "previous sync failed"
-		}
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": s}
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s)}
 		if d != nil {
 			out["source"], out["release"], out["models"], out["units"] = d.Source, d.Release, len(d.Models), d.Units
 		}
@@ -789,7 +785,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		acct = &a
 	}
 	d, s, err := publication.Load(st)
-	if !c.offline && scheduledPublicationSyncDue(d, s, c.base, now) {
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
@@ -958,7 +954,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
 	// brief. Further checks run in the background when due.
 	d, s, _ := publication.Load(st)
-	if !c.offline && scheduledPublicationSyncDue(d, s, c.base, now) {
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
@@ -1260,7 +1256,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if scheduledPublicationSyncDue(d, ps, c.base, now) {
+		if scheduledPublicationSyncDue(st, d, ps, c.base, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}

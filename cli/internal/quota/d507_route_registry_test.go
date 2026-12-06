@@ -163,7 +163,8 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 			t.Errorf("%s: reader %q is not a native reader", where, r.Reader)
 		}
 		d, ok := consent.Definition(r.Scope)
-		if !ok || d.Tool != r.Reader || d.Class == consent.Local || d.Requires != "" {
+		// A local-history route (status "local", D542) is the one place a Local scope is registered.
+		if !ok || d.Tool != r.Reader || (d.Class == consent.Local) != (r.Status == "local") || d.Requires != "" {
 			t.Errorf("%s: scope %q is not an account-usage or runtime scope of %s", where, r.Scope, r.Reader)
 		}
 		switch r.Status {
@@ -188,6 +189,9 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 					t.Errorf("%s: upstream %q is not a reference-panel app", where, app)
 				}
 			}
+			continue
+		case "local":
+			checkLocalRoute(t, r, where)
 			continue
 		case "pilot":
 		default:
@@ -231,6 +235,40 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 	}
 }
 
+// A local-history route is a pilot without the quota replay harness: its authority is pinned like a
+// pilot's and its replay is the named Go tests, which must exist in the localusage package.
+func checkLocalRoute(t *testing.T, r registryRoute, where string) {
+	t.Helper()
+	if r.Summary == "" || len(r.Ours) == 0 || r.Authority == nil || r.Replay == nil || r.Reuse == nil || len(r.Custom) == 0 {
+		t.Errorf("%s: a local route needs summary, ours, authority, custom, replay and reuse", where)
+		return
+	}
+	checkRegistryFiles(t, where+" ours", r.Ours, true)
+	checkRegistryReference(t, where+" authority", *r.Authority)
+	for _, c := range r.Custom {
+		if (c.Gap != "no_coverage" && c.Gap != "privacy") || c.Behaviour == "" || c.Reason == "" || !registryOurs.MatchString(c.Ours) {
+			t.Errorf("%s: custom %+v needs behaviour, gap, reason and ours <file>:<line>", where, c)
+		}
+	}
+	if !strings.HasPrefix(r.Replay.Command, "cd cli && go test ./internal/localusage -run '") || len(r.Replay.Cases) == 0 {
+		t.Errorf("%s: replay command %q or cases %v", where, r.Replay.Command, r.Replay.Cases)
+	}
+	var source strings.Builder
+	tests, _ := filepath.Glob(filepath.Join("..", "localusage", "*_test.go"))
+	for _, f := range tests {
+		b, _ := os.ReadFile(f)
+		source.Write(b)
+	}
+	for _, name := range r.Replay.Cases {
+		if !strings.Contains(source.String(), "func "+name+"(t *testing.T)") || !strings.HasPrefix(name, "TestAntigravity") || !strings.Contains(r.Replay.Command, "-run 'TestAntigravity'") {
+			t.Errorf("%s: replay case %s is not a test in the localusage package under the replay command", where, name)
+		}
+	}
+	if r.Reuse.Verdict != "port" || r.Reuse.Runtime == "" || r.Reuse.IO == "" {
+		t.Errorf("%s: reuse %+v", where, *r.Reuse)
+	}
+}
+
 // Every route a native reader can take has a registry entry: each of its account-usage and runtime scopes,
 // and for the pilot (D507) each ZCode config source and both Antigravity discovery routes.
 func TestD507EveryNativeReaderRouteHasARegistryEntry(t *testing.T) {
@@ -260,6 +298,15 @@ func TestD507EveryNativeReaderRouteHasARegistryEntry(t *testing.T) {
 		}
 		if scopes == 0 {
 			t.Errorf("native reader %s has no account-usage or runtime scope", provider)
+		}
+	}
+	for _, id := range []string{"antigravity.local_history"} {
+		found := false
+		for _, r := range reg.Routes {
+			found = found || (r.ID == id && r.Status == "local" && r.Scope == id)
+		}
+		if !found {
+			t.Errorf("local-history route %s has no registry entry", id)
 		}
 	}
 	for _, s := range []string{"zcode", zcodeLoginTool, "claude-code", "env", "manual"} {

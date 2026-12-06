@@ -23,7 +23,7 @@
 //   raised again (the run fails, and merge-gates-wake re-dispatches the event).
 // Our own commit status (modelplan-gates) is never evidence (rules.mjs ciState skips CONTEXT), so a write in this process
 // changes no reading that a later commit in the same pass reuses.
-import { SETTLE_ROUNDS, SUCCESS } from "./rules.mjs";
+import { PENDING, SETTLE_ROUNDS, SUCCESS } from "./rules.mjs";
 
 // One pass's read set. once(key, load) runs load at most once per key and hands every caller the same promise; a failed
 // load is forgotten, so a later caller in the pass reads again instead of reusing the failure.
@@ -40,6 +40,22 @@ export function passReads() {
     return p;
   }
   return { once, stats };
+}
+
+// D576 (Astra 02:24Z): a green result is returned only after confirm() (github.mjs confirmJobAttempts) finds that every run whose
+// completed attempt supplied job evidence still names that attempt. If one moved on, evaluate(true) runs again on fresh reads
+// (the moved run's kept list is gone, its new attempt is read fresh). A result that is not green is returned as it is: it lets
+// nothing merge. Still moving after `tries` re-evaluations: pending, and the event of the new attempt decides.
+export async function greenOnCurrentAttempts(confirm, evaluate, onMoved = () => {}, tries = 2) {
+  let r = await evaluate(false);
+  for (let i = 0; r?.state === SUCCESS; i++) {
+    const moved = await confirm();
+    if (!moved.length) return r;
+    onMoved(moved);
+    if (i >= tries) return { ...r, state: PENDING, why: "job evidence moved to a newer run attempt during evaluation" };
+    r = await evaluate(true);
+  }
+  return r;
 }
 
 export const prKey = (number, head) => `pr:${number}@${head}`;
