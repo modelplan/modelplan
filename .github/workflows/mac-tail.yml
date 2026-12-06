@@ -3,6 +3,7 @@
 # in a queue window only the last entry that needs a workflow's macOS legs runs them; an earlier entry waits for that later
 # run (scripts/merge-gates/mac-tail.mjs) and records the step below, which modelplan-gates re-verifies (rules.mjs
 # macCoverState). Keep the caller job id "mac-tail", this job id "defer" and the step names: the gate reads them.
+# D587 WP1: with QUEUE_MAC_MODE=train every caller skips its mac-tail job (and so its macOS legs) in merge groups; no waiter starts.
 name: Merge queue macOS tail
 on:
   workflow_call:
