@@ -437,7 +437,7 @@ public enum EngineDeadlineFacts {
         let status: String
         switch value.status {
         case .loading: status = english ? "Loading readings…" : "正在读取…"
-        case .empty: status = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+        case .empty: status = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed: status = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
         case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
@@ -716,7 +716,7 @@ public enum EngineDeadlineFacts {
         switch role {
         case .session:return english ? "5h":"5小时"
         case .weekly:return english ? "Weekly":"每周"
-        case .daily,.monthly,.other,.unknown:return english ? "Other":"其他"
+        case .daily,.monthly,.other,.unknown:return english ? "Extra":"额外"
         }
     }
     private func makeInput(_ member:EngineAccountMember, now: Date) -> DockInstrumentInput {
