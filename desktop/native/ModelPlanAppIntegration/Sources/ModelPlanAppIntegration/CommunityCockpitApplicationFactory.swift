@@ -117,6 +117,8 @@ import ModelPlanResources
                 events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
                 now: { composition.currentDate() })
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
+            // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
+            application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
@@ -141,6 +143,7 @@ import ModelPlanResources
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -237,6 +240,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
+    /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
+    var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -636,6 +641,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and

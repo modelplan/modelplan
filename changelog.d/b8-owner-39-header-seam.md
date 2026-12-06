@@ -1,0 +1,1 @@
+The cockpit header plate now ends in one clean 2 pt groove: the old painted groove, bevel lines and stray white light bars under the keys are gone, the key row sits evenly between the plate edge and the groove, the ALERT glow is no longer cut off, and the left end of the deck ledge gets the same frame corner as the right end.

@@ -152,7 +152,7 @@ func TestAppPublicationHonorsPersistedBackoff(t *testing.T) {
 	var syncs int
 	extendBackoff := false
 	a := &appPublication{
-		st: st, now: client.Now, subscribed: func() bool { return true }, jitter: client.Jitter,
+		st: st, base: srv.URL, now: client.Now, subscribed: func() bool { return true }, jitter: client.Jitter,
 		sync: func(ctx context.Context) (publication.Result, error) {
 			syncs++
 			if extendBackoff {

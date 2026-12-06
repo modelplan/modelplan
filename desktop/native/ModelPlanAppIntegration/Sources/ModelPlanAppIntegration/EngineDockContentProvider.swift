@@ -300,9 +300,9 @@ public enum EngineDeadlineFacts {
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: event.isResetCredit && event.status == "confirmed" ? wording.bankedConfirmedDetail(event, now: context.now)
-                                                                                : wording.detail(rose: signal.reset?.readingRetiresDot == true),
-                    pill: event.status == "confirmed" ? (english ? "Confirmed" : "已确认") : (english ? "Announced" : "已预告")))
+                    detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
+                    pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -561,8 +561,8 @@ public enum EngineDeadlineFacts {
     }
     private func resetEventLinks(_ event: EngineResetEvent) -> [DockCardLink] {
         let order = english
-            ? [("original", "Original"), ("aihot", "AIHot"), ("official", "Official source"), ("publication", "Source")]
-            : [("aihot", "AIHot"), ("official", "官方来源"), ("original", "原文"), ("publication", "来源")]
+            ? [("original", "Original ↗"), ("aihot", "AIHot ↗"), ("official", "Official source ↗"), ("publication", "Source ↗")]
+            : [("aihot", "AIHot ↗"), ("official", "官方来源 ↗"), ("original", "原文 ↗"), ("publication", "来源 ↗")]
         return order.flatMap { kind, label in
             event.sourceLinks.filter { $0.kind == kind }.map { DockCardLink(label: label, url: $0.url) }
         }

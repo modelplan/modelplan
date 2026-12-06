@@ -1,0 +1,21 @@
+{
+  ".github/workflows/desktop.yml::cockpit-spi-tests::SPI-gated cockpit tests": "20a2cde504467561",
+  ".github/workflows/desktop.yml::perf::Measure the cockpit (cold start, attached and detached open/close, idle CPU)": "e463b96695608571",
+  ".github/workflows/dock-host-port.yml::contracts::Host port lifecycle, identity and factory regressions (no GUI)": "63515920f8842b8b",
+  ".github/workflows/e2e-journey.yml::e2e-journey::Test journey runtime gates and actual card routing": "5b146cd24f94f9a5",
+  ".github/workflows/official-dock.yml::geometry::Generic material seam (no GUI)": "f5f5ab0fd7dd169a",
+  ".github/workflows/official-dock.yml::geometry::Original vendor marks and native fonts (no GUI)": "67a0c3e90bca6dea",
+  ".github/workflows/official-dock.yml::geometry::Synthetic T2 geometry tests": "cd6ba0005d7d502f",
+  ".github/workflows/runner-smoke.yml::smoke::App integration tests, headless leg (classes in native-test-partition.json; no window server)": "015d4967c35e958d",
+  ".github/workflows/trusted-mac.yml::native-headless::App integration tests, headless leg (classes in native-test-partition.json; no window server)": "09a56cf47f2658e3",
+  ".github/workflows/trusted-mac.yml::native::Native lane XCTest suites (selection, instruments, cockpit shell and field)": "dc91f0070ce97d1b",
+  ".github/workflows/trusted-mac.yml::native::Settings models and offscreen AppKit tests (no system effects)": "028d09b4c891a60f",
+  ".github/workflows/trusted-mac.yml::sequences::Event sequence tables with real Go captures": "e79abc172acba2ca",
+  ".github/workflows/trusted-mac.yml::transport::Client tests against the real binary": "f7bdce995ef6a9d6",
+  ".github/workflows/trusted-mac.yml::transport::Repeat credential result race regressions 20 times": "c95de347d2e3a3cc",
+  ".github/workflows/trusted-mac.yml::u11-native::Compile actual product and guard its Dock/menu cockpit action (no windows)": "9a43efb563dd753d",
+  ".github/workflows/trusted-mac.yml::u11-native::Native protocol, bundle and actual EngineClient regressions (no GUI)": "a3cdfc197aad4283",
+  ".github/workflows/u4-swift-wire.yml::swift-decoder::Generated Swift decodes actual Go encodings and mutations": "f0871a2a42c0ca38",
+  ".github/workflows/u7-credential-agent.yml::fake-contract::Compile and test the standalone native adapter with fake matchers only": "7dba20aa84c2063f",
+  ".github/workflows/verification-pointer-helper.yml::pointer-helper::Scoped menu locator and native receipt tests (no input/AX query)": "59e0a34cecb36e69"
+}

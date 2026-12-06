@@ -17,6 +17,7 @@ import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runO
 import {engineModel,statusBySub,widthClass} from '../study/rocket-r1/engine-model.js';
 import {pluginHostOf} from './plugin-host.js';
 import {newsLive,newsMark} from './news-clock.js';
+import {shownEvent} from './reset-events.js';
 import {calendarModel,type CalModel} from './calendar-model.js';
 import {paintStrip,stripCard} from './calendar-page.js';
 import {mountHoverCards} from './hover-card.js';
@@ -39,7 +40,7 @@ const rangeCost=(detail:object):number|null=>{const usd=(detail as {estCost?:{to
 // CKP-ENG-53 (G3-156): the column's range row follows the header range. Today: the supplement's today row (tokens, average
 // speed) and its ≈cost; 7d / 30d: the subscription's history sums over its bound sources (tokens summed, speed only when one
 // source stands alone since averages need their denominators) and the ≈cost of its priced days. History read but nothing
-// recorded in the range is "no usage", never "quota only" (which is for a subscription with no usage record at all).
+// recorded in the range is "no usage", never "quota only" (which means this view has no available history for the subscription).
 const dayKeyOf=(at:number)=>{const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function rangeFields(account:WireAccount,data:WireCockpitData,detail:ReturnType<typeof prototypeEngineSupplement>,range:CockpitRange,now:number){
  const ref=account.subscriptionRef,sub=ref===null?undefined:data.history?.subscriptions.find(h=>h.subscriptionRef===ref);
@@ -101,12 +102,15 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const extras=account.windows.filter(w=>!general(w)).map(w=>({...convert(w),period:role(w),named:!!w.modelScope||namedLimitKeys.has(w.limitKey),name:esc(locale==='en'?w.label.en:w.label.zh),label:esc(locale==='en'?w.label.en:w.label.zh),scope:{label:esc(locale==='en'?w.label.en:w.label.zh)}}));
   // D466: a reset announcement is news on the key (one blue dot) and, once a banked reset is confirmed, a "+1" in the
   // reserve, both for its news clock only (DOCK-3.7-05). It never reaches a quota cell.
-  const news=(data.details?.resetEvents??[]).filter(e=>e.rowId===row.id&&(!e.planIds?.length||e.planIds.includes(account.plan.id))&&newsLive(e,data,now));
-  const plus=news.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').length;
+  const live=(data.details?.resetEvents??[]).filter(e=>e.rowId===row.id&&(!e.planIds?.length||e.planIds.includes(account.plan.id))&&newsLive(e,data,now));
+  // b8-owner-73: the dot speaks for ONE event (the newest phase); a confirmation that names its announcement replaces it, and
+  // an older confirmed event no longer turns a newer announcement solid. Only the shown event is marked as seen.
+  const shown=shownEvent(live),news=shown?[shown]:[];
+  const plus=live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').length;
   // G3-109: a money balance (Grok Build) has no credits/points; the reserve row shows it in its reported currency.
   const money=moneyText(account.credits,locale);
   const detail=prototypeEngineSupplement(account,data), cards=detail.resetCards?.map(c=>({count:c.count,expiresAt:c.expiresAt?Date.parse(c.expiresAt):null}))??[];
-  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc((account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:news.some(e=>e.status==='confirmed')?'confirmed':news.length?'announced':null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:news.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
+  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc((account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:shown?shown.status:null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
  });
  // Owner D38: only red (at or below T) and forecast amber conditions wash a column or light the lamp.
  const items=cautionItems(data,now,redBelow());
