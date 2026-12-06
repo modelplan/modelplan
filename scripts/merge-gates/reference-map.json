@@ -595,6 +595,16 @@
             "file": "Sources/Pulse/Usage/AgentActivity.swift",
             "symbol": "kiro"
           }
+        },
+        "local": {
+          "paths": [
+            "^cli/internal/localusage/.*kiro"
+          ],
+          "primary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Usage/Readers/KiroReader.swift"
+          }
         }
       }
     },

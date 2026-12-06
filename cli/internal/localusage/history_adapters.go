@@ -113,6 +113,9 @@ func historyAllowed(tool, rel string) bool {
 		return len(p) == 1 && strings.HasPrefix(name, "T-") && strings.HasSuffix(name, ".json")
 	case "droid":
 		return len(p) == 2 && strings.HasSuffix(name, ".settings.json")
+	case "kiro":
+		// Session headers only; the same stem's .jsonl is the conversation and is never opened.
+		return len(p) == 1 && kiroSessionName(name)
 	case "kimi":
 		// Legacy Kimi CLI: <group>/<session>/wire.jsonl. Kimi Code: <wd>/<session>/agents/<agent>/wire.jsonl.
 		return name == "wire.jsonl" && (len(p) == 3 || (len(p) == 5 && p[2] == "agents"))
@@ -128,7 +131,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "kiro": 0, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -196,6 +199,11 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			}
 		}
 		return out, nil
+	case "kiro":
+		if jsonl {
+			return nil, errUnsupportedHistory
+		}
+		return decodeKiro(b)
 	case "amp":
 		var r struct {
 			Messages []struct {

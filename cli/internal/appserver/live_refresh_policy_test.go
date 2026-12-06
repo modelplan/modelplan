@@ -71,7 +71,7 @@ func TestLiveRefreshScopesHonourDefaultsAndExplicitGrants(t *testing.T) {
 
 func TestLiveRefreshScopesExcludeLocalHistory(t *testing.T) {
 	state := consent.Empty()
-	locals := []string{consent.ScopeAmpLocalHistory, consent.ScopeDroidLocalHistory, consent.ScopeQwenLocalHistory, consent.ScopeOpenCodeV2LocalHistory, consent.ScopeCodexLocalHistory}
+	locals := []string{consent.ScopeAmpLocalHistory, consent.ScopeDroidLocalHistory, consent.ScopeQwenLocalHistory, consent.ScopeKiroLocalHistory, consent.ScopeOpenCodeV2LocalHistory, consent.ScopeCodexLocalHistory}
 	for _, scope := range locals {
 		state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
 	}

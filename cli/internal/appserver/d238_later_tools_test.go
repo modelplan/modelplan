@@ -19,13 +19,13 @@ import (
 func TestD238ToolInstalledAfterLaunchIsOfferedOnTheNextView(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MODELPLAN_READERS", "")
-	kiro := false
+	anti := false
 	ledger := detect.NewSeenLedger(filepath.Join(t.TempDir(), "detected-tools.json"), false)
 	b, err := NewSharedBackend(SharedConfig{
 		Detect: func() detect.Report {
 			return detect.Report{Tools: []detect.Tool{
 				{Entry: detect.Entry{ProviderID: "claude", Preferred: "native", ReaderID: "native:claude"}, Detected: true},
-				{Entry: detect.Entry{ProviderID: "kiro", Preferred: "native", ReaderID: "native:kiro"}, Detected: kiro},
+				{Entry: detect.Entry{ProviderID: "antigravity", Preferred: "native", ReaderID: "native:antigravity"}, Detected: anti},
 			}}
 		},
 		LaterInstalled: ledger.Observe,
@@ -34,23 +34,23 @@ func TestD238ToolInstalledAfterLaunchIsOfferedOnTheNextView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kiroRow := func() *rows.Row {
+	antiRow := func() *rows.Row {
 		view, err := b.Get(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range view.Projection.Rows {
-			if view.Projection.Rows[i].ID == "kiro" {
+			if view.Projection.Rows[i].ID == "antigravity" {
 				return &view.Projection.Rows[i]
 			}
 		}
 		return nil
 	}
-	if row := kiroRow(); row != nil {
+	if row := antiRow(); row != nil {
 		t.Fatalf("not installed yet: %+v", row)
 	}
-	kiro = true
-	row := kiroRow()
+	anti = true
+	row := antiRow()
 	if row == nil || row.Consent != rows.ConsentUnset || row.Reason.Code != rows.CodeConsentRequired || len(row.Accounts) != 0 {
 		t.Fatalf("installed after launch: %+v", row)
 	}
@@ -64,8 +64,8 @@ func TestD238ToolInstalledAfterLaunchIsOfferedOnTheNextView(t *testing.T) {
 	if !menu {
 		t.Fatalf("installed-later tool is not offered in the menu: %v", row.Surfaces)
 	}
-	kiro = false
-	if row := kiroRow(); row != nil {
+	anti = false
+	if row := antiRow(); row != nil {
 		t.Fatalf("uninstalled tool still listed: %+v", row)
 	}
 }

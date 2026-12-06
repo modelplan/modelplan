@@ -19,6 +19,7 @@ const (
 	ScopeKimiAccountUsageSavedLogin   = "kimi.account_usage.saved_login"
 	ScopeKimiAccountUsageAPIKey       = "kimi.account_usage.api_key"
 	ScopeKiroRuntimeUsage             = "kiro.runtime_usage"
+	ScopeKiroLocalHistory             = "kiro.local_history"
 	ScopeCopilotLocalHistory          = "copilot.local_history"
 	ScopeCopilotRuntimeUsage          = "copilot.runtime_usage"
 	ScopeAntigravityRuntimeUsage      = "antigravity.runtime_usage"

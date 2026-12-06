@@ -26,6 +26,7 @@ var productionHistoryTests = map[string]productionHistoryFixture{
 	"kimi":    {"project/synthetic/wire.jsonl", fmt.Sprintf(`{"timestamp":%d,"message":{"type":"StatusUpdate","payload":{"message_id":"synthetic","token_usage":{"input_other":3,"output":2}}}}`+"\n", testNow.Add(-time.Hour).Unix()), 3, false},
 	"copilot": {"synthetic/events.jsonl", `{"type":"session.start","timestamp":"2026-10-23T09:00:00Z","data":{}}` + "\n" + `{"type":"session.shutdown","timestamp":"2026-10-23T11:00:00Z","data":{"modelMetrics":{"copilot-test":{"usage":{"inputTokens":10,"outputTokens":2}}}}}` + "\n", 10, false},
 	"grok":    {"project/synthetic/usage.json", `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","modelUsage":{"grok-test":{"inputTokens":10,"outputTokens":2}}}]}`, 10, false},
+	"kiro":    {"0b1f6a52-7c1e-4d0a-9a3b-5e2f8c9d1a01.json", `{"session_state":{"rts_model_state":{"model_info":{"model_id":"kiro-test"}},"conversation_metadata":{"user_turn_metadatas":[{"input_token_count":10,"output_token_count":2,"end_timestamp":1792750000}]}}}`, 10, false},
 	"qwen":    {"projects/project/chats/synthetic.jsonl", qwenHistoryLine("synthetic", 10), 10, false},
 	"gemini":  {"tmp/project/chats/session-synthetic.json", sessionJSON(messageOne), 100, false},
 }
