@@ -645,8 +645,11 @@ jobs:
         fi
         echo "pool=$pool" >> "$GITHUB_OUTPUT"
         echo "non-GUI pool: $pool ($why)"
-        # Live canary (D575_CANARY=1 only while the canary group runs): a hosted route fails the group instead of passing hosted.
-        if [ "${D575_CANARY-}" = 1 ] && [ "$pool" != owner ]; then echo "::error::D575 canary: the queue leg must route to the owner pool ($why)"; exit 1; fi
+        # Live canary (D575_CANARY=<PR number> only while that PR's canary group runs): in that group alone a hosted route fails
+        # the group instead of passing hosted; every other group keeps the never-fail route.
+        if [[ "${D575_CANARY-}" =~ ^[1-9][0-9]{0,6}$ ]] && [ "${GITHUB_EVENT_NAME-}" = merge_group ] && [[ "${GITHUB_REF-}" == "refs/heads/gh-readonly-queue/main/pr-${D575_CANARY}-"* ]] && [ "$pool" != owner ]; then
+          echo "::error::D575 canary: the queue leg must route to the owner pool ($why)"; exit 1
+        fi
   u11-native:
     # The U11 native cockpit checks (owner D62, 11-08). None of them needs a window server
     # (native-test-partition.json lists CommunityCockpitEntryTests and DockCodexRuntimeRealServerTests
@@ -678,8 +681,8 @@ jobs:
       env:
         D575_CANARY: ${{ vars.D575_CANARY }}
       run: |
-        # Only while D575_CANARY=1 (set for the live canary group, removed after): a hosted or any other runner fails the group.
-        [ "${D575_CANARY-}" = 1 ] && [ "${GITHUB_EVENT_NAME-}" = merge_group ] || exit 0
+        # Only in the canary group (D575_CANARY=<PR number>, set for it and removed after): a hosted or any other runner fails it.
+        [[ "${D575_CANARY-}" =~ ^[1-9][0-9]{0,6}$ ]] && [ "${GITHUB_EVENT_NAME-}" = merge_group ] && [[ "${GITHUB_REF-}" == "refs/heads/gh-readonly-queue/main/pr-${D575_CANARY}-"* ]] || exit 0
         # RUNNER_ENVIRONMENT is github-hosted on a GitHub runner; an owner runner reports the other value.
         if [ "${RUNNER_NAME-}" != modelplan-mac-arm64-5 ] || [ -z "${RUNNER_ENVIRONMENT-}" ] || [ "${RUNNER_ENVIRONMENT-}" = github-hosted ]; then
           echo "::error::D575 canary: this leg ran on '${RUNNER_NAME-}' (${RUNNER_ENVIRONMENT-}), not modelplan-mac-arm64-5"; exit 1

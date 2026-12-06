@@ -200,12 +200,12 @@ the owner identity gate, and `MAC_CI_RUNNER_V2 == 'self-hosted'`. Everything els
 D575 canaries. A pool that goes offline after a fresh stamp leaves the queued job waiting for the runner (no fallback
 inside the run); the 10-minute window bounds how stale that belief can be.
 
-D575 live canary (Astra 2026-12-06): the repository variable `D575_CANARY=1` is set only while the canary merge group runs
-and removed after. While it is set, the queue leg fails closed instead of passing on hosted: `u11-route` fails unless it
-emits `pool=owner`, the `u11-native` job fails unless `RUNNER_NAME` is `modelplan-mac-arm64-5` on a non-GitHub runner (it
-writes the runner and the group commit to the job summary), and `u11-native.yml` runs the leg in that group whatever
-`mac-tail` says (no deferral to a later group, so the group cannot go green without its own owner-Mac leg). Unset or any
-other value changes nothing.
+D575 live canary (Astra 2026-12-06; macrevc-1534-1/-2): the repository variable `D575_CANARY=<PR number>` is set only
+while that PR's canary merge group runs and removed after. Only the group on `gh-readonly-queue/main/pr-<that number>-...`
+fails closed: `u11-route` fails unless it emits `pool=owner`, the `u11-native` job fails unless `RUNNER_NAME` is
+`modelplan-mac-arm64-5` on a non-GitHub runner (it writes the runner and the group commit to the job summary), and
+`u11-native.yml` skips `mac-tail` for that group and runs its own leg (no wait for a later group's cover, no deferral).
+Every other group, and any value that is not a PR number, behaves exactly as without the variable.
 
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no

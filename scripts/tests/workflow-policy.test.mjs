@@ -1556,10 +1556,13 @@ test("D575 canary 3: an untrusted caller, fork, actor, event, ref or switch can 
   assert.ok(workflowProblems(loose, ".github/workflows/trusted-mac.yml").length > 0, "a loosened gate is a non-canonical self-hosted route");
 });
 
-// D575 live canary (Astra 00:28Z): with the repo variable D575_CANARY=1, set only for the canary group and removed after, the
-// group goes green only if the pool was fresh and the u11-native leg ran on modelplan-mac-arm64-5. A hosted pass, a stale pool,
-// an untrusted caller or a deferred (mac-tail) leg fails the group instead.
-test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route and a hosted or other runner, and never defers the leg", () => {
+// D575 live canary (Astra 00:28Z; macrevc-1534-1/-2): the repo variable D575_CANARY=<PR number> is set only while that PR's
+// canary group runs and removed after. Only a merge group on gh-readonly-queue/main/pr-<that number>-... fails closed: its route
+// must be owner, its leg must run on modelplan-mac-arm64-5, and it runs its own leg without waiting for mac-tail cover. Every
+// other group behaves exactly as without the variable.
+const D575_TARGET = "1421"; // QUEUE_REF is pr-1421-...
+const OTHER_QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-1500-0123456789abcdef0123456789abcdef01234567";
+test("D575 canary fail-closed: only the target group refuses a hosted route or another runner", () => {
   const text = d575Reusable();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-canary-"));
   const now = Math.floor(Date.now() / 1000);
@@ -1574,38 +1577,57 @@ test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route and a hosted
   const leg = stepScript(u11, "D575 canary, the queue leg ran on modelplan-mac-arm64-5");
   assert.ok(u11.indexOf("- name: D575 canary, the queue leg ran on modelplan-mac-arm64-5") < u11.indexOf("- uses: actions/checkout@v4"), "checked before any work");
   assert.match(u11, /^        D575_CANARY: \$\{\{ vars\.D575_CANARY \}\}$/m);
-  const runLeg = (env) => spawnSync("bash", ["-c", leg], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), GITHUB_SHA: "c".repeat(40), ...env } }).status;
-  const caller = fs.readFileSync(new URL("../../.github/workflows/u11-native.yml", import.meta.url), "utf8");
-  // Caller: with the canary on, a merge group never defers the leg to a later group (mac-tail); it runs it itself.
-  const nativeIf = /^    if: \$\{\{ (.*) \}\}$/m.exec(d575Job(caller, "native"))[1];
-  const callerCtx = (canary, mac) => ({ github: { event_name: "merge_group", event: {} }, vars: canary === undefined ? {} : { D575_CANARY: canary },
-    needs: { "queue-scope": { result: "success", outputs: { run: "true" } }, "mac-tail": { result: "success", outputs: { mac } } } });
-  const runsLeg = (canary, mac) => evaluate(nativeIf.replace("!cancelled() && !failure() && ", ""), callerCtx(canary, mac));
+  const runLeg = (env) => spawnSync("bash", ["-c", leg], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), GITHUB_SHA: "c".repeat(40),
+    GITHUB_EVENT_NAME: "merge_group", GITHUB_REF: QUEUE_REF, ...env } }).status;
+  const other = { GITHUB_REF: OTHER_QUEUE_REF, GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/u11-native.yml@" + OTHER_QUEUE_REF };
   try {
-    // Route: canary on, fresh pool and the canonical caller -> owner; anything that would route hosted fails the job.
-    assert.equal(runRoute(`${now - 30}:1`, { D575_CANARY: "1" }), "0 pool=owner");
-    assert.equal(runRoute(`${now - 601}:1`, { D575_CANARY: "1" }), "1 pool=hosted", "stale pool fails the canary");
-    assert.equal(runRoute(`${now - 30}:0`, { D575_CANARY: "1" }), "1 pool=hosted", ":0 fails the canary");
-    assert.equal(runRoute(`${now - 30}:1`, { D575_CANARY: "1", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/U11-native.yml@" + QUEUE_REF }), "1 pool=hosted");
-    for (const off of [undefined, "", "0", "true", "1 "]) {
+    // Target group: fresh pool and the canonical caller -> owner; anything that would route hosted fails the job.
+    const on = { D575_CANARY: D575_TARGET };
+    assert.equal(runRoute(`${now - 30}:1`, on), "0 pool=owner");
+    assert.equal(runRoute(`${now - 601}:1`, on), "1 pool=hosted", "stale pool fails the target");
+    assert.equal(runRoute(`${now - 30}:0`, on), "1 pool=hosted", ":0 fails the target");
+    assert.equal(runRoute("", on), "1 pool=hosted", "missing heartbeat fails the target");
+    assert.equal(runRoute(`${now - 30}:1`, { ...on, GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/U11-native.yml@" + QUEUE_REF }), "1 pool=hosted");
+    // macrevc-1534-2: a concurrent group (another PR) in the same canary window keeps the never-fail route, missing or stale heartbeat.
+    for (const state of ["", `${now - 601}:1`, `${now - 30}:0`]) assert.equal(runRoute(state, { ...on, ...other }), "0 pool=hosted", `other group, state ${JSON.stringify(state)}`);
+    // Values that name no PR, or another PR, change nothing for this group.
+    for (const off of [undefined, "", "0", "1", "142", "14210", "1500", "true", "1421 ", " 1421", "1421-", "pr-1421", "01421", "1421*"]) {
       const extra = off === undefined ? {} : { D575_CANARY: off };
       assert.equal(runRoute(`${now - 601}:1`, extra), "0 pool=hosted", `canary ${JSON.stringify(off)} keeps the never-fail route`);
     }
-    // Leg: canary on in the queue -> only the self-hosted runner modelplan-mac-arm64-5 passes.
-    const q = { D575_CANARY: "1", GITHUB_EVENT_NAME: "merge_group" };
-    assert.equal(runLeg({ ...q, RUNNER_NAME: "modelplan-mac-arm64-5", RUNNER_ENVIRONMENT: "self-hosted" }), 0);
+    // Leg: in the target group only the self-hosted runner modelplan-mac-arm64-5 passes.
+    assert.equal(runLeg({ ...on, RUNNER_NAME: "modelplan-mac-arm64-5", RUNNER_ENVIRONMENT: "self-hosted" }), 0);
     for (const [name, envr] of [["GitHub Actions 12", "github-hosted"], ["modelplan-mac-arm64-5", "github-hosted"], ["modelplan-mac-arm64-3", "self-hosted"],
-      ["modelplan-mac-arm64-50", "self-hosted"], ["", "self-hosted"], ["Modelplan-mac-arm64-5", "self-hosted"]])
-      assert.equal(runLeg({ ...q, RUNNER_NAME: name, RUNNER_ENVIRONMENT: envr }), 1, `${name} (${envr})`);
-    assert.equal(runLeg({ ...q, RUNNER_ENVIRONMENT: "self-hosted" }), 1, "no runner name");
-    assert.equal(runLeg({ ...q, RUNNER_NAME: "modelplan-mac-arm64-5" }), 1, "no runner environment");
-    // Canary off, or not the queue: the leg does not care where it runs.
-    for (const env of [{ GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "0", GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "1", GITHUB_EVENT_NAME: "pull_request" }])
-      assert.equal(runLeg({ ...env, RUNNER_NAME: "GitHub Actions 12", RUNNER_ENVIRONMENT: "github-hosted" }), 0, JSON.stringify(env));
-    // Caller: canary on -> the group runs the leg whatever mac-tail says; canary off -> mac-tail decides as before.
-    for (const mac of ["true", "false", ""]) assert.equal(runsLeg("1", mac), true, `canary, mac-tail ${mac}`);
-    assert.equal(runsLeg(undefined, "true"), true);
-    for (const off of [undefined, "", "0", "true"]) assert.equal(runsLeg(off, "false"), false, `canary ${JSON.stringify(off)} keeps the deferral`);
+      ["modelplan-mac-arm64-50", "self-hosted"], ["", "self-hosted"], ["Modelplan-mac-arm64-5", "self-hosted"], ["modelplan-mac-arm64-5", undefined]])
+      assert.equal(runLeg({ ...on, RUNNER_NAME: name, ...(envr === undefined ? {} : { RUNNER_ENVIRONMENT: envr }) }), 1, `${name} (${envr})`);
+    // Any other group, event or value: the leg does not care where it runs.
+    const hosted = { RUNNER_NAME: "GitHub Actions 12", RUNNER_ENVIRONMENT: "github-hosted" };
+    for (const env of [{}, { D575_CANARY: "1" }, { D575_CANARY: "1500" }, { ...on, GITHUB_REF: OTHER_QUEUE_REF }, { ...on, GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1421/merge" }])
+      assert.equal(runLeg({ ...env, ...hosted }), 0, JSON.stringify(env));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(u11QueueRouteProblems(text), []);
+});
+
+test("D575 canary macrevc-1534-1/-2: the target group runs its own leg without mac-tail; other groups keep the deferral and skip", () => {
+  const caller = fs.readFileSync(new URL("../../.github/workflows/u11-native.yml", import.meta.url), "utf8");
+  const cond = (job) => /^    if: \$\{\{ (.*) \}\}$/m.exec(d575Job(caller, job))[1];
+  const ctx = (ref, canary, needs) => ({ github: { event_name: "merge_group", ref, event: {} }, vars: canary === undefined ? {} : { D575_CANARY: canary }, needs });
+  const scope = (run) => ({ "queue-scope": { result: "success", outputs: { run } } });
+  // -1: the target never starts mac-tail (no wait for a later group's cover, no tail timeout) and runs its own leg.
+  assert.equal(evaluate(cond("mac-tail"), ctx(QUEUE_REF, D575_TARGET, scope("true"))), false, "target group skips mac-tail");
+  assert.equal(evaluate(cond("native"), ctx(QUEUE_REF, D575_TARGET, { ...scope("true"), "mac-tail": { result: "skipped", outputs: {} } })), true, "target runs its own leg");
+  // Ordinary runs (no canary, or the canary names another PR) keep the deferral.
+  for (const canary of [undefined, "", "1500", "1", "142"]) {
+    assert.equal(evaluate(cond("mac-tail"), ctx(QUEUE_REF, canary, scope("true"))), true, `mac-tail runs (canary ${canary})`);
+    assert.equal(evaluate(cond("native"), ctx(QUEUE_REF, canary, { ...scope("true"), "mac-tail": { result: "success", outputs: { mac: "false" } } })), false, `deferred (canary ${canary})`);
+    assert.equal(evaluate(cond("native"), ctx(QUEUE_REF, canary, { ...scope("true"), "mac-tail": { result: "success", outputs: { mac: "true" } } })), true, `tail runs it (canary ${canary})`);
+    assert.equal(evaluate(cond("native"), ctx(QUEUE_REF, canary, { ...scope("true"), "mac-tail": { result: "failure", outputs: {} } })), false, `a failed tail still skips (canary ${canary})`);
+  }
+  // -2: a concurrent group without watched U11 paths in the canary window: mac-tail runs and says no, the leg stays skipped.
+  const otherNeeds = { ...scope("false"), "mac-tail": { result: "success", outputs: { mac: "false" } } };
+  assert.equal(evaluate(cond("mac-tail"), ctx(OTHER_QUEUE_REF, D575_TARGET, scope("false"))), true);
+  assert.equal(evaluate(cond("native"), ctx(OTHER_QUEUE_REF, D575_TARGET, otherNeeds)), false, "the unrelated group's leg is not started");
+  // The target expression is the same exact prefix match in both jobs.
+  const target = "(github.event_name == 'merge_group' && vars.D575_CANARY != '' && startsWith(github.ref, format('refs/heads/gh-readonly-queue/main/pr-{0}-', vars.D575_CANARY)))";
+  assert.ok(cond("mac-tail").includes("!" + target) && cond("native").includes(target));
 });

@@ -50,10 +50,13 @@ const FUNCS = {
   endswith: (a, b) => str(a).toLowerCase().endsWith(str(b).toLowerCase()),
   contains: (a, b) => (Array.isArray(a) ? a.some((x) => equal(x, b)) : str(a).toLowerCase().includes(str(b).toLowerCase())),
   fromjson: (s) => JSON.parse(str(s)),
+  format: (f, ...a) => str(f).replace(/\{(\d+)\}/g, (_, i) => str(a[Number(i)])),
 };
 
 export function evaluate(src, ctx) {
   const toks = tokenize(src);
+  // Status functions read the results of ctx.needs (the job's direct dependencies).
+  const results = () => Object.values(ctx.needs ?? {}).map((n) => n?.result);
   let p = 0;
   const peek = (v) => toks[p] && toks[p].t === "op" && toks[p].v === v;
   const eat = (v) => { if (!peek(v)) throw new Error(`expected ${v} at token ${p}`); p++; };
@@ -79,6 +82,9 @@ export function evaluate(src, ctx) {
       const args = [];
       if (!peek(")")) { args.push(or()); while (peek(",")) { p++; args.push(or()); } }
       eat(")");
+      const status = { success: () => results().every((r) => r === "success"), failure: () => results().some((r) => r === "failure"),
+        cancelled: () => false, always: () => true }[t.v.toLowerCase()];
+      if (status) return status();
       const f = FUNCS[t.v.toLowerCase()];
       if (!f) throw new Error(`unknown function ${t.v}`);
       return f(...args);
