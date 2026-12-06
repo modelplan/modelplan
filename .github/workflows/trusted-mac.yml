@@ -43,12 +43,14 @@ jobs:
       shell: bash
       env:
         TASK: ${{ inputs.task }}
+        OS: ${{ inputs.os }}
       run: |
         if [ "$GITHUB_REPOSITORY" != modelplan/modelplan ] || [ "$GITHUB_WORKFLOW_REF" != modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || [ "$GITHUB_REF" != refs/heads/main ]; then
           echo "::error title=train leg not admitted::$GITHUB_WORKFLOW_REF at $GITHUB_REF is not main's train.yml"
           exit 1
         fi
-        if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+        # os macos-latest is the train's owner-Mac route; a called hosted workflow's leg (u11-native.yml: macos-15) stays hosted.
+        if [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$OS" = macos-latest ]; then
           echo "::error title=train leg not admitted::the main train runs $TASK on the owner Macs only; this runner is GitHub-hosted"
           exit 1
         fi
@@ -293,12 +295,14 @@ jobs:
       shell: bash
       env:
         TASK: ${{ inputs.task }}
+        OS: ${{ inputs.os }}
       run: |
         if [ "$GITHUB_REPOSITORY" != modelplan/modelplan ] || [ "$GITHUB_WORKFLOW_REF" != modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || [ "$GITHUB_REF" != refs/heads/main ]; then
           echo "::error title=train leg not admitted::$GITHUB_WORKFLOW_REF at $GITHUB_REF is not main's train.yml"
           exit 1
         fi
-        if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+        # os macos-latest is the train's owner-Mac route; a called hosted workflow's leg (u11-native.yml: macos-15) stays hosted.
+        if [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$OS" = macos-latest ]; then
           echo "::error title=train leg not admitted::the main train runs $TASK on the owner Macs only; this runner is GitHub-hosted"
           exit 1
         fi
@@ -670,12 +674,14 @@ jobs:
       shell: bash
       env:
         TASK: ${{ inputs.task }}
+        OS: ${{ inputs.os }}
       run: |
         if [ "$GITHUB_REPOSITORY" != modelplan/modelplan ] || [ "$GITHUB_WORKFLOW_REF" != modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || [ "$GITHUB_REF" != refs/heads/main ]; then
           echo "::error title=train leg not admitted::$GITHUB_WORKFLOW_REF at $GITHUB_REF is not main's train.yml"
           exit 1
         fi
-        if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+        # os macos-latest is the train's owner-Mac route; a called hosted workflow's leg (u11-native.yml: macos-15) stays hosted.
+        if [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$OS" = macos-latest ]; then
           echo "::error title=train leg not admitted::the main train runs $TASK on the owner Macs only; this runner is GitHub-hosted"
           exit 1
         fi
@@ -778,12 +784,14 @@ jobs:
       shell: bash
       env:
         TASK: ${{ inputs.task }}
+        OS: ${{ inputs.os }}
       run: |
         if [ "$GITHUB_REPOSITORY" != modelplan/modelplan ] || [ "$GITHUB_WORKFLOW_REF" != modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || [ "$GITHUB_REF" != refs/heads/main ]; then
           echo "::error title=train leg not admitted::$GITHUB_WORKFLOW_REF at $GITHUB_REF is not main's train.yml"
           exit 1
         fi
-        if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+        # os macos-latest is the train's owner-Mac route; a called hosted workflow's leg (u11-native.yml: macos-15) stays hosted.
+        if [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$OS" = macos-latest ]; then
           echo "::error title=train leg not admitted::the main train runs $TASK on the owner Macs only; this runner is GitHub-hosted"
           exit 1
         fi
