@@ -130,6 +130,7 @@ jobs:
       gui: ${{ steps.scope.outputs.gui }}
       hosted: ${{ steps.scope.outputs.hosted }}
       headless: ${{ steps.scope.outputs.headless }}
+      train: ${{ steps.scope.outputs.train }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,6 +141,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
           QUEUE_PATHS: ^(desktop/|codex/ui/|codex/lib/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
+          QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
         run: |
           set -eu
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
@@ -157,7 +159,15 @@ jobs:
           # that restores the file), so a deferred earlier entry is always covered (D488 gui-defer). Linux never reads this.
           WINDOW_BASE=$(git merge-base HEAD origin/main) || { echo "::error::no merge base with main"; exit 2; }
           window_paths_changed() { paths_changed "$WINDOW_BASE"; }
-          mac_paths_changed() { queue_paths_changed || window_paths_changed; }
+          # D587 WP1: QUEUE_MAC_MODE=train takes every macOS and GUI leg off the group (hosted, GUI and native-headless all off, so
+          # no GUI waiter, pool or Mac job starts); the Linux jobs keep their own scope. scripts/merge-gates/queue-mac.mjs.
+          mode="${QUEUE_MAC_MODE:-}"
+          if [ "${mode,,}" = train ]; then
+            echo "train=true" >> "$GITHUB_OUTPUT"; echo "QUEUE_MAC_MODE=train: the macOS and GUI legs run after merge, not in the queue"
+            mac_paths_changed() { return 1; }
+          else
+            mac_paths_changed() { queue_paths_changed || window_paths_changed; }
+          fi
           # D508: the hosted macOS legs (cockpit-spi-tests, app-smoke) never run on a pull request, so the tree-reuse
           # shortcut below does not apply to them: they run whenever the group changes a watched path.
           if mac_paths_changed; then
@@ -192,6 +202,20 @@ jobs:
       - name: GUI share not needed
         if: ${{ steps.scope.outputs.gui != 'true' }}
         run: echo "group changes no desktop path, so the GUI share is not needed"
+      # D587 WP1: the record that this group was built without macOS and GUI legs. The legacy gate fails such a group
+      # (rules.mjs queueCommitState), so a rollback to QUEUE_MAC_MODE=legacy rebuilds it. Keep the step name (queue-mac.mjs).
+      - name: macOS and GUI legs after merge (QUEUE_MAC_MODE=train)
+        if: ${{ steps.scope.outputs.train == 'true' }}
+        run: echo "QUEUE_MAC_MODE=train - this group runs no macOS or GUI leg; they run on main after merge"
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
   # Pull requests only (D254): the macOS jobs below run on a PR only when it changes something they build or
   # test. The workflow-level paths list stays broad (it also feeds the Linux jobs), so this narrows it for
