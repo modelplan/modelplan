@@ -53,8 +53,11 @@ const where = (j) => (j?.runner_name ? j.runner_name + (j.runner_group_name ? " 
 // is "hosted-<stem> / <its own name>". Every one is required in every train (macrevb-1543-2): absent, cancelled or
 // skipped holds the train.
 export const stem = (workflow) => workflow.split("/").pop().replace(/\.ya?ml$/, "");
+// Hosted legs the train does not run: the legacy beta07 app journey is frozen and manual-only (its consent contract no
+// longer matches the CLI), so for the train it is not applicable rather than missing. Revive it here and in train.yml together.
+export const TRAIN_NOT_APPLICABLE = Object.freeze(["e2e-journey"]);
 export function hostedLegs() {
-  return HOSTED_MAC_LEGS.map((l) => ({ key: stem(l.workflow) + ":" + l.key, caller: "hosted-" + stem(l.workflow), name: l.name, runner: "any" }));
+  return HOSTED_MAC_LEGS.filter((l) => !TRAIN_NOT_APPLICABLE.includes(stem(l.workflow))).map((l) => ({ key: stem(l.workflow) + ":" + l.key, caller: "hosted-" + stem(l.workflow), name: l.name, runner: "any" }));
 }
 export function allLegs(policy = POLICY) {
   const owner = policy.legs.map((l) => ({ ...l, match: (j) => j.name === l.job }));

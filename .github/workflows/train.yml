@@ -120,15 +120,8 @@ jobs:
       issues: read
     uses: ./.github/workflows/dock-host-port.yml
 
-  hosted-e2e-journey:
-    name: hosted-e2e-journey
-    needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/e2e-journey.yml
+  # No hosted-e2e-journey: the legacy beta07 app journey is frozen and manual-only (workflow_dispatch) until it is
+  # revived; the train judge treats it as not applicable (scripts/train/train.mjs TRAIN_NOT_APPLICABLE).
 
   hosted-macos-distribution:
     name: hosted-macos-distribution
