@@ -50,7 +50,7 @@ function week(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(NOW+50*H).replace('.000Z','Z')}]};
  return data;
 }
-for(const [locale,runOut,legendWords,legendRun] of [['zh-CN','约用完','高峰','约用完'],['en','runs out','Peak','Run-out']])
+for(const [locale,runOut,legendWords,legendRun] of [['zh-CN','预计用完','高峰','预计用完'],['en','runs out','Peak','Run-out']])
 test(`b7-owner-11b D501 every mark of the 日历 week opens a popover saying what it is, and the header legend names them (${locale})`,async({page})=>{
  await open(page,week(),{locale,range:'7d'});
  await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
@@ -67,6 +67,6 @@ test(`b7-owner-11b D501 every mark of the 日历 week opens a popover saying wha
  // The legend: one compact line in the header, with the peak, reset, run-out and news swatches.
  const legend=cal.locator('.cal-head .cal-legend');await expect(legend).toBeVisible();
  await expect(legend).toContainText(legendWords);await expect(legend).toContainText(legendRun);
- await expect(legend.locator('i')).toHaveCount(4);
+ await expect(legend.locator('i')).toHaveCount(5);
  expect(await legend.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
 });

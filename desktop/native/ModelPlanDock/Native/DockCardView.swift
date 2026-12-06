@@ -442,18 +442,20 @@ import CryptoKit
             let rowView=rowViews[rowID] ?? DockCardRowView();rowViews[rowID]=rowView;place(rowView,in:self)
             rowView.setAccessibilityElement(true);rowView.setAccessibilityRole(.group)
             rowView.setAccessibilityLabel([row.label,row.pill,row.value,row.detail].filter{!$0.isEmpty}.joined(separator:" · "))
-            let title=label(rowID+".label",row.label,font:readout,color:style.notice);place(title,in:rowView)
+            // b8-owner-73: the title is the card's own body type in primary ink (it was blue and read as a link); blue is only the state dot.
+            let title=label(rowID+".label",row.label,font:readout,color:style.ink);place(title,in:rowView)
             var kept=Set([ObjectIdentifier(title)]),top:CGFloat=0,titleWidth=noticeTextWidth
             let titleHeight=ceil(natural(title).height)
             if !row.pill.isEmpty{
-                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:style.notice,alignment:.center);place(pill,in:rowView)
-                let w=ceil(natural(pill).width)+12;titleWidth-=w+5;kept.insert(ObjectIdentifier(pill))
-                pill.wantsLayer=true;pill.layer?.cornerRadius=8;pill.layer?.borderWidth=1;pill.layer?.borderColor=style.notice.withAlphaComponent(0.45).cgColor
+                // The state is a hollow or solid dot and a word at the right of the title, not a capsule (D466, one dot rule).
+                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:style.notice,alignment:.right);place(pill,in:rowView)
+                let w=ceil(natural(pill).width)+2;titleWidth-=w+5;kept.insert(ObjectIdentifier(pill))
                 pill.frame=CGRect(x:noticeTextWidth-w,y:0,width:w,height:titleHeight)
             }
             title.frame=CGRect(x:0,y:0,width:titleWidth,height:titleHeight);top+=titleHeight
-            for (suffix,text,colour) in [(".value",row.value,style.notice),(".detail",row.detail,style.muted)] where !text.isEmpty{
-                let line=label(rowID+suffix,text,font:readoutSmall,color:colour,wraps:true);place(line,in:rowView)
+            // The time is said in body type (primary ink); only the explanation under it is small and muted.
+            for (suffix,text,colour,font) in [(".value",row.value,style.ink,readout),(".detail",row.detail,style.muted,readoutSmall)] where !text.isEmpty{
+                let line=label(rowID+suffix,text,font:font,color:colour,wraps:true);place(line,in:rowView)
                 let h=wrapped(line,width:noticeTextWidth);top+=2;line.frame=CGRect(x:0,y:top,width:noticeTextWidth,height:h);top+=h;kept.insert(ObjectIdentifier(line))
             }
             for child in rowView.subviews where !kept.contains(ObjectIdentifier(child)){child.removeFromSuperview()}

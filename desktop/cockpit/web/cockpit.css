@@ -261,6 +261,8 @@ html[data-reduce-motion="true"] #cockpit.ck[data-shutter-motion] .ck-portrow{ani
    rasterises as two half-covered rows with the desktop showing through. The slab now reaches 1 px under the walls' top. */
 :root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{display:block;left:0;width:620px;top:14px;height:17px;-webkit-mask-image:none;mask-image:none;clip-path:none;background:var(--hull-cap,none) center/620px 17px no-repeat;filter:saturate(.12) brightness(.78)}
 :root[data-theme="night"] #cockpit .ck-deck::before{left:0;right:0;clip-path:inset(0)}
+/* D434, left end (owner 2026-12-01, b8-owner-41): the trim above leaves the ledge ending in a sharp wedge on the left, while the right end turns down into the big screen's frame corner. The fader column gets the mirrored frame edge (4 px outside the deck, 2 px bezel inside, same radius, colour and edge as .ck-deck::after in prototype-faders.css). */
+#cockpit .ck-deck .dk-fad .fd-scale::after{content:"";position:absolute;z-index:-1;left:-6px;width:6px;top:-3px;height:calc(100% + 5px);border-radius:5px 0 0 5px;pointer-events:none;background:var(--mfd-frame,#1f2328);box-shadow:inset 0 0 0 1px var(--mfd-frame-edge,#ffffff0d),inset 0 1px 0 var(--mfd-frame-hi,#ffffff14)}
 
 /* Owner D76: the Reserve hint floats over the page in the MFD tip style. */
 .mfd-tip.eng-hint{position:fixed;z-index:40}
@@ -671,26 +673,32 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .mfd-page.pg-calendar{display:flex;flex-direction:column;min-height:0}
 /* D499 / D501: the 日历 page is the Apple day, week and month view filling the screen (mocks 2026-11-30, option A). */
 .cal-page{position:relative;display:flex;flex-direction:column;gap:3px;height:100%;min-height:0;font:10px/1.3 var(--f-lcd);color:var(--lcd-ink)}
-.cal-page .cal-head{display:flex;align-items:center;gap:4px;flex:none;height:17px;min-width:0}
+.cal-page .cal-head{display:flex;flex-wrap:wrap;align-items:center;gap:1px 4px;flex:none;min-height:17px;min-width:0}
 .cal-page .cal-chip{display:inline-flex;align-items:center;gap:4px;flex:none;height:15px;padding:0 4px;border-radius:8px;border:1px solid var(--lcd-rule);font:10px/1 var(--f-lcd);color:var(--lcd-muted);background:none;white-space:nowrap}
 .cal-page button.cal-chip{cursor:pointer;color:var(--lcd-ink);border-color:var(--c,var(--lcd-muted));background:color-mix(in srgb,var(--c,var(--lcd-muted)) 16%,transparent)}
 .cal-page .cal-chip b{font-weight:400}
 .cal-page .cal-range{flex:none;font:700 10.5px/15px var(--f-lcd);color:var(--lcd-ink);white-space:nowrap}
 .cal-page .cal-news{display:flex;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-page .cal-news .al-dot{position:relative;display:inline-block;width:10px;height:10px}
-.cal-page .cal-legend{display:flex;flex-wrap:nowrap;gap:3px;flex:0 1 auto;min-width:0;margin:0 0 0 auto;overflow:hidden;white-space:nowrap;color:var(--lcd-muted);font:10px/12px var(--f-lcd);letter-spacing:-.05em}
+.cal-page .cal-legend{display:flex;flex-wrap:wrap;gap:0 8px;flex:1 0 100%;min-width:0;margin:0;color:var(--lcd-muted);font:10px/12px var(--f-lcd)}
 .cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:1px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
 .cal-page .lg-pk{width:8px;height:8px;box-sizing:border-box;border-left:2px solid #8f7cf0;border-radius:2px;background:#8f7cf038}
 .cal-page .lg-rc{width:12px;height:7px;border-radius:4px;background:#aeb6c0}
 .cal-page .lg-dot{width:6px;height:6px;border-radius:50%;background:#aeb6c0}
 .cal-page .lg-run{width:11px;height:0;border-top:1.5px dashed var(--st-low)}
-.cal-page .lg-off{width:12px;height:7px;box-sizing:border-box;border:1px solid var(--trial);border-radius:4px}
+.cal-page .lg-off{width:7px;height:7px;box-sizing:border-box;border:1.4px solid var(--trial);border-radius:50%}
+.cal-page .lg-conf{width:7px;height:7px;box-sizing:border-box;background:var(--trial);border-radius:50%}
+/* D466: an announcement chip carries its state dot, hollow (announced) or solid (confirmed), and says its state in one whole short word. */
+.cal-page :is(.w7-rc,.ag-rc,.ag-chip,.w7-chip,.mo-m):is(.ann,.conf)::before{content:"";display:inline-block;flex:none;width:5px;height:5px;margin-right:2px;vertical-align:1px;box-sizing:border-box;border-radius:50%;border:1.3px solid var(--trial)}
+.cal-page :is(.w7-rc,.ag-rc,.ag-chip,.w7-chip,.mo-m).conf::before{background:var(--trial)}
+.cal-page :is(.w7-rc,.w7-chip):is(.official,.credit){padding:0 2px;max-width:calc((100% - var(--w7-g)) / 7 - 2px)}
 /* 今天: the day view and the next 24 hours. */
 .cal-page .cal-ag{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 40%;gap:0 8px}
 .cal-page .ag-day{display:flex;flex-direction:column;min-width:0;min-height:0;border-top:1px solid var(--lcd-rule)}
 .cal-page .ag-ad{position:relative;flex:none;display:flex;align-items:center;gap:3px;min-height:15px;padding:1px 0 1px 26px;border-bottom:1px solid var(--lcd-rule)}
 .cal-page .ag-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
-.cal-page .ag-body{position:relative;flex:1 1 0;min-height:0}
+.cal-page .ag-body{position:relative;flex:1 1 0;min-height:0;overflow-y:auto;scrollbar-width:none}
+.cal-page .ag-in{position:relative}
 .cal-page .ag-g{position:absolute;left:26px;right:0;height:1px;background:#ffffff0d}
 .cal-page .ag-h{position:absolute;left:0;width:20px;margin-top:-6px;text-align:right;font:10px/12px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}
 .cal-page .ag-lane{position:absolute;left:26px;right:0;top:0;bottom:0}
@@ -745,7 +753,8 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .w7-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .cal-page .w7-chip{position:absolute;top:1px;height:12px;box-sizing:border-box;margin:0 2px;padding:0 3px;border:0;border-radius:3px;background:#1b2029;font:700 10px/12px var(--f-lcd);white-space:nowrap;overflow:hidden;text-overflow:clip;max-width:calc((100% - var(--w7-g)) / 7 - 4px)}
 .cal-page button.w7-more{border-left:2px solid var(--lcd-muted);color:var(--lcd-ink);cursor:pointer}
-.cal-page .w7-body{overflow:hidden}
+.cal-page .w7-body{overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.cal-page .w7-in{position:relative}
 .cal-page .w7-body .w7-g{position:absolute;left:var(--w7-g);right:0;height:1px;background:#ffffff0c}
 .cal-page .w7-hl{position:absolute;left:0;width:calc(var(--w7-g) - 6px);margin-top:-5px;text-align:right;font:10px/10px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}
 .cal-page .w7-col{position:absolute;top:0;bottom:0;border-left:1px solid #ffffff10}
