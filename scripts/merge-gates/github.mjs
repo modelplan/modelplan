@@ -16,8 +16,9 @@ export function rateLimitNote(headers) {
 export function client({ token, repo, api = "https://api.github.com" }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const stats = { requests: 0, cached: 0 };
+  const stats = { requests: 0, cached: 0, jobsCached: 0 };
   const memo = new Map();
+  const jobMemo = new Map();
   async function req(method, path, body) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     for (let attempt = 0, waited = false; ; attempt++) {
@@ -49,8 +50,9 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   };
   // GET /rate_limit does not count against the budget.
   const rateLimit = async () => (await req("GET", `${api}/rate_limit`)).json?.resources?.core;
-  // Follows rel="next"; `key` picks the array out of an object page (e.g. workflow_runs).
-  async function all(path, key, max = 3000) {
+  // Follows rel="next"; `key` picks the array out of an object page (e.g. workflow_runs). complete: no next page was left
+  // unread (a list cut at `max` is not complete).
+  async function pages(path, key, max) {
     const out = [];
     let next = path + (path.includes("?") ? "&" : "?") + "per_page=100";
     while (next && out.length < max) {
@@ -58,7 +60,23 @@ export function client({ token, repo, api = "https://api.github.com" }) {
       out.push(...(key ? json[key] : json));
       next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
     }
-    return out;
+    return { items: out, complete: next === null };
+  }
+  const all = async (path, key, max = 3000) => (await pages(path, key, max)).items;
+  // D576: the jobs of one workflow run, as GET /actions/runs/<id>/jobs?filter=latest gives them. The jobs of a COMPLETED
+  // run attempt never change, so that list is read by its attempt number (/attempts/<n>/jobs, the same answer as
+  // filter=latest for the newest attempt) once per process, keyed by repo, run id and attempt, and kept only when every
+  // page was read and every job is a completed job of that attempt. A run that is not completed (its current attempt) is
+  // read fresh through filter=latest every time. Errors, partial lists and filter=latest answers are never kept. A rerun
+  // makes a new attempt number, which is never served from the old one's entry. Each caller gets its own copy.
+  async function runJobs(run, max = 500) {
+    const n = run?.run_attempt;
+    if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", max);
+    const k = `${repo}#${run.id}#${n}`;
+    if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
+    const { items, complete } = await pages(`/actions/runs/${run.id}/attempts/${n}/jobs`, "jobs", max);
+    if (complete && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
+    return items;
   }
   const post = async (path, body) => (await req("POST", path, body)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
@@ -68,5 +86,5 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
     return json?.data;
   }
-  return { get, all, post, patch, graphql, rateLimit, stats };
+  return { get, all, runJobs, post, patch, graphql, rateLimit, stats };
 }

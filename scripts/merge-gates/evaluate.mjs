@@ -109,7 +109,7 @@ async function readDataSync(pr) {
 // rules then judge the whole run as before (fail closed).
 async function readJobs(runs) {
   await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
-    try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
+    try { r.jobs = await gh.runJobs(r); }
     catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
   }));
 }
@@ -142,7 +142,7 @@ async function readPrGuiJobs(pr, runs) {
   const r = runs.filter(prGuiRunScope(pr)).sort((a, b) => b.id - a.id)[0];
   if (!r || r.status !== "completed" || r.conclusion !== "success") return;
   try {
-    r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500);
+    r.jobs = await gh.runJobs(r);
     const scope = r.jobs.find((j) => j.name === "gui-scope" && j.conclusion === "success");
     if (!scope) return;
     const all = await gh.all(`/check-runs/${scope.id}/annotations`, null, 100);
@@ -163,7 +163,9 @@ async function readGuiCover(groupSha, jobs) {
     const notes = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter((a) => a.title === GUI_COVER_TITLE && a.annotation_level === "notice");
     const record = notes.length === 1 ? parseCoverRecord(notes[0].message) : null;
     if (!record) return log({ group: groupSha, guiCover: `no single valid ${GUI_COVER_TITLE} record` }), null;
-    const [run, runJobs] = await Promise.all([gh.get(`/actions/runs/${record.runId}`), gh.all(`/actions/runs/${record.runId}/jobs?filter=latest`, "jobs", 500)]);
+    // D576: the run first, so its jobs are read for the attempt it names (a completed attempt's list is read once per process).
+    const run = await gh.get(`/actions/runs/${record.runId}`);
+    const runJobs = await gh.runJobs(run);
     const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
     log({ group: groupSha, guiCover: record.runId, coverSha: run.head_sha, contains });
     return { record, run, jobs: runJobs, contains };
@@ -178,7 +180,7 @@ async function readMacCovers(sha, queueRuns) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
     if (!Array.isArray(r.jobs)) {
-      try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
+      try { r.jobs = await gh.runJobs(r); }
       catch (e) { if (e instanceof RateLimitError) throw e; r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
     }
     if (!macCovered(r.jobs)) continue;
@@ -191,7 +193,7 @@ async function readMacCover(sha, run, workflow) {
     for (const c of runs) {
       if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
       if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
-      const jobs = await gh.all(`/actions/runs/${c.id}/jobs?filter=latest`, "jobs", 500);
+      const jobs = await gh.runJobs(c);
       if (macCoverRunState(c, jobs, workflow).state !== SUCCESS) continue;
       log({ group: sha, macCover: c.id, workflow });
       return { run: c, jobs, contains: true };
@@ -209,7 +211,7 @@ async function readVisual(runs, scope, pr = null) {
   const run = visualRun(runs, scope);
   if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
   try {
-    const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", 500);
+    const jobs = await gh.runJobs(run);
     const job = jobs.find((j) => j.name === VISUAL_JOB) ?? null;
     const annotations = job?.conclusion === "success" ? await gh.all(`/check-runs/${job.id}/annotations`, null, 100) : undefined;
     const out = { run, job, annotations };
@@ -293,7 +295,7 @@ async function readQueueCommit(sha) {
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
   const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
-  const desktopJobs = desktop ? await gh.all(`/actions/runs/${desktop.id}/jobs`, "jobs", 500) : null;
+  const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
   await readJobs(queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop));
   const guiCover = desktopJobs ? await readGuiCover(sha, desktopJobs) : null;
@@ -490,9 +492,9 @@ try {
   else if (group) await evaluateGroupAndPost(group);
   else if (argv.includes("--sweep")) await sweepQueue();
   else await fromEvent();
-  log({ requests: gh.stats.requests, cached: gh.stats.cached });
+  log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
 } catch (e) {
-  log({ requests: gh.stats.requests, cached: gh.stats.cached });
+  log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
   if (e instanceof RateLimitError) {
     // Said plainly instead of a bare failure: the status keeps its last value until the wake (or the sweep) evaluates it again.
     // GitHub fired no cron for the sweep (zero scheduled runs ever), so the event itself is retried: merge-gates-wake.yml reads the

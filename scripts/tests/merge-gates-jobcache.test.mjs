@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: MIT
+// D576: the merge-gates client keeps the job list of a COMPLETED run attempt for the rest of the evaluator process, keyed by
+// repo, run id and attempt number, and only when every page was read. The current (not completed) attempt is always read
+// fresh; errors, partial lists and filter=latest answers are never kept. The reference for every verdict is the same
+// evaluation without the cache (the jobs read through ?filter=latest each time, as before D576).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { client } from "../merge-gates/github.mjs";
+import { passReads, prKey, queueKey, settleStack } from "../merge-gates/group-pass.mjs";
+import { FAILURE, PENDING, SUCCESS } from "../merge-gates/rules.mjs";
+
+const API = "http://gh.test";
+const REPO = "o/r";
+
+// A fake GitHub holding runs with attempts and PR reviews. Every request is logged by path; a page holds at most per_page items.
+function fakeGitHub() {
+  const state = { runs: new Map(), reviews: new Map(), fail: new Set() };
+  const log = [];
+  const run = (id) => state.runs.get(id);
+  const view = (r) => { const a = r.attempts.at(-1); return { id: r.id, head_sha: r.sha, run_attempt: r.attempts.length, status: a.status, conclusion: a.status === "completed" ? (a.jobs.some((j) => j.conclusion === "failure") ? "failure" : "success") : null }; };
+  const jobsOf = (r, n) => r.attempts[n - 1].jobs.map((j, k) => ({ id: r.id * 1000 + n * 100 + k, run_id: r.id, run_attempt: n, name: j.name, status: j.status ?? r.attempts[n - 1].status, conclusion: j.conclusion ?? null }));
+  function page(items, url, key) {
+    const per = Number(url.searchParams.get("per_page") ?? 30), at = Number(url.searchParams.get("page") ?? 1);
+    const slice = items.slice((at - 1) * per, at * per);
+    let link = "";
+    if (at * per < items.length) { const next = new URL(url); next.searchParams.set("page", String(at + 1)); link = '<' + next + '>; rel="next"'; }
+    return { body: key ? { total_count: items.length, [key]: slice } : slice, link };
+  }
+  async function fetch(href) {
+    const url = new URL(href);
+    const path = url.pathname.replace("/repos/" + REPO, "");
+    log.push(path + url.search);
+    if (state.fail.has(path)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    let out, m;
+    if (path === "/actions/runs") out = page([...state.runs.values()].filter((r) => r.sha === url.searchParams.get("head_sha")).map(view), url, "workflow_runs");
+    else if ((m = /^\/actions\/runs\/(\d+)\/jobs$/.exec(path))) { const r = run(Number(m[1])); assert.equal(url.searchParams.get("filter"), "latest"); out = page(jobsOf(r, r.attempts.length), url, "jobs"); }
+    else if ((m = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(path))) out = page(jobsOf(run(Number(m[1])), Number(m[2])), url, "jobs");
+    else if ((m = /^\/actions\/runs\/(\d+)$/.exec(path))) out = { body: view(run(Number(m[1]))), link: "" };
+    else if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(path))) out = page(state.reviews.get(Number(m[1])) ?? [], url, null);
+    else throw new Error("fake GitHub: no route for " + path);
+    return new Response(JSON.stringify(out.body), { status: 200, headers: out.link ? { link: out.link } : {} });
+  }
+  const addRun = (id, sha, attempts) => state.runs.set(id, { id, sha, attempts });
+  const count = (re) => log.filter((p) => re.test(p)).length;
+  return { state, log, fetch, addRun, count };
+}
+
+function withFake(t, gh) {
+  t.mock.method(globalThis, "fetch", (url) => gh.fetch(url));
+  return client({ token: "t", repo: REPO, api: API });
+}
+
+const green = (names = ["build", "test"]) => ({ status: "completed", jobs: names.map((name) => ({ name, conclusion: "success" })) });
+
+// --- the client --------------------------------------------------------------------------------------------------------
+
+test("a completed attempt's job list is read once per process, by attempt number, and each caller gets its own copy", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [green()]);
+  const gh = withFake(t, f);
+  const run = (await gh.get("/actions/runs/7"));
+  const one = await gh.runJobs(run);
+  const two = await gh.runJobs({ ...run });
+  assert.deepEqual(two, one);
+  assert.notEqual(two, one, "a copy: a caller that changes its list never changes another caller's");
+  two[0].name = "changed";
+  assert.equal((await gh.runJobs(run))[0].name, "build");
+  assert.equal(f.count(/\/attempts\/1\/jobs/), 1);
+  assert.equal(f.count(/filter=latest/), 0);
+  assert.equal(gh.stats.jobsCached, 2);
+});
+
+test("a run that is not completed (the current attempt) is read fresh through filter=latest every time and never kept", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [{ status: "in_progress", jobs: [{ name: "build", status: "in_progress" }] }]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  await gh.runJobs(run);
+  await gh.runJobs(run);
+  assert.equal(f.count(/\/actions\/runs\/7\/jobs\?filter=latest/), 2);
+  // It completes: the newly completed attempt is read once more (by number), then kept.
+  f.state.runs.get(7).attempts[0] = green(["build"]);
+  const done = await gh.get("/actions/runs/7");
+  assert.equal((await gh.runJobs(done))[0].conclusion, "success");
+  await gh.runJobs(done);
+  assert.equal(f.count(/\/attempts\/1\/jobs/), 1);
+  // gh.get of a filter=latest path is never memoized either.
+  await gh.get("/actions/runs/7/jobs?filter=latest");
+  await gh.get("/actions/runs/7/jobs?filter=latest");
+  assert.equal(f.count(/\/actions\/runs\/7\/jobs\?filter=latest$/), 2);
+});
+
+test("failed-jobs-only rerun: the new attempt is read fresh, never served from the kept first attempt", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [{ status: "completed", jobs: [{ name: "build", conclusion: "success" }, { name: "mac", conclusion: "failure" }] }]);
+  const gh = withFake(t, f);
+  const first = await gh.get("/actions/runs/7");
+  assert.equal((await gh.runJobs(first)).find((j) => j.name === "mac").conclusion, "failure");
+  // Re-run failed jobs: attempt 2 starts with the green job carried over and the failed one queued.
+  f.state.runs.get(7).attempts.push({ status: "in_progress", jobs: [{ name: "build", status: "completed", conclusion: "success" }, { name: "mac", status: "queued" }] });
+  const second = await gh.get("/actions/runs/7");
+  assert.equal(second.run_attempt, 2);
+  const live = await gh.runJobs(second);
+  assert.equal(live.find((j) => j.name === "mac").status, "queued");
+  assert.ok(live.every((j) => j.run_attempt === 2));
+  // Attempt 2 completes green: read by its own number once, then kept; attempt 1 keeps its own answer.
+  f.state.runs.get(7).attempts[1] = green(["build", "mac"]);
+  const done = await gh.get("/actions/runs/7");
+  assert.equal((await gh.runJobs(done)).find((j) => j.name === "mac").conclusion, "success");
+  await gh.runJobs(done);
+  assert.equal((await gh.runJobs(first)).find((j) => j.name === "mac").conclusion, "failure", "a stale run object still gets the jobs of the attempt it names");
+  assert.equal(f.count(/\/attempts\/1\/jobs/), 1);
+  assert.equal(f.count(/\/attempts\/2\/jobs/), 1);
+  assert.equal(f.count(/\/runs\/7\/jobs\?filter=latest/), 1);
+});
+
+test("an error, a partial list or a list that is not all of that completed attempt is never kept", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [green()]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  f.state.fail.add("/actions/runs/7/attempts/1/jobs");
+  await assert.rejects(gh.runJobs(run), /HTTP 404/);
+  f.state.fail.clear();
+  await gh.runJobs(run);
+  assert.equal(f.count(/\/attempts\/1\/jobs/), 2, "the failed read was not kept");
+
+  // 150 jobs read with max 100: the second page is never fetched, so the list is partial and read again next time.
+  f.addRun(8, "b", [green(Array.from({ length: 150 }, (_, i) => "j" + i))]);
+  const big = await gh.get("/actions/runs/8");
+  assert.equal((await gh.runJobs(big, 100)).length, 100);
+  await gh.runJobs(big, 100);
+  assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 2);
+  // The whole list (two pages) is kept.
+  assert.equal((await gh.runJobs(big)).length, 150);
+  await gh.runJobs(big);
+  assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 4);
+
+  // A completed run whose attempt still lists an unfinished job is not kept.
+  f.addRun(9, "c", [{ status: "completed", jobs: [{ name: "build", conclusion: "success" }, { name: "late", status: "queued" }] }]);
+  const odd = await gh.get("/actions/runs/9");
+  await gh.runJobs(odd); await gh.runJobs(odd);
+  assert.equal(f.count(/\/runs\/9\/attempts\/1\/jobs/), 2);
+});
+
+// --- stacked evaluations (settleStack), cached against uncached ----------------------------------------------------------
+
+// A queue stack: commit q<i> merges PR prs[i] onto q<i-1>. A commit's verdict reads every member PR's reviews (never cached)
+// and the runs and jobs of every member commit, as evaluate.mjs groupResult does. The uncached evaluator reads the jobs
+// through ?filter=latest (the code before D576); the cached one through gh.runJobs.
+function stackEvaluator(gh, prs, cached) {
+  const shas = prs.map((_, i) => "q" + i);
+  const jobs = (r) => cached ? gh.runJobs(r) : gh.all("/actions/runs/" + r.id + "/jobs?filter=latest", "jobs", 500);
+  async function evaluate(sha, reads) {
+    const at = shas.indexOf(sha);
+    for (let i = 0; i <= at; i++) {
+      const reviews = await reads.once(prKey(prs[i], "h" + prs[i]), () => gh.all("/pulls/" + prs[i] + "/reviews"));
+      if (reviews.at(-1)?.state !== "APPROVED") return { state: FAILURE, why: "#" + prs[i] + " not approved" };
+    }
+    let pending = false;
+    for (let i = 0; i <= at; i++) {
+      const ev = await reads.once(queueKey(shas[i]), async () => {
+        const runs = await gh.all("/actions/runs?head_sha=" + shas[i], "workflow_runs", 500);
+        return Promise.all(runs.map(async (r) => ({ ...r, jobs: await jobs(r) })));
+      });
+      if (ev.some((r) => r.jobs.some((j) => j.conclusion === "failure"))) return { state: FAILURE, why: shas[i] + " failed" };
+      if (ev.some((r) => r.status !== "completed")) pending = true;
+    }
+    return pending ? { state: PENDING, why: "running" } : { state: SUCCESS, why: "green" };
+  }
+  return { shas, evaluate };
+}
+
+// Runs the same scenario on two identical worlds, without and with the cache; script(world, event) changes a world between
+// evaluations the same way in both. Returns both write logs and request counts.
+async function replay(t, build, prs, script = () => {}) {
+  const out = {};
+  for (const cached of [false, true]) {
+    const f = fakeGitHub();
+    build(f);
+    t.mock.restoreAll();
+    const gh = withFake(t, f);
+    const { shas, evaluate } = stackEvaluator(gh, prs, cached);
+    const writes = [];
+    let evals = 0;
+    await settleStack(shas, async (sha, reads) => { const r = await evaluate(sha, reads); script(f, { kind: "evaluated", sha, n: ++evals, state: r?.state }); return r; },
+      (sha, r) => { writes.push([sha, r.state, r.why]); script(f, { kind: "written", sha, n: writes.length, state: r.state }); });
+    out[cached ? "cached" : "plain"] = { writes, requests: gh.stats.requests, jobReads: f.count(/\/jobs/), f };
+  }
+  return out;
+}
+
+const approved = (f, ...prs) => { for (const n of prs) f.state.reviews.set(n, [{ state: "APPROVED" }]); };
+
+test("green control group: a 3-deep green stack gets the same verdicts with and without the cache, with fewer job reads", async (t) => {
+  const prs = [11, 12, 13];
+  const r = await replay(t, (f) => {
+    approved(f, ...prs);
+    prs.forEach((_, i) => { f.addRun(100 + i, "q" + i, [green()]); f.addRun(200 + i, "q" + i, [green(["mac"])]); });
+  }, prs);
+  assert.deepEqual(r.cached.writes, r.plain.writes);
+  assert.deepEqual(r.cached.writes.map((w) => w[1]), [SUCCESS, SUCCESS, SUCCESS]);
+  assert.ok(r.cached.jobReads < r.plain.jobReads, r.cached.jobReads + " < " + r.plain.jobReads);
+  assert.equal(r.cached.jobReads, 6, "each of the six completed attempts read once");
+  assert.equal(r.plain.requests - r.cached.requests, r.plain.jobReads - r.cached.jobReads, "only job reads are saved");
+});
+
+test("failed-jobs-only rerun inside one evaluator process: the new attempt is read fresh and the stack follows it, as uncached", async (t) => {
+  const prs = [11, 12];
+  const r = await replay(t, (f) => {
+    approved(f, ...prs);
+    f.addRun(100, "q0", [green()]);
+    f.addRun(101, "q1", [{ status: "completed", jobs: [{ name: "build", conclusion: "success" }, { name: "mac", conclusion: "failure" }] }]);
+  }, prs, (f, e) => {
+    const run = f.state.runs.get(101);
+    // rerun-once re-runs the failed job right after the upper commit's failure is written; it finishes after the pending write.
+    if (e.kind === "written" && e.sha === "q1" && e.state === FAILURE && run.attempts.length === 1)
+      run.attempts.push({ status: "in_progress", jobs: [{ name: "build", status: "completed", conclusion: "success" }, { name: "mac", status: "in_progress" }] });
+    else if (e.kind === "evaluated" && e.sha === "q1" && e.state === PENDING) run.attempts[1] = green(["build", "mac"]);
+  });
+  assert.deepEqual(r.cached.writes, r.plain.writes);
+  assert.deepEqual(r.cached.writes.filter((w) => w[0] === "q1").map((w) => w[1]), [FAILURE, PENDING, SUCCESS]);
+  assert.equal(r.cached.f.count(/\/runs\/101\/attempts\/2\/jobs/), 1, "attempt 2 read by number once it completed");
+  assert.ok(r.cached.f.count(/\/runs\/101\/jobs\?filter=latest/) >= 1, "attempt 2 read fresh while it ran");
+});
+
+test("an approval withdrawn between descendant evaluations blocks the upper group, with and without the cache", async (t) => {
+  const prs = [11, 12, 13];
+  const build = (f) => { approved(f, ...prs); prs.forEach((_, i) => f.addRun(100 + i, "q" + i, [green()])); };
+  // (a) withdrawn right after the lowest commit is written in the first pass.
+  const a = await replay(t, build, prs, (f, e) => { if (e.kind === "written" && e.n === 1) f.state.reviews.set(11, [{ state: "APPROVED" }, { state: "CHANGES_REQUESTED" }]); });
+  assert.deepEqual(a.cached.writes, a.plain.writes);
+  assert.ok(!a.cached.writes.some((w) => w[0] !== "q0" && w[1] === SUCCESS), "no upper success on the withdrawn approval");
+  assert.equal(a.cached.writes.filter((w) => w[0] === "q2").at(-1)[1], FAILURE);
+  // (b) withdrawn between the lower and the upper commit's settling evaluations, after all three were written green.
+  // The lowest commit is evaluated twice: its first pass and its settling evaluation; the approval goes right after the second.
+  const b = await replay(t, build, prs, (f, e) => {
+    if (e.kind === "evaluated" && e.sha === "q0" && (f.q0Evals = (f.q0Evals ?? 0) + 1) === 2) f.state.reviews.set(11, [{ state: "APPROVED" }, { state: "CHANGES_REQUESTED" }]);
+  });
+  assert.deepEqual(b.cached.writes.filter((w) => w[0] === "q2").map((w) => w[1]), [SUCCESS, FAILURE], "written green first, then corrected");
+  assert.deepEqual(b.cached.writes, b.plain.writes);
+  assert.equal(b.cached.writes.filter((w) => w[0] === "q2").at(-1)[1], FAILURE, "the upper group is blocked");
+  assert.equal(b.cached.writes.filter((w) => w[0] === "q1").at(-1)[1], FAILURE);
+});
+
+test("evaluate.mjs reads every job list through gh.runJobs (no direct /jobs read is left)", () => {
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /\/jobs[?\x60"]/);
+  assert.ok((src.match(/gh\.runJobs\(/g) ?? []).length >= 6);
+});
