@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 import ModelPlanWire
 
 public enum EngineRowsEventState:Equatable,Sendable {
@@ -82,6 +83,27 @@ public enum EngineRowsEventDecoder {
                          kind:kind,confirmedAt:confirmedAt,confirmedAtBasis:basis)
         }
         return .available(decoded)
+    }
+}
+
+extension EngineResetEvent {
+    /// The news-clock id and anchor of this event at `now` (b8-owner-65: an announcement's due phase).
+    public func newsIdentity(at now: Date) -> (id: String, anchor: Date) {
+        DockNewsClock.identity(eventID: id, status: status, publishedAt: publishedAt, confirmedAt: confirmedAt,
+                               scheduledThrough: scheduledThrough, at: now)
+    }
+    /// b8-owner-65: when an announced direct reset is scheduled, for the card's "接下来" block; nil for a reset credit,
+    /// a confirmed event, a date-only schedule (the calendar shows it all day) or no schedule. A deadline is its own
+    /// time ("before"); a window starts at its start; an approximate time is its middle.
+    public var scheduledResetFact: DockNextFact? {
+        guard status == "announced", !isResetCredit, let from = scheduledFrom, let through = scheduledThrough,
+              let precision = schedulePrecision, from <= through else { return nil }
+        switch precision {
+        case "deadline": return DockNextFact(kind: .officialReset, at: through, byDeadline: true)
+        case "window": return DockNextFact(kind: .officialReset, at: from)
+        case "approximate": return DockNextFact(kind: .officialReset, at: from.addingTimeInterval(through.timeIntervalSince(from) / 2))
+        default: return nil
+        }
     }
 }
 

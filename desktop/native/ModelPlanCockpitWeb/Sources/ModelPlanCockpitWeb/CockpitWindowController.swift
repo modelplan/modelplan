@@ -1685,7 +1685,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     pluginsWanted = canonical; publishPluginState()
   }
   /// The plugin state, then any held screen request (which needs that state on the page first).
-  private func publishPluginState(force: Bool = false) { publishPlugins(force: force); publishPluginScreen(); publishNews(force: force); publishSeen(force: force) }
+  private func publishPluginState(force: Bool = false) { publishPlugins(force: force); publishPluginScreen(); publishNews(force: force); publishSeen(force: force); publishDetected(force: force) }
   /// D466: the host's shared news clock answers. Sent on load, with each display and whenever an answer changes.
   /// Nil until the app calls `setNews`: a host that never negotiated news sends no `news` message at all.
   private var newsWanted: [CockpitNewsItem]?
@@ -1715,6 +1715,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     send(raw, coalesce: "seen", onRejected: { [weak self] in self?.seenSentValue = nil; return true },
          onFailed: { [weak self] in self?.seenSentValue = nil }, dropped: { [weak self] in self?.seenSentValue = nil })
   }
+  /// b8-owner-55 (D549): the tools this Mac has (the engine's consent facts), for the empty state. Nil until the app sets it.
+  private var detectedWanted: [CockpitDetectedTool]?
+  private var detectedSentValue: [CockpitDetectedTool]?
+  private var detectedIdleWanted = false, detectedIdleSent = false
+  public func setDetectedIdle(_ idle: Bool) { detectedIdleWanted = idle; publishDetected() }
+  public func setDetected(_ tools: [CockpitDetectedTool]) {
+    detectedWanted = Array(tools.prefix(32)); publishDetected()
+  }
+  private func publishDetected(force: Bool = false) {
+    guard let wanted = detectedWanted, (web == nil || web?.superview != nil), bridge.ready, !bridge.blocked, !ending,
+      force || wanted != detectedSentValue || detectedIdleWanted != detectedIdleSent,
+      let raw = try? bridge.detected(wanted, idle: detectedIdleWanted) else { return }
+    detectedSentValue = wanted; detectedIdleSent = detectedIdleWanted
+    send(raw, coalesce: "detected", onRejected: { [weak self] in self?.detectedSentValue = nil; return true },
+         onFailed: { [weak self] in self?.detectedSentValue = nil }, dropped: { [weak self] in self?.detectedSentValue = nil })
+  }
   private func publishPlugins(force: Bool = false) {
     guard (web == nil || web?.superview != nil), let wanted = pluginsWanted, bridge.ready, !bridge.blocked, !ending,
       force || (wanted != pluginsAccepted && wanted != pluginsInFlight),
@@ -1742,7 +1758,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// that was on its way is held again (macrevb-1104-8; opening with `keep` is idempotent).
   private func forgetPluginDelivery() {
     if pluginsInFlight != nil { pluginsInFlight = nil; pluginsAccepted = nil }
-    newsSentValue = nil; seenSentValue = nil
+    newsSentValue = nil; seenSentValue = nil; detectedSentValue = nil
     if let id = pluginScreenInFlight { pluginScreenInFlight = nil; if pluginScreenWanted == nil { pluginScreenWanted = id } }
   }
   /// D124 (macrevb-1104-4, macrev2-1104-6): the host stops sampling the moment the page stops being shown (hidden,

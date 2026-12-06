@@ -65,11 +65,11 @@ test('Resources over a selected fader: re-click reveals the existing comparison 
  const fader=page.locator('.fd-ch:not(.empty) .fd-strip[aria-label*="Astra"]').first();
  await expect(fader).toHaveAttribute('aria-label',/not reported|未报告/i);
  await fader.click();await expect(page.locator('.pg-compare')).toBeVisible();
- await expect(page.locator('.pg-compare .cmp-bars-row')).toHaveAttribute('data-trying','false');
+ await expect(page.locator('.pg-compare .er-cols')).toHaveAttribute('data-trying','false');
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
  await fader.click();
  await expect(page.locator('.pl-screen')).toHaveCount(0);await expect(page.locator('.pg-compare')).toBeVisible();
- await expect(page.locator('.pg-compare .cmp-bars-row')).toHaveAttribute('data-trying','false');
+ await expect(page.locator('.pg-compare .er-cols')).toHaveAttribute('data-trying','false');
  await fader.click();await expect(page.locator('.pg-compare')).toHaveCount(0);
 });
 

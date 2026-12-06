@@ -61,15 +61,91 @@ jobs:
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
-  engine-drive:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u14-engine-drive.yml
+      paths: ^(tools/u14/.*$|scripts/test-consent-engine\.py$|cli/.*$|\.github/workflows/u14-engine-drive\.yml$)
+
+  engine-drive-linux:
+    name: engine-drive (ubuntu-latest)
     needs: queue-scope
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: cli/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare owned scratch
+        run: mkdir -p .tmp/engine-drive
+      - name: Driver contract regressions
+        env:
+          TMPDIR: ${{ github.workspace }}/.tmp/engine-drive
+        run: python3 -m unittest discover -s tools/u14/engine_drive -p 'test_*.py' -v
+      # WP2: each pinned release is fetched once per (tag, commit, platform) and reused; release.py re-checks the
+      # checksums and binary on every use, so the cache is never trusted for integrity.
+      - name: Cache ordinary old released writers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: released-writers-${{ runner.os }}-${{ runner.arch }}-v0.5.46-3602d410b17f-v0.5.47-f830589cc613
+      - name: Fetch ordinary old released writers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
+        run: |
+          python3 tools/u14/engine_drive/release.py --tag v0.5.46 --commit 3602d410b17f9376278413633abeec6e3572ee56 --output .tmp/engine-drive/old46
+          python3 tools/u14/engine_drive/release.py --tag v0.5.47 --commit f830589cc613daf16267c692b735c3a240ec4d2e --output .tmp/engine-drive/old47
+      - name: Build ordinary CLI without overlays
+        working-directory: cli
+        run: go build -trimpath -o ../.tmp/engine-drive/modelplan ./cmd/modelplan
+      - name: Execute engine Drive as L1
+        env:
+          TMPDIR: ${{ github.workspace }}/.tmp/engine-drive
+        run: |
+          exec python3 tools/u14/engine_drive/run.py --binary .tmp/engine-drive/modelplan --source-sha "$GITHUB_SHA" --old-release .tmp/engine-drive/old46/release.json --old-release .tmp/engine-drive/old47/release.json --level L1 --output .tmp/engine-drive/evidence
+      - name: Retain outcomes before cleanup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-drive-L1-ubuntu-latest-${{ github.sha }}
+          path: .tmp/engine-drive/evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove owned completed scratch
+        if: always()
+        run: rm -rf .tmp/engine-drive
+
+  # D547: the macOS leg is its own job so Linux never waits on, or fails with, the macOS tail decision.
+  engine-drive:
+    name: engine-drive (macos-latest)
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -104,7 +180,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-drive-L1-${{ matrix.os }}-${{ github.sha }}
+          name: engine-drive-L1-macos-latest-${{ github.sha }}
           path: .tmp/engine-drive/evidence/
           if-no-files-found: warn
           retention-days: 14
