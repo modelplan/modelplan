@@ -1310,6 +1310,14 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
   const agent = ["cli/internal/quota/claude_credential_agent.go"];
   assert.equal(ok(body("CodexBar", "none", agent), agent).state, R.SUCCESS);
+  // speed/import.go is shared by the ZCode history importer and Codex local: it sits under zcode/local and codex/local
+  const imp = ["cli/internal/speed/import.go"];
+  const zc = (extra = "") => `Scenarios: none\nReference: ccusage@fa4fdc22 rust/adapters/zcode/src/parser.rs\nPorted from:\n- ccusage@fa4fdc22 rust/adapters/zcode/src/parser.rs:parse -> ${imp[0]}:g\nDeviations: none${extra}`;
+  assert.equal(ok(zc(), imp).state, R.SUCCESS, "a ZCode-history PR with a valid zcode Ported from line passes for import.go");
+  const noLine = ok("Scenarios: none\nReference: ccusage@fa4fdc22 rust/adapters/zcode/src/parser.rs\nPorted from:\n- ccusage@fa4fdc22 rust/adapters/zcode/src/parser.rs:parse -> cli/internal/speed/zcode_x.go:g\nDeviations: none", imp);
+  assert.equal(noLine.state, R.FAILURE, "no Ported from line with import.go as destination still fails");
+  assert.match(noLine.why, /import\.go \((codex\/local or zcode\/local|zcode\/local or codex\/local)\) needs a Ported from line/);
+  assert.equal(ok(body("Pulse", "none", imp), imp).state, R.FAILURE, "a non-primary app alone does not pass import.go");
   // 1410-8: evidence is per changed file: a citation naming another destination does not cover the file
   const other = ok(body("CodexBar"), [KIMI, "cli/internal/quota/minimax.go"]);
   assert.equal(other.state, R.FAILURE);

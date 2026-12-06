@@ -266,7 +266,8 @@
         },
         "local": {
           "paths": [
-            "^cli/internal/speed/zcode[^/]*\\.go$"
+            "^cli/internal/speed/zcode[^/]*\\.go$",
+            "^cli/internal/speed/import\\.go$"
           ],
           "primary": {
             "app": "ccusage",
