@@ -511,7 +511,11 @@ test("r2-2 canary: a head Codex does not decide never spends slot 2 or the D569 
   e.route = SOL_ONLY;
   const d3 = e.step();
   const n = (d) => d.actions.filter((a) => a.kind === "rereview").length;
-  canary(t, "routing before a slot", "fix head (slot 2) and escape head (D569) reroute to Sol only", "slot2=0 escape=0", "slot2=" + n(d2) + " escape=" + n(d3));
+  const res = (d) => d.actions.filter((a) => a.kind === "resolve" || a.kind === "park").length;
+  // r3 (Astra HOLD at 2c4b4a1d): the escape's named finding is Sol's to review on that head, so the loop neither requests nor
+  // cuts or parks it: pending, nothing written about that finding.
+  canary(t, "routing before a slot", "fix head (slot 2) and escape head (D569) reroute to Sol only", "slot2=0 escape=0 escapeHead=pending/0",
+    "slot2=" + n(d2) + " escape=" + n(d3) + " escapeHead=" + d3.state + "/" + res(d3));
   assert.equal(d2.state, "pending");
   assert.match(d2.why, /Sol/);
 });

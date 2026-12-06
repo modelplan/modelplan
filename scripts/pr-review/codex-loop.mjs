@@ -246,6 +246,10 @@ export function nextStep(snap) {
       const spent = sl.slots.some((s) => s.n >= 3);
       if (!spent && codexEligible(route) && esc && esc.sha === head && rest.some((f) => f.id === esc.finding) && rest.every((f) => f.fix || f.dispute) && head !== last.sha && ciGreen === true)
         return out("rereview", "coordinator escape (D569): one extra delta", [...actions, { kind: "rereview", slot: 3, sha: head, base: last.sha, fixes: rest.map((f) => f.id), escape: { commentId: esc.commentId, finding: esc.finding, reason: esc.reason } }]);
+      // r3: a recorded escape for this head whose round Codex may not spend (the head routes to Sol only) is left to the Sol
+      // review: no cut, no park, nothing written about the findings it names.
+      if (!spent && !codexEligible(route) && esc && esc.sha === head && rest.some((f) => f.id === esc.finding))
+        return out("pending", "D569 escape at " + head.slice(0, 8) + " names " + esc.finding + ", but Codex does not decide this head (" + (route ? "tier " + route.tier + ", " + route.cls : "routing unknown") + "); left for the Sol review", actions.filter((a) => a.kind !== "resolve"));
       const risk = rest.filter(isRisk);
       if (risk.length) return out("parked", "evidenced D520 risk after the last slot: " + risk.map((f) => f.id).join(","), [...actions, { kind: "park", reason: "d520-risk", findings: risk.map((f) => f.id) }]);
       for (const f of rest) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot " + last.n + " (D567)" });
