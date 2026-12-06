@@ -15,7 +15,7 @@ const REPO = "o/r";
 
 // A fake GitHub holding runs with attempts and PR reviews. Every request is logged by path; a page holds at most per_page items.
 function fakeGitHub() {
-  const state = { runs: new Map(), reviews: new Map(), fail: new Set() };
+  const state = { runs: new Map(), reviews: new Map(), fail: new Set(), gate: null };
   const log = [];
   const run = (id) => state.runs.get(id);
   const view = (r) => { const a = r.attempts.at(-1); return { id: r.id, head_sha: r.sha, run_attempt: r.attempts.length, status: a.status, conclusion: a.status === "completed" ? (a.jobs.some((j) => j.conclusion === "failure") ? "failure" : "success") : null }; };
@@ -31,6 +31,7 @@ function fakeGitHub() {
     const url = new URL(href);
     const path = url.pathname.replace("/repos/" + REPO, "");
     log.push(path + url.search);
+    if (state.gate) await state.gate; // a slow GitHub: answers wait until the test opens the gate
     if (state.fail.has(path)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     let out, m;
     if (path === "/actions/runs") out = page([...state.runs.values()].filter((r) => r.sha === url.searchParams.get("head_sha")).map(view), url, "workflow_runs");
@@ -142,6 +143,53 @@ test("an error, a partial list or a list that is not all of that completed attem
   const odd = await gh.get("/actions/runs/9");
   await gh.runJobs(odd); await gh.runJobs(odd);
   assert.equal(f.count(/\/runs\/9\/attempts\/1\/jobs/), 2);
+});
+
+// macrev2-1535-1: overlapping readers of one completed attempt (evaluate.mjs reads the members of a group in parallel) share one
+// traversal of its pages; a failed or partial shared read is not kept, so a later read fetches again.
+test("macrev2-1535-1: concurrent reads of one completed attempt make one request per page and each caller gets its own copy", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [green(Array.from({ length: 150 }, (_, i) => "j" + i))]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  let open; f.state.gate = new Promise((ok) => { open = ok; });
+  const reads = [gh.runJobs(run), gh.runJobs({ ...run }), gh.runJobs(run)];
+  await new Promise((ok) => setTimeout(ok, 20));
+  open(); f.state.gate = null;
+  const [a, b, c] = await Promise.all(reads);
+  assert.equal(a.length, 150);
+  assert.deepEqual(b, a); assert.deepEqual(c, a);
+  assert.notEqual(a, b); assert.notEqual(b, c);
+  a[0].name = "changed";
+  assert.equal(b[0].name, "j0");
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "two pages, each fetched once");
+  await gh.runJobs(run);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "then kept");
+  assert.equal(gh.stats.jobsCached, 3);
+});
+
+test("macrev2-1535-1: a failed or partial shared read is shared by the overlapping callers only, and read again later", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [green()]);
+  f.addRun(8, "b", [green(Array.from({ length: 150 }, (_, i) => "j" + i))]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  f.state.fail.add("/actions/runs/7/attempts/1/jobs");
+  let open; f.state.gate = new Promise((ok) => { open = ok; });
+  const failing = [gh.runJobs(run), gh.runJobs(run)];
+  await new Promise((ok) => setTimeout(ok, 20));
+  open(); f.state.gate = null;
+  for (const p of failing) await assert.rejects(p, /HTTP 404/);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 1);
+  f.state.fail.clear();
+  assert.equal((await gh.runJobs(run)).length, 2);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "the failure was not kept");
+  // A cut list (max 100) is never handed to a caller that asked for the whole list, nor kept.
+  const big = await gh.get("/actions/runs/8");
+  const [cut, whole] = await Promise.all([gh.runJobs(big, 100), gh.runJobs(big)]);
+  assert.equal(cut.length, 100); assert.equal(whole.length, 150);
+  await gh.runJobs(big, 100);
+  assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 3, "cut read 1 page, whole read 2 pages, then the kept whole list serves the cut caller too");
 });
 
 // --- stacked evaluations (settleStack), cached against uncached ----------------------------------------------------------

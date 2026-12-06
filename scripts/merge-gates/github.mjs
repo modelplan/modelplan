@@ -19,6 +19,7 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const stats = { requests: 0, cached: 0, jobsCached: 0 };
   const memo = new Map();
   const jobMemo = new Map();
+  const jobFlight = new Map();
   async function req(method, path, body) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     for (let attempt = 0, waited = false; ; attempt++) {
@@ -69,14 +70,26 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   // page was read and every job is a completed job of that attempt. A run that is not completed (its current attempt) is
   // read fresh through filter=latest every time. Errors, partial lists and filter=latest answers are never kept. A rerun
   // makes a new attempt number, which is never served from the old one's entry. Each caller gets its own copy.
+  // macrev2-1535-1: readers that overlap (a group's members are read in parallel) join the one traversal already under way
+  // for the same attempt and max, instead of fetching its pages again. That shared read, whatever its outcome (an error, a
+  // cut list), is dropped once it settles, so only a kept complete list serves a later read.
   async function runJobs(run, max = 500) {
     const n = run?.run_attempt;
     if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", max);
     const k = `${repo}#${run.id}#${n}`;
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
-    const { items, complete } = await pages(`/actions/runs/${run.id}/attempts/${n}/jobs`, "jobs", max);
-    if (complete && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
-    return items;
+    const f = `${k}#${max}`;
+    let read = jobFlight.get(f);
+    if (read) { stats.cached++; stats.jobsCached++; }
+    else {
+      read = pages(`/actions/runs/${run.id}/attempts/${n}/jobs`, "jobs", max).then(({ items, complete }) => {
+        if (complete && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
+        return items;
+      });
+      jobFlight.set(f, read);
+      read.then(() => jobFlight.delete(f), () => jobFlight.delete(f));
+    }
+    return structuredClone(await read);
   }
   const post = async (path, body) => (await req("POST", path, body)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
