@@ -60,6 +60,26 @@ async function infiniteAnimations(page) {
     return found;
   });
 }
+// The lamp pulse, tracked from the moment the page starts it (a class change seen by a MutationObserver, before any
+// frame): its timing, and how it ended. A starved runner can run the 480 ms motion out between two evaluates, so the
+// outcome comes from the animation's own finish/cancel events and play state, never from a missing list entry.
+async function trackPulse(page) {
+  await page.evaluate(()=>{new MutationObserver(()=>{
+    const a=document.getAnimations().find(x=>x.animationName==='cockpit-state-pulse');
+    if(!a||window.__pulse)return;
+    const r={animation:a,finished:false,cancelled:false,info:{timing:{...a.effect.getTiming()},keyframes:a.effect.getKeyframes(),easing:getComputedStyle(document.querySelector('.activity')).animationTimingFunction}};
+    a.addEventListener('finish',()=>{r.finished=true});a.addEventListener('cancel',()=>{r.cancelled=true});
+    window.__pulse=r;
+  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});});
+}
+// 'ran-out' only when the pulse finished on its own clock (finish event, or play state finished); a cancelled pulse is
+// 'cancelled' whether it is observed before or after its deadline; otherwise it is still 'running'.
+async function pulseVerdict(page) {
+  return page.evaluate(()=>{const r=window.__pulse;if(!r)return 'no-pulse';const state=r.animation.playState;
+    if(r.finished||state==='finished')return 'ran-out';
+    if(r.cancelled||state==='idle')return 'cancelled';
+    return 'running';});
+}
 async function finishMotion(page) {
   await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));
 }
@@ -71,27 +91,25 @@ test('real WebKit callback counts stay zero; finite opacity motion stops on ever
   async function count(state,expected) {
     await page.evaluate(()=>window.__resetCounts());
     const before=await page.evaluate(()=>document.getAnimations().map(a=>a.currentTime));
-    // The timeline time at which every animation running now ends on its own clock. A starved CI runner can stretch the
-    // fixed 250 ms wait past the 480 ms motion; an animation that ended after that deadline is not a failed gate.
-    const endsAt=await page.evaluate(()=>Math.max(0,...document.getAnimations().map(a=>a.startTime+a.effect.getComputedTiming().endTime)));
     await sleep(250);
-    const actual=await page.evaluate(()=>({counts:{...window.__counts},now:document.timeline.currentTime,animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
+    // A starved CI runner can stretch the fixed 250 ms wait past the 480 ms motion. The pulse may then be gone from the list
+    // only if it finished on its own clock; one that was cancelled (or never ran) is a failed gate at any observation time.
+    const verdict=expected.length>0?await pulseVerdict(page):null;
+    const actual=await page.evaluate(()=>({counts:{...window.__counts},animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
     expect(actual.counts).toEqual({requests:0,callbacks:0,timeouts:0,intervals:0});
     // Ended on its own clock: gone from the list, or still listed as finished until a frame updates style.
-    const states=actual.animations.map(a=>a.playState),ranOut=expected.length>0&&actual.now>=endsAt&&states.every(state=>state==='finished');
+    const states=actual.animations.map(a=>a.playState),ranOut=verdict==='ran-out'&&states.every(state=>state==='finished');
     expect(ranOut?'ran-out':states).toEqual(ranOut?'ran-out':expected);
     expect(await infiniteAnimations(page)).toEqual([]);
-    evidence.push({state,currentTimeBefore:before,...actual});
+    evidence.push({state,currentTimeBefore:before,pulse:verdict,...actual});
   }
   await count('loaded-awaiting-data',[]);
   // Read the pulse's timing when the page starts it (class change, before any frame), not from getAnimations() some
   // evaluates later: a starved runner can run the 480 ms motion out, or list another animation first, in that gap.
-  await page.evaluate(()=>{new MutationObserver(()=>{const a=document.getAnimations().find(x=>x.animationName==='cockpit-state-pulse');
-    if(a&&!window.__pulseInfo)window.__pulseInfo={timing:{...a.effect.getTiming()},keyframes:a.effect.getKeyframes(),easing:getComputedStyle(document.querySelector('.activity')).animationTimingFunction};})
-    .observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});});
+  await trackPulse(page);
   const initial=currentSample();await display(page,send,initial);
-  await page.waitForFunction(()=>window.__pulseInfo);
-  const {timing:pulseTiming,keyframes:frames,easing}=await page.evaluate(()=>window.__pulseInfo);
+  await page.waitForFunction(()=>window.__pulse);
+  const {timing:pulseTiming,keyframes:frames,easing}=await page.evaluate(()=>window.__pulse.info);
   const timing={...pulseTiming,easing};
   expect(timing.iterations).toBe(2);expect(timing.duration).toBe(240);
   // CSS easing applies per keyframe interval, not across the whole iteration.
@@ -126,6 +144,19 @@ test('real WebKit callback counts stay zero; finite opacity motion stops on ever
   const path=info.outputPath('callback-counts.json');await mkdir(dirname(path),{recursive:true});
   await writeFile(path,JSON.stringify({profile:'headless WebKit; document.hidden controlled by test',scenarios:evidence},null,2));
   await info.attach('callback-counts',{path,contentType:'application/json'});
+});
+// Negative control for the gate above: a pulse that ends on its own clock passes even when it is observed late, a pulse
+// cancelled before its deadline fails, and it fails when it is observed after the deadline too.
+for(const [name,cancel,wait,expected] of [
+  ['finished on its own clock, observed after its deadline',false,700,'ran-out'],
+  ['cancelled before its deadline, observed at once',true,0,'cancelled'],
+  ['cancelled before its deadline, observed after the deadline',true,700,'cancelled'],
+])test('pulse verdict: '+name,async({page})=>{
+  const {send}=await open(page);await trackPulse(page);await display(page,send);
+  await page.waitForFunction(()=>window.__pulse);
+  if(cancel)await page.evaluate(()=>window.__pulse.animation.cancel());
+  if(wait)await sleep(wait);
+  expect(await pulseVerdict(page)).toBe(expected);
 });
 test('computed animation iteration counts reject infinity, including pseudo-elements',async({page})=>{
   const {send}=await open(page);await display(page,send);
