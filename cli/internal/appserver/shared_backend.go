@@ -285,6 +285,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.ZaiSubscriptionEstablished = report.ZaiSubscriptionEstablished
+		in.Established = report.Established
 		b.reported(report, in.Now)
 		projectionReport := report
 		if admission.Allows("codex", consent.Local) {
