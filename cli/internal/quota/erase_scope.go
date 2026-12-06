@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,6 +40,11 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if tool == "codex" {
 			forgetCodexRollouts() // WP-17: the decoded rollout memo goes with the scope
 		}
+		if tool == "claude" {
+			if err := forgetClaudeQuotaHistory(p.Cache); err != nil {
+				return err
+			}
+		}
 		if err := forgetLocalSpeedLedgers(p, tool); err != nil {
 			return err
 		}
@@ -75,6 +81,65 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		return forgetTool(p, tool, false, forget, "", scope)
 	} // Erase established cache formats even after a reader retires.
 	return forgetTool(p, tool, false, forget, d.Class, scope)
+}
+
+// The Claude status line is the only writer of the claude-code source. Codex
+// cycles can include account readings, so a local-history revoke cannot delete
+// them by source. Caller holds ReaderLock.
+func forgetClaudeQuotaHistory(cache string) error {
+	dir := filepath.Join(cache, "observed")
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	names := []string{"cycles", "pace"}
+	for _, name := range names {
+		unlock, err := consent.TryReaderCacheLock(cache, name)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	for _, name := range names {
+		if err := filterClaudeQuotaHistory(filepath.Join(dir, name+".json")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func filterClaudeQuotaHistory(path string) error {
+	doc, err := loadCachedDocument(path)
+	if err != nil || doc == nil {
+		return err
+	}
+	var version int
+	var cycles []json.RawMessage
+	if json.Unmarshal(doc["schemaVersion"], &version) != nil || version != 1 {
+		return errors.New("unsupported quota history schema")
+	}
+	if json.Unmarshal(doc["cycles"], &cycles) != nil {
+		return errors.New("cached quota cycles invalid")
+	}
+	kept := cycles[:0]
+	for _, row := range cycles {
+		var cycle struct {
+			Source string `json:"source"`
+		}
+		if json.Unmarshal(row, &cycle) != nil || cycle.Source == "" {
+			return errors.New("cached quota cycle source invalid")
+		}
+		if cycle.Source != "claude-code" {
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) == len(cycles) {
+		return nil
+	}
+	doc["cycles"], _ = json.Marshal(kept)
+	b, _ := json.Marshal(doc)
+	return writeAtomic(path, append(b, '\n'))
 }
 
 // Caller holds ReaderLock. perf.flock also guards the daily-long rollup.

@@ -1,0 +1,1 @@
+Forgetting Claude local history now clears its quota cycles and pace records. Quota recording preserves an unreadable or newer cycle ledger, and an interrupted reader no longer leaves Forget blocked by a stale lock.

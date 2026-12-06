@@ -1,13 +1,59 @@
 package history
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
+
+func TestObservePreservesUnusableCycleLedger(t *testing.T) {
+	t.Setenv("MODELPLAN_HISTORY", "")
+	for _, tc := range []struct {
+		name string
+		data string
+		mode os.FileMode
+	}{
+		{"unreadable", `{"schemaVersion":1,"cycles":[]}`, 0},
+		{"schema-2", `{"schemaVersion":2,"cycles":[{"source":"codex"}]}`, 0600},
+		{"malformed", `{"schemaVersion":1,"cycles":[`, 0600},
+		{"oversized", `{"schemaVersion":1,"cycles":[]}` + strings.Repeat(" ", 1<<20), 0600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			path := Path(cache)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.data), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mode == 0 {
+				if _, err := os.ReadFile(path); err == nil {
+					t.Skip("process can read files with mode 000")
+				} else if !os.IsPermission(err) {
+					t.Fatal(err)
+				}
+			}
+			err := Observe(cache, reading("codex", "synthetic", "", "", 20, now, now.Add(time.Hour)), now)
+			if err == nil {
+				t.Error("Observe returned no error for unusable cycles.json")
+			}
+			if err := os.Chmod(path, 0600); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(b, []byte(tc.data)) {
+				t.Fatalf("Observe replaced or changed cycles.json (read error: %v)", err)
+			}
+		})
+	}
+}
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
 
@@ -64,7 +110,10 @@ func TestOffLockedAndPrivate(t *testing.T) {
 	}
 	t.Setenv("MODELPLAN_HISTORY", "")
 	// Another process holds the ledger: skip, and the next reading counts the same rise.
-	unlock, _ := lockNamed(cache, "cycles.lock")
+	unlock, err := consent.TryReaderCacheLock(cache, "cycles")
+	if err != nil {
+		t.Fatal(err)
+	}
 	Observe(cache, reading("claude-code", "claude-opus-5-5", "high", "", 20, now, reset), now)
 	unlock()
 	if len(Load(cache).Cycles) != 0 {
