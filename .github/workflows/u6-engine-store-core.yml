@@ -82,7 +82,7 @@ jobs:
     name: sequences (ubuntu-latest)
     needs: queue-scope
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@a000485eec534f0e94b1a8f8a6a73fbc6e00718e
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@d76662b647a189e565528daff24da2d2893da000
     with:
       task: sequences
       os: ubuntu-latest
@@ -91,7 +91,7 @@ jobs:
   sequences:
     needs: [queue-scope, mac-tail]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@a000485eec534f0e94b1a8f8a6a73fbc6e00718e
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@d76662b647a189e565528daff24da2d2893da000
     with:
       task: sequences
       os: macos-15
