@@ -200,7 +200,7 @@ const official = readFileSync(join(dir, "official-dock.yml"), "utf8");
 
 test("a main-ref-only check or a push path missing from the queue scope fails the guard", () => {
   assert.deepEqual(parityProblems("official-dock.yml", official), [], "control: the real workflow is green");
-  const refOnly = official.replace("    if: ${{ !cancelled() && !failure() &&", "    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && !failure() &&");
+  const refOnly = official.replace("    needs: [queue-scope, mac-tail]\n    if: ${{ !cancelled() && !failure() &&", "    needs: [queue-scope, mac-tail]\n    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && !failure() &&");
   assert.notEqual(refOnly, official, "mutation applied");
   assert.match(parityProblems("official-dock.yml", refOnly).join("\n"), /never in merge_group/);
   assert.equal(evalIf("${{ github.ref == 'refs/heads/main' }}", "merge_group"), false);
@@ -235,6 +235,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     writeFileSync(join(repo, "base.txt"), "a");
     sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "base");
     const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
     const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
@@ -266,7 +267,7 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
   assert.ok(all.has("claude-code-macos") && D523["ci.yml:claude-code-macos"]);
   const cond = all.get("claude-code-macos").ifExpr;
   assert.ok(all.get("claude-code-macos").needs.includes("queue-reuse"));
-  const withMac = (v, ev) => evalIf(cond.replaceAll("needs.queue-reuse.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
+  const withMac = (v, ev) => evalIf(cond.replaceAll("needs.mac-tail.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
   assert.notEqual(withMac(false, "push"), false, "push still runs it");
   assert.notEqual(withMac(true, "push"), false);
   assert.equal(withMac(false, "merge_group"), false, "a group without mac-scope paths skips it");

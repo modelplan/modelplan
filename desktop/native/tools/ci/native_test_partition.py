@@ -51,6 +51,14 @@ STRING_RE = re.compile(r'#+"""[\s\S]*?"""#+|"""[\s\S]*?"""|#+"(?:[^"\n]|"(?!#))*
 TEST_FUNC_RE = re.compile(r"(?:^|[;\n{}])\s*((?:@[\w.]+(?:\([^)]*\))?\s*)*)((?:\w+[ \t]+)*)func\s+(test\w*)\s*\(\s*\)")
 
 
+def hosted_disabled(manifest: dict) -> bool:
+    """Manifest switch: "hostedGuiLeg": "disabled" means the owner GUI leg carries the whole GUI share."""
+    value = manifest.get("hostedGuiLeg")
+    if value not in (None, "disabled"):
+        raise PartitionError(f'hostedGuiLeg must be absent or "disabled", not {value!r}')
+    return value == "disabled"
+
+
 def load_manifest(path: Path = MANIFEST) -> dict:
     manifest = json.loads(path.read_text())
     if manifest.get("schemaVersion") != 1:
@@ -106,6 +114,10 @@ def file_problems(text: str, manifest: dict) -> list[str]:
 
 def check(root: Path, manifest: dict) -> list[str]:
     errors: list[str] = []
+    try:
+        hosted_disabled(manifest)
+    except PartitionError as error:
+        errors.append(str(error))
     for key, pkg in manifest["packages"].items():
         classes = source_classes(root, pkg)
         headless = pkg["headless"]
@@ -242,6 +254,12 @@ def parse_only(value: str | None) -> list[str] | None:
     return [] if value == "none" else sorted(set(value.split(",")))
 
 
+def hosted_only_skips(pkg: dict) -> list[str]:
+    """--skip arguments for the manifest's hostedOnly tests (exact ids, anchored)."""
+    module = pkg["testModule"]
+    return [a for h in pkg.get("hostedOnly", []) for a in ("--skip", "^" + re.escape(f"{module}.{h}") + "$")]
+
+
 def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only: list[str]) -> tuple[list[str], list[str], dict]:
     """Keep the leg's own share of the selected classes (D169). Tests of other modules in the leg stay.
 
@@ -256,6 +274,8 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     if not keep:
         return [], [], summary
     narrowed = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    if summary.get("hostedOnlyUnrun"):
+        narrowed += hosted_only_skips(pkg)
     if names:
         narrowed += ["--filter", class_regex(module, names)]
     for other in others:
@@ -263,9 +283,13 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     return narrowed, keep, summary
 
 
-def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) -> tuple[list[str], list[str], dict]:
+def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
+         hosted_disabled: bool = False) -> tuple[list[str], list[str], dict]:
+    """The leg's arguments and expected tests. hosted_disabled (manifest "hostedGuiLeg": "disabled"): the hosted GUI leg
+    runs nothing, so the owner-gui leg takes the WHOLE GUI share (ownerGui plus the window-server classes the hosted leg
+    used to run) and no class is left unrun."""
     if only is not None:
-        return narrow(pkg, *plan(pkg, listed, leg), only)
+        return narrow(pkg, *plan(pkg, listed, leg, hosted_disabled=hosted_disabled), only)
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
@@ -286,6 +310,20 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
         return args, (expected_headless if leg == "headless" else expected_gui), summary
+    if hosted_disabled:
+        if leg == "hosted-gui":
+            raise PartitionError("the hosted GUI leg is disabled in the manifest (hostedGuiLeg); it plans no tests")
+        # hostedOnly tests (a status-item placement test that only runs on a hosted Mac) are never selected on the owner Mac,
+        # where they could only skip and certify green without running. They stay assigned to the hosted leg, which is off:
+        # the plan names them as unrun so that gap is explicit, and the partition stays complete (owner + headless + hostedOnly).
+        hosted_only = pkg.get("hostedOnly", [])
+        absent = [h for h in hosted_only if f"{module}.{h}" not in set(suite)]
+        if absent:
+            raise PartitionError("hostedOnly tests absent from the listed suite: " + ", ".join(absent))
+        unrun = [i for i in expected_gui if i.split(".", 1)[1] in hosted_only]
+        owner_share = [i for i in expected_gui if i not in unrun]
+        return (args + ["--skip", selector] + hosted_only_skips(pkg), owner_share,
+                {**summary, "hosted-gui": 0, "owner-gui": len(owner_share), "hostedOnlyUnrun": unrun})
     owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":
@@ -368,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise PartitionError("--static takes the whole headless share; --only narrows a swift test list")
             args, expected, summary = plan_static(pkg, listed, ns.leg)
         else:
-            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
+            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only),
+                                           hosted_disabled=hosted_disabled(manifest))
         if ns.command == "plan":
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))
