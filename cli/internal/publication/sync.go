@@ -94,6 +94,29 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 	}, nil
 }
 
+// NormalizeBase is the base a Client built from base would use (the default when empty, no trailing slash).
+func NormalizeBase(base string) string {
+	if base == "" {
+		base = DefaultBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// StateFor is the part of the cached state that applies to base: freshness, attempt spacing and
+// backoff are per source, so the state recorded for another source is an empty one (what Sync
+// itself compares against).
+func StateFor(s store.State, base string) store.State {
+	base = NormalizeBase(base)
+	if s.Base == base {
+		return s
+	}
+	o := store.State{Base: base}
+	if s.OtherBase == base { // this source's own failed attempts, kept beside another source's publication
+		o.LastAttemptAt, o.NextCheckAt, o.Failures = s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures
+	}
+	return o
+}
+
 // DisplayBase returns a URL suitable for display, without credentials, query or fragment.
 func DisplayBase(base string) string {
 	if base == "" {
@@ -166,8 +189,8 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 		return Result{}, err
 	}
 	cached := st
-	if st.Base != c.Base { // another source: nothing cached is comparable
-		st = store.State{Base: c.Base}
+	if st.Base != c.Base { // another source: nothing cached is comparable, only its own recorded attempts
+		st = StateFor(st, c.Base)
 	}
 	now := c.Now()
 	nextCheck := st.NextCheckAt
@@ -194,11 +217,16 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	res, err := c.sync(ctx, &st)
 	if err != nil {
 		if cached.Base != c.Base && cached.PublicationID != "" {
-			st = cached // the failed source must not cost the verified publication
-			st.LastAttemptAt = now
-		}
-		st.LastError = err.Error()
-		if cached.Base == c.Base || cached.PublicationID == "" {
+			// The failed source must not cost the verified publication or change its schedule: keep the
+			// cached state and record this source's attempt and backoff beside it.
+			o := StateFor(cached, c.Base)
+			o.Failures++
+			st = cached
+			st.OtherBase, st.OtherAttemptAt, st.OtherFailures = c.Base, now, o.Failures
+			st.OtherNextCheckAt = now.Add(c.failureWait(o, err, now))
+			st.LastError = err.Error()
+		} else {
+			st.LastError = err.Error()
 			st.Failures++
 			st.NextCheckAt = now.Add(c.failureWait(st, err, now))
 		}

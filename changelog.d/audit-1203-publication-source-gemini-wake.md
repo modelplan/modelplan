@@ -1,0 +1,1 @@
+Publication backoff and freshness now apply only to the source they were recorded for (a failed attempt at another source keeps its own schedule beside the cached publication), Gemini cache reads are no longer counted twice when the reported total has an unexplained remainder, and the app wakes its publication scheduler when another client changes the shared publication state.

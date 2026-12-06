@@ -37,17 +37,18 @@ const n = Number(env.PR);
 // (a second delivery of the same event) makes it a duplicate.
 // The PR is read on both sides of the comment lookup, so a head that moves while comments page in is caught (Sol SOL-3);
 // the window left is the single POST below.
+const codexOn = env.CODEX_REVIEW_MODE === "on";   // D566: a non-sensitive IMPORTANT head is routed like a NORMAL one
 const pr = await gh.get(`/pulls/${n}`);
 const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
 const files = await gh.all(`/pulls/${n}/files`);
 const prAfter = await gh.get(`/pulls/${n}`);
-const check = { items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS) };
+const check = { items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
-const tierNow = prRoute(pr, files, items).tier;   // fresh, as postProblem used it
+const tierNow = prRoute(pr, files, items, codexOn).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
   // The prepared scope no longer fits the trusted tier: post a non-counting notice once, never a verdict.
   if (!scopeNoted(items, head)) {
-    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, runUrl: env.RUN_URL });
+    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn), runUrl: env.RUN_URL });
     await gh.post(`/issues/${n}/comments`, { body: note });
     console.log(`::warning::${note.split("\n")[0]}`);
   }
@@ -106,7 +107,7 @@ if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
 }
 // macrev2-1254: a GLM answer where GLM may not decide is advice; the head still waits for a Sol/GPT verdict, so raise the
 // waiting event once (the same coordinator event as when every provider is out).
-if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
+if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items, codexOn), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
   const note = renderWaitNote({ head, lane: env.LANE, tier: tierNow, who: ["openai"], why: read(join(dir, "why")).trim() || "GPT quota out; GLM answered as advice", runUrl: env.RUN_URL });
   await gh.post(`/issues/${n}/comments`, { body: note });
 }

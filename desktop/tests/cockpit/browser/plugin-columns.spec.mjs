@@ -12,7 +12,7 @@ test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const L=(day,h,m=0)=>Date.UTC(2026,10,11+day,h+8,m);
 const NOW=L(0,11,20);
 const both={version:1,entries:[{id:'calendar',enabled:true,pinned:false},{id:'resources',enabled:true,pinned:false}],settings:{}};
-const subs=[{abbr:'CL',colour:'#ff9a6a',name:{en:'Claude',zh:'Claude'}},{abbr:'CX',colour:'#6aa8ff',name:{en:'Codex',zh:'Codex'}},{abbr:'GL',colour:'#8f7dff',name:{en:'GLM',zh:'GLM'}}];
+const subs=[{abbr:'CL',colour:'#ff9a6a',name:{en:'Claude',zh:'Claude'}},{abbr:'CX',colour:'#6aa8ff',name:{en:'Codex',zh:'Codex'}},{abbr:'GL',colour:'#0096ae',name:{en:'GLM',zh:'GLM'}}];
 const calendar=(over={})=>({version:1,peakRules:'yes',subs,
  peaks:[{sub:2,from:L(0,22),to:L(1,2),tentative:false}],
  resets:[{sub:0,at:L(0,12,30),kind:'5h'},{sub:1,at:L(0,14,10),kind:'5h'}],spans:[],...over});

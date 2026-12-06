@@ -59,21 +59,14 @@ func Compute(members []Member, tie float64) *Lineup {
 	for _, r := range rows {
 		aMax = math.Max(aMax, r.Ability)
 	}
-	var strongest, best *Row
-	bestV := math.Inf(-1)
+	var strongest *Row
 	for _, r := range sorted {
-		if strongest == nil && r.Ability >= aMax-tie {
+		if r.Ability >= aMax-tie {
 			strongest = r
+			break
 		}
 	}
-	for _, r := range frontier {
-		if r == base || r.Cost == base.Cost {
-			continue
-		}
-		if v := (r.Ability - base.Ability) / math.Log2(r.Cost/base.Cost); v > bestV {
-			best, bestV = r, v
-		}
-	}
+	best := bestValue(frontier, tie)
 	base.Tags = append(base.Tags, "cheapest")
 	strongest.Tags = append(strongest.Tags, "strongest")
 	if best != nil {
@@ -98,4 +91,46 @@ func Compute(members []Member, tie float64) *Lineup {
 		}
 	}
 	return l
+}
+
+// bestValue minimizes the worst utility gap to the frontier across the derived
+// star trade-off vertices. The frontier is already sorted by cost, ability and ID.
+func bestValue(frontier []*Row, tie float64) *Row {
+	vertices := [...][2]float64{
+		{5.2713686967907645, 0},
+		{9.589034570905683, 0},
+		{3.516654888434513, 2.3524362047461826},
+	}
+	if tie == 1 {
+		vertices = [...][2]float64{
+			{6.4679370512770085, 0},
+			{11.76568659006831, 0},
+			{4.314913973539281, 2.8864247910996044},
+		}
+	}
+
+	regrets := make([]float64, len(frontier))
+	utilities := make([]float64, len(frontier))
+	for _, v := range vertices {
+		maxUtility := math.Inf(-1)
+		for i, r := range frontier {
+			utility := r.Ability - v[0]*r.Cost - v[1]*math.Log2(r.Cost)
+			utilities[i] = utility
+			maxUtility = math.Max(maxUtility, utility)
+		}
+		for i, utility := range utilities {
+			if utility < maxUtility {
+				regrets[i] = math.Max(regrets[i], maxUtility-utility)
+			}
+		}
+	}
+
+	var best *Row
+	minRegret := math.Inf(1)
+	for i, r := range frontier {
+		if best == nil || regrets[i] < minRegret {
+			best, minRegret = r, regrets[i]
+		}
+	}
+	return best
 }
