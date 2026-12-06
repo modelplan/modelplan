@@ -7,7 +7,7 @@ import os from "node:os";
 import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { TRUSTED_MAC_U11_ROUTE, U11_QUEUE_GATE, u11QueueRouteProblems } from "../workflow-policy.mjs";
-import { evaluateRoute } from "./gh-expr.mjs";
+import { evaluate, evaluateRoute } from "./gh-expr.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -221,8 +221,7 @@ test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owne
   assert.match(caller, /task: u11-native\n/);
   assert.match(caller, /os: macos-15\n/);
   // The caller names no runner of its own; the only runs-on is the Linux queue-scope job (D508), never a Mac.
-  // D575 adds the Linux d575-canary job; still only Linux, never a Mac.
-  assert.deepEqual([...caller.matchAll(/runs-on:\s*(.*)/g)].map((m) => m[1].trim()), ["ubuntu-latest", "ubuntu-latest"]);
+  assert.deepEqual([...caller.matchAll(/runs-on:\s*(.*)/g)].map((m) => m[1].trim()), ["ubuntu-latest"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const job = reusable.split("\n  u11-native:\n")[1].split("\n  probe:\n")[0];
   assert.match(job, /\*gui\*\) echo "::error::/, "the job refuses a GUI runner even if a label is misassigned");
@@ -1553,7 +1552,7 @@ test("D575 canary 3: an untrusted caller, fork, actor, event, ref or switch can 
 // D575 live canary (Astra 00:28Z): with the repo variable D575_CANARY=1, set only for the canary group and removed after, the
 // group goes green only if the pool was fresh and the u11-native leg ran on modelplan-mac-arm64-5. A hosted pass, a stale pool,
 // an untrusted caller or a deferred (mac-tail) leg fails the group instead.
-test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route, a hosted or other runner, and a deferred leg", () => {
+test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route and a hosted or other runner, and never defers the leg", () => {
   const text = d575Reusable();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-canary-"));
   const now = Math.floor(Date.now() / 1000);
@@ -1570,13 +1569,11 @@ test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route, a hosted or
   assert.match(u11, /^        D575_CANARY: \$\{\{ vars\.D575_CANARY \}\}$/m);
   const runLeg = (env) => spawnSync("bash", ["-c", leg], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), GITHUB_SHA: "c".repeat(40), ...env } }).status;
   const caller = fs.readFileSync(new URL("../../.github/workflows/u11-native.yml", import.meta.url), "utf8");
-  const cjob = d575Job(caller, "d575-canary");
-  assert.match(cjob, /^    needs: \[queue-scope, mac-tail\]$/m, "never needs the table job native (hosted.mjs rule 4)");
-  assert.match(cjob, /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'merge_group' && vars\.D575_CANARY == '1' \}\}$/m);
-  assert.match(cjob, /^    runs-on: ubuntu-latest$/m);
-  const tail = stepScript(cjob, "D575 canary, this group runs the u11-native leg itself");
-  assert.doesNotMatch(tail, /\$\{\{/);
-  const runTail = (env) => spawnSync("bash", ["-c", tail], { env: { PATH: process.env.PATH, ...env } }).status;
+  // Caller: with the canary on, a merge group never defers the leg to a later group (mac-tail); it runs it itself.
+  const nativeIf = /^    if: \$\{\{ (.*) \}\}$/m.exec(d575Job(caller, "native"))[1];
+  const callerCtx = (canary, mac) => ({ github: { event_name: "merge_group", event: {} }, vars: canary === undefined ? {} : { D575_CANARY: canary },
+    needs: { "queue-scope": { result: "success", outputs: { run: "true" } }, "mac-tail": { result: "success", outputs: { mac } } } });
+  const runsLeg = (canary, mac) => evaluate(nativeIf.replace("!cancelled() && !failure() && ", ""), callerCtx(canary, mac));
   try {
     // Route: canary on, fresh pool and the canonical caller -> owner; anything that would route hosted fails the job.
     assert.equal(runRoute(`${now - 30}:1`, { D575_CANARY: "1" }), "0 pool=owner");
@@ -1598,10 +1595,10 @@ test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route, a hosted or
     // Canary off, or not the queue: the leg does not care where it runs.
     for (const env of [{ GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "0", GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "1", GITHUB_EVENT_NAME: "pull_request" }])
       assert.equal(runLeg({ ...env, RUNNER_NAME: "GitHub Actions 12", RUNNER_ENVIRONMENT: "github-hosted" }), 0, JSON.stringify(env));
-    // Caller: the group must run the leg itself (mac-tail did not defer it to a later group, and the scope ran it).
-    assert.equal(runTail({ MAC: "true", RUN: "true" }), 0);
-    for (const env of [{ MAC: "false", RUN: "true" }, { MAC: "", RUN: "true" }, { RUN: "true" }, { MAC: "true", RUN: "false" }, { MAC: "true" }, { MAC: "TRUE", RUN: "true" }])
-      assert.equal(runTail(env), 1, JSON.stringify(env));
+    // Caller: canary on -> the group runs the leg whatever mac-tail says; canary off -> mac-tail decides as before.
+    for (const mac of ["true", "false", ""]) assert.equal(runsLeg("1", mac), true, `canary, mac-tail ${mac}`);
+    assert.equal(runsLeg(undefined, "true"), true);
+    for (const off of [undefined, "", "0", "true"]) assert.equal(runsLeg(off, "false"), false, `canary ${JSON.stringify(off)} keeps the deferral`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(u11QueueRouteProblems(text), []);
 });
