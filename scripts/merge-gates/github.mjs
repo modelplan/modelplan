@@ -16,10 +16,11 @@ export function rateLimitNote(headers) {
 export function client({ token, repo, api = "https://api.github.com" }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const stats = { requests: 0, cached: 0, jobsCached: 0 };
+  const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
   const memo = new Map();
   const jobMemo = new Map();
   const jobFlight = new Map();
+  const jobUses = new Map();
   async function req(method, path, body) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     for (let attempt = 0, waited = false; ; attempt++) {
@@ -77,6 +78,7 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     const n = run?.run_attempt;
     if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", max);
     const k = `${repo}#${run.id}#${n}`;
+    jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
     const f = `${k}#${max}`;
     let read = jobFlight.get(f);
@@ -91,6 +93,32 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     }
     return structuredClone(await read);
   }
+  // Astra 02:24Z: a job list read by attempt number is the evidence of that attempt only. A run object read moments earlier can
+  // name attempt n while attempt n+1 is already queued, which filter=latest would have shown. So before a green verdict is
+  // posted, every run served by attempt number since the last confirmation is read again: one fresh listing per head commit
+  // (GET /actions/runs?head_sha=, every run of that commit at once), and a GET by id for a run that listing lacks. Returns
+  // the uses whose run no longer names that completed attempt, and drops their kept lists; the caller then evaluates again
+  // on fresh reads (group-pass.mjs greenOnCurrentAttempts). A failed read throws and leaves every use to be confirmed again.
+  async function confirmJobAttempts() {
+    const uses = [...jobUses.entries()];
+    if (!uses.length) return [];
+    const before = stats.requests;
+    const now = new Map();
+    const shas = [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
+    for (const list of await Promise.all(shas.map((sha) => all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 1000)))) for (const r of list) now.set(r.id, r);
+    const missing = [...new Set(uses.map(([, u]) => u.id).filter((id) => !now.has(id)))];
+    for (const [id, r] of await Promise.all(missing.map(async (id) => [id, await get(`/actions/runs/${id}`)]))) now.set(id, r);
+    stats.jobConfirmRequests += stats.requests - before;
+    const moved = [];
+    for (const [k, u] of uses) {
+      jobUses.delete(k);
+      const r = now.get(u.id);
+      if (r?.status === "completed" && r?.run_attempt === u.n) continue;
+      jobMemo.delete(k);
+      moved.push({ run: u.id, attempt: u.n, now: r?.run_attempt ?? null, status: r?.status ?? null });
+    }
+    return moved;
+  }
   const post = async (path, body) => (await req("POST", path, body)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
@@ -99,5 +127,5 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
     return json?.data;
   }
-  return { get, all, runJobs, post, patch, graphql, rateLimit, stats };
+  return { get, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
 }

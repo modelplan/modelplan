@@ -11,7 +11,7 @@
 import { readFileSync, appendFileSync } from "node:fs";
 import { client } from "./github.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, sweepTargets, wakeHop, wakeNote, wakeTargets } from "./budget.mjs";
-import { prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
+import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
@@ -278,8 +278,13 @@ async function prResult(number, { strictGui = false } = {}) {
   return { pr, result };
 }
 
+// D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
+const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: moved, why: "re-evaluated on fresh reads (D576)" });
+
 async function evaluatePrAndPost(number) {
-  const { pr, result } = await prResult(number);
+  let read;
+  const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => (read = await prResult(number)).result, attemptsMoved({ pr: number }));
+  const { pr } = read;
   if (pr.state !== "open") return log({ pr: number, skipped: `PR is ${pr.state}` });
   // Never publish a verdict for a head that moved while we were reading: the newer event re-evaluates it.
   const now = await gh.get(`/pulls/${number}`);
@@ -354,7 +359,11 @@ const queueEvidence = (sha, reads) => reads.once(queueKey(sha), async () => {
 });
 
 // The group commit's result to post, or null when there is nothing to post. reads: this pass's read set (group-pass.mjs).
-async function groupResult(groupSha, reads) {
+// D576 (Astra 02:24Z): a green result only on job lists of attempts their runs still name; otherwise evaluated again on a
+// fresh read set (group-pass.mjs greenOnCurrentAttempts).
+const groupResult = (groupSha, reads) =>
+  greenOnCurrentAttempts(gh.confirmJobAttempts, (fresh) => groupResultOnce(groupSha, fresh ? passReads() : reads), attemptsMoved({ group: groupSha }));
+async function groupResultOnce(groupSha, reads) {
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
   if (!G.ensure(cwd, groupSha)) return { state: FAILURE, why: "group commit not found" };
   if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" }), null;

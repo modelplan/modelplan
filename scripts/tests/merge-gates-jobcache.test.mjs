@@ -7,7 +7,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { passReads, prKey, queueKey, settleStack } from "../merge-gates/group-pass.mjs";
+import * as groupPass from "../merge-gates/group-pass.mjs";
+const { passReads, prKey, queueKey, settleStack } = groupPass;
+// Astra 02:24Z: a green verdict is posted only after every run whose completed attempt supplied job evidence still names that
+// attempt (group-pass.mjs greenOnCurrentAttempts). Read leniently so the regression below fails on its assertions without it.
+const greenOnCurrentAttempts = groupPass.greenOnCurrentAttempts ?? (async (_confirm, evaluate) => evaluate(false));
 import { FAILURE, PENDING, SUCCESS } from "../merge-gates/rules.mjs";
 
 const API = "http://gh.test";
@@ -15,7 +19,7 @@ const REPO = "o/r";
 
 // A fake GitHub holding runs with attempts and PR reviews. Every request is logged by path; a page holds at most per_page items.
 function fakeGitHub() {
-  const state = { runs: new Map(), reviews: new Map(), fail: new Set(), gate: null };
+  const state = { runs: new Map(), reviews: new Map(), fail: new Set(), gate: null, after: () => {} };
   const log = [];
   const run = (id) => state.runs.get(id);
   const view = (r) => { const a = r.attempts.at(-1); return { id: r.id, head_sha: r.sha, run_attempt: r.attempts.length, status: a.status, conclusion: a.status === "completed" ? (a.jobs.some((j) => j.conclusion === "failure") ? "failure" : "success") : null }; };
@@ -40,7 +44,9 @@ function fakeGitHub() {
     else if ((m = /^\/actions\/runs\/(\d+)$/.exec(path))) out = { body: view(run(Number(m[1]))), link: "" };
     else if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(path))) out = page(state.reviews.get(Number(m[1])) ?? [], url, null);
     else throw new Error("fake GitHub: no route for " + path);
-    return new Response(JSON.stringify(out.body), { status: 200, headers: out.link ? { link: out.link } : {} });
+    const res = new Response(JSON.stringify(out.body), { status: 200, headers: out.link ? { link: out.link } : {} });
+    state.after(path + url.search); // the world may change right after GitHub answered (a rerun queued)
+    return res;
   }
   const addRun = (id, sha, attempts) => state.runs.set(id, { id, sha, attempts });
   const count = (re) => log.filter((p) => re.test(p)).length;
@@ -199,8 +205,10 @@ test("macrev2-1535-1: a failed or partial shared read is shared by the overlappi
 // through ?filter=latest (the code before D576); the cached one through gh.runJobs.
 function stackEvaluator(gh, prs, cached) {
   const shas = prs.map((_, i) => "q" + i);
+  const confirm = () => (gh.confirmJobAttempts ? gh.confirmJobAttempts() : []);
   const jobs = (r) => cached ? gh.runJobs(r) : gh.all("/actions/runs/" + r.id + "/jobs?filter=latest", "jobs", 500);
-  async function evaluate(sha, reads) {
+  const evaluate = (sha, reads) => cached ? greenOnCurrentAttempts(confirm, (fresh) => judge(sha, fresh ? passReads() : reads)) : judge(sha, reads);
+  async function judge(sha, reads) {
     const at = shas.indexOf(sha);
     for (let i = 0; i <= at; i++) {
       const reviews = await reads.once(prKey(prs[i], "h" + prs[i]), () => gh.all("/pulls/" + prs[i] + "/reviews"));
@@ -213,7 +221,7 @@ function stackEvaluator(gh, prs, cached) {
         return Promise.all(runs.map(async (r) => ({ ...r, jobs: await jobs(r) })));
       });
       if (ev.some((r) => r.jobs.some((j) => j.conclusion === "failure"))) return { state: FAILURE, why: shas[i] + " failed" };
-      if (ev.some((r) => r.status !== "completed")) pending = true;
+      if (ev.some((r) => r.status !== "completed" || r.jobs.some((j) => j.status !== "completed"))) pending = true;
     }
     return pending ? { state: PENDING, why: "running" } : { state: SUCCESS, why: "green" };
   }
@@ -234,7 +242,7 @@ async function replay(t, build, prs, script = () => {}) {
     let evals = 0;
     await settleStack(shas, async (sha, reads) => { const r = await evaluate(sha, reads); script(f, { kind: "evaluated", sha, n: ++evals, state: r?.state }); return r; },
       (sha, r) => { writes.push([sha, r.state, r.why]); script(f, { kind: "written", sha, n: writes.length, state: r.state }); });
-    out[cached ? "cached" : "plain"] = { writes, requests: gh.stats.requests, jobReads: f.count(/\/jobs/), f };
+    out[cached ? "cached" : "plain"] = { writes, requests: gh.stats.requests, jobReads: f.count(/\/jobs/), confirmReads: gh.stats.jobConfirmRequests ?? 0, f };
   }
   return out;
 }
@@ -251,7 +259,10 @@ test("green control group: a 3-deep green stack gets the same verdicts with and 
   assert.deepEqual(r.cached.writes.map((w) => w[1]), [SUCCESS, SUCCESS, SUCCESS]);
   assert.ok(r.cached.jobReads < r.plain.jobReads, r.cached.jobReads + " < " + r.plain.jobReads);
   assert.equal(r.cached.jobReads, 6, "each of the six completed attempts read once");
-  assert.equal(r.plain.requests - r.cached.requests, r.plain.jobReads - r.cached.jobReads, "only job reads are saved");
+  assert.equal(r.plain.confirmReads, 0);
+  assert.ok(r.cached.confirmReads > 0, "each green verdict first confirms the attempts its job evidence came from");
+  assert.equal(r.plain.requests - r.cached.requests, r.plain.jobReads - r.cached.jobReads - r.cached.confirmReads, "only job reads are saved, less the confirmations");
+  assert.ok(r.plain.requests > r.cached.requests);
 });
 
 test("failed-jobs-only rerun inside one evaluator process: the new attempt is read fresh and the stack follows it, as uncached", async (t) => {
@@ -290,6 +301,60 @@ test("an approval withdrawn between descendant evaluations blocks the upper grou
   assert.deepEqual(b.cached.writes, b.plain.writes);
   assert.equal(b.cached.writes.filter((w) => w[0] === "q2").at(-1)[1], FAILURE, "the upper group is blocked");
   assert.equal(b.cached.writes.filter((w) => w[0] === "q1").at(-1)[1], FAILURE);
+});
+
+test("Astra 02:24Z: attempt 2 queued after attempt 1's list was kept: no green from the kept list, the verdict follows the new attempt as uncached", async (t) => {
+  const prs = [11, 12];
+  const build = (f) => {
+    approved(f, ...prs);
+    f.addRun(100, "q0", [green()]);
+    f.addRun(101, "q1", [green(["build", "mac"])]);
+    // A rerun of run 101 is queued right after GitHub answers the second listing of q1's runs (which still names attempt 1).
+    let lists = 0;
+    f.state.after = (p) => {
+      if (p.startsWith("/actions/runs?head_sha=q1") && ++lists === 2)
+        f.state.runs.get(101).attempts.push({ status: "queued", jobs: [{ name: "build", status: "queued" }, { name: "mac", status: "queued" }] });
+    };
+  };
+  const r = await replay(t, build, prs);
+  assert.deepEqual(r.plain.writes.filter((w) => w[0] === "q1").map((w) => w[1]), [PENDING], "uncached: the queued attempt keeps it pending");
+  assert.deepEqual(r.cached.writes, r.plain.writes, "cached: same verdicts, never the kept attempt-1 success");
+  assert.ok(r.cached.confirmReads >= 1, "the runs were re-read before a green could be written");
+  assert.ok(r.cached.f.count(/\/runs\/101\/jobs\?filter=latest/) >= 1, "then its new attempt was read fresh");
+});
+
+test("confirmJobAttempts: re-reads the runs served by attempt number (one listing per head commit, by id when unlisted), drops the kept list of a run that moved on", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(7, "a", [green()]);
+  f.addRun(8, "b", [green()]);
+  const gh = withFake(t, f);
+  const [r7, r8] = [await gh.get("/actions/runs/7"), await gh.get("/actions/runs/8")];
+  await gh.runJobs(r7); await gh.runJobs(r7); await gh.runJobs(r8);
+  f.state.runs.get(8).attempts.push({ status: "queued", jobs: [{ name: "build", status: "queued" }] });
+  assert.deepEqual(await gh.confirmJobAttempts(), [{ run: 8, attempt: 1, now: 2, status: "queued" }]);
+  assert.equal(gh.stats.jobConfirmRequests, 2, "one fresh listing per head commit (a, b)");
+  assert.equal(f.count(/^\/actions\/runs\?head_sha=/), 2);
+  assert.deepEqual(await gh.confirmJobAttempts(), [], "nothing used since: nothing to re-read");
+  assert.equal(gh.stats.jobConfirmRequests, 2);
+  await gh.runJobs(r8);
+  assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 2, "the moved run's kept list was dropped");
+  await gh.runJobs(r7);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 1, "the confirmed one is still kept");
+  // A failed confirmation keeps the uses, so the next green confirms them again.
+  f.state.fail.add("/actions/runs");
+  await assert.rejects(gh.confirmJobAttempts(), /HTTP 404/);
+  f.state.fail.clear();
+  assert.deepEqual(await gh.confirmJobAttempts(), [{ run: 8, attempt: 1, now: 2, status: "queued" }]);
+  // A run object without head_sha (or missing from its commit's listing) is read by id.
+  await gh.runJobs({ ...r7, head_sha: undefined });
+  const byId = f.count(/^\/actions\/runs\/7$/);
+  assert.deepEqual(await gh.confirmJobAttempts(), []);
+  assert.equal(f.count(/^\/actions\/runs\/7$/), byId + 1);
+});
+
+test("evaluate.mjs confirms the job attempts before every green verdict, for PRs and stacked groups", () => {
+  const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.equal((src.match(/greenOnCurrentAttempts\(gh\.confirmJobAttempts/g) ?? []).length, 2);
 });
 
 test("evaluate.mjs reads every job list through gh.runJobs (no direct /jobs read is left)", () => {
