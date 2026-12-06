@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: MIT
+# D587 WP2: the trusted publisher of the main train. After every main train run, and after every workflow that holds a
+# GitHub-hosted macOS leg finishes on main (their names as in post-merge-hosted.yml), it runs main's
+# scripts/train/train.mjs: it judges the recent train commits from GitHub's job records (policy.json), posts the commit
+# status train-ok on each and moves the branch green forward (fast-forward only) to the newest commit whose train passed.
+# workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
+# can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
+# Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
+name: train-ok
+on:
+  workflow_run:
+    workflows:
+      - main train
+      - ci
+      - desktop
+      - Dock host port seam
+      - e2e-journey
+      - macOS distribution
+      - Official Dock geometry
+      - repo checks
+      - U10 candidate interface
+      - U11 native cockpit
+      - U14 engine Drive L1
+      - U14 macOS skeleton
+      - U4 Swift wire
+      - U7 credential agent
+      - U7 prebuilt universal helper
+      - Verification pointer helper
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: train-ok
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: ${{ github.repository == 'modelplan/modelplan' && vars.MAIN_TRAIN == 'on' && (github.event_name == 'workflow_dispatch' || ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      statuses: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Judge recent trains, post train-ok, move green
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRAIN_EVIDENCE: ${{ runner.temp }}/train-evidence.json
+        run: node scripts/train/train.mjs publish
+      - name: Keep the evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: train-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/train-evidence.json
+          if-no-files-found: ignore
+          retention-days: 90
