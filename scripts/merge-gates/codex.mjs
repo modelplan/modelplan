@@ -21,10 +21,11 @@ export const CODEX_WAIT_MS = 30 * 60 * 1000;
 // The PR author or any other account resolving the thread leaves it open.
 const bareLogin = (login) => String(login ?? "").replace(/\[bot\]$/, "").toLowerCase();
 export const REVIEWER_APP_BOT = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" });
-// The resolver is bound to the immutable identity (GraphQL Bot databaseId and __typename), not the login alone: a matching login
-// with another or missing id/type is unqualified. resolvedBy is { login, __typename, databaseId } (readCodex).
+// The resolver is bound to the immutable numeric id, not the login alone: a matching login with another or missing databaseId is
+// unqualified. resolvedBy is { login, databaseId } (readCodex). GitHub types PullRequestReviewThread.resolvedBy as User, so a
+// bot resolver is verifiable only if GitHub reports it there with the pinned id; a null or other resolver leaves the thread open.
 export const QUALIFIED_RESOLVERS = Object.freeze({ [bareLogin(CODEX_BOT.login)]: CODEX_BOT.id, [bareLogin(REVIEWER_APP_BOT.login)]: REVIEWER_APP_BOT.id });
-export const isQualifiedResolver = (u) => !!u && u.__typename === "Bot" && Object.hasOwn(QUALIFIED_RESOLVERS, bareLogin(u.login)) && u.databaseId === QUALIFIED_RESOLVERS[bareLogin(u.login)];
+export const isQualifiedResolver = (u) => !!u && Object.hasOwn(QUALIFIED_RESOLVERS, bareLogin(u.login)) && u.databaseId === QUALIFIED_RESOLVERS[bareLogin(u.login)];
 export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -60,11 +61,14 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   let open = findings;
   const unqualified = new Set();
   if (findings.length) {
-    if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
+    // Fail closed (WP4 round 3): unreadable thread state resolves nothing, so P0/P1 and unreadable-severity findings block (never pending,
+    // which the GLM fallback could admit).
+    const threadsRead = Array.isArray(threads);
+    if (!threadsRead) threads = [];
     // A thread counts as resolved when resolved at all, except that a P0/P1 (or unreadable-severity) finding needs a qualified resolver (H1).
     const resolvedBy = new Map(threads.filter((t) => t?.resolved === true).map((t) => [t.firstCommentId, t.resolvedBy ?? null]));
     open = findings.filter((c) => {
-      if (!resolvedBy.has(c.id)) return true;
+      if (!resolvedBy.has(c.id)) { if (!threadsRead && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") return false;
       if (isQualifiedResolver(resolvedBy.get(c.id))) return false;
@@ -100,7 +104,7 @@ export async function readCodex({ gh, repo, number, comments, head, log = () => 
   let threads = null;
   try {
     const [owner, name] = String(repo).split("/");
-    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved resolvedBy{login __typename ... on Bot{databaseId}} comments(first:1){nodes{databaseId}}}}}}}";
+    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
     const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
     if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
   } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
