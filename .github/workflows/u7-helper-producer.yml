@@ -1,5 +1,7 @@
 name: U7 prebuilt universal helper
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   pull_request:
     paths:
       - desktop/native/ModelPlanCredentialAgent/Helper/**
