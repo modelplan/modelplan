@@ -208,6 +208,14 @@ only, to the newest passing commit. `node scripts/train/train.mjs build-check --
 allows a test build only for a commit with its own passing train, at or behind `green`, and a green
 `Test build walkthrough <sha>` run (D553).
 
+A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
+on the same commit. A failure that does not reproduce is a flake and opens nothing. A reproduced product failure is
+attributed over the first-parent range from `green`: only when every commit in it is a pull request merge and exactly
+one of them changes anything outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push,
+infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
+passes the red. With `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
+revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks.
+
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
 

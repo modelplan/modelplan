@@ -53,7 +53,9 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   assert.match(text, /permissions:\n      contents: write\n      statuses: write\n      actions: read\n/);
   assert.match(text, /concurrency:\n  group: train-ok\n  cancel-in-progress: false\n/);
   assert.match(text, /vars\.MAIN_TRAIN == 'on'/);
-  assert.doesNotMatch(text, /secrets\.|pull_request|self-hosted/);
+  assert.doesNotMatch(text, /pull_request|self-hosted/);
+  // The publish job holds no secret (WP3's revert job is the only secret holder: trainOkProblems in workflow-policy.mjs).
+  assert.doesNotMatch(text.split("\n  publish:\n")[1].split(/\n  [a-z-]+:\n/)[0], /secrets\./);
 });
 
 test("runnerOk: owner legs need an owner Mac of the right pool; any accepts hosted", () => {

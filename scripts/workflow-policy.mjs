@@ -151,6 +151,30 @@ export function autoMergeProblems(text) {
   return problems;
 }
 
+// D587 WP2/WP3: train-ok.yml judges the main train and may open one revert PR. It starts only from events that run main's
+// definition, checks out the default branch without credentials, and names exactly one secret, TRAIN_REVERT_TOKEN, once,
+// in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
+export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
+export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export function trainOkProblems(text) {
+  const problems = [];
+  const keys = onKeys(text);
+  if (!keys.length || keys.some((k) => !["workflow_run", "workflow_dispatch"].includes(k))) problems.push("train-ok.yml may start only from workflow_run or workflow_dispatch");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("train-ok.yml runs only on GitHub-hosted runners");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/gm) ?? []).length || /^\s+ref: (?!\$\{\{ github\.event\.repository\.default_branch \}\}$)/m.test(text))
+    problems.push("every train-ok.yml checkout is the default branch, without credentials");
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.join(",") !== "TRAIN_REVERT_TOKEN") problems.push("train-ok.yml names only secrets.TRAIN_REVERT_TOKEN, once");
+  const jobs = jobBlocks(text);
+  const holders = jobs.flatMap((j) => stepBlocks(j.lines).map((s) => ({ job: j, s }))).filter(({ s }) => s.some((l) => l.includes("secrets.")));
+  if (holders.length !== 1 || holders[0].s.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REVERT_RUN)
+    problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
+  else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
+    problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  return problems;
+}
+
 export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
 
 export function prReviewProblems(text) {
