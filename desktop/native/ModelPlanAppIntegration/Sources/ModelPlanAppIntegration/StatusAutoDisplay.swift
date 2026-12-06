@@ -59,8 +59,8 @@ struct StatusAutoDisplay {
     static func attributedTitle(_ text: String, tone: Tone?) -> NSAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [.font: compactFont]
         switch tone {
-        case .red?: attributes[.foregroundColor] = NSColor.systemRed
-        case .amber?: attributes[.foregroundColor] = NSColor.systemOrange
+        case .red?: attributes[.foregroundColor] = UIToken.crit
+        case .amber?: attributes[.foregroundColor] = UIToken.warn
         case nil: break
         }
         return NSAttributedString(string: text, attributes: attributes)
@@ -170,7 +170,7 @@ struct StatusAutoDisplay {
         if superview !== button { button.addSubview(self) }
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.systemRed.setFill()
+        UIToken.crit.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
     }
 }

@@ -41,7 +41,7 @@ for(const name of studyModules){
   const target=resolve(output,'study/rocket-r1',name);await mkdir(dirname(target),{recursive:true});
   await cp(resolve(here,'study/rocket-r1',name),target);
 }
-const sheets=['theme','style','rocket','cockpit-r5','engine','mfd','faders','shell6','hull-r3'];
+const sheets=['tokens','theme','style','rocket','cockpit-r5','engine','mfd','faders','shell6','hull-r3'];
 let css=sheets.map(name=>`@import url('./prototype/prototype-${name}.css');`).join('\n')+'\n'+await readFile(resolve(here,'web/cockpit.css'),'utf8');
 const notices=['MIT: cockpit bridge, schema adapter and community layout.'];
 if (official) {
