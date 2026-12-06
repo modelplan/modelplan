@@ -1,5 +1,7 @@
 name: e2e-journey
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   pull_request:
     paths: ["cli/**", "desktop/native/**", ".github/workflows/e2e-journey.yml", "!**/*.md"]
     types: [opened, synchronize, reopened, ready_for_review]
