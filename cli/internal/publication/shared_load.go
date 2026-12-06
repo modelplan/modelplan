@@ -59,7 +59,7 @@ func LoadSharedWindows(s *store.Store) (*digest.Digest, store.State, error) {
 	if ok && entry.base == base && entry.current() {
 		return entry.d, st, nil
 	}
-	m, ok := calendarManifest(s, st)
+	m, ok := calendarManifest(s, st, true)
 	if !ok {
 		return base, st, nil
 	}

@@ -151,16 +151,16 @@ func attachCalendar(s *store.Store, m manifest, d *digest.Digest) {
 
 // Backfill an older cache on an explicit/interval sync even if the pointer did
 // not change. Cache-only Load never fetches or writes a missing supplement.
-func (c *Client) syncCachedCalendar(ctx context.Context, st store.State) {
-	if m, ok := calendarManifest(c.Store, st); ok {
+func (c *Client) syncCachedCalendar(ctx context.Context, st store.State, displayed bool) {
+	if m, ok := calendarManifest(c.Store, st, displayed); ok {
 		c.syncCalendar(ctx, m, map[string]bool{})
 	}
 }
 
-func calendarManifest(s *store.Store, st store.State) (manifest, bool) {
+func calendarManifest(s *store.Store, st store.State, displayed bool) (manifest, bool) {
 	var m manifest
-	mb, err := os.ReadFile(s.ManifestPath(st.PublicationID))
-	if err != nil || sum(mb) != st.ManifestHash {
+	mb, err := readManifest(s, st.PublicationID, st.ManifestHash, displayed)
+	if err != nil {
 		return m, false
 	}
 	ok := json.Unmarshal(mb, &m) == nil && m.PublicationID == st.PublicationID
@@ -174,7 +174,7 @@ func LoadWindows(s *store.Store) (*digest.Digest, store.State, error) {
 	if err != nil {
 		return d, st, err
 	}
-	if m, ok := calendarManifest(s, st); ok {
+	if m, ok := calendarManifest(s, st, true); ok {
 		attachCalendar(s, m, d)
 	}
 	return d, st, nil
