@@ -35,7 +35,7 @@ export function u11QueueRouteProblems(text) {
   // The caller check: exact (case-sensitive) repository, event, actor id, queue ref shape and full caller ref.
   for (const l of U11_CALLER_CHECK) if (!route.includes(l)) problems.push("u11-route verifies the full caller ref case-sensitively: " + l.trim());
   const exprs = route.filter((l) => l.includes("${{"));
-  const allowed = new Set([U11_ROUTE_IF, U11_POOL_ENV, "      pool: ${{ steps.pool.outputs.pool }}"]);
+  const allowed = new Set([U11_ROUTE_IF, U11_POOL_ENV, "        D575_CANARY: ${{ vars.D575_CANARY }}", "      pool: ${{ steps.pool.outputs.pool }}"]);
   if (exprs.some((l) => !allowed.has(l))) problems.push("u11-route interpolates no other expression");
   if (text.split("\n").filter((l) => l.includes("MAC_NONGUI_POOL_STATE") && !/^\s*#/.test(l)).length !== 1) problems.push("MAC_NONGUI_POOL_STATE is read only by u11-route");
   return problems;

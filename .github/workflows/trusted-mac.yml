@@ -620,6 +620,7 @@ jobs:
       shell: bash
       env:
         POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+        D575_CANARY: ${{ vars.D575_CANARY }}
       run: |
         now=$(date -u +%s)
         pool=hosted why="unparsable state"
@@ -644,6 +645,8 @@ jobs:
         fi
         echo "pool=$pool" >> "$GITHUB_OUTPUT"
         echo "non-GUI pool: $pool ($why)"
+        # Live canary (D575_CANARY=1 only while the canary group runs): a hosted route fails the group instead of passing hosted.
+        if [ "${D575_CANARY-}" = 1 ] && [ "$pool" != owner ]; then echo "::error::D575 canary: the queue leg must route to the owner pool ($why)"; exit 1; fi
   u11-native:
     # The U11 native cockpit checks (owner D62, 11-08). None of them needs a window server
     # (native-test-partition.json lists CommunityCockpitEntryTests and DockCodexRuntimeRealServerTests
@@ -670,6 +673,18 @@ jobs:
           *gui*) echo "::error::this job must not run on the GUI Mac ($RUNNER_NAME)"; exit 1;;
         esac
         echo "runner: ${RUNNER_NAME:-unknown} (${RUNNER_ENVIRONMENT:-unknown})"; sw_vers; launchctl managername
+    - name: D575 canary, the queue leg ran on modelplan-mac-arm64-5
+      shell: bash
+      env:
+        D575_CANARY: ${{ vars.D575_CANARY }}
+      run: |
+        # Only while D575_CANARY=1 (set for the live canary group, removed after): a hosted or any other runner fails the group.
+        [ "${D575_CANARY-}" = 1 ] && [ "${GITHUB_EVENT_NAME-}" = merge_group ] || exit 0
+        # RUNNER_ENVIRONMENT is github-hosted on a GitHub runner; an owner runner reports the other value.
+        if [ "${RUNNER_NAME-}" != modelplan-mac-arm64-5 ] || [ -z "${RUNNER_ENVIRONMENT-}" ] || [ "${RUNNER_ENVIRONMENT-}" = github-hosted ]; then
+          echo "::error::D575 canary: this leg ran on '${RUNNER_NAME-}' (${RUNNER_ENVIRONMENT-}), not modelplan-mac-arm64-5"; exit 1
+        fi
+        echo "D575 canary: u11-native for $GITHUB_SHA ran on $RUNNER_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
     - uses: actions/checkout@v4
       with:
         persist-credentials: false

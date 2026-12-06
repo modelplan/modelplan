@@ -221,7 +221,8 @@ test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owne
   assert.match(caller, /task: u11-native\n/);
   assert.match(caller, /os: macos-15\n/);
   // The caller names no runner of its own; the only runs-on is the Linux queue-scope job (D508), never a Mac.
-  assert.deepEqual([...caller.matchAll(/runs-on:\s*(.*)/g)].map((m) => m[1].trim()), ["ubuntu-latest"]);
+  // D575 adds the Linux d575-canary job; still only Linux, never a Mac.
+  assert.deepEqual([...caller.matchAll(/runs-on:\s*(.*)/g)].map((m) => m[1].trim()), ["ubuntu-latest", "ubuntu-latest"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const job = reusable.split("\n  u11-native:\n")[1].split("\n  probe:\n")[0];
   assert.match(job, /\*gui\*\) echo "::error::/, "the job refuses a GUI runner even if a label is misassigned");
@@ -1547,4 +1548,60 @@ test("D575 canary 3: an untrusted caller, fork, actor, event, ref or switch can 
   // Changing the gate (e.g. dropping the actor check) breaks the exact-route rule.
   const loose = text.replace(TRUSTED_MAC_U11_ROUTE, TRUSTED_MAC_U11_ROUTE.replace(" && github.actor == 'guanbear'", ""));
   assert.ok(workflowProblems(loose, ".github/workflows/trusted-mac.yml").length > 0, "a loosened gate is a non-canonical self-hosted route");
+});
+
+// D575 live canary (Astra 00:28Z): with the repo variable D575_CANARY=1, set only for the canary group and removed after, the
+// group goes green only if the pool was fresh and the u11-native leg ran on modelplan-mac-arm64-5. A hosted pass, a stale pool,
+// an untrusted caller or a deferred (mac-tail) leg fails the group instead.
+test("D575 canary fail-closed: D575_CANARY=1 refuses a hosted route, a hosted or other runner, and a deferred leg", () => {
+  const text = d575Reusable();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-canary-"));
+  const now = Math.floor(Date.now() / 1000);
+  const route = stepScript(d575Job(text, "u11-route"), "Read the non-GUI pool state (D575)");
+  assert.match(d575Job(text, "u11-route"), /^        D575_CANARY: \$\{\{ vars\.D575_CANARY \}\}$/m);
+  const runRoute = (state, extra = {}) => {
+    const out = path.join(dir, "out"); fs.writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", route], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, POOL_STATE: state, ...D575_RUNNER_ENV, ...extra } });
+    return `${r.status} ${fs.readFileSync(out, "utf8").trim()}`;
+  };
+  const u11 = d575Job(text, "u11-native");
+  const leg = stepScript(u11, "D575 canary, the queue leg ran on modelplan-mac-arm64-5");
+  assert.ok(u11.indexOf("- name: D575 canary, the queue leg ran on modelplan-mac-arm64-5") < u11.indexOf("- uses: actions/checkout@v4"), "checked before any work");
+  assert.match(u11, /^        D575_CANARY: \$\{\{ vars\.D575_CANARY \}\}$/m);
+  const runLeg = (env) => spawnSync("bash", ["-c", leg], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), GITHUB_SHA: "c".repeat(40), ...env } }).status;
+  const caller = fs.readFileSync(new URL("../../.github/workflows/u11-native.yml", import.meta.url), "utf8");
+  const cjob = d575Job(caller, "d575-canary");
+  assert.match(cjob, /^    needs: \[queue-scope, mac-tail\]$/m, "never needs the table job native (hosted.mjs rule 4)");
+  assert.match(cjob, /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'merge_group' && vars\.D575_CANARY == '1' \}\}$/m);
+  assert.match(cjob, /^    runs-on: ubuntu-latest$/m);
+  const tail = stepScript(cjob, "D575 canary, this group runs the u11-native leg itself");
+  assert.doesNotMatch(tail, /\$\{\{/);
+  const runTail = (env) => spawnSync("bash", ["-c", tail], { env: { PATH: process.env.PATH, ...env } }).status;
+  try {
+    // Route: canary on, fresh pool and the canonical caller -> owner; anything that would route hosted fails the job.
+    assert.equal(runRoute(`${now - 30}:1`, { D575_CANARY: "1" }), "0 pool=owner");
+    assert.equal(runRoute(`${now - 601}:1`, { D575_CANARY: "1" }), "1 pool=hosted", "stale pool fails the canary");
+    assert.equal(runRoute(`${now - 30}:0`, { D575_CANARY: "1" }), "1 pool=hosted", ":0 fails the canary");
+    assert.equal(runRoute(`${now - 30}:1`, { D575_CANARY: "1", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/U11-native.yml@" + QUEUE_REF }), "1 pool=hosted");
+    for (const off of [undefined, "", "0", "true", "1 "]) {
+      const extra = off === undefined ? {} : { D575_CANARY: off };
+      assert.equal(runRoute(`${now - 601}:1`, extra), "0 pool=hosted", `canary ${JSON.stringify(off)} keeps the never-fail route`);
+    }
+    // Leg: canary on in the queue -> only the self-hosted runner modelplan-mac-arm64-5 passes.
+    const q = { D575_CANARY: "1", GITHUB_EVENT_NAME: "merge_group" };
+    assert.equal(runLeg({ ...q, RUNNER_NAME: "modelplan-mac-arm64-5", RUNNER_ENVIRONMENT: "self-hosted" }), 0);
+    for (const [name, envr] of [["GitHub Actions 12", "github-hosted"], ["modelplan-mac-arm64-5", "github-hosted"], ["modelplan-mac-arm64-3", "self-hosted"],
+      ["modelplan-mac-arm64-50", "self-hosted"], ["", "self-hosted"], ["Modelplan-mac-arm64-5", "self-hosted"]])
+      assert.equal(runLeg({ ...q, RUNNER_NAME: name, RUNNER_ENVIRONMENT: envr }), 1, `${name} (${envr})`);
+    assert.equal(runLeg({ ...q, RUNNER_ENVIRONMENT: "self-hosted" }), 1, "no runner name");
+    assert.equal(runLeg({ ...q, RUNNER_NAME: "modelplan-mac-arm64-5" }), 1, "no runner environment");
+    // Canary off, or not the queue: the leg does not care where it runs.
+    for (const env of [{ GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "0", GITHUB_EVENT_NAME: "merge_group" }, { D575_CANARY: "1", GITHUB_EVENT_NAME: "pull_request" }])
+      assert.equal(runLeg({ ...env, RUNNER_NAME: "GitHub Actions 12", RUNNER_ENVIRONMENT: "github-hosted" }), 0, JSON.stringify(env));
+    // Caller: the group must run the leg itself (mac-tail did not defer it to a later group, and the scope ran it).
+    assert.equal(runTail({ MAC: "true", RUN: "true" }), 0);
+    for (const env of [{ MAC: "false", RUN: "true" }, { MAC: "", RUN: "true" }, { RUN: "true" }, { MAC: "true", RUN: "false" }, { MAC: "true" }, { MAC: "TRUE", RUN: "true" }])
+      assert.equal(runTail(env), 1, JSON.stringify(env));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.deepEqual(u11QueueRouteProblems(text), []);
 });

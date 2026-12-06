@@ -200,6 +200,13 @@ the owner identity gate, and `MAC_CI_RUNNER_V2 == 'self-hosted'`. Everything els
 D575 canaries. A pool that goes offline after a fresh stamp leaves the queued job waiting for the runner (no fallback
 inside the run); the 10-minute window bounds how stale that belief can be.
 
+D575 live canary (Astra 2026-12-06): the repository variable `D575_CANARY=1` is set only while the canary merge group runs
+and removed after. While it is set, the queue leg fails closed instead of passing on hosted: `u11-route` fails unless it
+emits `pool=owner`, the `u11-native` job fails unless `RUNNER_NAME` is `modelplan-mac-arm64-5` on a non-GitHub runner (it
+writes the runner and the group commit to the job summary), and `u11-native.yml`'s `d575-canary` job fails unless the
+group runs the leg itself (`queue-scope` run and `mac-tail` mac both `true`, so a leg deferred to a later group cannot
+make it green). Unset or any other value changes nothing.
+
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no
 credentials, and a final step removes `.tmp` and `node_modules` whatever the result. The runner empties its

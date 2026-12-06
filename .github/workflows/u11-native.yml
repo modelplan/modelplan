@@ -89,3 +89,20 @@ jobs:
     with:
       task: u11-native
       os: macos-15
+
+  # D575 live canary (Astra 2026-12-06): with D575_CANARY=1 (set only for the canary group, removed after) the group must run
+  # the u11-native leg itself; a leg deferred by mac-tail to a later group fails it. It never needs native (hosted.mjs rule 4).
+  d575-canary:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && vars.D575_CANARY == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: D575 canary, this group runs the u11-native leg itself
+        env:
+          MAC: ${{ needs.mac-tail.outputs.mac }}
+          RUN: ${{ needs.queue-scope.outputs.run }}
+        run: |
+          if [ "${MAC-}" != true ] || [ "${RUN-}" != true ]; then
+            echo "::error::D575 canary: this group does not run the u11-native leg itself (scope run=${RUN-}, mac-tail mac=${MAC-})"; exit 1
+          fi
