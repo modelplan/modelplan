@@ -207,21 +207,27 @@ export function nextStep(snap) {
   // The slot's answer: its preserved REVIEW-SLOT-RESULT, else fresh evidence from the reviewer that decides the slot (the
   // fallback's lane once a fallback took it), given AFTER the reservation (an observed/migrated slot 1 excepted). Codex's
   // summary is edited in place, so the first fresh reading is preserved as a result record (action slotresult).
-  const answer = (s) => {
-    const rec = (sl.results ?? []).find((r) => r.n === s.n && r.sha === s.sha);
-    if (rec) return { ...rec, recorded: true };
+  // The slot's effective reviewer: the fallback's lane, SHA and time once a REVIEW-SLOT-FALLBACK took the slot, else the
+  // reserved lane at the reserved SHA. Only evidence from that lane, at that SHA, posted after that point is the answer
+  // (an observed/migrated slot 1 without a handoff excepted); a stored REVIEW-SLOT-RESULT is held to the same rule.
+  const effective = (s) => {
     const fb = (sl.fallbacks ?? []).find((x) => x.n === s.n);
-    const lane = fb ? fb.to : s.lane;
-    const after = (t) => s.observed || String(t) > s.at;
+    return fb ? { lane: fb.to, sha: fb.sha, since: fb.at, observed: false } : { lane: s.lane, sha: s.sha, since: s.at, observed: s.observed };
+  };
+  const answer = (s) => {
+    const e = effective(s);
+    const after = (t) => e.observed || String(t) > e.since;
+    const rec = (sl.results ?? []).find((r) => r.n === s.n && r.sha === e.sha && r.lane === e.lane && after(r.at));
+    if (rec) return { ...rec, recorded: true };
     const covered = s.n === 1 ? fs.filter((f) => f.reviewedSha === s.sha).map((f) => f.id) : s.fixes;
-    if (lane === LOOP_LANE) {
-      if (!st || st.unreadable || st.sha !== s.sha || st.status !== "completed" || typeof st.unresolved !== "boolean" || !after(st.at)) return null;
-      return { n: s.n, sha: s.sha, outcome: st.unresolved ? "open" : "clear", lane, covered, recorded: false };
+    if (e.lane === LOOP_LANE) {
+      if (!st || st.unreadable || st.sha !== e.sha || st.status !== "completed" || typeof st.unresolved !== "boolean" || !after(st.at)) return null;
+      return { n: s.n, sha: e.sha, outcome: st.unresolved ? "open" : "clear", lane: e.lane, covered, recorded: false };
     }
-    const re = new RegExp("^VERDICT: (merge|block) @ " + s.sha + " \\" + lane.slice(0, -1) + "\\)");
+    const re = new RegExp("^VERDICT: (merge|block) @ " + e.sha + " \\" + e.lane.slice(0, -1) + "\\)");
     const v = [...comments].filter((c) => isTrusted(c.user) && after(c.created_at)).sort((a, b) => a.id - b.id)
       .flatMap((c) => String(c.body ?? "").split("\n").map((l) => re.exec(l.replace(/\r$/, "")))).filter(Boolean).at(-1);
-    return v ? { n: s.n, sha: s.sha, outcome: v[1] === "merge" ? "clear" : "open", lane, covered, recorded: false } : null;
+    return v ? { n: s.n, sha: e.sha, outcome: v[1] === "merge" ? "clear" : "open", lane: e.lane, covered, recorded: false } : null;
   };
   const keep = (a) => { if (a && !a.recorded) actions.push({ kind: "slotresult", slot: a.n, sha: a.sha, outcome: a.outcome, lane: a.lane, covered: a.covered }); };
   const last = sl.slots.at(-1) ?? null;
@@ -238,7 +244,7 @@ export function nextStep(snap) {
       // D569: ONE escape per PR, the first recorded, unspent (no slot 3), at this head, naming one of the open blockers.
       const esc = sl.escapes[0];
       const spent = sl.slots.some((s) => s.n >= 3);
-      if (!spent && esc && esc.sha === head && rest.some((f) => f.id === esc.finding) && rest.every((f) => f.fix || f.dispute) && head !== last.sha && ciGreen === true)
+      if (!spent && codexEligible(route) && esc && esc.sha === head && rest.some((f) => f.id === esc.finding) && rest.every((f) => f.fix || f.dispute) && head !== last.sha && ciGreen === true)
         return out("rereview", "coordinator escape (D569): one extra delta", [...actions, { kind: "rereview", slot: 3, sha: head, base: last.sha, fixes: rest.map((f) => f.id), escape: { commentId: esc.commentId, finding: esc.finding, reason: esc.reason } }]);
       const risk = rest.filter(isRisk);
       if (risk.length) return out("parked", "evidenced D520 risk after the last slot: " + risk.map((f) => f.id).join(","), [...actions, { kind: "park", reason: "d520-risk", findings: risk.map((f) => f.id) }]);
@@ -255,13 +261,15 @@ export function nextStep(snap) {
     const s1 = sl.slots.find((s) => s.n === 1);
     if (!s1) return out("pending", "blockers linked but slot 1 has no record; the dispatcher must record it first", actions);
     if (ciGreen !== true) return out("pending", "blockers linked; waiting for green CI at " + head.slice(0, 8), actions);
+    // Spend a slot on a Codex request only where Codex decides this exact head; otherwise the slot stays for the Sol path.
+    if (!codexEligible(route)) return out("pending", "blockers linked, but Codex does not decide this head (" + (route ? "tier " + route.tier + ", " + route.cls : "routing unknown") + "); slot 2 is left for the Sol review", actions);
     return out("rereview", "request slot 2 (delta) at " + head.slice(0, 8), [...actions, { kind: "rereview", slot: 2, sha: head, base: s1.sha, fixes: blockers.map((f) => f.id) }]);
   }
   // Land: every advisory finding tracked; Codex is the eligible decider of this exact head (gate routing), the head's slot was
   // answered by Codex itself after its reservation, and the gate's own Codex reading is a pass at the head.
   if (untracked.length) return out("tracking", untracked.length + " advisory finding(s) need a follow-up first", actions);
   if (!codexEligible(route)) return out("pending", route ? "Codex does not decide this head (tier " + route.tier + ", " + route.cls + ")" : "routing unknown", actions);
-  const slot = sl.slots.filter((s) => s.sha === head).at(-1);
+  const slot = sl.slots.filter((s) => effective(s).sha === head).at(-1);
   if (!slot) return out("pending", "no review slot recorded at the head", actions);
   const a = answer(slot);
   if (!a) return out("pending", "slot " + slot.n + " at the head has no answer after its reservation", actions);

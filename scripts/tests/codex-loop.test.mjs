@@ -464,6 +464,77 @@ test("r1-5 canary: reconciliation is serialized per PR; two racing workers file 
   assert.match(yml, /^ {4}needs: plan$/m);
 });
 
+// ---- Astra r2 (CHANGES at 4146521a): written to fail on that head ----
+test("r2-1 canary: after a fallback handoff only the fallback lane's answer posted after the handoff counts, stored results too", (t) => {
+  // Slot 2 at F covers a CI-trust P1; Codex timed out and GLM took the slot.
+  const mk = () => {
+    const w = world({ head: F, findings: [["P1", ".github/workflows/release.yml"]] });
+    w.reply(w.ids[0], "CODEX-FIX: " + F);
+    w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+    w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + w.ids[0]] });
+    return w;
+  };
+  const handoff = () => say("REVIEW-SLOT-FALLBACK: 2 @ " + F + " (codex -> ghglm) timeout");
+  // (a) a GLM merge posted BEFORE the handoff is not the slot's answer.
+  const a = mk(); a.comments.push(say("Review\n\nVERDICT: merge @ " + F + " (ghglm)"), handoff());
+  // (b) Codex's clean summary after the handoff is not the slot's answer (GLM decides it now).
+  const b = mk(); b.comments.push(handoff(), summary(F, false));
+  // (c) a stored Codex result after the handoff does not count either.
+  const c = mk(); c.comments.push(handoff(), say(L.resultBody(2, F, "clear", "(codex)", ["codex-7-" + c.ids[0]])));
+  // (d) clean routine head: the same for the approval path (slot 1 handed to GLM, Codex then answers).
+  const d = world({ findings: [] }); d.comments.push(say("REVIEW-SLOT-FALLBACK: 1 @ " + A + " (codex -> ghglm) quota"), summary(A, false), say(L.resultBody(1, A, "clear", "(codex)", [])));
+  const res = [a, b, c, d].map((w) => w.step());
+  const obs = res.map((x) => x.state + "/" + (x.actions.filter((y) => y.kind === "resolve").length + (x.approve ? 1 : 0))).join(" ");
+  canary(t, "fallback handoff binding", "GLM merge before handoff; Codex summary after; stored Codex result after; clean head handed to GLM", "pending/0 pending/0 pending/0 pending/0", obs);
+  // GLM's own verdict after the handoff is the answer.
+  a.comments.push(say("Review\n\nVERDICT: merge @ " + F + " (ghglm)"));
+  assert.deepEqual(a.step().actions.filter((y) => y.kind === "resolve").map((y) => y.finding), ["codex-7-" + a.ids[0]]);
+});
+
+test("r2-2 canary: a head Codex does not decide never spends slot 2 or the D569 delta on a Codex request", (t) => {
+  // A routine PR whose fix touches CI trust: the fix head routes to Sol only.
+  const SOL_ONLY = { tier: 2, cls: "important", codexDecided: false };
+  const w = world();
+  w.reply(w.ids[0], "CODEX-FIX: " + F);
+  w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+  w.pr = pr(F);
+  assert.equal(w.step().state, "rereview", "control: still routine");
+  w.route = SOL_ONLY;
+  const d2 = w.step();
+  // D569 escape at a Sol-only head.
+  const e = world({ head: B });
+  e.reply(e.ids[0], "CODEX-FIX: " + B);
+  e.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(e).findings), L.collectFindings(e).findings)));
+  e.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + e.ids[0]] });
+  e.comments.push(summary(F, true), say("REVIEW-SLOT-ESCAPE: +1 @ " + B + " finding=codex-7-" + e.ids[0] + " reason=ruling"));
+  assert.equal(e.step().actions.at(-1).slot, 3, "control: routine head takes the escape");
+  e.route = SOL_ONLY;
+  const d3 = e.step();
+  const n = (d) => d.actions.filter((a) => a.kind === "rereview").length;
+  canary(t, "routing before a slot", "fix head (slot 2) and escape head (D569) reroute to Sol only", "slot2=0 escape=0", "slot2=" + n(d2) + " escape=" + n(d3));
+  assert.equal(d2.state, "pending");
+  assert.match(d2.why, /Sol/);
+});
+
+test("r2-3 canary: fileFollowup rechecks the head right before creating the issue and before closing a duplicate", async (t) => {
+  const w = world({ findings: [["P2", "a.mjs"]] });
+  const d = w.step();
+  // A push lands while the issue list is being read.
+  const api = fakeApi(w);
+  const all = api.all;
+  api.all = async (p) => { const r = await all(p); if (p.startsWith("/issues?")) w.pr = pr(B); return r; };
+  const steps = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "on", deps: {} });
+  // Duplicate closure: an older marked issue appears only after ours is created, and the head moves before the close.
+  const v = world({ findings: [["P2", "a.mjs"]] });
+  const f = L.collectFindings(v).findings[0];
+  const api2 = fakeApi(v, { onPost: (p) => { if (p === "/issues") { api2.issues.unshift({ number: 5, user: ME, state: "open", body: L.followupMark(7, f.commentId) }); v.pr = pr(B); } } });
+  let moved = false;
+  const num = await fileFollowup({ gh: api2, repo: "modelplan/modelplan", n: 7, f, fresh: async () => { moved = (await api2.get("/pulls/7")).head.sha !== A; return !moved; } });
+  canary(t, "follow-up head recheck", "push during the issue lookup; push before the duplicate close", "issues=0 closes=0", "issues=" + api.issues.length + " closes=" + api2.writes.filter((x) => x.startsWith("PATCH")).length);
+  assert.ok(steps.some((s) => s.startsWith("head moved")), steps.join("; "));
+  assert.equal(num, null);
+});
+
 // A fake GitHub API over a world. Posts land in the world (comments, thread replies), so a later read sees them.
 // headAfterRead: the head the PR reports from now on (it moved after the snapshot). onPost(path): a hook run after each write.
 function fakeApi(w, { headAfterRead = null, graphqlFails = false, onPost = null, issueVisibleAfter = 0 } = {}) {

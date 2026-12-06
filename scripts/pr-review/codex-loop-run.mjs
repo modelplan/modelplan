@@ -69,8 +69,8 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
     } else if (a.kind === "followup") {
       const f = byId.get(a.finding);
       if (!(await fresh("follow-up " + f.id))) return done;
-      const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin });
-      if (!(await fresh("the follow-up reply for " + f.id))) return done;
+      const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin, fresh });
+      if (num == null || !(await fresh("the follow-up reply for " + f.id))) return done;
       await gh.post("/pulls/" + n + "/comments/" + f.commentId + "/replies", { body: followupReply(num) });
       say("follow-up #" + num + " for " + f.id);
     } else if (a.kind === "assign") {
@@ -93,7 +93,8 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
       let note = a.why;
       if (a.followup) {
         if (!(await fresh("follow-up " + f.id))) return done;
-        const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin });
+        const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin, fresh });
+        if (num == null) return done;
         note = "Filed as follow-up #" + num + " (" + a.why + ").";
       }
       if (!(await fresh("resolving " + f.id))) return done;
@@ -118,13 +119,20 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
 // and if an older issue with the marker exists (a racing worker), ours is closed as a duplicate and the older one is used.
 const markedIssues = async (gh, mark, trustedLogin) => (await gh.all("/issues?state=all&creator=" + encodeURIComponent(trustedLogin) + "&sort=created&direction=desc", null, 300))
   .filter((i) => !i.pull_request && isTrusted(i.user) && i.state !== "closed" && String(i.body ?? "").includes(mark)).sort((a, b) => a.number - b.number);
-export async function fileFollowup({ gh, repo, n, f, trustedLogin = "guanbear" }) {
+// fresh(): the caller's head check, run right before the issue is created and right before a duplicate is closed; when the
+// head moved it returns null and writes nothing more.
+export async function fileFollowup({ gh, repo, n, f, trustedLogin = "guanbear", fresh = async () => true }) {
   const mark = followupMark(n, f.commentId);
   const old = (await markedIssues(gh, mark, trustedLogin))[0];
   if (old) return old.number;
+  if (!(await fresh("creating follow-up " + f.id))) return null;
   const mine = (await gh.post("/issues", followupIssue(repo, n, f))).number;
   const first = (await markedIssues(gh, mark, trustedLogin))[0];
-  if (first && first.number < mine) { await gh.patch("/issues/" + mine, { state: "closed", state_reason: "not_planned" }); return first.number; }
+  if (first && first.number < mine) {
+    if (!(await fresh("closing duplicate follow-up #" + mine))) return null;
+    await gh.patch("/issues/" + mine, { state: "closed", state_reason: "not_planned" });
+    return first.number;
+  }
   return mine;
 }
 
