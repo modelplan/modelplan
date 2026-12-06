@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       gui:
-        description: Run the GUI-native job on the single GUI test machine (the coordinator's dispatch queue owns its order)
+        description: Run the GUI-native job on the maintainer GUI runner (a maintainer-controlled queue owns its order)
         type: boolean
         default: false
       gui_full:
