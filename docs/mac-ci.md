@@ -190,6 +190,35 @@ The packaged-app walkthrough (`test-build-walkthrough.yml`) stays hosted: it nee
 server, Accessibility and screen capture, and posts real pointer input, which an ordinary owner Mac either
 lacks or shares with the GUI Mac's session.
 
+## Main train (D587 WP2)
+
+`train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
+newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
+evidence. Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
+measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
+`sequences` on hosted `macos-15`. The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` for this
+(`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`); a train leg that lands on a hosted runner stops at once.
+
+`train-ok.yml` (after each train and after each hosted-leg workflow on main) runs `scripts/train/train.mjs publish`
+from main. It judges every train commit newer than `green` from GitHub's job records against
+`scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and the
+hosted macOS legs of `scripts/merge-gates/hosted.mjs` at that commit (or at an ancestor whose difference touches none
+of the workflow's push paths). It publishes the check run `train-ok` (app github-actions, `external_id` naming the publishing `train-ok.yml` run; the newest one on a commit wins, so a later failed attempt supersedes an earlier success) and moves the branch `green` forward, fast-forward
+only, to the newest passing commit. `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>`
+allows a test build only for a commit with its own passing train, at or behind `green`, and a green
+`Test build walkthrough <sha>` run (D553).
+
+A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
+on the same commit. A failure that does not reproduce is a flake and opens nothing. A reproduced product failure is
+attributed over the first-parent range from `green`: only when every commit in it is a pull request merge and exactly
+one of them changes anything outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push,
+infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
+passes the red. With `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
+revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks.
+
+Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
+verified commit, and builds use only that commit or hold.
+
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
