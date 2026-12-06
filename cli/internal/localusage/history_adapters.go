@@ -25,6 +25,7 @@ type historyDatum struct {
 	At          time.Time
 	Counts      HistoryCounts
 	Unallocated string
+	KimiCode    bool
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
@@ -73,20 +74,15 @@ func kimiZero(v ...*int64) bool {
 	return true
 }
 
-// kimiRequestID keys a request by its second and four counts in both stores, so
-// one migrated into Kimi Code is counted once. Without a time the legacy
-// message id (when it has one) is the only safe key.
-func kimiRequestID(at time.Time, in, out, read, write *int64, legacyID string) string {
-	if at.IsZero() {
-		return legacyID
-	}
+// The four counts distinguish a missing counter from a reported zero.
+func kimiSignature(timestamp int64, counts HistoryCounts) string {
 	n := func(p *int64) int64 {
 		if p == nil {
 			return -1
 		}
 		return *p
 	}
-	return fmt.Sprintf("req:%d:%d:%d:%d:%d", at.Unix(), n(in), n(out), n(read), n(write))
+	return fmt.Sprintf("%d:%d:%d:%d:%d", timestamp, n(counts.Input), n(counts.Output), n(counts.CacheRead), n(counts.CacheWrite))
 }
 
 func historyStamp(raw json.RawMessage) time.Time {
@@ -157,10 +153,6 @@ func historyKimiCode(rel string) bool {
 func historySession(tool, rel string) string {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
-	if tool == "kimi" {
-		// One identity for both stores, so a request kept in each is one entry (Pulse KimiCLIStore.swift:45-47).
-		return "kimi"
-	}
 	if tool == "copilot" || tool == "grok" {
 		return p[len(p)-2]
 	}
@@ -295,6 +287,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 						Output *int64 `json:"output"`
 						Read   *int64 `json:"input_cache_read"`
 						Write  *int64 `json:"input_cache_creation"`
+						Total  *int64 `json:"total"`
 					} `json:"token_usage"`
 				} `json:"payload"`
 			} `json:"message"`
@@ -319,7 +312,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				// "<provider>/<id>": the provider is the user's own endpoint name (Pulse KimiCLIStore.swift:34-39).
 				model = model[i+1:]
 			}
-			return []historyDatum{{ID: kimiRequestID(at, u.Input, u.Output, u.Read, u.Write, ""), Model: historyModel(model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+			return []historyDatum{{KimiCode: true, Model: historyModel(model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
 		}
 		if r.Message.Type != "StatusUpdate" || r.Message.Payload.Usage == nil {
 			return nil, nil
@@ -331,7 +324,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			at = time.UnixMilli(int64(r.At * 1000)).UTC()
 		}
 		// StatusUpdate has no model: do not splice session settings into old steps.
-		return []historyDatum{{ID: kimiRequestID(at, u.Input, u.Output, u.Read, u.Write, p.ID), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
 	case "copilot":
 		var r struct {
 			Type string          `json:"type"`

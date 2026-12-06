@@ -30,8 +30,7 @@ const (
 	resetNoticeMax    = resetNoticeMin + resetNoticeSpread
 )
 
-// publicationSyncDue is the shared background rule: a missing or stale publication, and no
-// attempt by any client in the last ten minutes.
+// publicationSyncDue is the ordinary background cadence for missing or stale data.
 func publicationSyncDue(d *digest.Digest, s store.State, now time.Time) bool {
 	return (d == nil || now.Sub(s.CheckedAt) > staleAfter) && now.Sub(s.LastAttemptAt) > backgroundEvery
 }
@@ -58,6 +57,33 @@ func (a *appPublication) resetNoticeDue(s store.State, now time.Time) bool {
 	return now.Sub(s.CheckedAt) > a.resetAfter && now.Sub(s.LastAttemptAt) > a.every()
 }
 
+// pendingResetAt is the next check for a verified publication with a pending reset (D530).
+// A later deadline in the cache can reflect jitter or backoff.
+func pendingResetAt(d *digest.Digest, s store.State, now time.Time) time.Time {
+	if d == nil || s.CheckedAt.IsZero() || !publication.HasPendingReset(d.Resets, now) {
+		return time.Time{}
+	}
+	at := s.CheckedAt.Add(publication.PendingResetCheckInterval)
+	if s.NextCheckAt.After(at) {
+		at = s.NextCheckAt
+	}
+	return at
+}
+
+// scheduledPublicationSyncDue is the shared background-sync gate for base; the cached state of
+// another source carries no deadline, spacing or backoff for it (AUD-03).
+func scheduledPublicationSyncDue(d *digest.Digest, s store.State, base string, now time.Time) bool {
+	s = publication.StateFor(s, base)
+	if now.Before(s.NextCheckAt) {
+		return false
+	}
+	if publicationSyncDue(d, s, now) {
+		return true
+	}
+	at := pendingResetAt(d, s, now)
+	return !at.IsZero() && !now.Before(at)
+}
+
 // every is the wake-up and the minimum gap between two attempts (ten minutes unless a test build says otherwise).
 func (a *appPublication) every() time.Duration {
 	if a.testCadence > 0 {
@@ -66,12 +92,13 @@ func (a *appPublication) every() time.Duration {
 	return backgroundEvery
 }
 
-// untilDue is the time to the earliest moment a check becomes due (the six-hour rule, or the reset-notice interval for
-// a subscriber), never past the regular wake-up so a changed subscription is noticed.
-func (a *appPublication) untilDue(s store.State, now time.Time) time.Duration {
+// untilDue wakes at the earliest applicable cadence or the regular wake-up to
+// notice subscription changes, subject to the cache's eligibility deadline.
+func (a *appPublication) untilDue(d *digest.Digest, s store.State, now time.Time) time.Duration {
 	wake := a.every()
+	eligibleIn := s.NextCheckAt.Sub(now)
 	if s.CheckedAt.IsZero() {
-		return wake
+		return max(wake, eligibleIn)
 	}
 	gap := s.LastAttemptAt.Add(a.every())
 	consider := func(t time.Time) {
@@ -83,6 +110,12 @@ func (a *appPublication) untilDue(s store.State, now time.Time) time.Duration {
 		}
 	}
 	consider(s.CheckedAt.Add(staleAfter))
+	if at := pendingResetAt(d, s, now); a.testCadence == 0 && !at.IsZero() {
+		// Not held to the ten-minute gap: the pending interval is the whole point (D530).
+		if w := at.Sub(now) + time.Second; w < wake {
+			wake = w
+		}
+	}
 	if a.subscribed != nil && a.subscribed() {
 		if a.resetAfter <= 0 {
 			a.resetAfter = a.drawResetAfter()
@@ -92,7 +125,7 @@ func (a *appPublication) untilDue(s store.State, now time.Time) time.Duration {
 			consider(a.retryAt)
 		}
 	}
-	return max(wake, time.Second)
+	return max(wake, eligibleIn, time.Second)
 }
 
 func (a *appPublication) drawResetAfter() time.Duration {
@@ -133,6 +166,10 @@ type appPublication struct {
 	// testCadence is set only by a binary built with the modelplan_test_cadence tag (never in a release): it replaces
 	// the 10-minute wake-up and the 15-30 minute reset-notice interval.
 	testCadence time.Duration
+	// base is the publication source this scheduler serves; cached timing state of another source is ignored.
+	base string
+	// wake interrupts the wait when the shared publication state file changes (AUD-06).
+	wake chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -147,7 +184,8 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	return &appPublication{st: st, now: time.Now, ctx: ctx, cancel: cancel, done: make(chan struct{}), wait: func(ctx context.Context, d time.Duration) error {
+	a := &appPublication{st: st, base: publication.NormalizeBase(base), wake: make(chan struct{}, 1), now: time.Now, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	a.wait = func(ctx context.Context, d time.Duration) error {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
@@ -155,8 +193,11 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 			return ctx.Err()
 		case <-timer.C:
 			return nil
+		case <-a.wake: // another client changed the shared state: look again at the latest cache
+			return nil
 		}
-	}, sync: func(ctx context.Context) (publication.Result, error) {
+	}
+	a.sync = func(ctx context.Context) (publication.Result, error) {
 		// The app-server only locates its cache so that read-only sessions create nothing.
 		opened, err := store.Open()
 		if err != nil {
@@ -173,7 +214,16 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 		ctx, cancel := context.WithTimeout(ctx, appPublicationSyncLimit)
 		defer cancel()
 		return client.Sync(ctx, false)
-	}}
+	}
+	return a
+}
+
+// Wake makes a sleeping scheduler recompute eligibility from the latest cache. It never blocks.
+func (a *appPublication) Wake() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Start begins on the first initialized session. It never holds up the session.
@@ -202,48 +252,64 @@ func (a *appPublication) run(ctx context.Context) {
 	}
 }
 
-// pass makes at most one sync and returns the delay before the next look. The wake-up itself
-// reads only the local cache. Without a publication it attempts whatever another client's last
-// attempt was, because Sync has no interval for an empty cache and the app has nothing to show;
-// retries are spaced here.
+// pass reads the verified cache, makes at most one sync, and returns the delay before
+// the next look. An empty cache can bootstrap immediately once the persisted deadline passes.
 func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration {
 	d, s, _ := publication.Load(a.st)
-	retryDue := !a.retryAt.IsZero() && !a.now().Before(a.retryAt) && a.subscribed != nil && a.subscribed()
-	if d != nil && !retryDue && !publicationSyncDue(d, s, a.now()) && !a.resetNoticeDue(s, a.now()) {
-		// Not due: sleep to the real deadline (not a fixed ten minutes, which would stretch 15-30 min to 39). A failed
-		// check's backoff count is kept until a check succeeds.
-		return a.untilDue(s, a.now())
+	s = publication.StateFor(s, a.base)
+	now := a.now()
+	if delay := s.NextCheckAt.Sub(now); delay > 0 {
+		return delay
 	}
-	// A busy lock means no check was made: keep the drawn interval and any pending retry deadline, so a due retry is
-	// tried again after the short busy wait instead of being deferred to a redrawn normal deadline (macrevc-895-1).
-	keptAfter, keptRetry := a.resetAfter, a.retryAt
-	a.resetAfter = 0 // redraw after every check
-	a.retryAt = time.Time{}
-	_, err := a.sync(ctx)
+	retryDue := !a.retryAt.IsZero() && !now.Before(a.retryAt) && a.subscribed != nil && a.subscribed()
+	pendingAt := pendingResetAt(d, s, now)
+	pendingDue := a.testCadence == 0 && !pendingAt.IsZero() && !now.Before(pendingAt)
+	if d != nil && !retryDue && !pendingDue && !publicationSyncDue(d, s, now) && !a.resetNoticeDue(s, now) {
+		return a.untilDue(d, s, now)
+	}
+
+	result, err := a.sync(ctx)
 	if errors.Is(err, store.ErrBusy) {
-		a.resetAfter, a.retryAt = keptAfter, keptRetry
 		return appPublicationBusyRetry
 	}
-	if err == nil {
-		d, _, _ = publication.Load(a.st)
-	}
-	if d != nil {
-		if err != nil && a.subscribed != nil && a.subscribed() {
-			// A failed reset-notice check backs off 10, 20, then 30 minutes.
-			delay := min(a.every()<<min(*failures, 2), resetNoticeMax)
-			*failures++
-			a.retryAt = a.now().Add(delay)
+	now = a.now()
+	if result.Skipped {
+		// Another client can write a later deadline after this pass reads the cache.
+		// Keep the retry and interval until a check actually runs.
+		after, _ := a.st.State()
+		after = publication.StateFor(after, a.base)
+		if delay := after.NextCheckAt.Sub(now); delay > 0 {
 			return delay
-		}
-		*failures = 0
-		if err == nil {
-			if _, after, _ := publication.Load(a.st); true {
-				return a.untilDue(after, a.now())
-			}
 		}
 		return a.every()
 	}
+
+	a.resetAfter = 0 // redraw after every check
+	a.retryAt = time.Time{}
+	if err == nil {
+		d, s, _ = publication.Load(a.st)
+		s = publication.StateFor(s, a.base)
+		if d != nil {
+			*failures = 0
+			return a.untilDue(d, s, now)
+		}
+	} else {
+		s, _ = a.st.State()
+		s = publication.StateFor(s, a.base)
+	}
+	eligibleIn := s.NextCheckAt.Sub(now)
+	if d != nil {
+		if a.subscribed != nil && a.subscribed() {
+			// A failed reset-notice check backs off 10, 20, then 30 minutes.
+			delay := min(a.every()<<min(*failures, 2), resetNoticeMax)
+			*failures++
+			a.retryAt = now.Add(delay)
+			return max(delay, eligibleIn)
+		}
+		*failures = 0
+		return max(a.every(), eligibleIn)
+	}
 	delay := min(appPublicationRetry<<min(*failures, 5), backgroundEvery)
 	*failures++
-	return delay
+	return max(delay, eligibleIn)
 }

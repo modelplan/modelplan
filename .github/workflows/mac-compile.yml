@@ -63,11 +63,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
       seed: ${{ steps.pr.outputs.seed }}
-      pool: ${{ steps.pr.outputs.pool }}
+      pool: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
       run: ${{ steps.plan.outputs.run }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
@@ -116,11 +117,24 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # Owner 2026-12-02: a PR-triggered run uses the compile Macs when one is online and idle, else a hosted macos-15 VM at
+      # once, instead of queueing for a busy pool (scripts/ci-pool/select.mjs). A dispatch keeps its explicit pool; the
+      # 5-minute overflow (mac-compile-overflow.yml) still covers a pick that lost the race for the runner.
+      - id: pick
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LABEL: modelplan-compile
+          OWNER_VALUE: owner
+          CAPACITY: ${{ vars.MAC_CI_COMPILE_CAPACITY || '2' }}
+          FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+        run: node scripts/ci-pool/select.mjs
       - id: plan
         env:
           SHA: ${{ steps.pr.outputs.sha }}
           SEED: ${{ steps.pr.outputs.seed }}
-          POOL: ${{ steps.pr.outputs.pool }}
+          POOL: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
         run: |
           set -eu
           git fetch -q --no-tags --filter=blob:none origin "$SHA"
@@ -143,7 +157,8 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, modelplan-compile]
     # #1220: a hung compile step held the single owner queue for 60 minutes. The cap sits above the longest real
     # successful owner compile (#1289: 49 min 31 s, 11-28), so a valid build is never cut off; a hang ends at 70.
-    timeout-minutes: 70
+    # D578: a cold seed build of every package runs over 70 min (run 47599210398 was cancelled), so seed runs get 180.
+    timeout-minutes: ${{ needs.plan.outputs.seed == 'true' && 180 || 70 }}
     permissions:
       contents: read
     steps:

@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Adapter bar (D540)
+
+Every tool reader in `cli/internal` is held to one bar. The machine-readable state is [levels.json](levels.json); `scripts/tests/adapter-levels.test.mjs` keeps it honest.
+
+## Levels
+
+| Level | Meaning |
+|---|---|
+| L1 | Quota: remaining and reset for the tool's account, through a route that follows the reference app's route for the same data source. |
+| L2 | Usage per model: local usage by model and day, model names resolved (no "unknown" where the record names one). |
+| L3 | Sessions, project and speed: per-session and per-project views and output speed from the same local records. |
+
+A level is **met** when the code exists and Go tests cover it, **partial** when it works with a known hole, **missing** when absent and **n/a** when no reference app has the concept (for example quota for Qwen Code). A tool's **current** level is the highest level reached with every applicable level below it met. Each tool has two targets (D542, 2026-12-03): **v1Target** is what v1 ships with and **postV1Target** is where the tool goes next. v1 focuses on six common tools: Claude Code L3, Codex L3, ZCode L2, Antigravity L2, Kiro L2 and Copilot L2. Every other tool has v1Target equal to its current level, so it is not a v1 gap. A **v1 gap** is a tool whose current level is below its v1Target.
+
+## Evidence
+
+- Tests that use the reference app's fixtures or documented record shapes (the reference app and its pinned commit are in the row).
+- For L2 and L3, one real-log run on a real install, recorded as the `proof` path of that level. **proven** is the highest level whose L2 and L3 levels carry a proof. No row has a proof yet, so build-9 claims for L2 and L3 stay "met" rather than "proven".
+
+## Keeping levels.json current
+
+- A new reader needs a row in the same PR: tool, target, `code` files, per-level evidence (Go test files that exist), the reference app and pin per level, and `lastUpstreamCheck`.
+- Files under `quota/`, `speed/` and `tokenacct/` named like one word (`kimi.go`) are readers unless listed under `notReaders`.
+- Pins come from the reference survey of 2026-12-02 and move with `reference-watch`. Update `lastUpstreamCheck` when you re-read the upstream.
+- The test fails when a reader exists in code without a row, when a path in a row does not exist, or when `current`/`proven` do not follow from the level statuses.

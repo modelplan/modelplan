@@ -713,7 +713,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var verificationRackMask: CGRect? { (rack.panel?.contentView as? CockpitRackView)?.maskedOut }
     /// b7-owner-15: the rack's hidden-region polygon in its flipped view coordinates.
     public var verificationRackMaskOutline: [CGPoint]? { (rack.panel?.contentView as? CockpitRackView)?.maskedOutline }
-    /// D430/D439/D447: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
+    /// D430/D439/D538: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
     public var verificationBoom: (pose: CockpitDockingBoom.Pose?, clampTarget: CGFloat) { (rack.pose, clampTarget()) }
     /// Every ignition change sent to the page, in order.
     public var verificationIgnition: ((Bool) -> Void)?
@@ -1671,7 +1671,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     pluginsWanted = canonical; publishPluginState()
   }
   /// The plugin state, then any held screen request (which needs that state on the page first).
-  private func publishPluginState(force: Bool = false) { publishPlugins(force: force); publishPluginScreen(); publishNews(force: force); publishSeen(force: force) }
+  private func publishPluginState(force: Bool = false) { publishPlugins(force: force); publishPluginScreen(); publishNews(force: force); publishSeen(force: force); publishDetected(force: force) }
   /// D466: the host's shared news clock answers. Sent on load, with each display and whenever an answer changes.
   /// Nil until the app calls `setNews`: a host that never negotiated news sends no `news` message at all.
   private var newsWanted: [CockpitNewsItem]?
@@ -1701,6 +1701,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     send(raw, coalesce: "seen", onRejected: { [weak self] in self?.seenSentValue = nil; return true },
          onFailed: { [weak self] in self?.seenSentValue = nil }, dropped: { [weak self] in self?.seenSentValue = nil })
   }
+  /// b8-owner-55 (D549): the tools this Mac has (the engine's consent facts), for the empty state. Nil until the app sets it.
+  private var detectedWanted: [CockpitDetectedTool]?
+  private var detectedSentValue: [CockpitDetectedTool]?
+  private var detectedIdleWanted = false, detectedIdleSent = false
+  public func setDetectedIdle(_ idle: Bool) { detectedIdleWanted = idle; publishDetected() }
+  public func setDetected(_ tools: [CockpitDetectedTool]) {
+    detectedWanted = Array(tools.prefix(32)); publishDetected()
+  }
+  private func publishDetected(force: Bool = false) {
+    guard let wanted = detectedWanted, (web == nil || web?.superview != nil), bridge.ready, !bridge.blocked, !ending,
+      force || wanted != detectedSentValue || detectedIdleWanted != detectedIdleSent,
+      let raw = try? bridge.detected(wanted, idle: detectedIdleWanted) else { return }
+    detectedSentValue = wanted; detectedIdleSent = detectedIdleWanted
+    send(raw, coalesce: "detected", onRejected: { [weak self] in self?.detectedSentValue = nil; return true },
+         onFailed: { [weak self] in self?.detectedSentValue = nil }, dropped: { [weak self] in self?.detectedSentValue = nil })
+  }
   private func publishPlugins(force: Bool = false) {
     guard (web == nil || web?.superview != nil), let wanted = pluginsWanted, bridge.ready, !bridge.blocked, !ending,
       force || (wanted != pluginsAccepted && wanted != pluginsInFlight),
@@ -1728,7 +1744,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// that was on its way is held again (macrevb-1104-8; opening with `keep` is idempotent).
   private func forgetPluginDelivery() {
     if pluginsInFlight != nil { pluginsInFlight = nil; pluginsAccepted = nil }
-    newsSentValue = nil; seenSentValue = nil
+    newsSentValue = nil; seenSentValue = nil; detectedSentValue = nil
     if let id = pluginScreenInFlight { pluginScreenInFlight = nil; if pluginScreenWanted == nil { pluginScreenWanted = id } }
   }
   /// D124 (macrevb-1104-4, macrev2-1104-6): the host stops sampling the moment the page stops being shown (hidden,
@@ -1956,8 +1972,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
           [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
     if let requested = anchor() {
-      // D447: only the real status item's width counts toward the boom's widest width.
-      if icon == requested { CockpitLaunchRack.statusWidths.observe(icon.width) }
       return icon == requested ? icon : nil
     }
     guard let screen = screens().first(where: { $0.visibleFrame == usable }),
@@ -2115,7 +2129,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
-    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.hullBottomInset ?? 0)
+    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.flameOnlyInset ?? 0)
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif
@@ -2782,7 +2796,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // The lug is part of the canopy frame: drawn at the attach point only while the cockpit is attached at home (or held
     // there while the clamp releases it). A prewarmed (never shown) page has no rack on screen.
     // D378: under a hidden status item the boom hangs from the menu-bar edge anchor at that anchor's own width, so its
-    // left side stays on the notch's right edge (the widest real status width, D447, is for a visible item).
+    // left side stays on the notch's right edge. D538 sets a fixed width for a visible item.
     let icon = (rackExtension > 0 || clampClosure > 0) && shown ? rackIcon() : nil
     rack.update(icon: icon, width: icon != nil && anchor() == nil ? icon?.width : nil, cockpit: window, hidden: hidden, outline: outline, line: line,
                 slide: rackExtension, closure: clampClosure, lugShown: home)

@@ -28,6 +28,14 @@ type State struct {
 	VerifiedAt    time.Time `json:"verifiedAt,omitempty"`    // last time a publication was verified and switched
 	LastAttemptAt time.Time `json:"lastAttemptAt,omitempty"` // last sync attempt, successful or not
 	LastError     string    `json:"lastError,omitempty"`
+	Failures      int       `json:"failures,omitempty"` // consecutive failed syncs; reset on success (drives the backoff)
+
+	// A failed attempt at a source other than Base must not cost Base's verified publication or its own
+	// schedule, so its timing is kept apart here (one source at a time) and applies only to OtherBase.
+	OtherBase        string    `json:"otherBase,omitempty"`
+	OtherAttemptAt   time.Time `json:"otherAttemptAt,omitempty"`
+	OtherNextCheckAt time.Time `json:"otherNextCheckAt,omitempty"`
+	OtherFailures    int       `json:"otherFailures,omitempty"`
 }
 
 type Store struct{ Dir string }

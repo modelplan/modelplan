@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -74,7 +75,13 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	// Stderr is read only to name a rejected --agent-engine flag; it is bounded and never shown.
+	stderr := &kiroStderr{}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderrDone := make(chan struct{})
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -89,6 +96,19 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
+	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
+	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
+	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
+	closedError := func() error {
+		select {
+		case <-stderrDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+		if stderr.rejectedEngineFlag() {
+			return codeError("rpc_error", kiroEngineRejected)
+		}
+		return codeError("closed", "kiro-cli closed")
+	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
 	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
 	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
@@ -98,7 +118,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 			if ctx.Err() != nil {
 				return codeError("timeout", "timed out")
 			}
-			return codeError("closed", "kiro-cli closed")
+			return closedError()
 		}
 		return nil
 	}
@@ -132,7 +152,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if malformed {
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
-		return nil, codeError("closed", "kiro-cli closed")
+		return nil, closedError()
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
 		"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "modelplan", "version": "1"}}}); err != nil {
@@ -147,13 +167,44 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	return wait(2)
 }
 
+const kiroEngineRejected = "Kiro CLI rejected the --agent-engine option"
+
+// kiroStderr keeps the first 4 KiB of the CLI's stderr, under a lock (exec copies it on its own goroutine).
+type kiroStderr struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (s *kiroStderr) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if room := 4096 - len(s.buf); room > 0 {
+		s.buf = append(s.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// rejectedEngineFlag: the CLI said the --agent-engine option itself is not accepted. Anything else it
+// printed stays unnamed.
+func (s *kiroStderr) rejectedEngineFlag() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := strings.ToLower(string(s.buf))
+	if !strings.Contains(m, "agent-engine") {
+		return false
+	}
+	return strings.Contains(m, "unexpected argument") || strings.Contains(m, "unrecognized") || strings.Contains(m, "unknown") || strings.Contains(m, "invalid value") || strings.Contains(m, "not accepted")
+}
+
 // kiroReason keeps recognized fixed remedies and discards all vendor free text.
 func kiroReason(msg string) string {
 	m := strings.ToLower(msg)
 	switch {
 	case strings.Contains(m, "sign in") || strings.Contains(m, "not authenticated") || strings.Contains(m, "login"):
 		return "Kiro CLI is signed out (kiro-cli login)"
-	case strings.Contains(m, "method not found") || strings.Contains(m, "unsupported") || strings.Contains(m, "agent-engine"):
+	case strings.Contains(m, "agent-engine"):
+		return kiroEngineRejected
+	case strings.Contains(m, "method not found") || strings.Contains(m, "unsupported"):
 		return "Kiro CLI is too old for its usage call; update it"
 	}
 	return "other"
@@ -335,6 +386,8 @@ func kiroMessageCode(message string) string {
 		return "not_signed_in"
 	case "Kiro CLI is too old for its usage call; update it":
 		return "schema_changed"
+	case kiroEngineRejected:
+		return "rpc_error"
 	default:
 		return "other"
 	}

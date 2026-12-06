@@ -170,6 +170,8 @@ struct StatusNoticePresentation {
     var resourcePlugin: ResourcePluginHost?
     var cockpitPluginModel: CockpitPluginSettingsModel?
     var cockpitNews: CockpitNewsBridge?
+    /// b8-owner-55: feeds the cockpit the engine's detection list.
+    var cockpitDetection: CockpitDetectionBridge?
     private var prewarmReleased = false
     private var setupScanObserver: UUID?
     /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Widget runs once.
@@ -446,6 +448,12 @@ struct StatusNoticePresentation {
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
+    /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
+    /// (`supported`, `detected` or a detected tool's id), highlighted.
+    public func presentSettingsRow(_ key: String) async {
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
+        scopeConsentEntry.view.revealConnectTarget(key)
+    }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
     /// Build 5 (owner 11-25): resolved by `StatusItemAnchor` from the button window's rect, accepted only once the menu
