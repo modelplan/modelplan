@@ -26,7 +26,7 @@ let nextId = 100;
 const qrun = (path, { conclusion = "success", status = "completed", sha = G } = {}) => {
   const id = nextId++;
   return { id, workflow_id: path, path, name: path.split("/").pop(), status, conclusion, head_sha: sha, check_suite_id: id * 10,
-    head_repository: { full_name: REPO }, head_branch: "gh-readonly-queue/main/pr-7-" + M, event: "merge_group", pull_requests: [], created_at: new Date(T0).toISOString() };
+    head_repository: { full_name: REPO }, head_branch: "gh-readonly-queue/main/pr-7-" + M, event: "merge_group", pull_requests: [], created_at: new Date(T0).toISOString(), jobs: [] };
 };
 const check = (run, name, { conclusion = "success", status = "completed" } = {}) => ({ id: nextId++, name, status, conclusion, check_suite: { id: run.check_suite_id }, started_at: new Date(T0).toISOString() });
 const queue = (over = {}) => R.QUEUE_WORKFLOWS.map((p) => qrun(p, over[p] ?? {}));
@@ -71,7 +71,10 @@ test("ci-ok.yml always reports both checks on pull_request and merge_group, from
   assert.match(on, /^ {2}workflow_run:/m);
   assert.doesNotMatch(on, /paths/, "scope is decided inside the workflows, never by paths:");
   assert.doesNotMatch(text, /^\s+if:/m, "neither job may be skipped");
-  assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n(?: {4}name: .*\n)? {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok-judge", "mac-ok"]);
+  assert.deepEqual([...text.matchAll(/^ {2}([a-z-]+):\n(?: {4}name: .*\n)? {4}runs-on:/gm)].map((m) => m[1]), ["linux-ok-judge", "mac-ok-judge"]);
+  // WP3.2: likewise the only check run named mac-ok is the published one.
+  assert.match(text, /^ {2}mac-ok-judge:\n {4}name: mac-ok judge\n/m);
+  assert.doesNotMatch(text, /^ {4}name: mac-ok\s*$/m);
   // WP3.1: the only check run named linux-ok is the published one; the job computing it carries another name.
   assert.match(text, /^ {2}linux-ok-judge:\n {4}name: linux-ok judge\n/m);
   assert.doesNotMatch(text, /^ {4}name: linux-ok\s*$/m);
@@ -157,8 +160,10 @@ test("a cancelled run or a cancelled job blocks its check only", () => {
   const j = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("checks", "cancelled"), job(FINAL_JOB)] }) });
   assert.equal(j.state, FAILURE);
   assert.match(j.why, /checks cancelled/);
-  // Astra r1 finding 1: a cancelled macOS leg of ci.yml stays visible in linux-ok until mac-ok owns it (WP3.2).
-  const macLeg = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("claude-code-macos", "cancelled"), job("mac-tail / defer"), job(FINAL_JOB)] }) });
+  // WP3.2: a cancelled macOS leg of ci.yml is mac-ok's (Astra r1 finding 1 kept it in linux-ok until now).
+  const macJobs = { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("claude-code-macos", "cancelled"), job("mac-tail / defer"), job(FINAL_JOB)] }) };
+  assert.equal(commit("linux", green, macJobs).state, SUCCESS);
+  const macLeg = commit("mac", green, { ...macJobs, desktopJobs: notNeeded(), desktopRunId: desktopRun(green).id });
   assert.equal(macLeg.state, FAILURE, macLeg.why);
   assert.match(macLeg.why, /claude-code-macos cancelled/);
 });
@@ -210,7 +215,7 @@ test("an out-of-scope PR (docs only, no desktop run) gets both checks green", ()
   // WP3.1: every producer runs on every PR (scope inside the workflow): out of scope = scope job green, tests skipped, result green.
   const runs = producers().map((p) => prun(p));
   assert.equal(judgePr({ cls: "linux", pr, runs, files: docs, jobsByRun: jobsFor(runs) }).state, SUCCESS);
-  const mac = judgePr({ cls: "mac", pr, runs, files: docs });
+  const mac = judgePr({ cls: "mac", pr, runs, jobsByRun: jobsFor(runs), files: docs });
   assert.equal(mac.state, SUCCESS);
 });
 
@@ -222,11 +227,11 @@ test("a PR without its ci.yml run is pending for linux-ok; files not read is pen
 test("a native PR needs a green mac-compile for mac-ok; a failed one or a failed desktop run blocks", () => {
   const native = [{ filename: "desktop/native/App/A.swift" }];
   const runs = [prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW)];
-  assert.equal(judgePr({ cls: "mac", pr, runs, files: native }).state, PENDING);
-  assert.equal(judgePr({ cls: "mac", pr, runs, files: native, statuses: [{ context: "mac-compile", state: "success" }] }).state, SUCCESS);
-  assert.equal(judgePr({ cls: "mac", pr, runs, files: native, statuses: [{ context: "mac-compile", state: "failure" }] }).state, FAILURE);
+  assert.equal(judgePr({ cls: "mac", pr, runs, jobsByRun: jobsFor(runs), files: native }).state, PENDING);
+  assert.equal(judgePr({ cls: "mac", pr, runs, jobsByRun: jobsFor(runs), files: native, statuses: [{ context: "mac-compile", state: "success" }] }).state, SUCCESS);
+  assert.equal(judgePr({ cls: "mac", pr, runs, jobsByRun: jobsFor(runs), files: native, statuses: [{ context: "mac-compile", state: "failure" }] }).state, FAILURE);
   const red = [prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW, "cancelled")];
-  assert.equal(judgePr({ cls: "mac", pr, runs: red, files: native, statuses: [{ context: "mac-compile", state: "success" }] }).state, FAILURE);
+  assert.equal(judgePr({ cls: "mac", pr, runs: red, jobsByRun: jobsFor(red), files: native, statuses: [{ context: "mac-compile", state: "success" }] }).state, FAILURE);
   const linuxRed = [...producers().map((p) => prun(p)), prun(R.DESKTOP_WORKFLOW, "cancelled")];
   assert.equal(judgePr({ cls: "linux", pr, runs: linuxRed, files: native, jobsByRun: jobsFor(linuxRed) }).state, SUCCESS, "desktop.yml is mac-ok's");
 });
@@ -234,7 +239,7 @@ test("a native PR needs a green mac-compile for mac-ok; a failed one or a failed
 test("a PR GUI dispatch run at the head is not judged as the PR's desktop run (as in the gate)", () => {
   const gui = prun(R.DESKTOP_WORKFLOW, "failure", { event: "workflow_dispatch", display_title: "desktop PR GUI #7 @ " + H, pull_requests: [] });
   const runs = [prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW), gui];
-  assert.equal(judgePr({ cls: "mac", pr, runs, files: docs }).state, SUCCESS);
+  assert.equal(judgePr({ cls: "mac", pr, runs, jobsByRun: jobsFor(runs), files: docs }).state, SUCCESS);
 });
 
 // ---- verdict records and the shadow comparison ----
@@ -373,7 +378,7 @@ test("macrevc-1488-1: a lower queue entry finishing last refreshes the groups ab
   const lower = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q1), event: "merge_group" } }, routes, { repoDir: work });
   // Astra r1 finding 3: it writes only its own commit's linux-ok and hands the group above off, to be judged under that group's key
   assert.deepEqual([...new Set(lower.heads)], [q1], lower.out);
-  assert.deepEqual(lower.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2 } }], lower.out);
+  assert.deepEqual(lower.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2, check: "linux-ok" } }], lower.out);
   // The group on top has nothing below to refresh.
   const upper = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q2), event: "merge_group" } }, routes, { repoDir: work });
   assert.deepEqual(upper.heads, [q2], upper.out);
@@ -395,7 +400,7 @@ test("AUD-03: a workflow_dispatch with group_sha judges and publishes that group
   const routes = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
   const d = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: q1, pr: "" } }, routes, { repoDir: work });
   assert.deepEqual([...new Set(d.heads)], [q1], d.out);
-  assert.deepEqual(d.dispatched.map((x) => x.inputs), [{ group_sha: q2, sha: q2 }], d.out);
+  assert.deepEqual(d.dispatched.map((x) => x.inputs), [{ group_sha: q2, sha: q2, check: "linux-ok" }], d.out);
   const none = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: "", pr: "" } }, routes, { repoDir: work });
   assert.deepEqual(none.published, []);
   assert.match(none.out, /judges nothing/);
@@ -410,13 +415,18 @@ test("macrevc-1488-2: a mac-compile completion refreshes the exact current PR he
   const wr = (title) => ({ workflow_run: { name: "mac-compile", event: "workflow_run", display_title: title, head_sha: M, head_branch: "main", pull_requests: [] } });
   const files = { "/pulls/7/files": { body: [] } };
   const bySha = runCiOk("mac-ok", "workflow_run", wr("mac-compile " + H), { ...files, ["/commits/" + H + "/pulls"]: { body: [pr(H)] } });
-  assert.deepEqual(bySha.heads, [H], bySha.out);
+  // WP3.2: the run is keyed to mac-compile's own commit, so the PR head is handed off to a run keyed to it
+  const hand = [{ ref: "main", inputs: { pr: "7", sha: H, check: "mac-ok" } }];
+  assert.deepEqual([bySha.heads, bySha.dispatched], [[], hand], bySha.out);
   const byPr = runCiOk("mac-ok", "workflow_run", wr("mac-compile PR #7 @ " + H), { ...files, "/pulls/7": { body: pr(H) } });
-  assert.deepEqual(byPr.heads, [H], byPr.out);
+  assert.deepEqual([byPr.heads, byPr.dispatched], [[], hand], byPr.out);
   const stale = runCiOk("mac-ok", "workflow_run", wr("mac-compile PR #7 @ " + OLD), { ...files, "/pulls/7": { body: pr(H) } });
-  assert.deepEqual(stale.heads, [], stale.out);
+  assert.deepEqual([stale.heads, stale.dispatched], [[], []], stale.out);
   const none = runCiOk("mac-ok", "workflow_run", wr("mac-compile " + OLD), { ["/commits/" + OLD + "/pulls"]: { body: [pr(H)] } });
-  assert.deepEqual(none.heads, [], none.out);
+  assert.deepEqual([none.heads, none.dispatched], [[], []], none.out);
+  // the hand-off itself (key H) publishes mac-ok on the PR head
+  const handed = runCiOk("mac-ok", "workflow_dispatch", { inputs: hand[0].inputs }, { ...files, "/pulls/7": { body: pr(H) } });
+  assert.deepEqual(handed.heads, [H], handed.out);
 });
 
 test("macrevc-1488-3: a read error on a later completion never publishes a pending verdict over the recorded one", () => {
@@ -618,9 +628,9 @@ test("WP3.1 canary: linux-ok believes only the result job; a cancelled or omitte
   const first = { run_attempt: 1, conclusion: "failure", updated_at: new Date(NOW - 60000).toISOString() };
   assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], first).state, PENDING);
   assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], { conclusion: "failure" }).state, FAILURE);
-  // Astra r1 finding 1: until WP3.2 gives the macOS legs of ci.yml to mac-ok, a failed claude-code-macos fails linux-ok (it did before WP3.1)
+  // WP3.2: the macOS legs of ci.yml are mac-ok's (judgeMixedMac); a failed claude-code-macos leaves linux-ok's producer verdict green
   const ciSpec = TABLE.producers[R.ANCHOR_WORKFLOW];
-  assert.equal(judgeProducerRun(prodRun(R.ANCHOR_WORKFLOW, { conclusion: "failure" }), [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer"), job("claude-code-macos", "failure"), job(FINAL_JOB)], ciSpec, { now: NOW }).state, FAILURE);
+  assert.equal(judgeProducerRun(prodRun(R.ANCHOR_WORKFLOW, { conclusion: "failure" }), [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer"), job("claude-code-macos", "failure"), job(FINAL_JOB)], ciSpec, { now: NOW }).state, SUCCESS);
 });
 
 test("WP3.1 canary: a group cannot turn green with a cancelled or missing producer run, and fails on a consumer's red result", () => {
@@ -724,17 +734,18 @@ test("WP3.1: linux-ok is one check run per commit: created once, then updated in
   // pull_request and merge_group evaluations publish too (the job is "linux-ok judge", never a second "linux-ok")
   const onPr = runCiOk("linux-ok", "pull_request", { pull_request: prBody }, { "/pulls/7": { body: prBody } });
   assert.equal(onPr.published.length, 1, onPr.out);
-  // mac-ok is unchanged here (WP3.2)
+  // WP3.2: mac-ok is likewise one check run per commit, published on pull_request too
   const mac = runCiOk("mac-ok", "pull_request", { pull_request: prBody }, { "/pulls/7/files": { body: [] } });
-  assert.deepEqual(mac.published, [], mac.out);
+  assert.deepEqual(mac.published.map((p) => [p.method, p.path, p.body.name, p.body.head_sha]), [["POST", "/check-runs", "mac-ok", H]], mac.out);
+  const macAgain = runCiOk("mac-ok", "pull_request", { pull_request: prBody }, { "/pulls/7/files": { body: [] }, ["/commits/" + H + "/check-runs"]: { body: { check_runs: [{ id: 52, name: "mac-ok", app: { slug: "github-actions" } }] } } });
+  assert.deepEqual(macAgain.published.map((p) => [p.method, p.path]), [["PATCH", "/check-runs/52"]], macAgain.out);
 });
 
 
 // ---- Astra r1 on #1516 (bec5d035): four blockers, one test block each ----
 
-// Finding 1: ci.yml and repo-checks.yml are Linux-class workflows with macOS legs. mac-ok does not read them (WP3.2 moves those legs
-// to it with the shared cover reader, AUD-03), so until then linux-ok keeps them, as it did before WP3.1. Both cases go through
-// both judges (linux-ok and mac-ok) at both entry points (merge-queue commit and PR head): the pair is never green.
+// Finding 1: ci.yml and repo-checks.yml are Linux-class workflows with macOS legs. WP3.2 gives those legs to mac-ok (judgeMixedMac).
+// Both cases go through both judges (linux-ok and mac-ok) at both entry points (merge-queue commit and PR head): the pair is never green.
 test("Astra r1 finding 1: a failed claude-code-macos (ci.yml) or notices-macos (repo-checks.yml) never leaves both checks green", () => {
   const cases = [
     [R.ANCHOR_WORKFLOW, "claude-code-macos", [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer")]],
@@ -748,27 +759,28 @@ test("Astra r1 finding 1: a failed claude-code-macos (ci.yml) or notices-macos (
       const jobsByRun = jobsFor(runs, { [path]: jobs });
       const linux = commit("linux", runs, { jobsByRun });
       const mac = commit("mac", runs, { jobsByRun, desktopJobs: notNeeded(), desktopRunId: desktopRun(runs).id });
-      assert.equal(linux.state, FAILURE, path + " " + leg + " " + bad + ": " + linux.why);
-      assert.match(linux.why, new RegExp(leg + " " + bad));
+      assert.equal(mac.state, FAILURE, path + " " + leg + " " + bad + ": " + mac.why);
+      assert.match(mac.why, new RegExp(leg + " " + bad));
       assert.ok(!(linux.state === SUCCESS && mac.state === SUCCESS), "group: both green with a red " + leg);
       // PR head
       const prRuns = producers().map((p) => prun(p, p === path ? (bad === "timed_out" ? "failure" : bad) : "success", { run_attempt: 2 }));
       const prJobs = jobsFor(prRuns, { [path]: jobs });
       const pl = judgePr({ cls: "linux", pr, runs: prRuns, files: docs, jobsByRun: prJobs });
-      const pm = judgePr({ cls: "mac", pr, runs: prRuns, files: docs, jobsByRun: prJobs });
-      assert.equal(pl.state, FAILURE, "PR " + leg + " " + bad + ": " + pl.why);
+      const pm = judgePr({ cls: "mac", pr, runs: prRuns, jobsByRun: jobsFor(prRuns), files: docs, jobsByRun: prJobs });
+      assert.equal(pm.state, FAILURE, "PR " + leg + " " + bad + ": " + pm.why);
       assert.ok(!(pl.state === SUCCESS && pm.state === SUCCESS), "PR: both green with a red " + leg);
     }
     // a running macOS leg keeps linux-ok pending (never green before it ends); a skipped one (out of the mac scope) is fine
+    const mac = (rs, jobs) => commit("mac", rs, { jobsByRun: jobsFor(rs, { [path]: jobs }), desktopJobs: notNeeded(), desktopRunId: desktopRun(rs).id });
     const runs = queue({ [path]: { status: "in_progress", conclusion: null } });
-    assert.equal(commit("linux", runs, { jobsByRun: jobsFor(runs, { [path]: [...rest, running(leg), job(FINAL_JOB)] }) }).state, PENDING);
+    assert.equal(mac(runs, [...rest, running(leg), job(FINAL_JOB)]).state, PENDING);
     const done = queue();
-    assert.equal(commit("linux", done, { jobsByRun: jobsFor(done, { [path]: [...rest, job(leg, "skipped"), job(FINAL_JOB)] }) }).state, SUCCESS);
+    assert.equal(mac(done, [...rest, job(leg, "skipped"), job(FINAL_JOB)]).state, SUCCESS);
     // a first-attempt failure of the leg stays pending while rerun-once may retry it, as for any Linux job
     const first = queue({ [path]: { conclusion: "failure" } });
     first.find((r) => r.path === path).run_attempt = 1;
     first.find((r) => r.path === path).updated_at = new Date(NOW - 60000).toISOString();
-    assert.equal(commit("linux", first, { jobsByRun: jobsFor(first, { [path]: [...rest, job(leg, "failure"), job(FINAL_JOB)] }) }).state, PENDING);
+    assert.equal(mac(first, [...rest, job(leg, "failure"), job(FINAL_JOB)]).state, PENDING);
   }
 });
 
@@ -806,7 +818,10 @@ test("Astra r1 finding 3: ci-ok.yml serialises linux-ok by the SHA it writes; th
   assert.match(CI_OK_TEXT, /^ {6}sha:\n {8}description: .+\n {8}type: string\n {8}default: ""$/m, "workflow_dispatch takes the hand-off input sha");
   const judgeJob = jobBlock(CI_OK_TEXT, "linux-ok-judge");
   assert.match(judgeJob, /^ {6}actions: write$/m, "the judge job may dispatch the hand-off");
-  assert.doesNotMatch(jobBlock(CI_OK_TEXT, "mac-ok"), /actions: write/);
+  // WP3.2: mac-ok judge is serialised the same way, under its own prefix, and may hand off too
+  assert.ok(CI_OK_TEXT.includes("      group: ci-ok-mac-$" + "{{ " + KEY_EXPR + " || github.run_id }}\n      cancel-in-progress: false"), "mac-ok judge: same key expression");
+  assert.match(jobBlock(CI_OK_TEXT, "mac-ok-judge"), /^ {6}actions: write$/m);
+  assert.equal((CI_OK_TEXT.match(/^ {10}CI_OK_SHA: /gm) ?? []).length, 2, "both jobs get CI_OK_SHA");
 });
 
 test("Astra r1 finding 3: overlapping ancestor and descendant events leave exactly one linux-ok on the descendant, with the current verdict", () => {
@@ -832,7 +847,7 @@ test("Astra r1 finding 3: overlapping ancestor and descendant events leave exact
   // 2. The ancestor's completion (key q1) overlaps it. It writes only q1 and hands q2 off; it never writes q2 under key q1.
   const b = runCiOk("linux-ok", "workflow_run", wr(q1), red, { repoDir: work, store });
   assert.deepEqual(b.heads, [q1], b.out);
-  assert.deepEqual(b.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2 } }], b.out);
+  assert.deepEqual(b.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2, check: "linux-ok" } }], b.out);
   // 3. The hand-off runs under key q2 (serialised with q2's own evaluations) and judges q2 alone, from fresh reads.
   const c = runCiOk("linux-ok", "workflow_dispatch", { inputs: b.dispatched[0].inputs }, red, { repoDir: work, store });
   assert.deepEqual(c.published.map((p) => [p.method, p.key]), [["PATCH", q2]], c.out);
@@ -852,11 +867,11 @@ test("Astra r1 finding 3: overlapping ancestor and descendant events leave exact
   assert.deepEqual([moved.published, moved.dispatched], [[], []], moved.out);
   const same = runCiOk("linux-ok", "workflow_dispatch", { inputs: { pr: "7", sha: H, group_sha: "" } }, { "/pulls/7": { body: prBody } });
   assert.deepEqual(same.heads, [H], same.out);
-  const macHand = runCiOk("mac-ok", "workflow_dispatch", { inputs: { group_sha: q2, sha: q2 } }, red, { repoDir: work });
+  const macHand = runCiOk("mac-ok", "workflow_dispatch", { inputs: { group_sha: q2, sha: q2, check: "linux-ok" } }, red, { repoDir: work });
   assert.deepEqual([macHand.published, macHand.dispatched], [[], []], macHand.out);
   // The retry wake's PR dispatch (pr only: no key) hands the PR head off to its own key instead of writing it.
   const wake = runCiOk("linux-ok", "workflow_dispatch", { inputs: { pr: "7", group_sha: "" } }, { "/pulls/7": { body: prBody } });
-  assert.deepEqual([wake.published, wake.dispatched], [[], [{ ref: "main", inputs: { pr: "7", sha: H } }]], wake.out);
+  assert.deepEqual([wake.published, wake.dispatched], [[], [{ ref: "main", inputs: { pr: "7", sha: H, check: "linux-ok" } }]], wake.out);
   // A mac-compile completion does not change linux-ok, so linux-ok neither writes nor hands off for it.
   const mc = runCiOk("linux-ok", "workflow_run", { workflow_run: { name: "mac-compile", event: "workflow_run", display_title: "mac-compile " + H, head_sha: M, head_branch: "main", pull_requests: [] } }, { ["/commits/" + H + "/pulls"]: { body: [prBody] } });
   assert.deepEqual([mc.published, mc.dispatched], [[], []], mc.out);

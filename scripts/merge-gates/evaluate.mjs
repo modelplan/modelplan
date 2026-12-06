@@ -16,9 +16,10 @@ import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
+import { readGuiCover as sharedGuiCover, readMacCovers as sharedMacCovers } from "./mac-cover.mjs";
 import { readCodex } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { SUCCESS, latestRuns, CONTEXT, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -153,55 +154,20 @@ async function readPrGuiJobs(pr, runs) {
   } catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
 }
 
-// D488: a group whose gui-defer job says a later group's GUI leg covers it names that run in a notice annotation
-// (GUI_COVER_TITLE). Read the run and its jobs, and prove with git that its commit contains this group commit; the rules
-// (guiCoverState) check the rest. Anything unreadable returns null, which never passes.
-async function readGuiCover(groupSha, jobs) {
-  const job = (jobs ?? []).find((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success");
-  if (!job) return null;
-  try {
-    const notes = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter((a) => a.title === GUI_COVER_TITLE && a.annotation_level === "notice");
-    const record = notes.length === 1 ? parseCoverRecord(notes[0].message) : null;
-    if (!record) return log({ group: groupSha, guiCover: `no single valid ${GUI_COVER_TITLE} record` }), null;
-    // D576: the run first, so its jobs are read for the attempt it names (a completed attempt's list is read once per process).
-    const run = await gh.get(`/actions/runs/${record.runId}`);
-    const runJobs = await gh.runJobs(run);
-    const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
-    log({ group: groupSha, guiCover: record.runId, coverSha: run.head_sha, contains });
-    return { record, run, jobs: runJobs, contains };
-  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: groupSha, guiCover: `unreadable: ${String(e).slice(0, 120)}` }); return null; }
-}
-
-// D547: a queue run of a MAC_TAIL_WORKFLOWS workflow whose mac-tail job says a later group covers its macOS legs. Read the jobs
-// of every such run (unreadable ones are marked, which keeps the group pending), and for each deferred one find a later
-// merge_group run of the same workflow that contains this group commit and ran its macOS legs green (rules.mjs macCoverState).
-async function readMacCovers(sha, queueRuns) {
-  for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
-    const workflow = String(r.path ?? "").split("@")[0];
-    if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
-    if (!Array.isArray(r.jobs)) {
-      try { r.jobs = await gh.runJobs(r); }
-      catch (e) { if (e instanceof RateLimitError) throw e; r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
-    }
-    if (!macCovered(r.jobs)) continue;
-    r.macCover = await readMacCover(sha, r, workflow);
-  }
-}
-async function readMacCover(sha, run, workflow) {
-  try {
-    const runs = await gh.all(`/actions/workflows/${workflow.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
-    for (const c of runs) {
-      if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
-      if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
-      const jobs = await gh.runJobs(c);
-      if (macCoverRunState(c, jobs, workflow).state !== SUCCESS) continue;
-      log({ group: sha, macCover: c.id, workflow });
-      return { run: c, jobs, contains: true };
-    }
-    log({ group: sha, macCover: `no covering run of ${workflow}` });
-  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, macCover: `unreadable: ${String(e).slice(0, 120)}` }); }
-  return null;
-}
+// WP3.2 (AUD-03): the D488 GUI cover and the D547 macOS covers are read by the shared reader (mac-cover.mjs), the same code ci-ok
+// mac-ok uses, and judged by the same rules.mjs verdicts. Anything unreadable is null (never passes) or marks the run pending.
+const coverDeps = () => ({
+  repo,
+  runJobs: (r) => gh.runJobs(r),
+  mergeGroupRuns: (file) => gh.all(`/actions/workflows/${file}/runs?event=merge_group`, "workflow_runs", 100),
+  contains: async (groupSha, coverSha) => G.ensure(cwd, coverSha) && G.isAncestor(cwd, groupSha, coverSha),
+  annotations: (id) => gh.all(`/check-runs/${id}/annotations`, null, 100),
+  getRun: (id) => gh.get(`/actions/runs/${id}`),
+  log,
+  rethrow: (e) => e instanceof RateLimitError,
+});
+const readGuiCover = (groupSha, jobs) => sharedGuiCover(groupSha, jobs, coverDeps());
+const readMacCovers = (sha, queueRuns) => sharedMacCovers(sha, queueRuns, coverDeps());
 
 // D489: the visual job of the latest green U11 cockpit run in scope and its annotations (visual.mjs reads the records).
 // A run that is not green returns only the run (ciState decides it); an unreadable job list or annotation list leaves

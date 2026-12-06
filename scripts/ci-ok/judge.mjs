@@ -16,12 +16,16 @@
 // its jobs the in-workflow scope expected; linux-ok believes that job only, re-checks that no other Linux job of the run
 // failed or was cancelled, and re-verifies every merge-group claim to reuse the PR head's result (same tree, base contained,
 // and the PR head's own result green). A missing producer run, a result job that has not finished, and an unverified reuse
-// are pending. The macOS legs of ci.yml and repo-checks.yml (checks.json producers.mac) are not in the result job's needs, but
-// linux-ok still judges them directly, as it did before WP3.1, until WP3.2 gives them to mac-ok with the shared cover reader
-// (AUD-03): mac-ok does not read those two workflows at all, so without this a failed leg would be seen by neither check.
+// are pending. The macOS legs of ci.yml and repo-checks.yml (checks.json producers.mac) are not in the result job's needs.
+//
+// WP3.2 (merge-pipeline-v2, Mac result): mac-ok owns every macOS leg. It judges the Mac-class workflows as before, the macOS legs
+// of the mixed producers ci.yml and repo-checks.yml (judgeMixedMac: failed or cancelled fails, running is pending), every D547
+// deferral through the shared cover reader (scripts/merge-gates/mac-cover.mjs) and rules.mjs macCoversState, and last the
+// desktop GUI leg with its D488 cover (guiLegState). modelplan-gates reads and judges the same evidence with the same code
+// (AUD-03), so both block the same combined SHA. A cover still running is pending (pending deferral), never green.
 import { readFileSync } from "node:fs";
 import {
-  ANCHOR_WORKFLOW, COMPILE_CONTEXT, CONTEXT, DATA_SYNC, FAILURE, FILE_LIST_LIMIT, PENDING, QUEUE_WORKFLOWS, QUEUED_WAIT_MS, REPO,
+  MAC_TAIL_WORKFLOWS, macCoversState, ANCHOR_WORKFLOW, COMPILE_CONTEXT, CONTEXT, DATA_SYNC, FAILURE, FILE_LIST_LIMIT, PENDING, QUEUE_WORKFLOWS, QUEUED_WAIT_MS, REPO,
   SUCCESS, ciState, dataSyncRunId, groupTimeout, guiLegState, isPrGuiRun, latestRuns, needsCompile, prPaths, prRunScope, queueCheckState,
   queueRunScope, rerunPending,
 } from "../merge-gates/rules.mjs";
@@ -57,8 +61,7 @@ export function producerSpec(path, table = TABLE) {
   return p.startsWith(".github/") && Object.hasOwn(table.producers ?? {}, p) ? table.producers[p] : null;
 }
 export const producers = (table = TABLE) => Object.keys(table.producers ?? {}).filter((p) => p.startsWith(".github/"));
-// A macOS leg (or its tail plumbing) of a producing workflow. Outside the result job's needs; WP3.2 moves it to mac-ok. Until
-// then linux-ok judges it like any other job of the run (a failure fails, a running leg keeps it pending), and says so.
+// A macOS leg (or its tail plumbing) of a producing workflow: outside the result job's needs, judged by mac-ok (WP3.2).
 export const isMacJob = (spec, name) => (spec?.mac ?? []).some((m) => name === m || String(name ?? "").startsWith(m + " / "));
 // Whether the run's scope job recorded a merge-group reuse of the PR head's result (a claim linux-ok re-verifies).
 export function claimsReuse(jobs, spec) {
@@ -67,9 +70,9 @@ export function claimsReuse(jobs, spec) {
 }
 
 // One producing workflow's run (the newest for its workflow) and its jobs (GET /actions/runs/{id}/jobs?filter=latest; null =
-// not read). -> {state, why, reuse}. The final job decides; any other job of the run that ended failed or cancelled also fails
-// it (a job left out of the final job's needs cannot hide, the macOS legs included until WP3.2); a job still running after the
-// final job keeps it pending.
+// not read). -> {state, why, reuse}. The final job decides; any other Linux job of the run that ended failed or cancelled also
+// fails it (a job left out of the final job's needs cannot hide); a Linux job still running after the final job keeps it
+// pending. The macOS legs are mac-ok's (judgeMixedMac).
 // A first-attempt failure stays pending while rerun-once may still retry it (WP7), as in the gate's ciState.
 export function judgeProducerRun(run, jobs, spec, { now = Date.now() } = {}) {
   const name = run?.name ?? wfPath(run);
@@ -79,8 +82,8 @@ export function judgeProducerRun(run, jobs, spec, { now = Date.now() } = {}) {
   const retry = () => run.run_attempt === 1 && (run.status !== "completed" || rerunPending(run, now));
   const finals = jobs.filter((j) => j.name === FINAL_JOB);
   if (finals.length > 1) return { state: FAILURE, why: name + ": more than one " + FINAL_JOB + " job" };
-  const others = jobs.filter((j) => j.name !== FINAL_JOB);
-  const label = (j) => j.name + " " + j.conclusion + (isMacJob(spec, j.name) ? " (macOS leg)" : "");
+  const others = jobs.filter((j) => j.name !== FINAL_JOB && !isMacJob(spec, j.name));
+  const label = (j) => j.name + " " + j.conclusion;
   const bad = others.filter((j) => j.status === "completed" && BAD_JOB.has(j.conclusion));
   const final = finals[0];
   if (bad.length) {
@@ -141,9 +144,45 @@ export function judgeLinux({ runs = [], jobsByRun = {}, statuses = [], required 
 }
 // The producer runs at a commit whose jobs linux-ok must read (the newest run per workflow, in scope).
 export const producerRuns = (runs, scope, table = TABLE) => latestRuns((runs ?? []).filter(ofClass("linux", table)), scope).filter((r) => producerSpec(r, table));
-// Astra r1 finding 2: the jobs linux-ok read for each producer run (GET .../jobs, read after the Checks API, so the fresher record),
-// each carrying its run id, for the timeout rule (rules.mjs groupTimeout matches them to their run by run_id).
-export const jobsWithRun = (jobsByRun) => Object.entries(jobsByRun ?? {}).flatMap(([id, jobs]) => (Array.isArray(jobs) ? jobs : []).map((j) => ({ ...j, run_id: j.run_id ?? Number(id) })));
+// Astra r1 finding 2: the jobs read for each run (GET .../jobs, read after the Checks API, so the fresher record), each carrying
+// its run id, for the timeout rule (rules.mjs groupTimeout matches them to their run by run_id). keep(runId, job) filters.
+export const jobsWithRun = (jobsByRun, keep = () => true) => Object.entries(jobsByRun ?? {}).flatMap(([id, jobs]) => (Array.isArray(jobs) ? jobs : [])
+  .map((j) => ({ ...j, run_id: j.run_id ?? Number(id) })).filter((j) => keep(j.run_id, j)));
+// The macOS leg of a producer run's check run or job (by suite or run id): mac-ok's, kept out of linux-ok's timeout rule and
+// counted in mac-ok's.
+const macLegOf = (runs, table) => {
+  const bySuite = new Map(), byRun = new Map();
+  for (const r of runs) { const spec = producerSpec(r, table); if (spec?.mac?.length) { bySuite.set(r.check_suite_id, spec); byRun.set(r.id, spec); } }
+  return {
+    check: (c) => bySuite.has(c.check_suite?.id) && isMacJob(bySuite.get(c.check_suite?.id), c.name),
+    job: (runId, j) => byRun.has(runId) && isMacJob(byRun.get(runId), j.name),
+    mixedSuite: (c) => bySuite.has(c.check_suite?.id),
+  };
+};
+
+// WP3.2: the macOS legs of the mixed producers (ci.yml: mac-tail, claude-code-macos; repo-checks.yml: mac-tail, notices-macos), as
+// mac-ok judges them. runs: the newest run of each mixed producer, with .jobs (null = not read). A failed or cancelled leg fails
+// (a first-attempt failure stays pending while rerun-once may retry it); a run still going or a leg still running is pending; a
+// leg skipped by design (pull requests, a group outside the mac scope, a recorded deferral) is fine: macCoversState checks the
+// deferral's cover.
+export function judgeMixedMac(runs, { now = Date.now(), table = TABLE } = {}) {
+  const waiting = [];
+  for (const r of runs) {
+    const spec = producerSpec(r, table), name = r.name ?? wfPath(r);
+    if (!spec?.mac?.length) continue;
+    if (r.jobsUnreadable || !Array.isArray(r.jobs)) { waiting.push(name + ": jobs not read"); continue; }
+    const legs = r.jobs.filter((j) => isMacJob(spec, j.name));
+    const bad = legs.filter((j) => j.status === "completed" && BAD_JOB.has(j.conclusion));
+    if (bad.length) {
+      const retry = r.run_attempt === 1 && (r.status !== "completed" || rerunPending(r, now)) && !bad.some((j) => j.conclusion === "cancelled");
+      const why = name + ": " + bad.map((j) => j.name + " " + j.conclusion).join(", ");
+      if (retry) { waiting.push(why + " (first attempt; one automatic retry may follow)"); continue; }
+      return { state: FAILURE, why: "failed: " + why };
+    }
+    if (r.status !== "completed" || legs.some((j) => j.status !== "completed")) waiting.push("running: " + name + " (macOS legs)");
+  }
+  return waiting.length ? { state: PENDING, why: waiting.join("; ") } : { state: SUCCESS, why: "macOS legs of mixed workflows green" };
+}
 
 // ---- Pull request head ----
 // pr: the pull request (number, user, head {sha, ref}, base {repo}); runs: every workflow run at the head; statuses: the
@@ -161,7 +200,10 @@ export function judgePr({ cls, pr, runs, statuses = [], files = null, jobsByRun 
   const hosted = !!files && !touchesWorkflows(paths) && files.length < FILE_LIST_LIMIT;
   const required = [];
   const own = statusesOf(cls, statuses, table);
-  const ci = ciState((runs ?? []).filter((r) => !isPrGuiRun(r)).filter(ofClass(cls, table)), own, { required, scope: prRunScope(pr), hosted });
+  let ci = ciState((runs ?? []).filter((r) => !isPrGuiRun(r)).filter(ofClass(cls, table)), own, { required, scope: prRunScope(pr), hosted });
+  // WP3.2: the macOS legs of the mixed producers (never run on a pull request today; judged anyway, so a change there cannot hide).
+  if (ci.state === SUCCESS) ci = judgeMixedMac(latestRuns((runs ?? []).filter((r) => classOf(r, table) !== "mac" && producerSpec(r, table)?.mac?.length), prRunScope(pr))
+    .map((r) => (Array.isArray(jobsByRun[r.id]) ? { ...r, jobs: jobsByRun[r.id] } : r)), { now, table });
   if (ci.state !== SUCCESS) return ci;
   if (!files) return { state: PENDING, why: "changed files not read" };
   // Owner D374 as in the gate: a native head needs a green mac-compile status at this head.
@@ -180,9 +222,10 @@ export function judgeCommit({ cls, sha, queueRuns = [], queueStatuses = [], queu
   if (cls === "linux") {
     const ci = judgeLinux({ runs, jobsByRun, statuses: queueStatuses, required, scope, reused, now, table });
     if (ci.state !== PENDING) return ci;
-    // All check runs and the fresh Jobs records of every producer run, macOS legs included: linux-ok waits for those legs until
-    // WP3.2 (finding 1), so their caps apply here too; a stale queued Checks record of a picked-up job never fires (finding 2).
-    const fired = groupTimeout(runs, queueCheckRuns, repo, now, jobsWithRun(jobsByRun));
+    // The Linux check runs and the fresh Jobs records of every producer run (finding 2: a stale queued Checks record of a picked-up
+    // job never fires); the macOS legs' caps are mac-ok's (WP3.2).
+    const leg = macLegOf(runs, table);
+    const fired = groupTimeout(runs, queueCheckRuns.filter((c) => !leg.check(c)), repo, now, jobsWithRun(jobsByRun, (id, j) => !leg.job(id, j)));
     if (fired) return { state: FAILURE, why: "timed out (" + fired + "); " + ci.why };
     const starts = runs.filter(scope).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
     if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS)
@@ -192,16 +235,32 @@ export function judgeCommit({ cls, sha, queueRuns = [], queueStatuses = [], queu
   // Stricter: a required workflow's run that ran no job at all is an unexpected skip, not a pass.
   const skipped = latestRuns(runs, scope).filter((r) => required.includes(wfPath(r)) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion));
   if (skipped.length) return { state: FAILURE, why: "required run skipped: " + skipped.map((r) => r.name).join(", ") };
+  // WP3.2: every run of the commit with its jobs (queueRuns as the shared reader annotated them, or jobsByRun), and the newest run
+  // of each mixed producer, whose macOS legs mac-ok owns.
+  const all = queueRuns.map((r) => (Array.isArray(jobsByRun[r.id]) ? { ...r, jobs: jobsByRun[r.id] } : r));
+  const mixed = latestRuns(all, scope).filter((r) => classOf(r, table) !== "mac" && producerSpec(r, table)?.mac?.length);
   let ci = ciState(runs, statusesOf(cls, queueStatuses, table), { required, scope, hosted: false });
   if (ci.state === SUCCESS) ci = queueCheckState(runs, queueCheckRuns, repo, { hosted: false });
-  if (ci.state === SUCCESS && cls === "mac") {
+  if (ci.state === SUCCESS) ci = judgeMixedMac(mixed, { now, table });
+  if (ci.state === SUCCESS) {
+    // AUD-03: every D547 deferral of this commit, through the shared reader's annotations and the gate's own verdict. A
+    // MAC_TAIL_WORKFLOWS run whose jobs were not read cannot be checked for a deferral: pending, never green.
+    const unread = latestRuns(all, scope).filter((r) => MAC_TAIL_WORKFLOWS.includes(wfPath(r)) && !Array.isArray(r.jobs) && !r.jobsUnreadable);
+    ci = unread.length ? { state: PENDING, why: unread.map((r) => r.name).join(", ") + ": jobs not read" } : macCoversState(all, { groupSha: sha, repo, now });
+  }
+  if (ci.state === SUCCESS) {
+    // The desktop GUI leg last. guiLegState reads "not read" as success; here a desktop run without its job list is pending.
     const desktop = latestRuns(runs, scope).find((r) => wfPath(r) === ".github/workflows/desktop.yml");
-    // guiLegState reads "not read" as success; here a desktop run without its job list is pending, never green.
     if (desktop && !Array.isArray(desktopJobs)) return { state: PENDING, why: "desktop jobs not read" };
-    ci = guiLegState(desktopJobs, { cover: guiCover, groupSha: sha, runId: desktopRunId, repo });
+    ci = guiLegState(desktopJobs, { cover: guiCover, groupSha: sha, runId: desktopRunId, repo, now });
   }
   if (ci.state === PENDING) {
-    const fired = groupTimeout(runs, queueCheckRuns, repo, now, cls === "mac" ? (desktopJobs ?? []) : []);
+    // The Mac-class runs and the mixed producers' macOS legs only (their Linux jobs are linux-ok's), with the fresh desktop Jobs.
+    const leg = macLegOf(mixed, table);
+    const checks = queueCheckRuns.filter((c) => !leg.mixedSuite(c) || leg.check(c));
+    const jobs = [...(desktopJobs ?? []).map((j) => ({ ...j, run_id: j.run_id ?? desktopRunId })),
+      ...mixed.flatMap((r) => (r.jobs ?? []).filter((j) => leg.job(r.id, j)).map((j) => ({ ...j, run_id: j.run_id ?? r.id })))];
+    const fired = groupTimeout([...runs, ...mixed.map((r) => ({ ...r, jobs: undefined }))], checks, repo, now, jobs);
     if (fired) return { state: FAILURE, why: "timed out (" + fired + "); " + ci.why };
     const starts = runs.filter(scope).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
     if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS)

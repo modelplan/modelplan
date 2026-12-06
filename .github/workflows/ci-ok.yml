@@ -40,7 +40,12 @@ on:
       # above the one whose workflow finished, a PR named by pr alone), so that commit is judged under its own concurrency key.
       # With sha, only that commit is judged (group_sha = sha, or pr whose head is still sha); mac-ok does nothing.
       sha:
-        description: Re-judge exactly this commit's linux-ok (a hand-off; with group_sha or pr)
+        description: Re-judge exactly this commit (a hand-off; with group_sha or pr)
+        type: string
+        default: ""
+      # WP3.2: the check that handed the commit off (linux-ok or mac-ok); the other job of the hand-off run judges nothing.
+      check:
+        description: The check a hand-off is for (linux-ok or mac-ok)
         type: string
         default: ""
   workflow_run:
@@ -123,9 +128,23 @@ jobs:
         run: |
           if [ ! -f scripts/ci-ok/run.mjs ]; then echo "::notice title=ci-ok bootstrap::the default branch has no scripts/ci-ok yet; nothing judged"; exit 0; fi
           node scripts/ci-ok/run.mjs --check linux-ok
-  mac-ok:
+  # WP3.2 (merge-pipeline-v2, Mac result): this job computes mac-ok and publishes it as the one check run "mac-ok" of the tested
+  # commit, like linux-ok: created once, then updated in place, on every event, serialised by the commit it writes. It reads the
+  # D547/D488 covers with the shared reader modelplan-gates uses (scripts/merge-gates/mac-cover.mjs) and judges the desktop GUI
+  # leg last. The job is named "mac-ok judge" so no second check run carries the name.
+  mac-ok-judge:
+    name: mac-ok judge
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+      checks: write
+      statuses: read
+      pull-requests: read
+    concurrency:
+      group: ci-ok-mac-${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,6 +164,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_OK_MODE: ${{ vars.CI_OK_MODE }}
+          CI_OK_SHA: ${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha }}
         run: |
           if [ ! -f scripts/ci-ok/run.mjs ]; then echo "::notice title=ci-ok bootstrap::the default branch has no scripts/ci-ok yet; nothing judged"; exit 0; fi
           node scripts/ci-ok/run.mjs --check mac-ok

@@ -1293,14 +1293,14 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
 // one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all,
 // fails closed. null jobs = not read: no check.
 export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
-export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
+export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO, now = Date.now() } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
   // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
   const leg = guiPoolState(jobs, { ownerSkipped: ownerLegDeferred(jobs) });
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
-    return guiCoverState(cover, { groupSha, runId, repo });
+    return guiCoverState(cover, { groupSha, runId, repo, now });
   return { state: FAILURE, why: `${leg.why} without queue-scope saying it is not needed` };
 }
 
@@ -1372,7 +1372,16 @@ export function coverGuiState(jobs) {
   }
   return leg;
 }
-export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO } = {}) {
+// WP3.2 (merge-pipeline-v2, pending deferral): every other proof holds but the covering run is still going -> pending, never
+// green and never a premature failure, so WP3.6 can release the waiting runner and let a pending check hold the merge. A cover
+// that stays unfinished past the group caps (queued + running) fails, as the waiting job's own deadline did.
+export const COVER_DEADLINE_MS = () => QUEUED_WAIT_MS + GROUP_WAIT_MS;
+function coverPending(kind, run, now, no) {
+  const since = Date.parse(run.run_started_at ?? run.created_at);
+  if (Number.isFinite(since) && now - since > COVER_DEADLINE_MS()) return no(`covering run ${run.id} still unfinished after ${mins(now - since)} min (cap ${mins(COVER_DEADLINE_MS())} min)`);
+  return { state: PENDING, why: `${kind} deferred: covering run ${run.id} has not finished` };
+}
+export function guiCoverState(cover, { groupSha = null, runId = null, repo = REPO, now = Date.now() } = {}) {
   const no = (why) => ({ state: FAILURE, why: `GUI leg deferred (D488) but ${why}` });
   if (!cover?.run) return no("the covering run could not be read");
   const r = cover.run;
@@ -1380,7 +1389,8 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   if (cover.record && (cover.record.runId !== r.id || cover.record.sha !== r.head_sha)) return no(`run ${r.id} does not match the recorded cover`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
   // macrev2-1467-1: the whole covering run must have succeeded, not only its listed jobs.
-  if (r.status !== "completed" || r.conclusion !== "success") return no(`run ${r.id} is ${r.status === "completed" ? r.conclusion : "not finished"}`);
+  if (r.status !== "completed") return coverPending("GUI leg", r, now, no);
+  if (r.conclusion !== "success") return no(`run ${r.id} is ${r.conclusion}`);
   const leg = coverGuiState(cover.jobs);
   if (leg.state !== SUCCESS) return no(`run ${r.id}: ${leg.why}`);
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
@@ -1531,24 +1541,25 @@ export function macCoverRunState(run, jobs, workflow = String(run?.path ?? "").s
   }
   return { state: SUCCESS, why: "covering run green" };
 }
-export function macCoverState(cover, { workflow, groupSha = null, runId = null, repo = REPO } = {}) {
+export function macCoverState(cover, { workflow, groupSha = null, runId = null, repo = REPO, now = Date.now() } = {}) {
   const no = (why) => ({ state: FAILURE, why: `macOS legs of ${workflow} deferred (D547) but ${why}` });
   if (!cover?.run) return no("no covering run could be found");
   const r = cover.run;
   if (!macCoverCandidate(r, { workflow, repo, runId, groupSha })) return no(`run ${r.id} is not another merge_group run of ${workflow}`);
   if (cover.contains !== true) return no(`run ${r.id}'s commit ${String(r.head_sha).slice(0, 8)} does not contain this group commit`);
   const s = macCoverRunState(r, cover.jobs, workflow);
+  if (s.state === PENDING) return coverPending(`macOS legs of ${workflow}`, r, now, no);
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
 // Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
-export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
+export function macCoversState(queueRuns, { groupSha = null, repo = REPO, now = Date.now() } = {}) {
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
     if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
     if (!macCovered(r.jobs)) continue;
-    const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
+    const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo, now });
     if (s.state !== SUCCESS) return s;
   }
   return { state: SUCCESS, why: "macOS covers verified" };
@@ -1560,8 +1571,8 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   const hosted = false;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
-  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
-  if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
+  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo, now });
+  if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo, now });
   if (ci.state === PENDING) {
     const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
