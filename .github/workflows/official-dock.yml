@@ -1,5 +1,7 @@
 name: Official Dock geometry
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
