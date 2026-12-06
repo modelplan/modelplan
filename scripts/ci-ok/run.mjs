@@ -20,7 +20,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import * as G from "../merge-gates/git.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prRunScope, queueRunScope } from "../merge-gates/rules.mjs";
-import { CHECKS, FAILURE, PENDING, SUCCESS, VERDICT_TITLE, claimsReuse, judgeCommit, judgeGroup, judgePr, producerRuns, producerSpec, verdictLine } from "./judge.mjs";
+import { CHECKS, FAILURE, PENDING, SELF_WORKFLOW, SUCCESS, VERDICT_TITLE, claimsReuse, judgeCommit, judgeGroup, judgePr, producerRuns, producerSpec, verdictLine } from "./judge.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -32,6 +32,11 @@ const mode = env.CI_OK_MODE === "enforce" ? "enforce" : "shadow";
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
 const MAIN = "refs/remotes/origin/main";
+// Astra r1 finding 3: the commit this job's concurrency group serialises (ci-ok.yml passes the same expression as CI_OK_SHA). The
+// linux-ok job writes the check run of this commit only; any other commit it has to re-judge (a group above the one whose
+// workflow finished, a PR named by the retry wake) is handed off to a new run keyed to that commit, so two evaluations never
+// write one commit's linux-ok at the same time and a later write is always a later read.
+const KEY_SHA = /^[0-9a-f]{40}$/.test(env.CI_OK_SHA ?? "") ? env.CI_OK_SHA : null;
 
 // ---- GitHub REST with ETags ----
 const API = "https://api.github.com";
@@ -208,8 +213,8 @@ async function report(sha, result, { publish = false, readError = false } = {}) 
 }
 
 // WP3.1: one linux-ok check run per tested commit. The first evaluation creates it, every later one updates it in place
-// (PATCH), so there is never a second linux-ok check run with an older verdict beside it; if two evaluations raced and
-// both created one, each later evaluation updates all of them alike. The verdict line is the output summary (annotations
+// (PATCH), so there is never a second linux-ok check run with an older verdict beside it. Only the job keyed to this commit
+// writes it (KEY_SHA), so no two evaluations race here; any copies left from before that rule are updated alike. The verdict line is the output summary (annotations
 // accumulate across updates; compare.mjs reads the summary). Shadow (the default): the check run stays green and its title
 // and summary carry the verdict. Enforce: pending is in_progress (never green while work runs), failure is red.
 async function publishOne(sha, result, line) {
@@ -253,8 +258,14 @@ const QUEUE_REF = "refs/heads/gh-readonly-queue/main/";
 // plan() resolves to the commits to judge: [{ sha, once }]; once() resolves to a verdict, or null for a stale head.
 // WP3.1: linux-ok is published as its own check run on every event (the job that computes it is "linux-ok judge").
 let plan, publish = check === "linux-ok";
-const groupTarget = (sha) => ({ sha, once: () => groupResult(sha) });
-const prTarget = (pr) => ({ sha: pr.head.sha, once: () => prResult(pr) });
+const groupTarget = (sha) => ({ sha, once: () => groupResult(sha), handoff: { group_sha: sha, sha } });
+const prTarget = (pr) => ({ sha: pr.head.sha, once: () => prResult(pr), handoff: { pr: String(pr.number), sha: pr.head.sha } });
+// The hand-off (finding 3): a workflow_dispatch of ci-ok.yml with sha = the commit to re-judge, so its linux-ok job runs under that
+// commit's concurrency key and judges that commit alone (no fan-out). Queued behind any running evaluation of the commit, it
+// reads GitHub after it, so the newest write carries the newest reading. A pending hand-off that GitHub replaces with a newer
+// evaluation of the same commit loses nothing: the newer one reads later still (and a fan-out it would have done was already
+// done by the run that dispatched it).
+const handOff = (t) => post("/actions/workflows/" + SELF_WORKFLOW.split("/").pop() + "/dispatches", { ref: ev.repository?.default_branch || "main", inputs: t.handoff });
 if (event === "merge_group") {
   const sha = ev.merge_group?.head_sha;
   if (!String(ev.merge_group?.head_ref ?? "").startsWith(QUEUE_REF)) {
@@ -275,6 +286,8 @@ if (event === "merge_group") {
       return [groupTarget(wr.head_sha), ...above.map(groupTarget)];
     };
   } else if (wr.name === "mac-compile") {
+    // mac-compile posts a mac-class status; linux-ok's verdict does not read it.
+    if (check === "linux-ok") { console.log("::notice title=ci-ok::a mac-compile completion does not change linux-ok"); process.exit(); }
     plan = async () => { const pr = await compilePr(wr.display_title); return pr ? [prTarget(pr)] : []; };
   } else if (wr.event === "pull_request" && wr.pull_requests?.[0]?.number) {
     plan = async () => {
@@ -287,8 +300,15 @@ if (event === "merge_group") {
   }
 } else if (event === "workflow_dispatch") {
   // AUD-03: the retry-expiry wake of rerun-once.yml names one queue commit or one PR; the verdict is published like a workflow_run's.
-  const sha = String(ev.inputs?.group_sha ?? ""), num = String(ev.inputs?.pr ?? "");
-  if (/^[0-9a-f]{40}$/.test(sha)) {
+  const sha = String(ev.inputs?.group_sha ?? ""), num = String(ev.inputs?.pr ?? ""), only = String(ev.inputs?.sha ?? "");
+  if (/^[0-9a-f]{40}$/.test(only)) {
+    // A linux-ok hand-off (finding 3): judge exactly this commit, with no fan-out. mac-ok was judged by the dispatching run.
+    if (check !== "linux-ok") { console.log("::notice title=ci-ok::a linux-ok hand-off; mac-ok was judged by the run that dispatched it"); process.exit(); }
+    publish = true;
+    if (sha === only) plan = async () => [groupTarget(only)];
+    else if (/^[1-9][0-9]*$/.test(num)) plan = async () => { const pr = await get("/pulls/" + num); return pr.state === "open" && pr.head.sha === only ? [prTarget(pr)] : []; };
+    else { console.log("::notice title=ci-ok::a hand-off names neither its group nor its PR; nothing judged"); process.exit(); }
+  } else if (/^[0-9a-f]{40}$/.test(sha)) {
     publish = true;
     plan = async () => {
       let above = [];
@@ -312,6 +332,11 @@ try { targets = await plan(); }
 catch (e) { console.log("::warning title=ci-ok not published::" + safeReason(e)); if (!publish) await report(env.GITHUB_SHA ?? "0".repeat(40), { state: PENDING, why: "read error: " + safeReason(e) }); }
 if (!targets.length) console.log("::notice title=ci-ok::nothing to judge (stale or unmatched head)");
 for (const t of targets) {
+  if (publish && check === "linux-ok" && t.sha !== KEY_SHA) {
+    try { await handOff(t); console.log("::notice title=ci-ok hand-off::" + t.sha + " is judged by its own run (its concurrency key)"); }
+    catch (e) { console.log("::warning title=ci-ok hand-off::" + t.sha + " not handed off: " + safeReason(e)); process.exitCode = 1; }
+    continue;
+  }
   let result, readError = false;
   try { result = await t.once(); }
   catch (e) { result = { state: PENDING, why: "read error: " + safeReason(e) }; readError = true; }

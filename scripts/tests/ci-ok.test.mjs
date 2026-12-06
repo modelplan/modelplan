@@ -157,9 +157,10 @@ test("a cancelled run or a cancelled job blocks its check only", () => {
   const j = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("checks", "cancelled"), job(FINAL_JOB)] }) });
   assert.equal(j.state, FAILURE);
   assert.match(j.why, /checks cancelled/);
-  // A cancelled macOS leg of ci.yml is mac-ok's, not linux-ok's.
+  // Astra r1 finding 1: a cancelled macOS leg of ci.yml stays visible in linux-ok until mac-ok owns it (WP3.2).
   const macLeg = commit("linux", green, { jobsByRun: jobsFor(green, { [R.ANCHOR_WORKFLOW]: [job("queue-reuse"), job("claude-code-macos", "cancelled"), job("mac-tail / defer"), job(FINAL_JOB)] }) });
-  assert.equal(macLeg.state, SUCCESS, macLeg.why);
+  assert.equal(macLeg.state, FAILURE, macLeg.why);
+  assert.match(macLeg.why, /claude-code-macos cancelled/);
 });
 
 test("a missing required workflow is pending, and a failure past the queued cap", () => {
@@ -303,7 +304,7 @@ test("macrevb-1476-6: API error bodies stay out of logs, the verdict annotation 
   const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", "linux-ok"], {
     encoding: "utf8", timeout: 30000,
     env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(dir, "event.json"),
-      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "" } });
+      GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "", CI_OK_SHA: H } });
   const summary = readFileSync(join(dir, "summary.md"), "utf8");
   const out = r.stdout + r.stderr;
   assert.match(out, /::notice title=ci-ok verdict::linux-ok pending sha=a{40} mode=shadow: read error: GET \/actions\/runs: HTTP 403/);
@@ -313,16 +314,33 @@ test("macrevb-1476-6: API error bodies stay out of logs, the verdict annotation 
 });
 
 // ---- workflow_run re-evaluation (macrevc-1488-1..3): the real runner against a synthetic Git graph and mocked REST ----
-function runCiOk(check, eventName, event, routes, { repoDir } = {}) {
+// Astra r1 finding 3: the job's concurrency key (the commit whose linux-ok it may write), evaluated from ci-ok.yml's own CI_OK_SHA expression.
+const CI_OK_TEXT = readFileSync(join(wfDir, "ci-ok.yml"), "utf8");
+const KEY_EXPR = /^ +CI_OK_SHA: \$\{\{ (.+) \}\}$/m.exec(CI_OK_TEXT)?.[1] ?? "";
+const keyFor = (event) => KEY_EXPR.split("||").map((s) => s.trim().replace(/^github\.event\./, "").split(".").reduce((o, k) => o?.[k], event)).find(Boolean) ?? "";
+// store: a JSON file of check runs shared by several runs (POST creates, PATCH updates, GET /commits/{sha}/check-runs reads it).
+function runCiOk(check, eventName, event, routes, { repoDir, store } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ci-ok-wr-"));
   const posts = join(dir, "posts.jsonl");
   writeFileSync(posts, "");
   writeFileSync(join(dir, "routes.json"), JSON.stringify(routes));
-  writeFileSync(join(dir, "mock.mjs"), `import { appendFileSync, readFileSync } from "node:fs";
+  const key = keyFor(event);
+  writeFileSync(join(dir, "mock.mjs"), `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const routes = JSON.parse(readFileSync(${JSON.stringify(join(dir, "routes.json"))}, "utf8"));
+const store = ${JSON.stringify(store ?? null)};
+const load = () => JSON.parse(readFileSync(store, "utf8"));
 globalThis.fetch = async (url, opts = {}) => {
   const key = new URL(url).pathname.replace("/repos/${REPO}", "");
-  if (opts.method === "POST" || opts.method === "PATCH") { appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ method: opts.method, path: key, body: JSON.parse(opts.body) }) + "\\n"); return new Response("{}", { status: 201 }); }
+  if (opts.method === "POST" || opts.method === "PATCH") {
+    const body = JSON.parse(opts.body);
+    appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ method: opts.method, path: key, body, key: process.env.CI_OK_SHA }) + "\\n");
+    if (store && key === "/check-runs" && opts.method === "POST") { const s = load(); s.push({ id: 1000 + s.length, app: { slug: "github-actions" }, ...body }); writeFileSync(store, JSON.stringify(s)); }
+    const m = /^\\/check-runs\\/(\\d+)$/.exec(key);
+    if (store && m && opts.method === "PATCH") { const s = load(); const c = s.find((x) => x.id === Number(m[1])); Object.assign(c, body, { patched_by: process.env.CI_OK_SHA }); writeFileSync(store, JSON.stringify(s)); }
+    return new Response("{}", { status: 201 });
+  }
+  const own = /^\\/commits\\/([0-9a-f]{40})\\/check-runs$/.exec(key);
+  if (store && own) return new Response(JSON.stringify({ check_runs: load().filter((c) => c.head_sha === own[1]) }), { status: 200, headers: { "content-type": "application/json" } });
   const r = routes[key] ?? { status: 200, body: { workflow_runs: [], check_runs: [], statuses: [], jobs: [] } };
   return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
 };
@@ -331,9 +349,11 @@ globalThis.fetch = async (url, opts = {}) => {
   writeFileSync(join(dir, "summary.md"), "");
   const r = spawnSync(process.execPath, ["--import", join(dir, "mock.mjs"), join(root, "scripts/ci-ok/run.mjs"), "--check", check, ...(repoDir ? ["--repo-dir", repoDir] : [])], {
     encoding: "utf8", timeout: 60000, cwd: repoDir ?? root,
-    env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: join(dir, "event.json"), GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "" } });
-  const published = readFileSync(posts, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  return { out: r.stdout + r.stderr, published, heads: published.map((p) => p.body.head_sha) };
+    env: { ...process.env, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: join(dir, "event.json"), GITHUB_STEP_SUMMARY: join(dir, "summary.md"), CI_OK_MODE: "", CI_OK_SHA: key } });
+  const writes = readFileSync(posts, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const published = writes.filter((p) => !p.path.endsWith("/dispatches"));
+  const dispatched = writes.filter((p) => p.path.endsWith("/dispatches")).map((p) => p.body);
+  return { out: r.stdout + r.stderr, published, dispatched, heads: published.map((p) => p.body.head_sha) };
 }
 const git = (cwd, ...args) => { const r = spawnSync("git", args, { cwd, encoding: "utf8" }); if (r.status !== 0) throw new Error(args.join(" ") + ": " + r.stderr); return r.stdout.trim(); };
 
@@ -351,10 +371,13 @@ test("macrevc-1488-1: a lower queue entry finishing last refreshes the groups ab
   const run = (head) => ({ id: 9, name: "ci", path: ".github/workflows/ci.yml", event: "merge_group", head_sha: head, head_branch: "gh-readonly-queue/main/pr-1-" + head, status: "completed", conclusion: "success" });
   const routes = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
   const lower = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q1), event: "merge_group" } }, routes, { repoDir: work });
-  assert.deepEqual([...new Set(lower.heads)].sort(), [q1, q2].sort(), lower.out);
+  // Astra r1 finding 3: it writes only its own commit's linux-ok and hands the group above off, to be judged under that group's key
+  assert.deepEqual([...new Set(lower.heads)], [q1], lower.out);
+  assert.deepEqual(lower.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2 } }], lower.out);
   // The group on top has nothing below to refresh.
   const upper = runCiOk("linux-ok", "workflow_run", { workflow_run: { ...run(q2), event: "merge_group" } }, routes, { repoDir: work });
   assert.deepEqual(upper.heads, [q2], upper.out);
+  assert.deepEqual(upper.dispatched, [], upper.out);
 });
 
 // AUD-03: the retry-expiry wake (rerun-once.mjs) dispatches ci-ok with one queue commit or one PR; the verdict is published like a workflow_run's.
@@ -371,7 +394,8 @@ test("AUD-03: a workflow_dispatch with group_sha judges and publishes that group
   git(work, "push", "-q", "origin", m0 + ":refs/heads/main");
   const routes = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
   const d = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: q1, pr: "" } }, routes, { repoDir: work });
-  assert.deepEqual([...new Set(d.heads)].sort(), [q1, q2].sort(), d.out);
+  assert.deepEqual([...new Set(d.heads)], [q1], d.out);
+  assert.deepEqual(d.dispatched.map((x) => x.inputs), [{ group_sha: q2, sha: q2 }], d.out);
   const none = runCiOk("linux-ok", "workflow_dispatch", { inputs: { group_sha: "", pr: "" } }, routes, { repoDir: work });
   assert.deepEqual(none.published, []);
   assert.match(none.out, /judges nothing/);
@@ -594,9 +618,9 @@ test("WP3.1 canary: linux-ok believes only the result job; a cancelled or omitte
   const first = { run_attempt: 1, conclusion: "failure", updated_at: new Date(NOW - 60000).toISOString() };
   assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], first).state, PENDING);
   assert.equal(v([job("queue-scope"), job("webkit", "failure"), job(FINAL_JOB, "failure")], { conclusion: "failure" }).state, FAILURE);
-  // the macOS legs of ci.yml are not linux-ok's: a failed claude-code-macos leaves linux-ok green
+  // Astra r1 finding 1: until WP3.2 gives the macOS legs of ci.yml to mac-ok, a failed claude-code-macos fails linux-ok (it did before WP3.1)
   const ciSpec = TABLE.producers[R.ANCHOR_WORKFLOW];
-  assert.equal(judgeProducerRun(prodRun(R.ANCHOR_WORKFLOW, { conclusion: "failure" }), [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer"), job("claude-code-macos", "failure"), job(FINAL_JOB)], ciSpec, { now: NOW }).state, SUCCESS);
+  assert.equal(judgeProducerRun(prodRun(R.ANCHOR_WORKFLOW, { conclusion: "failure" }), [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer"), job("claude-code-macos", "failure"), job(FINAL_JOB)], ciSpec, { now: NOW }).state, FAILURE);
 });
 
 test("WP3.1 canary: a group cannot turn green with a cancelled or missing producer run, and fails on a consumer's red result", () => {
@@ -628,7 +652,7 @@ test("WP3.1 canary: a merge-group reuse of the PR head's result is verified, nev
   assert.equal(judgeReuse("u11-cockpit.yml", null, spec, { now: NOW }).state, PENDING, "not verified yet");
   assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, treeEqual: false }, spec, { now: NOW }).state, FAILURE, "a tree that is not the head's");
   assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, baseContained: false }, spec, { now: NOW }).state, FAILURE, "a head without the base");
-  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prRun: null }, spec, { now: NOW }).state, PENDING, "the head's run is missing");
+  assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prRun: null }, spec, { now: NOW }).state, FAILURE, "the head's run is missing (Astra r1 finding 4: the scope job claims reuse only with that run)");
   assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prJobs: [job("queue-scope"), job("webkit", "failure"), job("visual"), job(FINAL_JOB, "failure")] }, spec, { now: NOW }).state, FAILURE, "the head's result is red");
   assert.equal(judgeReuse("u11-cockpit.yml", { ...ok, prJobs: [job("queue-scope"), running("webkit"), running(FINAL_JOB)] }, spec, { now: NOW }).state, PENDING, "the head's run still runs");
   // through the group judge: the claim alone (no verification read) is pending, a refuted one fails
@@ -703,4 +727,145 @@ test("WP3.1: linux-ok is one check run per commit: created once, then updated in
   // mac-ok is unchanged here (WP3.2)
   const mac = runCiOk("mac-ok", "pull_request", { pull_request: prBody }, { "/pulls/7/files": { body: [] } });
   assert.deepEqual(mac.published, [], mac.out);
+});
+
+
+// ---- Astra r1 on #1516 (bec5d035): four blockers, one test block each ----
+
+// Finding 1: ci.yml and repo-checks.yml are Linux-class workflows with macOS legs. mac-ok does not read them (WP3.2 moves those legs
+// to it with the shared cover reader, AUD-03), so until then linux-ok keeps them, as it did before WP3.1. Both cases go through
+// both judges (linux-ok and mac-ok) at both entry points (merge-queue commit and PR head): the pair is never green.
+test("Astra r1 finding 1: a failed claude-code-macos (ci.yml) or notices-macos (repo-checks.yml) never leaves both checks green", () => {
+  const cases = [
+    [R.ANCHOR_WORKFLOW, "claude-code-macos", [job("queue-reuse"), job("cli"), job("codex"), job("checks"), job("mac-tail / defer")]],
+    [".github/workflows/repo-checks.yml", "notices-macos", [job("checks"), job("mac-tail / defer")]],
+  ];
+  for (const [path, leg, rest] of cases) {
+    for (const bad of ["failure", "cancelled", "timed_out"]) {
+      const jobs = [...rest, job(leg, bad), job(FINAL_JOB)];
+      // merge-queue commit
+      const runs = queue({ [path]: { conclusion: bad === "timed_out" ? "failure" : bad } });
+      const jobsByRun = jobsFor(runs, { [path]: jobs });
+      const linux = commit("linux", runs, { jobsByRun });
+      const mac = commit("mac", runs, { jobsByRun, desktopJobs: notNeeded(), desktopRunId: desktopRun(runs).id });
+      assert.equal(linux.state, FAILURE, path + " " + leg + " " + bad + ": " + linux.why);
+      assert.match(linux.why, new RegExp(leg + " " + bad));
+      assert.ok(!(linux.state === SUCCESS && mac.state === SUCCESS), "group: both green with a red " + leg);
+      // PR head
+      const prRuns = producers().map((p) => prun(p, p === path ? (bad === "timed_out" ? "failure" : bad) : "success", { run_attempt: 2 }));
+      const prJobs = jobsFor(prRuns, { [path]: jobs });
+      const pl = judgePr({ cls: "linux", pr, runs: prRuns, files: docs, jobsByRun: prJobs });
+      const pm = judgePr({ cls: "mac", pr, runs: prRuns, files: docs, jobsByRun: prJobs });
+      assert.equal(pl.state, FAILURE, "PR " + leg + " " + bad + ": " + pl.why);
+      assert.ok(!(pl.state === SUCCESS && pm.state === SUCCESS), "PR: both green with a red " + leg);
+    }
+    // a running macOS leg keeps linux-ok pending (never green before it ends); a skipped one (out of the mac scope) is fine
+    const runs = queue({ [path]: { status: "in_progress", conclusion: null } });
+    assert.equal(commit("linux", runs, { jobsByRun: jobsFor(runs, { [path]: [...rest, running(leg), job(FINAL_JOB)] }) }).state, PENDING);
+    const done = queue();
+    assert.equal(commit("linux", done, { jobsByRun: jobsFor(done, { [path]: [...rest, job(leg, "skipped"), job(FINAL_JOB)] }) }).state, SUCCESS);
+    // a first-attempt failure of the leg stays pending while rerun-once may retry it, as for any Linux job
+    const first = queue({ [path]: { conclusion: "failure" } });
+    first.find((r) => r.path === path).run_attempt = 1;
+    first.find((r) => r.path === path).updated_at = new Date(NOW - 60000).toISOString();
+    assert.equal(commit("linux", first, { jobsByRun: jobsFor(first, { [path]: [...rest, job(leg, "failure"), job(FINAL_JOB)] }) }).state, PENDING);
+  }
+});
+
+// Finding 2: the timeout rule must read the Jobs record linux-ok already fetched (fresher than the Checks record), keyed to its run.
+test("Astra r1 finding 2: a stale queued Checks record of a picked-up Linux job stays pending; a genuinely overdue queued job still fails", () => {
+  const ago = (m) => new Date(NOW - m * 60000).toISOString();
+  const fuzzPath = ".github/workflows/transport-fuzz.yml";
+  const runs = queue({ [fuzzPath]: { status: "in_progress", conclusion: null } });
+  const fuzz = runs.find((r) => r.path === fuzzPath);
+  const jobId = nextId++;
+  // The Checks API snapshot: the job is queued since 171 min (past the 170-min queued cap).
+  const checks = [{ id: jobId, name: "linux", status: "queued", conclusion: null, started_at: ago(171), check_suite: { id: fuzz.check_suite_id } }];
+  const judge = (linuxJob) => judgeCommit({ cls: "linux", sha: G, queueRuns: runs, queueCheckRuns: checks, repo: REPO, now: NOW,
+    jobsByRun: jobsFor(runs, { [fuzzPath]: [job("queue-scope"), { id: jobId, name: "linux", steps: [], created_at: ago(171), ...linuxJob }] }) });
+  // The Jobs API record (read after Checks) shows it picked up one minute ago: pending, not "queued cap".
+  const picked = judge({ status: "in_progress", conclusion: null, started_at: ago(1) });
+  assert.equal(picked.state, PENDING, picked.why);
+  assert.doesNotMatch(picked.why, /timed out|queued cap/);
+  // Still queued in the Jobs record too: past the cap it fails.
+  const overdue = judge({ status: "queued", conclusion: null, started_at: null });
+  assert.equal(overdue.state, FAILURE, overdue.why);
+  assert.match(overdue.why, /queued cap: linux queued 171 min/);
+  // and a picked-up job running past the running cap fails as well
+  const long = judge({ status: "in_progress", conclusion: null, started_at: ago(R.GROUP_WAIT_MS / 60000 + 5) });
+  assert.equal(long.state, FAILURE, long.why);
+  assert.match(long.why, /running cap: linux running/);
+});
+
+// Finding 3: evaluations of an ancestor and of its descendant had different concurrency keys but both wrote the descendant's
+// linux-ok (two check runs, or an older green over a newer failure). Every write now happens under the written commit's key.
+test("Astra r1 finding 3: ci-ok.yml serialises linux-ok by the SHA it writes; the key expression is the one run.mjs is given", () => {
+  assert.ok(KEY_EXPR, "CI_OK_SHA is set from an expression");
+  assert.equal(KEY_EXPR, "github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha");
+  assert.ok(CI_OK_TEXT.includes("      group: ci-ok-linux-$" + "{{ " + KEY_EXPR + " || github.run_id }}\n      cancel-in-progress: false"), "the job's concurrency group is the same expression");
+  assert.match(CI_OK_TEXT, /^ {6}sha:\n {8}description: .+\n {8}type: string\n {8}default: ""$/m, "workflow_dispatch takes the hand-off input sha");
+  const judgeJob = jobBlock(CI_OK_TEXT, "linux-ok-judge");
+  assert.match(judgeJob, /^ {6}actions: write$/m, "the judge job may dispatch the hand-off");
+  assert.doesNotMatch(jobBlock(CI_OK_TEXT, "mac-ok"), /actions: write/);
+});
+
+test("Astra r1 finding 3: overlapping ancestor and descendant events leave exactly one linux-ok on the descendant, with the current verdict", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-race-"));
+  const origin = join(dir, "origin.git"), work = join(dir, "work");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "clone", "-q", origin, work);
+  git(work, "config", "user.email", "t@example.com"); git(work, "config", "user.name", "t");
+  const tree = git(work, "hash-object", "-t", "tree", "-w", "--stdin");
+  const commit = (msg, ...parents) => git(work, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", msg);
+  const m0 = commit("main"), p1 = commit("pr1", m0), p2 = commit("pr2", m0);
+  const q1 = commit("queue 1", m0, p1), q2 = commit("queue 2", q1, p2);
+  git(work, "push", "-q", "origin", m0 + ":refs/heads/main");
+  const store = join(dir, "checks.json");
+  writeFileSync(store, "[]");
+  const refs = { "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: q2 } }, { object: { sha: q1 } }] } };
+  const wr = (head) => ({ workflow_run: { id: 9, name: "ci", path: ".github/workflows/ci.yml", event: "merge_group", head_sha: head, head_branch: "gh-readonly-queue/main/pr-1-" + head, status: "completed", conclusion: "success" } });
+  // Later state: ci.yml ran nothing at the lower entry (a skipped required run), so both groups are now red.
+  const red = { ...refs, "/actions/runs": { body: { workflow_runs: [{ id: 77, name: "ci", path: R.ANCHOR_WORKFLOW, event: "merge_group", head_sha: q1, head_branch: "gh-readonly-queue/main/pr-1-" + q1, head_repository: { full_name: REPO }, status: "completed", conclusion: "skipped", run_attempt: 2, created_at: new Date().toISOString() }] } } };
+  // 1. The descendant's own event (key q2), while nothing has finished yet: pending, created once.
+  const a = runCiOk("linux-ok", "workflow_run", wr(q2), refs, { repoDir: work, store });
+  assert.deepEqual(a.published.map((p) => [p.method, p.key]), [["POST", q2]], a.out);
+  // 2. The ancestor's completion (key q1) overlaps it. It writes only q1 and hands q2 off; it never writes q2 under key q1.
+  const b = runCiOk("linux-ok", "workflow_run", wr(q1), red, { repoDir: work, store });
+  assert.deepEqual(b.heads, [q1], b.out);
+  assert.deepEqual(b.dispatched, [{ ref: "main", inputs: { group_sha: q2, sha: q2 } }], b.out);
+  // 3. The hand-off runs under key q2 (serialised with q2's own evaluations) and judges q2 alone, from fresh reads.
+  const c = runCiOk("linux-ok", "workflow_dispatch", { inputs: b.dispatched[0].inputs }, red, { repoDir: work, store });
+  assert.deepEqual(c.published.map((p) => [p.method, p.key]), [["PATCH", q2]], c.out);
+  assert.deepEqual(c.dispatched, [], "a hand-off never fans out again");
+  // Every write of every run was made under the key of the commit it wrote.
+  for (const r of [a, b, c]) for (const p of r.published) {
+    const target = p.body.head_sha ?? JSON.parse(readFileSync(store, "utf8")).find((x) => "/check-runs/" + x.id === p.path)?.head_sha;
+    assert.equal(target, p.key, "a write under another commit's key: " + JSON.stringify(p));
+  }
+  const onQ2 = JSON.parse(readFileSync(store, "utf8")).filter((x) => x.head_sha === q2 && x.name === "linux-ok");
+  assert.equal(onQ2.length, 1, "exactly one linux-ok on the descendant");
+  assert.match(onQ2[0].output.summary, new RegExp("^linux-ok failure sha=" + q2 + " mode=shadow: group .*ci: run skipped"), onQ2[0].output.summary);
+  assert.equal(onQ2[0].patched_by, q2);
+  // A hand-off for a PR whose head has moved since judges nothing; mac-ok never acts on a linux-ok hand-off.
+  const prBody = { number: 7, state: "open", user: ME, head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } };
+  const moved = runCiOk("linux-ok", "workflow_dispatch", { inputs: { pr: "7", sha: "b".repeat(40), group_sha: "" } }, { "/pulls/7": { body: prBody } });
+  assert.deepEqual([moved.published, moved.dispatched], [[], []], moved.out);
+  const same = runCiOk("linux-ok", "workflow_dispatch", { inputs: { pr: "7", sha: H, group_sha: "" } }, { "/pulls/7": { body: prBody } });
+  assert.deepEqual(same.heads, [H], same.out);
+  const macHand = runCiOk("mac-ok", "workflow_dispatch", { inputs: { group_sha: q2, sha: q2 } }, red, { repoDir: work });
+  assert.deepEqual([macHand.published, macHand.dispatched], [[], []], macHand.out);
+  // The retry wake's PR dispatch (pr only: no key) hands the PR head off to its own key instead of writing it.
+  const wake = runCiOk("linux-ok", "workflow_dispatch", { inputs: { pr: "7", group_sha: "" } }, { "/pulls/7": { body: prBody } });
+  assert.deepEqual([wake.published, wake.dispatched], [[], [{ ref: "main", inputs: { pr: "7", sha: H } }]], wake.out);
+  // A mac-compile completion does not change linux-ok, so linux-ok neither writes nor hands off for it.
+  const mc = runCiOk("linux-ok", "workflow_run", { workflow_run: { name: "mac-compile", event: "workflow_run", display_title: "mac-compile " + H, head_sha: M, head_branch: "main", pull_requests: [] } }, { ["/commits/" + H + "/pulls"]: { body: [prBody] } });
+  assert.deepEqual([mc.published, mc.dispatched], [[], []], mc.out);
+});
+
+// Finding 4 (judge side): a reuse claim whose PR head has no pull_request run of the workflow is refuted, not pending forever.
+test("Astra r1 finding 4: a reuse claim without a PR-head run is a failure, never a wait for evidence that cannot arrive", () => {
+  const cockpit = ".github/workflows/u11-cockpit.yml", spec = TABLE.producers[cockpit];
+  const v = judgeReuse("u11-cockpit.yml", { headSha: H, treeEqual: true, baseContained: true, prRun: null, prJobs: null }, spec, { now: NOW });
+  assert.equal(v.state, FAILURE, v.why);
+  assert.match(v.why, /no pull_request run/);
 });

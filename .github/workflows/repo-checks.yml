@@ -235,7 +235,7 @@ jobs:
 
   # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
   # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
-  # needs every job of this workflow except the macOS legs (mac-tail, notices-macos), which mac-ok judges (scripts/ci-ok/checks.json producers).
+  # needs every job of this workflow except the macOS legs (mac-tail, notices-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
   result:
     needs: [checks]
     if: ${{ always() }}

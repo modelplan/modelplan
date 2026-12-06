@@ -36,6 +36,13 @@ on:
         description: Re-judge one PR head
         type: string
         default: ""
+      # WP3.1 (Astra r1 finding 3): the linux-ok hand-off. run.mjs dispatches it for a commit other than its own key (a group
+      # above the one whose workflow finished, a PR named by pr alone), so that commit is judged under its own concurrency key.
+      # With sha, only that commit is judged (group_sha = sha, or pr whose head is still sha); mac-ok does nothing.
+      sha:
+        description: Re-judge exactly this commit's linux-ok (a hand-off; with group_sha or pr)
+        type: string
+        default: ""
   workflow_run:
     # The judged workflows (the merge-gates list, without its probe). Names must match each workflow's `name:`.
     workflows:
@@ -81,8 +88,17 @@ jobs:
     name: linux-ok judge
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    # The hand-off of finding 3 dispatches this workflow (actions: write); the rest is the workflow's read set and checks: write.
+    permissions:
+      contents: read
+      actions: write
+      checks: write
+      statuses: read
+      pull-requests: read
+    # One evaluation at a time per commit it writes. The same expression is CI_OK_SHA below: run.mjs writes only that commit's
+    # linux-ok and hands every other commit off to a run keyed to it (scripts/tests/ci-ok.test.mjs checks the two match).
     concurrency:
-      group: ci-ok-linux-${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.group_sha || github.run_id }}
+      group: ci-ok-linux-${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha || github.run_id }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +119,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_OK_MODE: ${{ vars.CI_OK_MODE }}
+          CI_OK_SHA: ${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha }}
         run: |
           if [ ! -f scripts/ci-ok/run.mjs ]; then echo "::notice title=ci-ok bootstrap::the default branch has no scripts/ci-ok yet; nothing judged"; exit 0; fi
           node scripts/ci-ok/run.mjs --check linux-ok
