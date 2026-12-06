@@ -1,6 +1,38 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
+
+// D575 (owner 2026-12-06, Astra design): in the merge queue only, the u11-native leg may use the owner non-GUI pool. Its job
+// "needs: u11-route", a hosted Linux job that reads the coordinator's MAC_NONGUI_POOL_STATE ("<epoch>:<online count>",
+// published every 5 minutes by mac-pool-state.sh) and outputs pool=owner only when it is younger than 10 minutes with
+// count >= 1. The owner label is chosen only for a merge_group run of u11-native.yml on a queue branch of main, in this
+// repository, under the owner identity gate and MAC_CI_RUNNER_V2 == 'self-hosted'; anything else falls through to the
+// shared route (MAC_CI_NONGUI keeps its meaning for the other events). Only u11-native carries this route.
+export const U11_QUEUE_GATE = "inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/main/') && github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && needs.u11-route.outputs.pool == 'owner'";
+export const TRUSTED_MAC_U11_ROUTE = "runs-on: ${{ (" + U11_QUEUE_GATE + ") && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || " + TRUSTED_MAC_ROUTE.slice("runs-on: ${{ ".length);
+const U11_ROUTE_IF = "    if: ${{ inputs.task == 'u11-native' && github.event_name == 'merge_group' }}";
+const U11_POOL_ENV = "        POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}";
+
+// Problems with the D575 wiring in trusted-mac.yml: the queue route sits on u11-native alone, u11-native needs u11-route,
+// and u11-route runs on hosted Linux, only for the queue leg, reading the pool state only through env.
+export function u11QueueRouteProblems(text) {
+  const problems = [];
+  const jobs = new Map(jobBlocks(text).map((j) => [j.name, j.lines]));
+  const routeLines = text.split("\n").filter((l) => l.trim() === TRUSTED_MAC_U11_ROUTE);
+  const u11 = jobs.get("u11-native") ?? [];
+  const route = jobs.get("u11-route");
+  if (routeLines.length !== 1 || !u11.some((l) => l.trim() === TRUSTED_MAC_U11_ROUTE)) problems.push("the D575 queue route belongs to u11-native alone");
+  if (!u11.includes("    needs: u11-route")) problems.push("u11-native needs u11-route");
+  if (!route) return [...problems, "u11-route job is missing"];
+  if (!route.includes(U11_ROUTE_IF)) problems.push("u11-route runs only for the merge-queue u11-native leg");
+  if (route.filter((l) => /^    runs-on:/.test(l)).join("\n") !== "    runs-on: ubuntu-24.04") problems.push("u11-route runs on hosted ubuntu-24.04");
+  if (!route.includes(U11_POOL_ENV)) problems.push("u11-route reads MAC_NONGUI_POOL_STATE through env");
+  const exprs = route.filter((l) => l.includes("${{"));
+  const allowed = new Set([U11_ROUTE_IF, U11_POOL_ENV, "      pool: ${{ steps.pool.outputs.pool }}"]);
+  if (exprs.some((l) => !allowed.has(l))) problems.push("u11-route interpolates no other expression");
+  if (text.split("\n").filter((l) => l.includes("MAC_NONGUI_POOL_STATE") && !/^\s*#/.test(l)).length !== 1) problems.push("MAC_NONGUI_POOL_STATE is read only by u11-route");
+  return problems;
+}
 // SPDX-License-Identifier: MIT
 // Runner and trigger rules for public workflows. Defence in depth only: the enforced boundaries
 // are the immutable reusable workflow selected by the runner group and the owner-only pre-job gate.
@@ -548,6 +580,7 @@ export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
     if (path === ".github/workflows/trusted-mac.yml" && raw.trim() === TRUSTED_MAC_ROUTE) return;
+    if (path === ".github/workflows/trusted-mac.yml" && raw.trim() === TRUSTED_MAC_U11_ROUTE) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
     if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
     if (path === MAC_COMPILE_PATH && raw.trim() === MAC_COMPILE_ROUTE) return;
@@ -562,6 +595,9 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  // The D575 wiring is checked wherever trusted-mac.yml has a u11-native job or names the queue route or the pool state.
+  if (path === ".github/workflows/trusted-mac.yml" && (/^  u11-native:\s*$/m.test(text) || text.includes(TRUSTED_MAC_U11_ROUTE) || text.includes("MAC_NONGUI_POOL_STATE")))
+    for (const p of u11QueueRouteProblems(text)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.

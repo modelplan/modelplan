@@ -6,6 +6,8 @@ import path from "node:path";
 import os from "node:os";
 import { MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
+import { TRUSTED_MAC_U11_ROUTE, U11_QUEUE_GATE, u11QueueRouteProblems } from "../workflow-policy.mjs";
+import { evaluateRoute } from "./gh-expr.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -269,7 +271,7 @@ test("native GUI gets 70 minutes, native-headless a temporary 90, and other trus
   const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const jobs = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))/gm)];
   const limits = Object.fromEntries(jobs.map(([, name, body]) => [name, Number(/^    timeout-minutes: (\d+)$/m.exec(body)?.[1])]));
-  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-native": 30, probe: 5, "gui-probe": 5 });
+  assert.deepEqual(limits, { native: 70, "native-headless": 90, transport: 30, sequences: 30, "u11-route": 2, "u11-native": 30, probe: 5, "gui-probe": 5 });
   const xcodeSteps = text.match(/Select Xcode \(26\.6 17F113 on our Macs/g) || [];
   assert.equal(xcodeSteps.length, 2, "both Swift-building jobs pin Xcode 26.6");
   assert.match(text, /version == \(26, 6\) and build == "17F113"/);
@@ -1381,4 +1383,120 @@ test("replay controls: a failing build keeps its status, no hang is recorded", (
   if (!r) return;
   assert.equal(r.status, 2, r.out);
   assert.equal(r.env, "");
+});
+
+// D575 (owner 2026-12-06, Astra design): in the merge queue only, u11-native runs on the owner non-GUI pool when the
+// coordinator's MAC_NONGUI_POOL_STATE ("<epoch>:<count>") is younger than 10 minutes with count >= 1; hosted macos-15 otherwise.
+// The canaries evaluate the actual runs-on line of trusted-mac.yml and run the actual route step.
+const D575_NONGUI = ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"];
+const d575Reusable = () => fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+const d575Job = (text, name) => {
+  const m = new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text);
+  assert.ok(m, name);
+  return m[1];
+};
+const d575Line = () => d575Job(d575Reusable(), "u11-native").split("\n").find((l) => /^    runs-on:/.test(l));
+const QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-1421-420f0b9212757a0125261f3b9f9012c5c3758164";
+const trustedQueue = (over = {}) => ({
+  inputs: { task: "u11-native", os: "macos-15", gui_classes: "full" },
+  github: { event_name: "merge_group", ref: QUEUE_REF, repository: "modelplan/modelplan", actor_id: "11829005", actor: "guanbear",
+    triggering_actor: "guanbear", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@" + QUEUE_REF, event: {} },
+  vars: { MAC_CI_RUNNER_V2: "self-hosted", MAC_CI_NONGUI: "disabled", MAC_CI_GUI: "enabled", MAC_NONGUI_POOL_STATE: "1:1" },
+  needs: { "u11-route": { result: "success", outputs: { pool: "owner" } } },
+  ...over,
+});
+const withGithub = (patch) => { const c = trustedQueue(); c.github = { ...c.github, ...patch }; return c; };
+const withVars = (patch) => { const c = trustedQueue(); c.vars = { ...c.vars, ...patch }; return c; };
+const withPool = (pool) => trustedQueue({ needs: pool === undefined ? {} : { "u11-route": { result: "success", outputs: { pool } } } });
+
+test("D575 canary 1: a trusted merge group with a fresh non-GUI pool selects modelplan-mac-nongui", () => {
+  const line = d575Line();
+  assert.equal(line.trim(), TRUSTED_MAC_U11_ROUTE, "u11-native carries exactly the D575 route");
+  assert.deepEqual(evaluateRoute(line, trustedQueue()), D575_NONGUI);
+  // Only the u11-native job carries it; every other trusted-mac job keeps the shared route.
+  const text = d575Reusable();
+  assert.equal(text.split("\n").filter((l) => l.trim() === TRUSTED_MAC_U11_ROUTE).length, 1);
+  assert.deepEqual(u11QueueRouteProblems(text), []);
+  assert.deepEqual(workflowProblems(text, ".github/workflows/trusted-mac.yml"), []);
+  // The label array is the non-GUI one: the GUI Mac never carries it, and the job's D94 guard still refuses a GUI runner.
+  assert.deepEqual(guiGuardProblems(text), []);
+});
+
+test("D575 canary 2: a stale, empty, zero, future or garbage pool state routes hosted", () => {
+  const job = d575Job(d575Reusable(), "u11-route");
+  const sh = stepScript(job, "Read the non-GUI pool state (D575)");
+  assert.doesNotMatch(sh, /\$\{\{/, "no expression is interpolated into the script");
+  assert.match(job, /POOL_STATE: \$\{\{ vars\.MAC_NONGUI_POOL_STATE \}\}/, "the variable reaches the shell only through env");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d575-pool-"));
+  const run = (state) => {
+    const out = path.join(dir, "out"); fs.writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", sh], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...(state === undefined ? {} : { POOL_STATE: state }) } });
+    assert.equal(r.status, 0, "the route step never fails: " + r.stderr);
+    return fs.readFileSync(out, "utf8");
+  };
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    assert.equal(run(`${now - 30}:1`), "pool=owner\n", "fresh :1");
+    assert.equal(run(`${now - 540}:2`), "pool=owner\n", "nine minutes old, two runners");
+    assert.equal(run(`${now}:1`), "pool=owner\n");
+    for (const bad of [`${now - 601}:1`, `${now - 86400}:1`, `${now - 30}:0`, `${now - 30}:00`, `${now + 3600}:1`, undefined, "", "garbage",
+      "1796515373", ":1", `${now}:`, `${now}:1:2`, `${now}:-1`, `-${now}:1`, ` ${now}:1`, `${now}:1 `, `${now}:1\npool=owner`,
+      `${now}.5:1`, `0x10:1`, `${now}:1x`, "99999999999999999999:1", `${now}:99999999999999999999`, "$(date +%s):1"])
+      assert.equal(run(bad), "pool=hosted\n", JSON.stringify(bad));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // And whatever the route job says other than exactly "owner", the runs-on line picks hosted macos-15.
+  const line = d575Line();
+  for (const pool of ["hosted", "", "Owner ", "owner\n", "self-hosted", undefined]) assert.equal(evaluateRoute(line, withPool(pool)), "macos-15", JSON.stringify(pool));
+  // A failed or skipped route job has no outputs: hosted.
+  assert.equal(evaluateRoute(line, trustedQueue({ needs: { "u11-route": { result: "failure", outputs: {} } } })), "macos-15");
+  // The route job runs only for the merge-queue u11-native leg, on a hosted Linux runner, and u11-native still runs when it fails.
+  assert.match(job, /^    if: \$\{\{ inputs\.task == 'u11-native' && github\.event_name == 'merge_group' \}\}$/m);
+  assert.match(job, /^    runs-on: ubuntu-24\.04$/m);
+  const u11 = d575Job(d575Reusable(), "u11-native");
+  assert.match(u11, /^    needs: u11-route$/m);
+  assert.match(u11, /^    if: \$\{\{ !cancelled\(\) && inputs\.task == 'u11-native' && \(github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft\) \}\}$/m);
+});
+
+test("D575 canary 3: an untrusted caller, fork, actor, event, ref or switch can never select an owner label", () => {
+  const line = d575Line();
+  const cases = {
+    fork: withGithub({ repository: "someone/modelplan" }),
+    "other actor": withGithub({ actor: "mallory", actor_id: "1" }),
+    "actor id only": withGithub({ actor_id: "1" }),
+    "other triggering actor": withGithub({ triggering_actor: "mallory" }),
+    "merge queue bot": withGithub({ actor: "github-merge-queue[bot]", triggering_actor: "github-merge-queue[bot]", actor_id: "118344674" }),
+    "pull_request": withGithub({ event_name: "pull_request", ref: "refs/pull/1/merge", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/pull/1/merge" }),
+    "push to main": withGithub({ event_name: "push", ref: "refs/heads/main", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/main" }),
+    "dispatch": withGithub({ event_name: "workflow_dispatch", ref: "refs/heads/claude/x", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/claude/x" }),
+    "schedule": withGithub({ event_name: "schedule", ref: "refs/heads/main", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/main" }),
+    "queue of another branch": withGithub({ ref: "refs/heads/gh-readonly-queue/release/pr-1-abc", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/release/pr-1-abc" }),
+    "merge_group on a plain branch": withGithub({ ref: "refs/heads/main", workflow_ref: "modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/main" }),
+    "another caller workflow": withGithub({ workflow_ref: "modelplan/modelplan/.github/workflows/desktop.yml@" + QUEUE_REF }),
+    "a fork's u11-native caller": withGithub({ workflow_ref: "someone/modelplan/.github/workflows/u11-native.yml@" + QUEUE_REF }),
+    "owner Macs switched off": withVars({ MAC_CI_RUNNER_V2: "hosted" }),
+    "runner switch unset": withVars({ MAC_CI_RUNNER_V2: undefined }),
+    "other task": trustedQueue({ inputs: { task: "native-headless", os: "macos-15" } }),
+    "other os": trustedQueue({ inputs: { task: "u11-native", os: "macos-14" } }),
+  };
+  for (const [name, ctx] of Object.entries(cases)) {
+    const got = evaluateRoute(line, ctx);
+    assert.ok(typeof got === "string" && got.startsWith("macos-"), `${name}: ${JSON.stringify(got)}`);
+  }
+  // The non-queue meaning of MAC_CI_NONGUI is unchanged: disabled keeps a trusted PR hosted, enabled still routes it as before.
+  const pr = { ...withGithub({ event_name: "pull_request", ref: "refs/pull/1/merge", event: { pull_request: { head: { repo: { full_name: "modelplan/modelplan" } }, user: { id: 11829005 }, draft: false } } }), needs: {} };
+  assert.equal(evaluateRoute(line, pr), "macos-15");
+  assert.deepEqual(evaluateRoute(line, { ...pr, vars: { ...pr.vars, MAC_CI_NONGUI: "enabled" } }), D575_NONGUI);
+  // The shared route of every other trusted-mac job never reads the pool or the route job.
+  assert.doesNotMatch(TRUSTED_MAC_ROUTE, /needs\.|MAC_NONGUI_POOL_STATE/);
+  assert.equal(TRUSTED_MAC_U11_ROUTE, "runs-on: ${{ (" + U11_QUEUE_GATE + ") && fromJSON('" + JSON.stringify(D575_NONGUI) + "') || " + TRUSTED_MAC_ROUTE.slice("runs-on: ${{ ".length));
+  // The policy refuses the D575 route anywhere but the u11-native job, and a u11-native job without the route job.
+  const text = d575Reusable();
+  const moved = text.replace(TRUSTED_MAC_U11_ROUTE, TRUSTED_MAC_ROUTE).replace(/(\n  transport:\n(?:    .*\n)*?)    runs-on: .*\n/, (_, head) => head + "    " + TRUSTED_MAC_U11_ROUTE + "\n");
+  assert.ok(u11QueueRouteProblems(moved).length > 0, "route moved to another job");
+  assert.ok(u11QueueRouteProblems(text.replace("    needs: u11-route\n", "")).length > 0, "u11-native without needs");
+  assert.ok(u11QueueRouteProblems(text.replace("    runs-on: ubuntu-24.04\n", "    runs-on: macos-15\n")).length > 0, "route job on a Mac");
+  assert.ok(u11QueueRouteProblems(text.replace("POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}", "POOL_STATE: ${{ github.event.merge_group.head_commit.message }}")).length > 0, "pool state from anywhere else");
+  // Changing the gate (e.g. dropping the actor check) breaks the exact-route rule.
+  const loose = text.replace(TRUSTED_MAC_U11_ROUTE, TRUSTED_MAC_U11_ROUTE.replace(" && github.actor == 'guanbear'", ""));
+  assert.ok(workflowProblems(loose, ".github/workflows/trusted-mac.yml").length > 0, "a loosened gate is a non-canonical self-hosted route");
 });

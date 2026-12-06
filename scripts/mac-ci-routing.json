@@ -58,7 +58,7 @@
       "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error)"
+      "reason": "hosted on PR, push and dispatch (13 of 14 recent hosted runs passed in 18 min median); D575: in the merge queue the owner non-GUI pool while MAC_NONGUI_POOL_STATE is fresh with count >= 1, hosted otherwise"
     },
     {
       "workflow": "u4b-engine-client.yml",

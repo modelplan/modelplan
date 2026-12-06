@@ -603,13 +603,49 @@ jobs:
         printf '%s\n' "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_JOB:$ARTIFACT_ID" > "$receipt"
         mv -f -- "$receipt" "$RUNNER_TEMP/.modelplan-cleanup-receipt"
         echo "MODELPLAN_CI_ARTIFACTS_UPLOADED=1" >> "$GITHUB_ENV"
+  u11-route:
+    # D575 (owner 2026-12-06): picks the merge-queue runner of u11-native. MAC_NONGUI_POOL_STATE is "<epoch>:<online count>",
+    # published every 5 minutes by the coordinator (mac-pool-state.sh); pool=owner only when it is younger than 10 minutes
+    # with count >= 1, pool=hosted for anything else (stale, zero, future, missing or unparsable). It never fails: u11-native
+    # runs whatever happens here, and without pool=owner it stays on hosted macos-15. The owner gate is in u11-native's runs-on.
+    if: ${{ inputs.task == 'u11-native' && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+    steps:
+    - name: Read the non-GUI pool state (D575)
+      id: pool
+      shell: bash
+      env:
+        POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+      run: |
+        now=$(date -u +%s)
+        pool=hosted why="unparsable state"
+        state=${POOL_STATE-}
+        # Exactly "<epoch>:<count>", decimal digits only, at most 11 and 4 of them (no arithmetic on anything else).
+        if [[ "$state" =~ ^([0-9]{1,11}):([0-9]{1,4})$ ]]; then
+          at=$((10#${BASH_REMATCH[1]})) count=$((10#${BASH_REMATCH[2]}))
+          age=$((now - at))
+          if [ "$count" -lt 1 ]; then why="count $count"
+          elif [ "$age" -lt -60 ]; then why="stamped $((-age)) s in the future"
+          elif [ "$age" -ge 600 ]; then why="stale ($age s old)"
+          else pool=owner why="fresh ($age s old, $count online)"
+          fi
+        fi
+        echo "pool=$pool" >> "$GITHUB_OUTPUT"
+        echo "non-GUI pool: $pool ($why)"
   u11-native:
     # The U11 native cockpit checks (owner D62, 11-08). None of them needs a window server
     # (native-test-partition.json lists CommunityCockpitEntryTests and DockCodexRuntimeRealServerTests
     # as headless; QuotaWidgetCardPrototypeTests draws offscreen), so with MAC_CI_NONGUI=enabled they run on
     # the ordinary Macs that carry modelplan-mac-nongui, never on the GUI Mac; otherwise on hosted macos-15.
-    if: ${{ inputs.task == 'u11-native' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '["self-hosted","macOS","ARM64","modelplan-mac","modelplan-mac-gui"]' || '["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}
+    # D575: in the merge queue (u11-native.yml on a queue branch of main, owner gate, owner Macs switched on in MAC_CI_RUNNER_V2) they
+    # run on modelplan-mac-nongui when u11-route says the pool is fresh, else hosted. !cancelled(): a failed route job
+    # leaves no output, which is hosted, never a missing leg.
+    needs: u11-route
+    if: ${{ !cancelled() && inputs.task == 'u11-native' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/main/') && github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && needs.u11-route.outputs.pool == 'owner') && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '["self-hosted","macOS","ARM64","modelplan-mac","modelplan-mac-gui"]' || '["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}
     name: u11-native (${{ inputs.os }})
     timeout-minutes: 30
     steps:
