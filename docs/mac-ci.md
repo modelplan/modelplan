@@ -203,7 +203,7 @@ measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary 
 from main. It judges every train commit newer than `green` from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and the
 hosted macOS legs of `scripts/merge-gates/hosted.mjs` at that commit (or at an ancestor whose difference touches none
-of the workflow's push paths). It posts the commit status `train-ok` and moves the branch `green` forward, fast-forward
+of the workflow's push paths). It publishes the check run `train-ok` (app github-actions, `external_id` naming the publishing `train-ok.yml` run; the newest one on a commit wins, so a later failed attempt supersedes an earlier success) and moves the branch `green` forward, fast-forward
 only, to the newest passing commit. `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>`
 allows a test build only for a commit with its own passing train, at or behind `green`, and a green
 `Test build walkthrough <sha>` run (D553).
