@@ -79,9 +79,9 @@ Run the independent package explicitly (the registered root target also runs it 
 
 ```sh
 df -h ~
-du -sh ~/mp/build/M2
+du -sh ~/build/native-scratch
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test \
-  --package-path desktop/native/ModelPlanSelection --scratch-path ~/mp/build/M2 --jobs 2
+  --package-path desktop/native/ModelPlanSelection --scratch-path ~/build/native-scratch --jobs 2
 ```
 
 Tests read the existing canonical lineage fixtures without editing/copying them; additional synthetic cases live under this package's Tests. There is no HUD, rendering, bitmap, field context, visual freeze or product enlargement in this package.

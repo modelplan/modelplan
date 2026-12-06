@@ -190,7 +190,7 @@ jobs:
           if git show "$BASE_SHA:scripts/pr_open_gate_lint.py" > "$RUNNER_TEMP/pr_open_gate_lint.py" 2>/dev/null; then
             python3 "$RUNNER_TEMP/pr_open_gate_lint.py"
           else
-            echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and #470 staging manually.'
+            echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
           fi
 
   # D547 (owner 2026-12-03): in a queue window only the last entry runs the macOS notices leg (it has no path scope in the

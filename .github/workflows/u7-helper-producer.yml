@@ -146,7 +146,7 @@ jobs:
           import os
           eligible = os.environ['MAIN_CANDIDATE'] == 'true'
           lines = ['## U7 helper candidate — approval required',
-                   'This build does not approve itself. Production callers require the coordinator-approved exact triple.',
+                   'This build does not approve itself. Production callers require the approved exact triple.',
                    'Run ID: ' + os.environ['GITHUB_RUN_ID'],
                    'Source commit: ' + os.environ['GITHUB_SHA'],
                    'Artifact: ' + (os.environ['ARTIFACT_NAME'] if eligible else 'none — PR validation only'),
