@@ -24,11 +24,10 @@ on:
         description: PR number (empty = every open trusted PR into main)
         required: false
 permissions: {}
-concurrency:
-  group: codex-loop-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr || 'sweep' }}
-  cancel-in-progress: false
+# No workflow-level concurrency: reconciliation is serialized per PR by the worker job's group codex-loop-pr-<n>, which the
+# review event and the hourly sweep share (the sweep fans out one worker per PR; a sweep never works a PR beside an event run).
 jobs:
-  shadow:
+  plan:
     if: >-
       vars.CODEX_LOOP_MODE == 'shadow' &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
@@ -36,6 +35,41 @@ jobs:
        (github.event.workflow_run.event == 'pull_request_review' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.pull_requests[0].number))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: PRs to reconcile
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
+        run: node scripts/pr-review/codex-loop-run.mjs --list
+  worker:
+    needs: plan
+    if: needs.plan.outputs.prs != '' && needs.plan.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
+    concurrency:
+      group: codex-loop-pr-${{ matrix.pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -52,10 +86,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Report what the review loop would do (shadow)
+      - name: Report what the review loop would do for this PR (shadow)
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          PR_INPUT: ${{ matrix.pr }}
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
         run: node scripts/pr-review/codex-loop-run.mjs

@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as L from "../pr-review/codex-loop.mjs";
-import { act, fileFollowup, loopOne } from "../pr-review/codex-loop-run.mjs";
+import { act, fileFollowup, loopOne, memoryLock } from "../pr-review/codex-loop-run.mjs";
 import { codexReview } from "../merge-gates/codex.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -14,7 +14,7 @@ const replay = JSON.parse(readFileSync(root + "scripts/testdata/codex-loop/repla
 const ME = { login: "guanbear", id: 11829005, type: "User" };
 const CODEX = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
 const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
-const A = "a".repeat(40), F = "f".repeat(40), B = "b".repeat(40);
+const A = "a".repeat(40), F = "f".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const canary = (t, behaviour, fault, expected, observed) => {
   t.diagnostic("CANARY|" + behaviour + "|" + fault + "|" + expected + "|" + observed);
   assert.equal(observed, expected, behaviour + ": " + fault);
@@ -26,20 +26,29 @@ const pr = (head = A, over = {}) => ({ number: 7, state: "open", draft: false, u
 const summary = (sha, unresolved = true, status = "completed") => ({ id: ids++, user: CODEX, created_at: at(), updated_at: at(),
   body: "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 " + JSON.stringify({ code_review: { commit_sha: sha, has_any_findings: true, has_unresolved_findings: unresolved, status } }) + " -->" });
 const say = (body, user = ME) => ({ id: ids++, user, body, created_at: at() });
+// A D567 slot record (review-slots-design.md section 2), posted now (so evidence older than it is not its answer).
+const slotRec = (n, sha, scope = "full", lane = "codex", data = {}) => say("REVIEW-SLOT: " + n + "/2 @ " + sha + " " + scope + " (" + lane + ")\n\n<!-- review-slot:v1 " + JSON.stringify({ slot: n, sha, scope, lane: "(" + lane + ")", fixes: [], ...data }) + " -->");
+const ROUTINE = Object.freeze({ tier: 1, cls: "normal", codexDecided: false });
 
 // A PR with Codex findings: world.add(sev, path) adds one finding (root comment + thread) to the review at reviewed sha.
 function world({ head = A, reviewed = A, findings = [["P1", "scripts/tool.mjs"]] } = {}) {
-  const w = { pr: pr(head), reviews: [{ id: 1, user: CODEX, state: "COMMENTED", commit_id: reviewed, submitted_at: at() }], reviewComments: [], threads: [], comments: [summary(reviewed)], slots: { slots: [], escapes: [] }, ciGreen: true, appReviews: [] };
-  w.add = (sev, path) => {
+  // Slot 1 is reserved before Codex answers (its answer is fresh); the route is a routine head Codex decides.
+  const s1 = slotRec(1, reviewed);
+  const w = { pr: pr(head), reviews: [{ id: 1, user: CODEX, state: "COMMENTED", commit_id: reviewed, submitted_at: at() }], reviewComments: [], threads: [], comments: [s1, summary(reviewed)], route: ROUTINE, ciGreen: true, appReviews: [], noSlots: false };
+  w.add = (sev, path, sha = reviewed) => {
     const id = ids++;
-    w.reviewComments.push({ id, user: CODEX, body: "**![" + sev + " Badge](https://img.shields.io/badge/" + sev + "-x)  Something is wrong in " + path + "**\n\ndetail", path, line: 3, commit_id: reviewed, original_commit_id: reviewed, in_reply_to_id: null, pull_request_review_id: 1, created_at: at() });
+    let rid = 1;
+    if (sha !== reviewed) { rid = ids++; w.reviews.push({ id: rid, user: CODEX, state: "COMMENTED", commit_id: sha, submitted_at: at() }); }
+    w.reviewComments.push({ id, user: CODEX, body: "**![" + sev + " Badge](https://img.shields.io/badge/" + sev + "-x)  Something is wrong in " + path + "**\n\ndetail", path, line: 3, commit_id: sha, original_commit_id: sha, in_reply_to_id: null, pull_request_review_id: rid, created_at: at() });
     w.threads.push({ id: "T_" + id, resolved: false, resolvedBy: null, comments: [{ databaseId: id, author: { login: "chatgpt-codex-connector" } }] });
     return id;
   };
   w.reply = (rootId, body, user = ME) => w.reviewComments.push({ id: ids++, user, body, in_reply_to_id: rootId, created_at: at() });
   w.resolve = (rootId, by) => { const t = w.threads.find((x) => x.comments[0].databaseId === rootId); t.resolved = true; t.resolvedBy = by; };
   w.ids = findings.map(([s, p]) => w.add(s, p));
-  w.step = () => L.nextStep(w);
+  w.slot = (n, sha, scope = "delta", lane = "codex", data = {}) => w.comments.push(slotRec(n, sha, scope, lane, data));
+  w.snap = () => ({ ...w, slots: w.noSlots ? null : L.readSlots(w.comments) });
+  w.step = () => L.nextStep(w.snap());
   return w;
 }
 const kinds = (d) => d.actions.map((a) => a.kind).join(",");
@@ -53,16 +62,18 @@ function atReview(n) {
   return { pr: { ...pr(r1.commit_id), number: Number(n) }, reviews: [r1], reviewComments: roots, threads: x.threads.filter((t) => rootIds.has(t.comments[0].databaseId)).map((t) => ({ ...t, resolved: false, comments: t.comments.slice(0, 1) })),
     // The summary comment is edited in place by Codex, so its state at review time is not on GitHub any more: it is restated
     // here as "completed at the reviewed commit, findings unresolved", which is what the review itself shows.
-    comments: [{ ...summary(r1.commit_id), created_at: r1.submitted_at, updated_at: r1.submitted_at }], slots: { slots: [], escapes: [] }, ciGreen: true, appReviews: [] };
+    comments: [{ ...slotRec(1, r1.commit_id), created_at: "2026-12-01T00:00:00Z" }, { ...summary(r1.commit_id), created_at: r1.submitted_at, updated_at: r1.submitted_at }], route: ROUTINE, ciGreen: true, appReviews: [] };
 }
-const nowSnap = (n) => { const x = replay.prs[n]; return { pr: { ...pr(x.headNow), number: Number(n) }, reviews: x.reviews, reviewComments: x.reviewComments, threads: x.threads, comments: x.comments, slots: { slots: [], escapes: [] }, ciGreen: true, appReviews: [] }; };
+// As of today, with the dispatcher's "observed" slot-1 record at today's head (it records Codex's own review of the head).
+const nowSnap = (n) => { const x = replay.prs[n]; return { pr: { ...pr(x.headNow), number: Number(n) }, reviews: x.reviews, reviewComments: x.reviewComments, threads: x.threads, comments: [...x.comments, { ...slotRec(1, x.headNow, "full", "codex", { by: "observed" }), created_at: "2026-12-06T00:00:00Z" }], route: ROUTINE, ciGreen: true, appReviews: [] }; };
+const withSlots = (s) => ({ ...s, slots: L.readSlots(s.comments) });
 const EXPECT = { 1492: ["tracking", 1], 1494: ["blocked", 0], 1503: ["tracking", 2], 1506: ["tracking", 1], 1507: ["tracking", 1], 1508: ["blocked", 0], 1509: ["tracking", 1], 1510: ["tracking", 1], 1419: ["tracking", 1], 1515: ["tracking", 2] };
 
 test("replay at review time: the two P1s are assigned, every P2 gets exactly one follow-up, nothing is approved yet", () => {
   assert.equal(Object.keys(replay.prs).length, 10);
   let p1 = 0, p2 = 0;
   for (const [n, [state, followups]] of Object.entries(EXPECT)) {
-    const d = L.nextStep(atReview(n));
+    const d = L.nextStep(withSlots(atReview(n)));
     assert.equal(d.state, state, "#" + n + ": " + d.why);
     assert.equal(d.actions.filter((a) => a.kind === "followup").length, followups, "#" + n);
     assert.equal(d.approve, null, "#" + n);
@@ -78,25 +89,25 @@ test("replay at review time: once the P2s are tracked, the advisory PRs are appr
     if (state !== "tracking") continue;
     const s = atReview(n);
     for (const c of s.reviewComments.filter((c) => !c.in_reply_to_id)) s.reviewComments.push({ id: ids++, user: ME, body: "Tracked as follow-up #9" + c.id % 1000 + ".", in_reply_to_id: c.id });
-    const d = L.nextStep(s);
+    const d = L.nextStep(withSlots(s));
     assert.equal(d.state, "ready", "#" + n + ": " + d.why);
-    assert.deepEqual(d.approve, { sha: s.pr.head.sha, lane: "(codex)", slot: null }, "#" + n);
+    assert.deepEqual(d.approve, { sha: s.pr.head.sha, lane: "(codex)", slot: 1 }, "#" + n);
     // The same evidence one push later approves nothing.
-    assert.equal(L.nextStep({ ...s, pr: { ...s.pr, head: { ...s.pr.head, sha: B } } }).approve, null, "#" + n + " after a push");
+    assert.equal(L.nextStep(withSlots({ ...s, pr: { ...s.pr, head: { ...s.pr.head, sha: B } } })).approve, null, "#" + n + " after a push");
   }
 });
 
 test("replay as of today: existing follow-up replies are reused (no duplicate issue), the P1s stay blocked, approval only at a Codex-reviewed head", () => {
   for (const n of Object.keys(replay.prs)) {
-    const s = nowSnap(n), d = L.nextStep(s);
+    const s = nowSnap(n), d = L.nextStep(withSlots(s));
     const replied = new Set(s.reviewComments.filter((c) => c.in_reply_to_id && c.user.login === "guanbear").map((c) => c.in_reply_to_id));
     for (const a of d.actions.filter((a) => a.kind === "followup")) assert.ok(!replied.has(Number(a.finding.split("-").at(-1))), "#" + n + " re-files " + a.finding);
     if (n === "1494" || n === "1508") assert.equal(d.state, "blocked", "#" + n + " P1 never resolved by a qualified reviewer");
   }
   // #1515: the two P2s of the first review are tracked (#1517, #1518); only the third (second review) needs one.
-  assert.deepEqual(L.nextStep(nowSnap(1515)).actions.filter((a) => a.kind === "followup").map((a) => a.finding), ["codex-1515-4812003640"]);
+  assert.deepEqual(L.nextStep(withSlots(nowSnap(1515))).actions.filter((a) => a.kind === "followup").map((a) => a.finding), ["codex-1515-4812003640"]);
   // Each PR's state on the real records (head = today's PR head, as if still open).
-  const got = Object.fromEntries(Object.keys(replay.prs).map((n) => { const d = L.nextStep(nowSnap(n)); return [n, d.state + (d.approve ? "@" + d.approve.sha.slice(0, 8) : "")]; }));
+  const got = Object.fromEntries(Object.keys(replay.prs).map((n) => { const d = L.nextStep(withSlots(nowSnap(n))); return [n, d.state + (d.approve ? "@" + d.approve.sha.slice(0, 8) : "")]; }));
   assert.deepEqual(got, {
     1419: "pending", 1492: "pending", 1503: "pending", // Codex reviewed an older commit than the head: nothing to approve
     1506: "pending", // Codex's summary still says "running"
@@ -105,7 +116,7 @@ test("replay as of today: existing follow-up replies are reused (no duplicate is
     1509: "tracking", 1510: "tracking", 1515: "tracking", // a P2 without a follow-up yet
   });
   // #1494: the P1 was answered with a follow-up reply but its thread is open: the loop still holds it.
-  assert.equal(L.nextStep(nowSnap(1494)).state, "blocked");
+  assert.equal(L.nextStep(withSlots(nowSnap(1494))).state, "blocked");
 });
 
 // ---- Canaries (merge-pipeline-v2.md WP4 "Canary") ----
@@ -128,7 +139,6 @@ test("canary 1: duplicate delivery of the same review event yields one assignmen
 test("canary 2: a P1 is fixed, re-reviewed in slot 2 at the fix head, resolved by the qualified reviewer and approved there", (t) => {
   const w = world();
   const [p1] = w.ids;
-  w.slots.slots.push({ n: 1, sha: A, scope: "full", lane: "(codex)" });
   const a = w.step().actions.find((x) => x.kind === "assign");
   w.comments.push(say(L.assignBody(7, A, a.key, L.collectFindings(w).findings)), say(L.ackBody(a.key, "(author)")));
   assert.equal(w.step().state, "blocked", "no fix yet");
@@ -138,7 +148,7 @@ test("canary 2: a P1 is fixed, re-reviewed in slot 2 at the fix head, resolved b
   w.ciGreen = true;
   const rr = w.step();
   assert.deepEqual(rr.actions.at(-1), { kind: "rereview", slot: 2, sha: F, base: A, fixes: ["codex-7-" + p1] });
-  w.slots.slots.push({ n: 2, sha: F, scope: "delta", lane: "(codex)" });
+  w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
   assert.equal(w.step().state, "pending", "slot 2 in flight");
   assert.ok(!w.step().actions.some((x) => x.kind === "rereview"), "no second request while slot 2 is in flight");
   w.comments.push(summary(F, false));
@@ -155,7 +165,6 @@ test("canary 2: a P1 is fixed, re-reviewed in slot 2 at the fix head, resolved b
 test("canary 3: a disputed finding stays blocking until the qualified reviewer resolves it; a self-resolved thread does not count", (t) => {
   const w = world();
   const [p1] = w.ids;
-  w.slots.slots.push({ n: 1, sha: A, scope: "full", lane: "(codex)" });
   const a = w.step().actions.find((x) => x.kind === "assign");
   w.comments.push(say(L.assignBody(7, A, a.key, L.collectFindings(w).findings)));
   w.reply(p1, "CODEX-DISPUTE: the guard on line 3 already rejects this input; see scripts/tests/tool.test.mjs case 4");
@@ -170,7 +179,7 @@ test("canary 3: a disputed finding stays blocking until the qualified reviewer r
   // A dispute alone (no new commit) re-reviews the same head in slot 2.
   assert.deepEqual(d.actions.at(-1), { kind: "rereview", slot: 2, sha: A, base: A, fixes: ["codex-7-" + p1] });
   // Codex at slot 2 still reports it unresolved: no third request; non-risk, so the reviewer App files a follow-up and resolves.
-  w.slots.slots.push({ n: 2, sha: A, scope: "delta", lane: "(codex)" });
+  w.slot(2, A, "delta", "codex", { fixes: ["codex-7-" + p1] });
   w.comments.push(summary(A, true));
   const after = w.step();
   assert.equal(after.state, "tracking");
@@ -179,7 +188,7 @@ test("canary 3: a disputed finding stays blocking until the qualified reviewer r
 });
 
 test("canary 4: #1515's two P2s become exactly two follow-up issues, then the PR proceeds on slot 1", async (t) => {
-  const s = atReview(1515);
+  const s = withSlots(atReview(1515));
   const d = L.nextStep(s);
   const fus = d.actions.filter((a) => a.kind === "followup");
   // Run the on-mode actions against a fake API twice (a duplicate event): issues are created once each.
@@ -189,7 +198,6 @@ test("canary 4: #1515's two P2s become exactly two follow-up issues, then the PR
   await act({ gh: api, repo: "modelplan/modelplan", n: 1515, snap: s, decision: d, mode: "on", deps: {} });
   canary(t, "#1515 two P2s", "two P2 findings; the follow-up pass runs twice", "issues=2", "issues=" + api.issues.length);
   assert.equal(fus.length, 2);
-  for (const r of api.replies.slice(0, 2)) s.reviewComments.push({ id: ids++, user: ME, body: r.body, in_reply_to_id: r.root });
   const next = L.nextStep(s);
   assert.equal(next.state, "ready");
   assert.equal(next.approve.sha, s.pr.head.sha);
@@ -197,18 +205,20 @@ test("canary 4: #1515's two P2s become exactly two follow-up issues, then the PR
 
 test("canary 5: no obsolete-head approval", async (t) => {
   const w = world({ findings: [] });
-  w.comments = [summary(A, false)];
+  w.comments = [slotRec(1, A), summary(A, false)];
   assert.equal(w.step().approve.sha, A);
   // Fault 1: the Codex pass is for A, the head is now B.
   w.pr = pr(B);
   const d = w.step();
-  // Fault 2: the head moves between the read and the approval write.
+  // Fault 2: the head moves between the read and the approval write (the slot answer is already recorded, so the approval
+  // is the only write and its own head check is what stops it).
   w.pr = pr(A);
+  w.comments.push(say(L.resultBody(1, A, "clear", "(codex)", [])));
   const api = fakeApi(w, { headAfterRead: B });
   const approved = [];
-  const steps = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w, decision: w.step(), mode: "on", deps: { reviewerApp: { approve: (j) => approved.push(j), resolve() {} } } });
+  const steps = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: w.step(), mode: "on", deps: { reviewerApp: { approve: (j) => approved.push(j), resolve() {} } } });
   canary(t, "obsolete-head approval", "pass at A, head B; and head moves A->B before the write", "approve=none approvals=0", "approve=" + (d.approve ? d.approve.sha.slice(0, 8) : "none") + " approvals=" + approved.length);
-  assert.ok(steps.includes("head moved; nothing approved"));
+  assert.ok(steps.some((s) => s.startsWith("head moved; stopped before")), steps.join("; "));
   // An App approval of an older commit is not "already approved" for the head.
   w.appReviews = [{ user: APP, state: "APPROVED", commit_id: B }];
   assert.ok(w.step().approve, "approval at B does not cover A");
@@ -220,9 +230,9 @@ test("canary 6: no third request after two slots; non-risk blockers are cut to f
   const mk = (path) => {
     const w = world({ head: F, findings: [["P1", path]] });
     const [p1] = w.ids;
-    w.slots.slots.push({ n: 1, sha: A, scope: "full", lane: "(codex)" }, { n: 2, sha: F, scope: "delta", lane: "(codex)" });
     w.reply(p1, "CODEX-FIX: " + F);
     w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+    w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
     w.comments.push(summary(F, true));
     return w;
   };
@@ -235,7 +245,6 @@ test("canary 6: no third request after two slots; non-risk blockers are cut to f
   const w = mk("scripts/tool.mjs");
   w.pr = pr(B); w.reply(w.ids[0], "CODEX-FIX: " + B);
   w.comments.push(say("REVIEW-SLOT-ESCAPE: +1 @ " + B + " finding=codex-7-" + w.ids[0] + " reason=coordinator ruling 12-06 regression fix"));
-  w.slots = L.readSlots([...w.comments, say("REVIEW-SLOT: 1/2 @ " + A + " full (codex)"), say("REVIEW-SLOT: 2/2 @ " + F + " delta (codex)")]);
   assert.equal(w.step().actions.at(-1).slot, 3);
 });
 
@@ -249,7 +258,7 @@ test("canary 7: unreadable evidence stays pending and acts on nothing", (t) => {
   // A partial thread read: one P2 finding's thread is missing. The gate alone would pass (an open P2 never blocks); the loop
   // must not approve a head whose finding it cannot track.
   const w3 = world({ findings: [["P2", "a.mjs"], ["P2", "b.mjs"]] });
-  w3.comments = [summary(A, true)];
+  w3.comments.push(summary(A, true));
   w3.threads = w3.threads.slice(0, 1);
   const d3 = w3.step();
   canary(t, "unreadable evidence", "threads unreadable; finding without severity; one thread missing from the read", "pending/0 pending/0 pending/none",
@@ -258,7 +267,7 @@ test("canary 7: unreadable evidence stays pending and acts on nothing", (t) => {
 
 test("look-alike accounts: a Codex impostor finding and an impostor fix link count for nothing", () => {
   const w = world({ findings: [] });
-  w.comments = [summary(A, false)];
+  w.comments.push(summary(A, false));
   w.reviewComments.push({ id: ids++, user: { ...CODEX, id: 1 }, body: "**![P1 Badge](x)** fake", path: "a", in_reply_to_id: null, pull_request_review_id: 1, original_commit_id: A });
   assert.equal(w.step().state, "ready");
   const v = world();
@@ -275,29 +284,27 @@ test("mode: only shadow and on run; anything else is off", () => {
 
 test("shadow mode writes nothing; off does nothing; on without the D567 dispatcher or #1478 App requests and approves nothing", async () => {
   const w = world();
-  w.slots.slots.push({ n: 1, sha: A, scope: "full", lane: "(codex)" });
   const api = fakeApi(w);
   const d = w.step();
-  const sh = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w, decision: d, mode: "shadow" });
+  const sh = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "shadow" });
   assert.ok(sh.length && sh.every((s) => s.startsWith("would ")));
-  assert.deepEqual(await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w, decision: d, mode: "off" }), []);
+  assert.deepEqual(await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "off" }), []);
   assert.equal(api.writes.length, 0);
-  await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w, decision: d, mode: "on" });
+  await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "on" });
   assert.deepEqual(api.writes.map((x) => x.split(" ")[0]), ["POST", "POST"], "fix list + assignment");
   // Fix linked, CI green: the re-review needs a granted slot.
-  w.comments.push(...api.posted);
   w.pr = pr(F); w.reply(w.ids[0], "CODEX-FIX: " + F);
   const rr = w.step();
   assert.equal(rr.state, "rereview");
   const api2 = fakeApi(w);
-  const s1 = await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w, decision: rr, mode: "on", deps: {} });
+  const s1 = await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: rr, mode: "on", deps: {} });
   assert.ok(s1.includes("re-review waits for the D567 slot dispatcher"));
-  const s2 = await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w, decision: rr, mode: "on", deps: { dispatcher: { reserve: () => ({ granted: false, reason: "two slots spent" }) } } });
+  const s2 = await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: rr, mode: "on", deps: { dispatcher: { reserve: () => ({ granted: false, reason: "two slots spent" }) } } });
   assert.ok(s2.includes("slot refused: two slots spent"));
   assert.ok(!api2.posted.some((c) => c.body.startsWith("@codex review")));
   const seen = [];
-  await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w, decision: rr, mode: "on", deps: { dispatcher: { reserve: (r) => { seen.push(r); return { granted: true, slot: 2 }; } } } });
-  assert.deepEqual(seen[0], { key: "pr:modelplan/modelplan#7", sha: F, scope: "delta", lane: "(codex)", base: A, fixes: ["codex-7-" + w.ids[0]] });
+  await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: rr, mode: "on", deps: { dispatcher: { reserve: (r) => { seen.push(r); return { granted: true, slot: 2 }; } } } });
+  assert.deepEqual(seen[0], { key: "pr:modelplan/modelplan#7", sha: F, scope: "delta", lane: "(codex)", base: A, fixes: ["codex-7-" + w.ids[0]], escape: null });
   assert.ok(api2.posted.at(-1).body.startsWith("@codex review\n\n<!-- codex-review-request: " + F + " -->"));
 });
 
@@ -319,9 +326,148 @@ test("follow-up issues: an earlier issue with the finding's marker is reused", a
   assert.equal(api.issues.length, 1);
 });
 
-// A fake GitHub API over a world/snapshot. headAfterRead: the head the PR reports from now on (it moved after the snapshot).
-function fakeApi(w, { headAfterRead = null, graphqlFails = false } = {}) {
-  const api = { writes: [], posted: [], issues: [], replies: [] };
+// ---- Astra r1 (CHANGES at 40f6897a): one test per defect, written to fail on that head ----
+test("r1-1 canary: approval needs Codex as the eligible decider of the exact head, a reservation and its own answer", (t) => {
+  const clean = (over = {}) => { const w = world({ findings: [] }); Object.assign(w, over); w.comments.push(summary(A, false)); return w; };
+  const ok = clean().step();
+  assert.deepEqual(ok.approve, { sha: A, lane: "(codex)", slot: 1 }, "control: routine head, slot 1, Codex answered");
+  const prot = clean({ route: { tier: 2, cls: "important", codexDecided: false } }).step();      // protected Sol-only head
+  const noRes = clean(); noRes.comments = noRes.comments.filter((c) => !c.body.startsWith("REVIEW-SLOT:"));
+  const fb = clean(); fb.comments.splice(1, 0, say("REVIEW-SLOT-FALLBACK: 1 @ " + A + " (codex -> ghglm) quota"));
+  const fbD = fb.step();
+  const blind = clean(); blind.threads = null;                                                     // clean summary, threads unreadable
+  const unknown = clean({ route: null });
+  const obs = [prot, noRes.step(), fbD, blind.step(), unknown.step()].map((d) => d.approve ? "approve" : d.state).join(" ");
+  canary(t, "eligible verdict", "protected head; no reservation; same-slot GLM fallback; threads unreadable; routing unknown", "pending pending pending pending pending", obs);
+  assert.match(fbD.why, /no answer/, "Codex's clean summary is not the answer of a slot the fallback took");
+  // The fallback lane's own verdict at the slot is that slot's answer (recorded as such), never a Codex approval.
+  fb.comments.push(say("Review\n\nVERDICT: merge @ " + A + " (ghglm)"));
+  const glm = fb.step();
+  assert.equal(glm.approve, null);
+  assert.match(glm.why, /decided by \(ghglm\)/);
+  assert.deepEqual(glm.actions.find((a) => a.kind === "slotresult"), { kind: "slotresult", slot: 1, sha: A, outcome: "clear", lane: "(ghglm)", covered: [] });
+});
+
+test("r1-2 canary: a slot is answered only by fresh evidence after its reservation, and clears only the findings it covers", (t) => {
+  // (a) Same-SHA dispute: Codex's clean reading of A predates the slot-2 reservation at A; it is not slot 2's answer.
+  const w = world();
+  const [p1] = w.ids;
+  w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+  w.reply(p1, "CODEX-DISPUTE: the guard on line 3 already rejects this input; see scripts/tests/tool.test.mjs case 4");
+  w.comments.push(summary(A, false));
+  w.slot(2, A, "delta", "codex", { fixes: ["codex-7-" + p1] });
+  const da = w.step();
+  // (b) A clean slot-2 answer at F covers p1 only; a new CI-trust P1 raised at B is not cleared by it, and parks.
+  const v = world({ head: B });
+  const [q1] = v.ids;
+  v.reply(q1, "CODEX-FIX: " + F);
+  v.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(v).findings), L.collectFindings(v).findings)));
+  v.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + q1] });
+  v.comments.push(summary(F, false));
+  const q2 = v.add("P1", ".github/workflows/release.yml", B);
+  const db = v.step();
+  const resolved = db.actions.filter((a) => a.kind === "resolve").map((a) => a.finding);
+  canary(t, "slot answer binding", "(a) stale same-SHA clean summary; (b) clean slot-2 answer at F + new CI-trust P1 at B",
+    "a=pending/resolve:0 b=parked/resolve:q1", "a=" + da.state + "/resolve:" + da.actions.filter((x) => x.kind === "resolve").length + " b=" + db.state + "/resolve:" + resolved.map((id) => id === "codex-7-" + q1 ? "q1" : id === "codex-7-" + q2 ? "q2" : id).join(","));
+  // The answer is preserved: once recorded, a later edit of Codex's summary (now about B, open) does not change it.
+  const rec = db.actions.find((a) => a.kind === "slotresult");
+  assert.deepEqual(rec, { kind: "slotresult", slot: 2, sha: F, outcome: "clear", lane: "(codex)", covered: ["codex-7-" + q1] });
+  v.comments.push(say(L.resultBody(2, F, "clear", "(codex)", rec.covered)), summary(B, true));
+  assert.deepEqual(v.step().actions.filter((a) => a.kind === "resolve").map((a) => a.finding), ["codex-7-" + q1]);
+});
+
+test("r1-3 canary: the D569 escape is spent once per PR; a duplicate wake and a later push request nothing more", async (t) => {
+  const w = world({ head: B });
+  const [p1] = w.ids;
+  w.reply(p1, "CODEX-FIX: " + B);
+  w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+  w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
+  w.comments.push(summary(F, true));
+  const esc = say("REVIEW-SLOT-ESCAPE: +1 @ " + B + " finding=codex-7-" + p1 + " reason=coordinator ruling 12-06 regression fix");
+  w.comments.push(esc);
+  const first = w.step();
+  assert.deepEqual(first.actions.at(-1), { kind: "rereview", slot: 3, sha: B, base: F, fixes: ["codex-7-" + p1], escape: { commentId: esc.id, finding: "codex-7-" + p1, reason: "coordinator ruling 12-06 regression fix" } });
+  // The ruling reaches the dispatcher with the reservation.
+  const seen = [];
+  await act({ gh: fakeApi(w), repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: first, mode: "on", deps: { dispatcher: { reserve: (r) => { seen.push(r); w.slot(3, B, "delta", "codex", { fixes: r.fixes, escape: r.escape.commentId }); return { granted: true, slot: 3 }; } } } });
+  assert.equal(seen[0].escape.commentId, esc.id);
+  const wake = w.step();                                                           // duplicate wake: slot 3 in flight
+  w.comments.push(summary(B, true));                                               // slot 3 answered, still open
+  w.pr = pr(C); w.reply(p1, "CODEX-FIX: " + C);
+  w.comments.push(say("REVIEW-SLOT-ESCAPE: +1 @ " + C + " finding=codex-7-" + p1 + " reason=second ruling"));
+  const pushed = w.step();
+  const n = (d) => d.actions.filter((a) => a.kind === "rereview").length;
+  canary(t, "escape once per PR", "duplicate wake after the escape round; push + a second escape", "wake=0 push=0", "wake=" + n(wake) + " push=" + n(pushed));
+  assert.equal(L.readSlots([slotRec(3, B, "delta")]).slots.length, 0, "a slot 3 record without an escape is not a slot");
+});
+
+test("r1-4 canary: every write rechecks the head; a push between reservation and request, or follow-up and resolution, stops it", async (t) => {
+  // (a) push right after the reservation: no request is posted, the reservation is handed back.
+  const w = world();
+  w.reply(w.ids[0], "CODEX-FIX: " + F);
+  w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+  w.pr = pr(F);
+  const rr = w.step();
+  const released = [];
+  const api = fakeApi(w);
+  const s1 = await act({ gh: api, repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: rr, mode: "on", deps: { dispatcher: { reserve: () => { w.pr = pr(B); return { granted: true, slot: 2 }; }, release: (r) => released.push(r) } } });
+  const requests = api.posted.filter((c) => c.body.startsWith("@codex review")).length;
+  // (b) push right after the follow-up issue is filed for a cut blocker: no resolution.
+  const v = world({ head: F });
+  v.reply(v.ids[0], "CODEX-FIX: " + F);
+  v.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(v).findings), L.collectFindings(v).findings)));
+  v.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + v.ids[0]] });
+  v.comments.push(say(L.resultBody(2, F, "open", "(codex)", ["codex-7-" + v.ids[0]])), summary(F, true));
+  const cut = v.step();
+  assert.ok(cut.actions.some((a) => a.kind === "resolve" && a.followup));
+  const resolvedCalls = [];
+  const api2 = fakeApi(v, { onPost: (p) => { if (p === "/issues") v.pr = pr(B); } });
+  await act({ gh: api2, repo: "modelplan/modelplan", n: 7, snap: v.snap(), decision: cut, mode: "on", deps: { reviewerApp: { resolve: (id) => resolvedCalls.push(id), approve() {} } } });
+  canary(t, "head recheck at each write", "(a) push between reservation and request; (b) push between follow-up and resolution",
+    "requests=0 released=1 resolutions=0", "requests=" + requests + " released=" + released.length + " resolutions=" + resolvedCalls.length);
+  assert.ok(s1.includes("head moved; stopped before the re-review request"));
+  // (c) the head already moved: fix list, follow-up and park write nothing at all.
+  for (const [findings, kind] of [[[["P2", "a.mjs"]], "followup"], [[["P1", ".github/workflows/release.yml"]], "park"]]) {
+    const x = world({ head: F, findings });
+    if (kind === "park") {
+      x.reply(x.ids[0], "CODEX-FIX: " + F);
+      x.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + x.ids[0]] });
+      x.comments.push(say(L.resultBody(2, F, "open", "(codex)", ["codex-7-" + x.ids[0]])));
+    }
+    const d = x.step();
+    assert.ok(d.actions.some((a) => a.kind === kind), kind + ": " + d.why);
+    const api3 = fakeApi(x, { headAfterRead: B });
+    await act({ gh: api3, repo: "modelplan/modelplan", n: 7, snap: x.snap(), decision: d, mode: "on", deps: {} });
+    assert.deepEqual(api3.writes, [], kind);
+  }
+});
+
+test("r1-5 canary: reconciliation is serialized per PR; two racing workers file one issue and one assignment", async (t) => {
+  const race = async (lock) => {
+    const w = world({ findings: [["P1", "scripts/tool.mjs"], ["P2", "a.mjs"]] });
+    w.noSlots = true;
+    const api = fakeApi(w);
+    const deps = lock ? { lock } : {};
+    await Promise.all([loopOne({ gh: api, repo: "modelplan/modelplan", n: 7, mode: "on", deps }), loopOne({ gh: api, repo: "modelplan/modelplan", n: 7, mode: "on", deps })]);
+    return { issues: api.issues.filter((i) => i.state === "open").length, assigns: w.comments.filter((c) => c.body.startsWith("CODEX-FIX-ASSIGN:")).length, keys: L.assignments(w.comments).length };
+  };
+  const locked = await race(memoryLock());
+  canary(t, "per-PR serialization", "two workers (event + sweep) start before either write is visible", "issues=1 assigns=1", "issues=" + locked.issues + " assigns=" + locked.assigns);
+  // Without the lock, the filing still converges: the duplicate issue is closed and one assignment key remains.
+  const bare = await race(null);
+  assert.equal(bare.issues, 1);
+  assert.equal(bare.keys, 1);
+  // The workflow shares one worker key between the review event and the hourly sweep.
+  const yml = readFileSync(root + ".github/workflows/codex-loop.yml", "utf8");
+  assert.ok(!/^concurrency:/m.test(yml), "no workflow-level key that differs between event and sweep");
+  assert.match(yml, /^ {4}concurrency:\n {6}group: codex-loop-pr-\$\{\{ matrix\.pr \}\}\n {6}cancel-in-progress: false$/m);
+  assert.match(yml, /^ {4}needs: plan$/m);
+});
+
+// A fake GitHub API over a world. Posts land in the world (comments, thread replies), so a later read sees them.
+// headAfterRead: the head the PR reports from now on (it moved after the snapshot). onPost(path): a hook run after each write.
+function fakeApi(w, { headAfterRead = null, graphqlFails = false, onPost = null, issueVisibleAfter = 0 } = {}) {
+  const api = { writes: [], posted: [], issues: [], replies: [], listCalls: 0 };
   api.get = async (p) => {
     if (p.startsWith("/pulls/") && !p.includes("/", 7)) return headAfterRead ? { ...w.pr, head: { ...w.pr.head, sha: headAfterRead } } : w.pr;
     if (p.startsWith("/actions/workflows/ci.yml/runs")) return { workflow_runs: [{ status: "completed", conclusion: "success", created_at: at() }] };
@@ -329,20 +475,29 @@ function fakeApi(w, { headAfterRead = null, graphqlFails = false } = {}) {
   };
   api.all = async (p) => {
     if (p.endsWith("/reviews")) return w.reviews;
+    if (p.endsWith("/files")) return [{ filename: "scripts/tool.mjs", status: "modified", patch: "@@\n+x" }];
     if (p.endsWith("/comments") && p.startsWith("/pulls/")) return w.reviewComments;
     if (p.endsWith("/comments")) return w.comments;
-    if (p.startsWith("/issues?")) return api.issues;
+    // issueVisibleAfter: a new issue shows in the list only from the n-th list call after it was created (replication lag).
+    if (p.startsWith("/issues?")) { api.listCalls++; return api.issues.filter((i) => api.listCalls >= (i.visibleFrom ?? 0)); }
     throw new Error("unexpected list " + p);
   };
   api.graphql = async () => { if (graphqlFails) throw new Error("boom"); return { repository: { pullRequest: { reviewThreads: { totalCount: w.threads.length, nodes: w.threads.map((t) => ({ id: t.id, isResolved: t.resolved, resolvedBy: t.resolvedBy, comments: { nodes: t.comments } })) } } } }; };
   api.post = async (p, body) => {
     api.writes.push("POST " + p);
-    if (p === "/issues") { const i = { number: 900 + api.issues.length, user: ME, ...body }; api.issues.push(i); return i; }
-    if (p.includes("/replies")) { const r = { root: Number(p.split("/").at(-2)), body: body.body }; api.replies.push(r); return r; }
-    const c = { id: ids++, user: ME, body: body.body, created_at: at() };
-    api.posted.push(c);
-    return c;
+    let out;
+    if (p === "/issues") { const i = { number: 900 + api.issues.length, user: ME, state: "open", ...body, visibleFrom: api.listCalls + 1 + issueVisibleAfter }; api.issues.push(i); out = i; }
+    else if (p.includes("/replies")) { const r = { root: Number(p.split("/").at(-2)), body: body.body }; api.replies.push(r); w.reviewComments.push({ id: ids++, user: ME, body: body.body, in_reply_to_id: r.root }); out = r; }
+    else if (p.endsWith("/labels")) out = {};
+    else { const c = { id: ids++, user: ME, body: body.body, created_at: at() }; api.posted.push(c); w.comments.push(c); out = c; }
+    if (onPost) await onPost(p);
+    return out;
   };
-  api.patch = async (p) => { api.writes.push("PATCH " + p); return {}; };
+  api.patch = async (p, body) => {
+    api.writes.push("PATCH " + p);
+    const m = /^\/issues\/(\d+)$/.exec(p);
+    if (m) Object.assign(api.issues.find((i) => i.number === Number(m[1])), body);
+    return {};
+  };
   return api;
 }

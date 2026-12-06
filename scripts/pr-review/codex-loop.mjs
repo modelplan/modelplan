@@ -138,92 +138,140 @@ export function assignments(comments = []) {
 export const pendingAssignments = (comments) => assignments(comments).filter((a) => !a.ack);
 
 // ---- Review slots (D567) ----
-// The dispatcher's record format (review-slots-design.md section 2): "REVIEW-SLOT: <n>/2 @ <sha> full|delta|migrated (<lane>)",
-// trusted author, lowest comment id per slot number wins. A slot has a result once its reviewer answered at its sha.
+// The dispatcher's record format (review-slots-design.md section 2), trusted author only, lowest comment id per slot wins:
+//   REVIEW-SLOT: <n>/2 @ <sha> full|delta|migrated (<lane>)          + optional "<!-- review-slot:v1 {json} -->" (fixes, by,
+//                                                                        escape); n = 3 only for a D569 escape round
+//   REVIEW-SLOT-FALLBACK: <n> @ <sha> (<from> -> <to>) timeout|quota|no-verdict   (the same slot, another reviewer)
+//   REVIEW-SLOT-RESULT: <n> @ <sha> clear|open (<lane>) covered=<ids>|-   (the slot's answer, preserved by this loop)
+//   REVIEW-SLOT-ESCAPE: +1 @ <sha> finding=<id> reason=<text>         (D569 coordinator ruling; one per PR)
 // This reader is the interface WP4 needs from D567's slots.mjs; parseSlots replaces it when that lands.
-const SLOT_RE = /^REVIEW-SLOT: ([12])\/2 @ ([0-9a-f]{40}) (full|delta|migrated) \(([a-z0-9-]+)\)$/;
+const SLOT_RE = /^REVIEW-SLOT: ([123])\/2 @ ([0-9a-f]{40}) (full|delta|migrated) \(([a-z0-9-]+)\)$/;
+const SLOT_DATA_RE = /<!-- review-slot:v1 (\{[^\n]*\}) -->/;
+const FALLBACK_RE = /^REVIEW-SLOT-FALLBACK: ([123]) @ ([0-9a-f]{40}) \(([a-z0-9-]+) -> ([a-z0-9-]+)\) (timeout|quota|no-verdict)$/;
+const RESULT_RE = /^REVIEW-SLOT-RESULT: ([123]) @ ([0-9a-f]{40}) (clear|open) \(([a-z0-9-]+)\) covered=([0-9a-z,-]+)$/;
 const ESCAPE_RE = /^REVIEW-SLOT-ESCAPE: \+1 @ ([0-9a-f]{40}) finding=(\S+) reason=(\S.*)$/;
 export function readSlots(comments = []) {
-  const slots = [], escapes = [];
+  const slots = [], escapes = [], fallbacks = [], results = [];
   for (const c of [...comments].filter((x) => isTrusted(x.user)).sort((a, b) => a.id - b.id)) {
-    const l = firstLine(c.body), m = SLOT_RE.exec(l), e = ESCAPE_RE.exec(l);
-    if (m && !slots.some((s) => s.n === Number(m[1]))) slots.push({ n: Number(m[1]), sha: m[2], scope: m[3], lane: "(" + m[4] + ")", commentId: c.id });
-    if (e) escapes.push({ sha: e[1], finding: e[2], reason: e[3], commentId: c.id });
+    const l = firstLine(c.body), at = String(c.created_at ?? "");
+    const m = SLOT_RE.exec(l), e = ESCAPE_RE.exec(l), f = FALLBACK_RE.exec(l), r = RESULT_RE.exec(l);
+    if (m && !slots.some((s) => s.n === Number(m[1]))) {
+      let data = {};
+      try { data = JSON.parse(SLOT_DATA_RE.exec(String(c.body ?? ""))?.[1] ?? "{}") ?? {}; } catch { data = {}; }
+      const s = { n: Number(m[1]), sha: m[2], scope: m[3], lane: "(" + m[4] + ")", at, commentId: c.id,
+        fixes: Array.isArray(data.fixes) ? data.fixes.map(String) : [], observed: m[3] === "migrated" || /^observed/.test(String(data.by ?? "")), escape: data.escape ?? null };
+      // A third slot exists only as the round a recorded escape bought.
+      if (s.n < 3 || s.escape != null) slots.push(s);
+    }
+    if (f && !fallbacks.some((x) => x.n === Number(f[1]))) fallbacks.push({ n: Number(f[1]), sha: f[2], from: "(" + f[3] + ")", to: "(" + f[4] + ")", reason: f[5], at });
+    if (r && !results.some((x) => x.n === Number(r[1]) && x.sha === r[2])) results.push({ n: Number(r[1]), sha: r[2], outcome: r[3], lane: "(" + r[4] + ")", covered: r[5] === "-" ? [] : r[5].split(","), at });
+    if (e) escapes.push({ sha: e[1], finding: e[2], reason: e[3], commentId: c.id, at });
   }
-  return { slots: slots.sort((a, b) => a.n - b.n), escapes };
+  return { slots: slots.sort((a, b) => a.n - b.n), escapes, fallbacks, results };
 }
+export const resultBody = (n, sha, outcome, lane, covered) => "REVIEW-SLOT-RESULT: " + n + " @ " + sha + " " + outcome + " " + lane + " covered=" + (covered.length ? covered.join(",") : "-");
+
+// Exact-head eligibility from the gate's own routing (sol.mjs prRoute = rules.mjs prReview with codexDecides): Codex decides
+// a routine head (NORMAL, tier 1/2) and, by D566, an IMPORTANT one that is not credential, privacy or CI-trust.
+export const codexEligible = (route) => !!route && (route.cls === "normal" || !!route.codexDecided) && (route.tier === 1 || route.tier === 2);
 
 // D520 risk: the finding blocks and its file is a credential, privacy/consent or CI-trust path (the gate's own classifier;
 // no diff is passed, so a CI file counts as CI-trust: fail closed).
 export const isRisk = (f) => f.blocking && sensitiveReview({ files: [{ filename: f.path }] }).sensitive;
 
 // ---- The decision ----
-// snap: { pr, reviews, reviewComments, threads, comments, slots: readSlots() shape or null (no dispatcher), ciGreen
-// (ci.yml passed at the head: true/false/null unknown), appReviews (REST reviews by the reviewer App), now }.
+// snap: { pr, reviews, reviewComments, threads, comments, slots: readSlots() shape or null (no dispatcher), route (sol.mjs
+// prRoute at the head; null = unknown), ciGreen (ci.yml at the head: true/false/null), appReviews (reviewer App reviews) }.
 // Returns { state, why, actions, approve }. state: none|pending|blocked|tracking|rereview|parked|ready.
-// actions (the I/O half performs them in order): fixlist | followup{finding} | assign{key, findings} | rereview{slot, sha,
-// base, fixes, escape?} | resolve{finding, followup?} | park{reason}. approve: null or { sha, lane, slot } (exact head only).
+// actions (performed in order, each after a fresh head check): fixlist | slotresult{slot, sha, outcome, lane, covered} |
+// followup{finding} | assign{key, findings} | rereview{slot, sha, base, fixes, escape?} | resolve{finding, followup, why} |
+// park{reason, findings}. approve: null or { sha, lane, slot } (exact head only).
 export function nextStep(snap) {
-  const { pr, reviews = [], reviewComments = [], threads, comments = [], slots = null, ciGreen = null, appReviews = [] } = snap;
+  const { pr, reviews = [], reviewComments = [], threads, comments = [], slots = null, route = null, ciGreen = null, appReviews = [] } = snap;
   const out = (state, why, actions = [], approve = null) => ({ state, why, actions, approve });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return out("none", "no head");
   if (pr.state !== "open" || pr.draft) return out("none", "not an open ready PR");
   if (!isTrusted(pr.user) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return out("none", "not a trusted same-repository PR");
+  // Unreadable threads are pending even with no finding in sight: a clean summary never stands in for the thread read.
+  if (!Array.isArray(threads)) return out("pending", "review threads unreadable");
   const col = collectFindings({ pr, reviews, reviewComments, threads });
   if (!col.readable) return out("pending", col.why);
   const fs = col.findings;
   const actions = fs.length ? [{ kind: "fixlist" }] : [];
-  // 2. Track: one follow-up per advisory finding that has none and is not already resolved by a qualified reviewer.
   const untracked = fs.filter((f) => !f.blocking && !f.followup && !f.qualifiedResolved);
   for (const f of untracked) actions.push({ kind: "followup", finding: f.id });
   const blockers = fs.filter((f) => f.blocking && !f.qualifiedResolved);
-  const sl = slots ?? { slots: [], escapes: [] };
-  const s1 = sl.slots.find((s) => s.n === 1), s2 = sl.slots.find((s) => s.n === 2);
+  const sl = slots ?? { slots: [], escapes: [], fallbacks: [], results: [] };
   const st = codexState(comments);
-  const codexAt = (sha) => !!st && !st.unreadable && st.sha === sha && st.status === "completed";
-  // A slot is answered by Codex's completed review at its sha, or by a workflow VERDICT there (the same-slot fallback, D566).
-  const verdictAt = (sha) => comments.some((c) => isTrusted(c.user) && String(c.body ?? "").split("\n").some((l) => new RegExp("^VERDICT: (?:merge|block) @ " + sha + "\\b").test(l)));
-  const answeredAt = (sha) => codexAt(sha) || verdictAt(sha);
-  if (blockers.length) {
-    // 4b. After slot 2 answered: no third request. Risk parks; the rest is cut to follow-ups the reviewer App resolves.
-    if (s2 && answeredAt(s2.sha)) {
-      const esc = sl.escapes.find((e) => e.sha === head && !sl.slots.some((s) => s.n > 2));
-      if (esc && blockers.every((f) => f.fix || f.dispute) && head !== s2.sha && ciGreen === true)
-        return out("rereview", "coordinator escape (D569): one extra delta", [...actions, { kind: "rereview", slot: 3, sha: head, base: s2.sha, fixes: blockers.map((f) => f.id), escape: esc.commentId }]);
-      // Codex's own re-review at slot 2 reports nothing unresolved: it cleared the fixed and disputed findings; the reviewer App
-      // resolves those threads (the qualified reviewer's decision, recorded on GitHub), no follow-up.
-      if (codexAt(s2.sha) && st.unresolved === false) {
-        for (const f of blockers) actions.push({ kind: "resolve", finding: f.id, followup: false, why: "Codex re-review at " + s2.sha.slice(0, 8) + " reports no unresolved findings" });
-        return out("tracking", "slot 2 cleared " + blockers.length + " blocker(s); resolving their threads", actions);
-      }
-      const risk = blockers.filter(isRisk);
-      if (risk.length) return out("parked", "evidenced D520 risk after slot 2: " + risk.map((f) => f.id).join(","), [...actions, { kind: "park", reason: "d520-risk", findings: risk.map((f) => f.id) }]);
-      for (const f of blockers) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot 2 (D567)" });
-      return out("tracking", "slot 2 answered; " + blockers.length + " blocker(s) cut to follow-ups (D567)", actions);
+  // The slot's answer: its preserved REVIEW-SLOT-RESULT, else fresh evidence from the reviewer that decides the slot (the
+  // fallback's lane once a fallback took it), given AFTER the reservation (an observed/migrated slot 1 excepted). Codex's
+  // summary is edited in place, so the first fresh reading is preserved as a result record (action slotresult).
+  const answer = (s) => {
+    const rec = (sl.results ?? []).find((r) => r.n === s.n && r.sha === s.sha);
+    if (rec) return { ...rec, recorded: true };
+    const fb = (sl.fallbacks ?? []).find((x) => x.n === s.n);
+    const lane = fb ? fb.to : s.lane;
+    const after = (t) => s.observed || String(t) > s.at;
+    const covered = s.n === 1 ? fs.filter((f) => f.reviewedSha === s.sha).map((f) => f.id) : s.fixes;
+    if (lane === LOOP_LANE) {
+      if (!st || st.unreadable || st.sha !== s.sha || st.status !== "completed" || typeof st.unresolved !== "boolean" || !after(st.at)) return null;
+      return { n: s.n, sha: s.sha, outcome: st.unresolved ? "open" : "clear", lane, covered, recorded: false };
     }
-    if (s2) return out("pending", "slot 2 reserved at " + s2.sha.slice(0, 8) + "; waiting for its answer", actions);
-    // 3. Fix: one assignment for the current blocker set.
+    const re = new RegExp("^VERDICT: (merge|block) @ " + s.sha + " \\" + lane.slice(0, -1) + "\\)");
+    const v = [...comments].filter((c) => isTrusted(c.user) && after(c.created_at)).sort((a, b) => a.id - b.id)
+      .flatMap((c) => String(c.body ?? "").split("\n").map((l) => re.exec(l.replace(/\r$/, "")))).filter(Boolean).at(-1);
+    return v ? { n: s.n, sha: s.sha, outcome: v[1] === "merge" ? "clear" : "open", lane, covered, recorded: false } : null;
+  };
+  const keep = (a) => { if (a && !a.recorded) actions.push({ kind: "slotresult", slot: a.n, sha: a.sha, outcome: a.outcome, lane: a.lane, covered: a.covered }); };
+  const last = sl.slots.at(-1) ?? null;
+  if (blockers.length) {
+    if (last && last.n >= 2) {
+      const a = answer(last);
+      if (!a) return out("pending", "slot " + last.n + " reserved at " + last.sha.slice(0, 8) + "; waiting for its answer", actions);
+      keep(a);
+      // Only findings the answer covers (the slot's fix list) can be cleared by it; a finding raised later is not.
+      const cleared = a.outcome === "clear" ? blockers.filter((f) => a.covered.includes(f.id)) : [];
+      for (const f of cleared) actions.push({ kind: "resolve", finding: f.id, followup: false, why: "slot " + a.n + " answer at " + a.sha.slice(0, 8) + " (" + a.lane + ") cleared it" });
+      const rest = blockers.filter((f) => !cleared.includes(f));
+      if (!rest.length) return out("tracking", "slot " + a.n + " cleared " + cleared.length + " blocker(s); resolving their threads", actions);
+      // D569: ONE escape per PR, the first recorded, unspent (no slot 3), at this head, naming one of the open blockers.
+      const esc = sl.escapes[0];
+      const spent = sl.slots.some((s) => s.n >= 3);
+      if (!spent && esc && esc.sha === head && rest.some((f) => f.id === esc.finding) && rest.every((f) => f.fix || f.dispute) && head !== last.sha && ciGreen === true)
+        return out("rereview", "coordinator escape (D569): one extra delta", [...actions, { kind: "rereview", slot: 3, sha: head, base: last.sha, fixes: rest.map((f) => f.id), escape: { commentId: esc.commentId, finding: esc.finding, reason: esc.reason } }]);
+      const risk = rest.filter(isRisk);
+      if (risk.length) return out("parked", "evidenced D520 risk after the last slot: " + risk.map((f) => f.id).join(","), [...actions, { kind: "park", reason: "d520-risk", findings: risk.map((f) => f.id) }]);
+      for (const f of rest) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot " + last.n + " (D567)" });
+      return out("tracking", "slot " + last.n + " answered; " + rest.length + " blocker(s) cut to follow-ups (D567)", actions);
+    }
     const key = assignKey(pr.number, blockers);
     const as = assignments(comments);
     const mine = as.find((a) => a.key === key) ?? as.find((a) => blockers.every((f) => a.findings.includes(f.id)));
     if (!mine) return out("blocked", blockers.length + " Codex P0/P1 blocker(s); assigning to the author lane", [...actions, { kind: "assign", key, findings: blockers.map((f) => f.id) }]);
     const unlinked = blockers.filter((f) => !f.fix && !f.dispute);
     if (unlinked.length) return out("blocked", "assignment " + mine.key + (mine.ack ? " delivered to " + mine.ack.lane : " not yet acknowledged") + "; " + unlinked.length + " blocker(s) without a fix or dispute", actions);
-    // 4a. Re-review: slot 2, delta-only, at the exact head, once CI is green there.
     if (!slots) return out("pending", "blockers linked; the D567 slot dispatcher is not available, so no re-review is requested", actions);
+    const s1 = sl.slots.find((s) => s.n === 1);
     if (!s1) return out("pending", "blockers linked but slot 1 has no record; the dispatcher must record it first", actions);
     if (ciGreen !== true) return out("pending", "blockers linked; waiting for green CI at " + head.slice(0, 8), actions);
     return out("rereview", "request slot 2 (delta) at " + head.slice(0, 8), [...actions, { kind: "rereview", slot: 2, sha: head, base: s1.sha, fixes: blockers.map((f) => f.id) }]);
   }
-  // 5. Land: every advisory finding tracked, and the gate reads a Codex pass at THIS head.
+  // Land: every advisory finding tracked; Codex is the eligible decider of this exact head (gate routing), the head's slot was
+  // answered by Codex itself after its reservation, and the gate's own Codex reading is a pass at the head.
   if (untracked.length) return out("tracking", untracked.length + " advisory finding(s) need a follow-up first", actions);
-  const gate = codexReview({ comments, reviewComments, threads: (threads ?? []).map((t) => ({ resolved: t.resolved === true, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head });
+  if (!codexEligible(route)) return out("pending", route ? "Codex does not decide this head (tier " + route.tier + ", " + route.cls + ")" : "routing unknown", actions);
+  const slot = sl.slots.filter((s) => s.sha === head).at(-1);
+  if (!slot) return out("pending", "no review slot recorded at the head", actions);
+  const a = answer(slot);
+  if (!a) return out("pending", "slot " + slot.n + " at the head has no answer after its reservation", actions);
+  keep(a);
+  if (a.lane !== LOOP_LANE) return out("pending", "slot " + slot.n + " is decided by " + a.lane + " (same-slot fallback); that lane's own approval path applies", actions);
+  const gate = codexReview({ comments, reviewComments, threads: threads.map((t) => ({ resolved: t.resolved === true, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head });
   if (gate.state !== "pass") return out("pending", "no Codex pass at the head: " + gate.why, actions);
-  const slot = sl.slots.filter((s) => s.sha === head).at(-1)?.n ?? null;
   const already = appReviews.some((r) => r.state === "APPROVED" && String(r.commit_id) === head && bare(r.user?.login) === "modelplan-reviewer" && r.user?.id === REVIEWER_APP_BOT.id);
   if (already) return out("ready", "the reviewer App already approved " + head.slice(0, 8), actions);
-  return out("ready", "Codex pass at the head; " + fs.filter((f) => !f.blocking).length + " advisory finding(s) tracked", actions, { sha: head, lane: LOOP_LANE, slot });
+  return out("ready", "Codex pass at the head in slot " + slot.n + "; " + fs.filter((f) => !f.blocking).length + " advisory finding(s) tracked", actions, { sha: head, lane: LOOP_LANE, slot: slot.n });
 }
 
 // What the I/O half hands #1478's app-review.mjs for the native approval (its appJobProblem shape). The submit step re-reads

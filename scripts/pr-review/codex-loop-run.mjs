@@ -6,11 +6,12 @@
 // resolution, and D567's slot dispatcher for re-review requests. Until each exists, its action is skipped and logged, which
 // fails closed: a blocker stays a blocker and nothing is approved.
 //
-// Every write re-reads the PR head first and drops the action when the head moved (no decision made for one commit is ever
-// applied to another).
-import { isTrusted } from "../merge-gates/rules.mjs";
+// Every write re-reads the PR head first and stops the pass when the head moved (no decision made for one commit is ever
+// applied to another). One worker per PR at a time (deps.lock; in Actions, the worker job's per-PR concurrency group).
+import { feed, isTrusted } from "../merge-gates/rules.mjs";
+import { prRoute } from "./sol.mjs";
 import { requestBody } from "../merge-gates/codex.mjs";
-import { ackBody, approvalJob, assignBody, collectFindings, fixListBody, fixListComment, followupIssue, followupMark, followupReply, loopMode, nextStep, readSlots } from "./codex-loop.mjs";
+import { ackBody, approvalJob, assignBody, collectFindings, fixListBody, fixListComment, followupIssue, followupMark, followupReply, loopMode, nextStep, readSlots, resultBody } from "./codex-loop.mjs";
 
 const THREADS_Q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{id isResolved resolvedBy{login} comments(first:1){nodes{databaseId author{login}}}}}}}}";
 
@@ -37,9 +38,10 @@ export async function readSnapshot({ gh, repo, n, log = () => {} }) {
   return { pr, reviews, reviewComments, threads, comments, slots: readSlots(comments), ciGreen, appReviews };
 }
 
-// deps: { dispatcher: { reserve({ key, sha, scope, lane, base, fixes }) -> { granted, slot, reason } } | null (D567),
-// reviewerApp: { resolve(threadId, body), approve(job) } | null (#1478), trustedLogin } . Returns the list of steps taken
-// (shadow: planned) as strings.
+// deps: { dispatcher: { reserve({ key, sha, scope, lane, base, fixes, escape }) -> { granted, slot, reason }, release?(grant) }
+// | null (D567), reviewerApp: { resolve(threadId, body), approve(job) } | null (#1478), trustedLogin, lock(n, fn) }.
+// Every write is preceded by a fresh read of the PR head; the first time it moved, the pass stops (nothing decided for one
+// commit is written for another). Returns the list of steps taken (shadow: planned) as strings.
 export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = () => {} }) {
   const done = [];
   const say = (s) => { done.push(s); log("#" + n + ": " + s); };
@@ -47,38 +49,58 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
   const head = snap.pr.head.sha;
   const fs = collectFindings(snap).findings;
   const byId = new Map(fs.map((f) => [f.id, f]));
-  const stillHead = async () => (await gh.get("/pulls/" + n))?.head?.sha === head;
+  const fresh = async (what) => {
+    if ((await gh.get("/pulls/" + n))?.head?.sha === head) return true;
+    say("head moved; stopped before " + what);
+    return false;
+  };
   for (const a of decision.actions) {
     if (mode === "shadow") { say("would " + a.kind + (a.finding ? " " + a.finding : "") + (a.key ? " key=" + a.key : "") + (a.sha ? " @ " + a.sha.slice(0, 8) : "")); continue; }
     if (a.kind === "fixlist") {
       const body = fixListBody(n, fs), cur = fixListComment(snap.comments, n);
       if (cur && cur.body === body) continue;
+      if (!(await fresh("the fix list"))) return done;
       if (cur) await gh.patch("/issues/comments/" + cur.id, { body }); else await gh.post("/issues/" + n + "/comments", { body });
       say((cur ? "updated" : "posted") + " the fix list");
+    } else if (a.kind === "slotresult") {
+      if (!(await fresh("the slot result"))) return done;
+      await gh.post("/issues/" + n + "/comments", { body: resultBody(a.slot, a.sha, a.outcome, a.lane, a.covered) });
+      say("recorded slot " + a.slot + " answer: " + a.outcome);
     } else if (a.kind === "followup") {
       const f = byId.get(a.finding);
+      if (!(await fresh("follow-up " + f.id))) return done;
       const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin });
+      if (!(await fresh("the follow-up reply for " + f.id))) return done;
       await gh.post("/pulls/" + n + "/comments/" + f.commentId + "/replies", { body: followupReply(num) });
       say("follow-up #" + num + " for " + f.id);
     } else if (a.kind === "assign") {
-      if (!(await stillHead())) { say("head moved; assignment not posted"); return done; }
+      if (!(await fresh("the assignment"))) return done;
       await gh.post("/issues/" + n + "/comments", { body: assignBody(n, head, a.key, a.findings.map((id) => byId.get(id))) });
       say("assigned " + a.findings.length + " blocker(s), key " + a.key);
     } else if (a.kind === "rereview") {
       if (!deps.dispatcher) { say("re-review waits for the D567 slot dispatcher"); continue; }
-      if (!(await stillHead())) { say("head moved; no re-review requested"); return done; }
-      const r = await deps.dispatcher.reserve({ key: "pr:" + repo + "#" + n, sha: a.sha, scope: "delta", lane: "(codex)", base: a.base, fixes: a.fixes });
+      if (!(await fresh("the slot reservation"))) return done;
+      const r = await deps.dispatcher.reserve({ key: "pr:" + repo + "#" + n, sha: a.sha, scope: "delta", lane: "(codex)", base: a.base, fixes: a.fixes, escape: a.escape ?? null });
       if (!r?.granted) { say("slot refused: " + (r?.reason ?? "no answer")); continue; }
-      await gh.post("/issues/" + n + "/comments", { body: requestBody(a.sha) + "\n\nDelta review (slot " + r.slot + " of 2, D567) of " + a.base.slice(0, 8) + ".." + a.sha.slice(0, 8) + ": verify the fixes for " + a.fixes.join(", ") + "; flag only regressions in that range and evidenced credential, privacy or CI-trust risk." });
+      // A push between the reservation and the request: no request; the reservation is handed back (no reviewer attempt was
+      // accepted, D567 4.4).
+      if (!(await fresh("the re-review request"))) { await deps.dispatcher.release?.(r); return done; }
+      await gh.post("/issues/" + n + "/comments", { body: requestBody(a.sha) + "\n\nDelta review (slot " + r.slot + ", D567" + (a.escape ? "; D569 escape " + a.escape.commentId : "") + ") of " + a.base.slice(0, 8) + ".." + a.sha.slice(0, 8) + ": verify the fixes for " + a.fixes.join(", ") + "; flag only regressions in that range and evidenced credential, privacy or CI-trust risk." });
       say("requested slot " + r.slot + " delta re-review at " + a.sha.slice(0, 8));
     } else if (a.kind === "resolve") {
       if (!deps.reviewerApp) { say("resolving " + a.finding + " waits for the reviewer App (#1478); the thread stays a blocker"); continue; }
       const f = byId.get(a.finding);
       let note = a.why;
-      if (a.followup) { const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin }); note = "Filed as follow-up #" + num + " (" + a.why + ")."; }
+      if (a.followup) {
+        if (!(await fresh("follow-up " + f.id))) return done;
+        const num = await fileFollowup({ gh, repo, n, f, trustedLogin: deps.trustedLogin });
+        note = "Filed as follow-up #" + num + " (" + a.why + ").";
+      }
+      if (!(await fresh("resolving " + f.id))) return done;
       await deps.reviewerApp.resolve(f.threadId, note);
       say("resolved " + f.id + ": " + note);
     } else if (a.kind === "park") {
+      if (!(await fresh("parking"))) return done;
       await gh.post("/issues/" + n + "/labels", { labels: ["needs-design"] });
       say("parked for the owner: " + a.reason + " " + (a.findings ?? []).join(","));
     }
@@ -87,29 +109,51 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
     const job = approvalJob(n, decision.approve, "https://github.com/" + repo + "/pull/" + n);
     if (mode === "shadow") say("would approve " + job.head.slice(0, 8) + " as " + decision.approve.lane);
     else if (!deps.reviewerApp) say("approval of " + job.head.slice(0, 8) + " waits for the reviewer App (#1478)");
-    else if (!(await stillHead())) say("head moved; nothing approved");
-    else { await deps.reviewerApp.approve(job); say("approved " + job.head.slice(0, 8)); }
+    else if (await fresh("the approval")) { await deps.reviewerApp.approve(job); say("approved " + job.head.slice(0, 8)); }
   }
   return done;
 }
 
-// One issue per finding: an earlier issue carrying the finding's marker (a pass that died between filing and replying) is reused.
+// One issue per finding. Before filing, an issue carrying the finding's marker is reused; after filing, the list is read again
+// and if an older issue with the marker exists (a racing worker), ours is closed as a duplicate and the older one is used.
+const markedIssues = async (gh, mark, trustedLogin) => (await gh.all("/issues?state=all&creator=" + encodeURIComponent(trustedLogin) + "&sort=created&direction=desc", null, 300))
+  .filter((i) => !i.pull_request && isTrusted(i.user) && i.state !== "closed" && String(i.body ?? "").includes(mark)).sort((a, b) => a.number - b.number);
 export async function fileFollowup({ gh, repo, n, f, trustedLogin = "guanbear" }) {
   const mark = followupMark(n, f.commentId);
-  const mine = await gh.all("/issues?state=all&creator=" + encodeURIComponent(trustedLogin) + "&sort=created&direction=desc", null, 300);
-  const old = mine.find((i) => !i.pull_request && isTrusted(i.user) && String(i.body ?? "").includes(mark));
+  const old = (await markedIssues(gh, mark, trustedLogin))[0];
   if (old) return old.number;
-  const issue = followupIssue(repo, n, f);
-  return (await gh.post("/issues", issue)).number;
+  const mine = (await gh.post("/issues", followupIssue(repo, n, f))).number;
+  const first = (await markedIssues(gh, mark, trustedLogin))[0];
+  if (first && first.number < mine) { await gh.patch("/issues/" + mine, { state: "closed", state_reason: "not_planned" }); return first.number; }
+  return mine;
 }
 
-export async function loopOne({ gh, repo, n, mode, deps, now = Date.now(), log = () => {} }) {
-  const snap = await readSnapshot({ gh, repo, n, log });
-  if (!deps?.dispatcher) snap.slots = snap.slots.slots.length ? snap.slots : null;
-  const decision = nextStep({ ...snap, now });
-  log("#" + n + " @ " + String(snap.pr?.head?.sha ?? "").slice(0, 8) + ": " + decision.state + ": " + decision.why);
-  const steps = await act({ gh, repo, n, snap, decision, mode, deps, log });
-  return { decision, steps };
+// One worker per PR at a time (deps.lock). In Actions the worker job's concurrency group codex-loop-pr-<n> is that lock for
+// both the review event and the hourly sweep; memoryLock() is the same contract in one process.
+export function memoryLock() {
+  const tails = new Map();
+  return (n, fn) => {
+    const prev = tails.get(n) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    tails.set(n, run.catch(() => {}));
+    return run;
+  };
+}
+
+export async function loopOne({ gh, repo, n, mode, deps = {}, now = Date.now(), log = () => {} }) {
+  const work = async () => {
+    const snap = await readSnapshot({ gh, repo, n, log });
+    if (!deps.dispatcher && !snap.slots.slots.length) snap.slots = null;
+    try {
+      const files = await gh.all("/pulls/" + n + "/files");
+      snap.route = prRoute(snap.pr, files, feed(snap.comments, snap.reviews), true);
+    } catch (e) { snap.route = null; log("#" + n + ": routing unreadable: " + String(e?.message || e).slice(0, 120)); }
+    const decision = nextStep({ ...snap, now });
+    log("#" + n + " @ " + String(snap.pr?.head?.sha ?? "").slice(0, 8) + ": " + decision.state + ": " + decision.why);
+    const steps = await act({ gh, repo, n, snap, decision, mode, deps, log });
+    return { decision, steps };
+  };
+  return deps.lock ? deps.lock(n, work) : work();
 }
 
 // CLI (codex-loop.yml): PR_INPUT one PR, or every open trusted PR into main.
@@ -124,6 +168,13 @@ if (import.meta.url === "file://" + process.argv[1]) {
   const gh = client({ token: env.GH_TOKEN, repo, api: env.GITHUB_API_URL || "https://api.github.com" });
   const input = String(env.PR_INPUT ?? "").trim();
   const prs = input ? [Number(input)] : (await gh.all("/pulls?state=open&base=main", null, 300)).filter((p) => !p.draft && isTrusted(p.user)).map((p) => p.number);
+  // Plan job: the PRs to reconcile, one matrix worker each (the event's PR, or every open trusted PR for the sweep).
+  if (process.argv.includes("--list")) {
+    const list = JSON.stringify(prs.filter((n) => Number.isInteger(n) && n > 0));
+    if (env.GITHUB_OUTPUT) (await import("node:fs")).appendFileSync(env.GITHUB_OUTPUT, "prs=" + list + "\n");
+    say("PRs: " + list);
+    process.exit(0);
+  }
   for (const n of prs) {
     if (!Number.isInteger(n) || n <= 0) continue;
     try { await loopOne({ gh, repo, n, mode, deps: {}, log: say }); } catch (e) { console.error("codex-loop: #" + n + ": " + String(e?.message || e).slice(0, 200)); }
