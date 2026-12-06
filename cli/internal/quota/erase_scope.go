@@ -66,6 +66,22 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		return nil
 	}
 	d, known := consent.Definition(scope)
+	if scope == consent.ScopeCodexAccountUsageSavedLogin {
+		// macrev2-1493-6: unlike a refresh extension, Codex's saved sign-in produces a reading of
+		// its own; a revoke withdraws it (codexCaptureAllowed) and Forget erases it.
+		if !forget {
+			return nil
+		}
+		unlock, err := consent.ReaderLockWait()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := p.eraseGuard.Check(); err != nil {
+			return err
+		}
+		return forgetCodexSavedLoginReading(p.Cache)
+	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is
 		// keyed to the grant generation, which this revoke changes.
