@@ -19,8 +19,12 @@ jobs:
     if: ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run: ${{ steps.reuse.outputs.run }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
       mac: ${{ steps.macscope.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
@@ -31,15 +35,37 @@ jobs:
       - id: reuse
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_PATH: .github/workflows/ci.yml
         run: |
           set -eu
+          # WP3.1 (Astra r1 finding 4): reuse only with usable evidence. The tree-equal shortcut is taken only when this workflow's
+          # newest same-repository pull_request run at the PR head (a PR into main) has a green result job, the evidence linux-ok
+          # requires (scripts/ci-ok/run.mjs reuseRead). A head without one (a data-sync PR whose CI was dispatched, a run still
+          # going, an unreadable answer) is not reused: the applicable jobs run on the group commit instead.
+          head_result_green() {
+            local id concl
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$1&per_page=100" \
+              --jq "[.workflow_runs[] | select((.path | split(\"@\")[0]) == \"$WORKFLOW_PATH\" and .head_sha == \"$1\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\" and any(.pull_requests[]?; .base.ref == \"main\"))] | max_by(.id) | .id // empty") \
+              || { echo "PR head runs unreadable: no reuse"; return 1; }
+            [ -n "$id" ] || { echo "PR head $1 has no pull_request run of $WORKFLOW_PATH: no reuse"; return 1; }
+            concl=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name == "result")] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "none" end') \
+              || { echo "PR head jobs unreadable: no reuse"; return 1; }
+            [ "$concl" = success ] || { echo "PR head $1 run $id result: $concl: no reuse"; return 1; }
+          }
           read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
           if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
-            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
+            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ] && head_result_green "$p2"; then
+            # linux-ok verifies this claim itself (same tree, base contained) and requires the PR head's own result.
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "reuse=true" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group differs from the PR head: running checks"
           fi
+      # linux-ok (scripts/ci-ok/judge.mjs REUSE_STEP) reads this step: it then verifies the reuse and the PR head's own result.
+      - name: "scope: PR head results reused"
+        if: ${{ steps.reuse.outputs.reuse == 'true' }}
+        run: echo "the group commit's tree is the PR head's tree; linux-ok requires the PR head's result"
       # D523 (narrows D508): in a group the hosted claude-code-macos job runs only when the group touches the mac-scope paths
       # (the same list that gates it on pull requests); hosted macOS runners often never start inside the queue window.
       # Push to main keeps running it always. Fail closed: an unreadable comparison fails this job, never "no paths".
@@ -186,3 +212,27 @@ jobs:
       - run: node --test claude-code/tests/*.test.mjs
       - name: Native and cockpit strings follow the label rules
         run: node --test scripts/tests/lbl-coverage.test.mjs
+
+  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
+  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
+  # needs every job of this workflow except the macOS legs (mac-tail, claude-code-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
+  result:
+    needs: [queue-reuse, cli, codex, checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        if: ${{ always() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"queue-reuse": "${{ github.event_name == 'merge_group' && 'success' || 'skipped' }}",
+            "cli": "${{ (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "codex": "${{ (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "checks": "${{ (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
