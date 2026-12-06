@@ -191,7 +191,7 @@ with `GITHUB_REF` a `refs/heads/gh-readonly-queue/main/pr-<n>-<sha>` ref, compar
 `==` and `startsWith` ignore case, file paths do not); stale, zero, missing or unparsable values or any other caller give
 `pool=hosted`, and the step never fails.
 `u11-native` `needs: u11-route` (with `!cancelled()`, so a failed route job means hosted, not a missing leg) and picks
-`modelplan-mac-nongui` only when all of these hold: `pool == 'owner'`, event `merge_group` on
+`modelplan-mac-nongui` only when all of these hold: `u11-route` succeeded (`result == 'success'`, whatever outputs a failed job recorded) and `pool == 'owner'`, event `merge_group` on
 `refs/heads/gh-readonly-queue/main/`, caller `modelplan/modelplan/.github/workflows/u11-native.yml` on that queue branch,
 the owner identity gate, and `MAC_CI_RUNNER_V2 == 'self-hosted'`. Everything else falls through to the shared route, so
 `MAC_CI_NONGUI` keeps its meaning for pull_request, push and dispatch (it stays `disabled`). The policy

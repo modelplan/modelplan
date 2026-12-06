@@ -1495,6 +1495,13 @@ test("D575 canary 2: a stale, empty, zero, future or garbage pool state routes h
   // And whatever the route job says other than exactly "owner", the runs-on line picks hosted macos-15.
   const line = d575Line();
   for (const pool of ["hosted", "", "Owner ", "owner\n", "self-hosted", undefined]) assert.equal(evaluateRoute(line, withPool(pool)), "macos-15", JSON.stringify(pool));
+  // macrev2-1534-1: a route job that did not succeed is hosted even when it recorded pool=owner before failing.
+  for (const result of ["failure", "cancelled", "skipped", "", undefined])
+    assert.equal(evaluateRoute(line, trustedQueue({ needs: { "u11-route": { result, outputs: { pool: "owner" } } } })), "macos-15", `result ${JSON.stringify(result)} with pool=owner`);
+  assert.deepEqual(evaluateRoute(line, trustedQueue({ needs: { "u11-route": { result: "success", outputs: { pool: "owner" } } } })), D575_NONGUI, "success keeps the owner route");
+  // Every consumer of the route job's outputs also requires its success.
+  const uses = d575Reusable().split("\n").filter((l) => l.includes("needs.u11-route.outputs"));
+  assert.ok(uses.length >= 1 && uses.every((l) => l.split("needs.u11-route.outputs").length - 1 === l.split("needs.u11-route.result == 'success' && needs.u11-route.outputs").length - 1), "result checked next to every output");
   // A failed or skipped route job has no outputs: hosted.
   assert.equal(evaluateRoute(line, trustedQueue({ needs: { "u11-route": { result: "failure", outputs: {} } } })), "macos-15");
   // The route job runs only for the merge-queue u11-native leg, on a hosted Linux runner, and u11-native still runs when it fails.

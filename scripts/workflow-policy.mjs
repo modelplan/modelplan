@@ -8,7 +8,7 @@ export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && i
 // count >= 1. The owner label is chosen only for a merge_group run of u11-native.yml on a queue branch of main, in this
 // repository, under the owner identity gate and MAC_CI_RUNNER_V2 == 'self-hosted'; anything else falls through to the
 // shared route (MAC_CI_NONGUI keeps its meaning for the other events). Only u11-native carries this route.
-export const U11_QUEUE_GATE = "inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/main/') && github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && needs.u11-route.outputs.pool == 'owner'";
+export const U11_QUEUE_GATE = "inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/u11-native.yml@refs/heads/gh-readonly-queue/main/') && github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && needs.u11-route.result == 'success' && needs.u11-route.outputs.pool == 'owner'";
 export const TRUSTED_MAC_U11_ROUTE = "runs-on: ${{ (" + U11_QUEUE_GATE + ") && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || " + TRUSTED_MAC_ROUTE.slice("runs-on: ${{ ".length);
 export const U11_CALLER_CHECK = [
   "        if [ \"${GITHUB_REPOSITORY-}\" = \"modelplan/modelplan\" ] && [ \"${GITHUB_EVENT_NAME-}\" = \"merge_group\" ] && [ \"${GITHUB_ACTOR_ID-}\" = \"11829005\" ] \\",
@@ -28,6 +28,8 @@ export function u11QueueRouteProblems(text) {
   const route = jobs.get("u11-route");
   if (routeLines.length !== 1 || !u11.some((l) => l.trim() === TRUSTED_MAC_U11_ROUTE)) problems.push("the D575 queue route belongs to u11-native alone");
   if (!u11.includes("    needs: u11-route")) problems.push("u11-native needs u11-route");
+  // macrev2-1534-1: the route job's outputs are read only in the route line, which also requires its success.
+  if (text.split("\n").filter((l) => l.includes("needs.u11-route.")).some((l) => l.trim() !== TRUSTED_MAC_U11_ROUTE)) problems.push("u11-route outputs are read only by the D575 route, with result == 'success'");
   if (!route) return [...problems, "u11-route job is missing"];
   if (!route.includes(U11_ROUTE_IF)) problems.push("u11-route runs only for the merge-queue u11-native leg");
   if (route.filter((l) => /^    runs-on:/.test(l)).join("\n") !== "    runs-on: ubuntu-24.04") problems.push("u11-route runs on hosted ubuntu-24.04");
