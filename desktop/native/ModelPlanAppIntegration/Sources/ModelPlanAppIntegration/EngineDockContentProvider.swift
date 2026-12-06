@@ -172,8 +172,9 @@ public enum EngineDeadlineFacts {
         return events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
             if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
-            let anchor = event.status == "confirmed" ? (event.confirmedAt ?? event.publishedAt) : event.publishedAt
-            return clock.isLive(DockNewsClock.key(eventID: event.id, status: event.status), anchor: anchor, at: now)
+            // b8-owner-65: an announcement in its due phase (its scheduled time within 24 h) has a fresh clock entry.
+            let identity = event.newsIdentity(at: now)
+            return clock.isLive(DockNewsClock.key(eventID: identity.id, status: event.status), anchor: identity.anchor, at: now)
         }.max { $0.publishedAt < $1.publishedAt }
     }
     /// The one question every surface asks (the cockpit's alert list and key dot ask it too): is this event still news?
@@ -274,7 +275,7 @@ public enum EngineDeadlineFacts {
             // macrev2-1289-4 (DOCK-3.7-03, C19): a confirmed direct reset whose window reading has restarted is no longer
             // news, on the dot and the card alike (the cockpit's news-clock.ts does the same); a banked reset never is.
             let preferred=Self.newsEvent(memberEvents, account: member.account, clock: newsClock, at: context.now)
-            if let event=preferred { passNewsKeys.append(DockNewsClock.key(eventID:event.id,status:event.status)) }
+            if let event=preferred { passNewsKeys.append(DockNewsClock.key(eventID:event.newsIdentity(at:context.now).id,status:event.status)) }
             if let event=preferred {
                 if event.status == "confirmed" {
                     let confirmedAt=event.confirmedAt ?? event.publishedAt
@@ -289,6 +290,7 @@ public enum EngineDeadlineFacts {
                 } else {
                     var reset=DockResetSignal(id:event.id,status:.announced,announcedAt:event.publishedAt,scheduledThrough:event.expiresAt,expiresAt:event.expiresAt)
                     reset.kind=event.isResetCredit ? .resetCredit : .directReset
+                    reset.newsID=event.newsIdentity(at:context.now).id
                     signal.reset=reset
                 }
             }
@@ -297,9 +299,9 @@ public enum EngineDeadlineFacts {
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: event.isResetCredit && event.status == "confirmed" ? wording.bankedConfirmedDetail(event, now: context.now)
-                                                                                : wording.detail(rose: signal.reset?.readingRetiresDot == true),
-                    pill: event.status == "confirmed" ? (english ? "Confirmed" : "已确认") : (english ? "Announced" : "已预告")))
+                    detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
+                    pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -424,6 +426,10 @@ public enum EngineDeadlineFacts {
                 if let to, to <= from { return nil }
                 return DockPeakWindow(from:from,to:to)
             }
+            // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
+            // carry a done reset and the next one; the done one never hides the next).
+            let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
+            presentation.officialResets = memberEvents.filter { !confirmedIDs.contains($0.id) }.compactMap(\.scheduledResetFact)
             presentation.hasPeakRules = !memberPeaks.isEmpty || member.rowID.hasPrefix("declared:") || member.rowID == "zai"
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
@@ -569,8 +575,8 @@ public enum EngineDeadlineFacts {
     }
     private func resetEventLinks(_ event: EngineResetEvent) -> [DockCardLink] {
         let order = english
-            ? [("original", "Original"), ("aihot", "AIHot"), ("official", "Official source"), ("publication", "Source")]
-            : [("aihot", "AIHot"), ("official", "官方来源"), ("original", "原文"), ("publication", "来源")]
+            ? [("original", "Original ↗"), ("aihot", "AIHot ↗"), ("official", "Official source ↗"), ("publication", "Source ↗")]
+            : [("aihot", "AIHot ↗"), ("official", "官方来源 ↗"), ("original", "原文 ↗"), ("publication", "来源 ↗")]
         return order.flatMap { kind, label in
             event.sourceLinks.filter { $0.kind == kind }.map { DockCardLink(label: label, url: $0.url) }
         }

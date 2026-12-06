@@ -16,6 +16,7 @@ import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
 import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,type Both} from '../study/rocket-r1/alert-sentence.js';
 import {tables} from '../study/rocket-r1/i18n.js';
@@ -135,7 +136,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  }
  // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced public reset is placed at its window's middle, to the
  // half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
- for(const e of data.details?.resetEvents??[]){
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
   if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
   const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['reset',e.id]),stable=id;

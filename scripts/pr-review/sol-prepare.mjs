@@ -118,6 +118,7 @@ writeFileSync(join(dir, "prior-blockers"), (d.replace?.ids ?? []).join("\n"));
 output("review", "true");
 output("head", d.head);
 output("tier", String(d.tier));
+output("cls", d.cls);
 output("mode", mode);
 output("base", base);
 output("providers", d.providers.join(","));
