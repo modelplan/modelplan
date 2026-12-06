@@ -1,0 +1,215 @@
+package quota
+
+import (
+	"context"
+	"math"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+// DeepSeek (D543): GET https://api.deepseek.com/user/balance with the key in DEEPSEEK_API_KEY. The route is in
+// DeepSeek's published API reference. The reply carries money and nothing else: no allowance, window, reset
+// or spend history, so this reader returns an account with Credits and no windows (an API pay-as-you-go
+// account, D544). The key is read from the environment at the request, sent only to api.deepseek.com, and is
+// never stored, logged or cached (consent.ExplicitKey, like the GLM key).
+//
+// Ported from Pulse fd98328 Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing,
+// purse choice, "an unparseable figure is absent, not zero") and DeepSeekBalanceBasis.swift (the
+// since-top-up baseline). Not ported: the web-console sign-in route, the budget basis setting and the
+// per-account rail UI (build 10).
+
+var deepseekHosts = map[string]string{"global": "https://api.deepseek.com"}
+var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}, KeyEnv: "DEEPSEEK_API_KEY", Balance: fetchDeepSeek,
+	Fetch: func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+		e, _ := fetchDeepSeek(ctx, c, region, key, now)
+		return e
+	}}
+
+const deepseekBalancePath = "/user/balance"
+
+// DeepSeekEndpointNotice states the one documented request this reader makes.
+const DeepSeekEndpointNotice = "GET /user/balance on api.deepseek.com is in DeepSeek's published API reference. It reports money only: no allowance, window or reset."
+
+// DeepSeekHost is the compiled official host.
+func DeepSeekHost() string { return deepseekHosts["global"] }
+
+// deepseekMoney is a figure DeepSeek sends as a string ("110.00"); a number is accepted too.
+type deepseekMoney struct {
+	v  float64
+	ok bool
+}
+
+func (m *deepseekMoney) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(strings.Trim(strings.TrimSpace(string(b)), "\""))
+	if s == "" || s == "null" {
+		return nil
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f < 1e12 {
+		m.v, m.ok = f, true
+	}
+	return nil
+}
+func (m deepseekMoney) ptr() *float64 {
+	if !m.ok {
+		return nil
+	}
+	v := m.v
+	return &v
+}
+
+type deepseekReply struct {
+	IsAvailable  *bool `json:"is_available"`
+	BalanceInfos []struct {
+		Currency string        `json:"currency"`
+		Total    deepseekMoney `json:"total_balance"`
+		Granted  deepseekMoney `json:"granted_balance"`
+		ToppedUp deepseekMoney `json:"topped_up_balance"`
+	} `json:"balance_infos"`
+}
+
+func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits) {
+	c = accountReadClient(consent.ScopeDeepSeekAccountUsageAPIKey, c)
+	e := codexbarEntry{Status: "error", Plan: "", ObservedAt: now.UTC()}
+	host := deepseekHosts[region]
+	if host == "" {
+		e.Error = "unknown region"
+		return e, nil
+	}
+	if key = strings.TrimSpace(key); key == "" {
+		e.Error = "no API key in the environment"
+		e.ErrorCode = "no_key"
+		return e, nil
+	}
+	var r deepseekReply
+	if err := getJSON(ctx, c, host+deepseekBalancePath, key, &r); err != nil {
+		e.Error = err.Error()
+		e.ErrorCode = errorCode(err)
+		return e, nil
+	}
+	return parseDeepSeek(r, now)
+}
+
+func parseDeepSeek(r deepseekReply, now time.Time) (codexbarEntry, *Credits) {
+	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+	wallets := []Wallet{}
+	for _, info := range r.BalanceInfos {
+		cur := strings.ToUpper(strings.TrimSpace(info.Currency))
+		if len(cur) != 3 || !info.Total.ok {
+			continue // a currency with no figure is absent, not zero (Pulse)
+		}
+		wallets = append(wallets, Wallet{Currency: cur, Balance: info.Total.v, Granted: info.Granted.ptr(), ToppedUp: info.ToppedUp.ptr()})
+	}
+	if len(wallets) == 0 {
+		e.Error = "no balance in the reply"
+		return e, nil
+	}
+	chosen := chooseDeepSeekWallet(wallets)
+	bal := chosen.Balance
+	credits := &Credits{Balance: &bal, Currency: chosen.Currency, Unit: "money", Scope: "deepseek-api", ObservedAt: now.UTC(),
+		Granted: chosen.Granted, ToppedUp: chosen.ToppedUp, Exhausted: r.IsAvailable != nil && !*r.IsAvailable}
+	if len(wallets) > 1 {
+		credits.Wallets = wallets
+	}
+	e.Status, e.ErrorCode, e.Error = "ok", "", ""
+	return e, credits
+}
+
+// chooseDeepSeekWallet: currencies are never added or compared; the first entry with money in it, else the
+// first (Pulse DeepSeekUsageService.purse(from:preferring:) without a preference).
+func chooseDeepSeekWallet(w []Wallet) Wallet {
+	for _, x := range w {
+		if x.Balance > 0 {
+			return x
+		}
+	}
+	return w[0]
+}
+
+// BalanceBasis (Pulse DeepSeekBalanceBasis): where a ring's denominator comes from.
+type BalanceBasis string
+
+const (
+	BasisSinceTopUp  BalanceBasis = "sinceTopUp"  // the highest balance seen since it last rose (default)
+	BasisBalanceOnly BalanceBasis = "balanceOnly" // no denominator: the money alone
+	BasisBudget      BalanceBasis = "budget"      // a figure the user calls a full tank
+)
+
+// DefaultBalanceBasis is the measured one, as in Pulse.
+const DefaultBalanceBasis = BasisSinceTopUp
+
+// DeepSeekMark is the highest balance seen in one currency since it last rose, and when.
+type DeepSeekMark struct {
+	Peak  float64   `json:"peak"`
+	SetAt time.Time `json:"setAt"`
+}
+
+// AdvanceDeepSeekMark: a first sight and a rise (a top-up) both set the mark; anything else leaves it.
+func AdvanceDeepSeekMark(mark *DeepSeekMark, balance float64, now time.Time) DeepSeekMark {
+	if mark == nil || balance > mark.Peak {
+		return DeepSeekMark{Peak: math.Max(balance, 0), SetAt: now.UTC()}
+	}
+	return *mark
+}
+
+// DeepSeekUsedFraction: how much of the peak is gone, nil when there is no denominator (peak 0 is an
+// account that never had credit, not one that spent it all).
+func DeepSeekUsedFraction(balance, peak float64) *float64 {
+	if !(peak > 0) {
+		return nil
+	}
+	f := math.Min(math.Max((peak-balance)/peak, 0), 1)
+	return &f
+}
+
+// balanceMarks are one key's since-top-up marks per currency. They live in native.json beside the balance, so they
+// are written only by the consent-fenced publish and erased with the balance (macrevb-1447-2), and they carry the
+// key's subscription reference so a replaced key starts its own marks (macrevb-1447-1).
+type balanceMarks struct {
+	Ref   string                  `json:"ref"`
+	Marks map[string]DeepSeekMark `json:"marks"`
+}
+
+// advanceBalanceMarks advances the reading's currency mark and sets Credits.Peak/PeakSince. Marks of another key
+// (a different reference) are dropped, never carried. Without a reference (identity off) no mark is kept and the
+// reading has no peak. Only balances and times are kept, never the key.
+func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Time) *balanceMarks {
+	if c == nil || c.Balance == nil || ref == "" {
+		if c != nil {
+			c.Peak, c.PeakSince = nil, nil
+		}
+		return nil
+	}
+	next := &balanceMarks{Ref: ref, Marks: map[string]DeepSeekMark{}}
+	if prev != nil && prev.Ref == ref {
+		for cur, m := range prev.Marks {
+			next.Marks[cur] = m
+		}
+	}
+	var old *DeepSeekMark
+	if m, ok := next.Marks[c.Currency]; ok {
+		old = &m
+	}
+	mark := AdvanceDeepSeekMark(old, *c.Balance, now)
+	next.Marks[c.Currency] = mark
+	peak, since := mark.Peak, mark.SetAt
+	c.Peak, c.PeakSince = &peak, &since
+	return next
+}
+
+// deepseekCacheMatches: the cached DeepSeek reading belongs to the key set now (looked up, never allocated). With
+// identity off there is no binding, so a cached balance is never projected (the MiniMax rule, macrevb-1356-1).
+func deepseekCacheMatches(cache string, x Selection, e codexbarEntry) bool {
+	if e.Status != "ok" && len(e.Windows) == 0 && e.SubscriptionRef == "" {
+		return true // nothing of an account to show
+	}
+	if IdentityOff() {
+		return false
+	}
+	ref := lookupSubscription(cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
+	return ref != "" && ref == e.SubscriptionRef
+}

@@ -48,7 +48,7 @@ func compileDefinitions() []ScopeDefinition {
 		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
 		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
 		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
-		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
+		ScopeMiniMaxAccountUsageAPIKey, ScopeDeepSeekAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
 	} {
 		tool, path, _ := strings.Cut(id, ".")
 		d := ScopeDefinition{ID: id, Tool: tool}
@@ -142,7 +142,7 @@ func schemaOneScopes(tool string, r Record) []string {
 	if r.Backend != "native" || (r.ReaderID != "native:"+tool && !(tool == "claude" && r.ReaderID == "native:claude-code")) || r.BrowserSession {
 		return ids
 	}
-	remote := map[string]string{"claude": ScopeClaudeAccountUsageSavedLogin, "cursor": ScopeCursorAccountUsageSavedLogin, "gemini": ScopeGeminiAccountUsageSavedLogin, "grok": ScopeGrokAccountUsageSavedLogin, "kimi": ScopeKimiAccountUsageSavedLogin, "codex": ScopeCodexRuntimeUsage, "kiro": ScopeKiroRuntimeUsage, "copilot": ScopeCopilotRuntimeUsage, "antigravity": ScopeAntigravityRuntimeUsage, "zai": ScopeZaiAccountUsageAPIKey, "opencodego": ScopeOpenCodeGoAccountUsageAPIKey, "minimax": ScopeMiniMaxAccountUsageAPIKey}
+	remote := map[string]string{"claude": ScopeClaudeAccountUsageSavedLogin, "cursor": ScopeCursorAccountUsageSavedLogin, "gemini": ScopeGeminiAccountUsageSavedLogin, "grok": ScopeGrokAccountUsageSavedLogin, "kimi": ScopeKimiAccountUsageSavedLogin, "codex": ScopeCodexRuntimeUsage, "kiro": ScopeKiroRuntimeUsage, "copilot": ScopeCopilotRuntimeUsage, "antigravity": ScopeAntigravityRuntimeUsage, "zai": ScopeZaiAccountUsageAPIKey, "opencodego": ScopeOpenCodeGoAccountUsageAPIKey, "minimax": ScopeMiniMaxAccountUsageAPIKey, "deepseek": ScopeDeepSeekAccountUsageAPIKey}
 	if tool == "kimi" && r.KeyEnv != "" {
 		remote[tool] = ScopeKimiAccountUsageAPIKey
 	}
@@ -259,7 +259,7 @@ func (s State) scopeFor(tool, class string) string {
 		if tool == "codex" || tool == "kiro" || tool == "copilot" || tool == "antigravity" {
 			class = Runtime
 		}
-		if tool == "zai" || tool == "minimax" || tool == "opencodego" || tool == "kimi" && s.Tools[tool].KeyEnv != "" {
+		if tool == "zai" || tool == "minimax" || tool == "deepseek" || tool == "opencodego" || tool == "kimi" && s.Tools[tool].KeyEnv != "" {
 			class = ExplicitKey
 		}
 	}

@@ -115,7 +115,7 @@ func decodeSignal(raw json.RawMessage) (Signal, bool, error) {
 	if json.Unmarshal(raw, &tag) != nil {
 		return Signal{}, false, nil
 	}
-	if tag.Type != "path" && tag.Type != "command" && tag.Type != "bundleId" && tag.Type != "keychainItem" {
+	if tag.Type != "path" && tag.Type != "command" && tag.Type != "env" && tag.Type != "bundleId" && tag.Type != "keychainItem" {
 		return Signal{}, false, nil
 	}
 	if tag.Type == "keychainItem" && tag.Rule != nil && string(tag.Rule) != `"claude-config-dir"` {
@@ -131,6 +131,8 @@ func decodeSignal(raw json.RawMessage) (Signal, bool, error) {
 		valid = safeRelative(s.Value)
 	case "command":
 		valid = literal.MatchString(s.Name) && !strings.Contains(s.Name, "..")
+	case "env":
+		valid = s.Name == "DEEPSEEK_API_KEY" // compiled allowlist: presence of a key variable, never its value
 	case "bundleId":
 		valid = literal.MatchString(s.Value) && strings.Contains(s.Value, ".")
 	case "keychainItem":
@@ -199,6 +201,8 @@ func Fallback() *Catalogue {
 		{"opencodego", "OpenCode", []Signal{cmd("opencode"), path(".config/opencode")}},
 		// The Kiro reader asks the Kiro CLI; the Kiro IDE alone also creates ~/.kiro but cannot be read.
 		{"kiro", "Kiro", []Signal{cmd("kiro-cli")}},
+		// D543: DeepSeek is API only; the signal is the key variable's presence, never its value.
+		{"deepseek", "DeepSeek API", []Signal{{Type: "env", Name: "DEEPSEEK_API_KEY"}}},
 		{"amp", "Amp", []Signal{cmd("amp"), path(".local/share/amp")}},
 		{"droid", "Droid", []Signal{cmd("droid"), path(".factory")}},
 		{"grok", "Grok Build", []Signal{cmd("grok"), path(".grok")}},
