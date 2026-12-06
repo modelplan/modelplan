@@ -31,6 +31,7 @@ type HistoryAccess struct {
 	Allowed, Denied     bool
 	Privacy, ProfileRef string
 	Key                 []byte
+	kimiProfiles        []kimiHistoryProfile
 }
 type HistoryRow struct {
 	Day    string `json:"day,omitempty"`
@@ -100,11 +101,17 @@ type historyState struct {
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
-	KimiDecoder int `json:"kimiDecoder,omitempty"`
+	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
+	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
 }
 
-// Version 2 stores each wire file's turns independently and pairs copies at read time.
-const kimiDecoderVersion = 2
+// Version 3 retains legacy recorded totals, including across migrated copies.
+const kimiDecoderVersion = 3
+
+// Version 2 already stored one row per file and relied on read-time pairing, so
+// a cache-only read of a version 2 snapshot must pair too; the version 3 replay
+// only adds retained totals.
+const kimiPairedReadVersion = 2
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
@@ -213,6 +220,14 @@ func historySave(path string, v any) bool {
 	return err == nil && closeErr == nil && os.Rename(f.Name(), path) == nil
 }
 func historyReadState(cache, tool string, a HistoryAccess) historyState {
+	s := historyReadProfile(cache, tool, a)
+	if tool == "kimi" && len(a.kimiProfiles) > 0 {
+		readPreviousKimiProfiles(cache, a, &s)
+	}
+	return s
+}
+
+func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 	s := historyState{}
 	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > 256 || len(s.Entries) > 20000 {
 		s = historyState{SchemaVersion: 1}
@@ -264,7 +279,7 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
 	entries := s.Entries
-	if tool == "kimi" && s.KimiDecoder >= kimiDecoderVersion {
+	if tool == "kimi" && s.KimiDecoder >= kimiPairedReadVersion {
 		entries = kimiUnpairedEntries(entries, cutoff, now)
 	}
 	for _, entry := range entries {
@@ -353,7 +368,7 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 				legacy = append(legacy, id)
 				continue
 			}
-			key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+			key := kimiPairSignature(entry.At.Unix(), entry.HistoryCounts)
 			code[key] = append(code[key], id)
 		}
 		result[id] = entry
@@ -364,7 +379,7 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 	sort.Strings(legacy)
 	for _, id := range legacy {
 		entry := entries[id]
-		key := kimiSignature(entry.At.Unix(), entry.HistoryCounts)
+		key := kimiPairSignature(entry.At.Unix(), entry.HistoryCounts)
 		copies := code[key]
 		if len(copies) == 0 {
 			result[id] = entry
@@ -372,12 +387,29 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 		}
 		copyID := copies[len(copies)-1]
 		code[key] = copies[:len(copies)-1]
-		if copy := result[copyID]; copy.Model == "" && entry.Model != "" {
+		copy := result[copyID]
+		if copy.Model == "" {
 			copy.Model = entry.Model
-			result[copyID] = copy
 		}
+		if copy.Total == nil {
+			copy.Total = entry.Total
+		}
+		result[copyID] = copy
 	}
 	return result
+}
+
+// A legacy remainder can identify a fully classified copy when every input
+// component was recorded. Use it for matching only; it never becomes output.
+func kimiPairSignature(timestamp int64, c HistoryCounts) string {
+	if c.Output == nil && c.Total != nil && c.Input != nil && c.CacheRead != nil && c.CacheWrite != nil {
+		known := *c.Input + *c.CacheRead + *c.CacheWrite
+		if *c.Total >= known {
+			output := *c.Total - known
+			c.Output = &output
+		}
+	}
+	return kimiSignature(timestamp, c)
 }
 
 type kimiReplay struct {
@@ -488,6 +520,12 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	var firstErr error
 	for i, r := range roots {
 		files, lim, err := historyDiscoverOne(r, tool)
+		if os.IsNotExist(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if err != nil {
 			firstErr = err
 			limited = true
@@ -665,21 +703,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.ProjectionOrder = projectionOrder
 		projection.start(s.Projection)
 	}
-	if tool == "kimi" && s.KimiDecoder < kimiDecoderVersion {
-		if s.KimiDecoder == 1 {
-			for id, entry := range s.Entries {
-				cursor, known := s.Files[entry.File]
-				// Version 1 could keep the Code model on a legacy row. Use
-				// source provenance when it survives; an orphan with a model
-				// is the remaining evidence of a Code copy.
-				entry.KimiCode = cursor.Decode.Protocol == "kimi-code" || (!known && entry.Model != "")
-				s.Entries[id] = entry
-			}
-		}
-		// Rescan reachable files. Each file's old rows remain live until
-		// a complete replay supplies their replacements.
-		clear(s.Files)
-		s.KimiDecoder = kimiDecoderVersion
+	if tool == "kimi" {
+		upgradeKimiHistoryDecoder(&s)
 	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
@@ -767,6 +792,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return ReadHistoryCache(cache, tool, a, now)
 		}
 		fileKey := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)
+		if tool == "kimi" && len(a.kimiProfiles) > 0 {
+			movePreviousKimiFileEntries(&s, kimiFiles, root, rel, fileKey, a)
+		}
 		// Budget exhaustion ends count history's pass. The projection still
 		// confirms unchanged files and records what it could not read yet.
 		exhausted := s.BytesRead >= 32<<20 || (projection != nil && projection.records >= projectionRecordLimit)
@@ -1142,7 +1170,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	}
 	save := func() error {
 		s.Admission = admission
-		if !historySave(historyPath(cache, tool, a), s) {
+		if len(s.Entries) > 20000 || !historySave(historyPath(cache, tool, a), s) {
 			return errors.New("history cache unavailable")
 		}
 		historySave(gatePath, gate)

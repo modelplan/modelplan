@@ -793,7 +793,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		acct = &a
 	}
 	d, s, err := publication.Load(st)
-	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(d, s, now) {
+	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
@@ -962,14 +962,14 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
 	// brief. Further checks run in the background when due.
 	d, s, _ := publication.Load(st)
-	if !c.offline && scheduledPublicationSyncDue(d, s, now) {
+	if !c.offline && scheduledPublicationSyncDue(d, s, c.base, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
 			_, _ = client.Sync(ctx, false)
 			cancel()
 			d, s, _ = publication.Load(st)
-			if d == nil && !time.Now().Before(s.NextCheckAt) {
+			if d == nil && !time.Now().Before(publication.StateFor(s, c.base).NextCheckAt) {
 				_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 			}
 		} else {
@@ -1264,7 +1264,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if scheduledPublicationSyncDue(d, ps, now) {
+		if scheduledPublicationSyncDue(d, ps, c.base, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}

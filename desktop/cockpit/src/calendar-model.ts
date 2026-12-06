@@ -12,6 +12,7 @@ import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
 
 export const DAY=86_400_000;
 export interface CalSub {readonly key:string;readonly name:{readonly en:string;readonly zh:string};readonly colour:string;readonly rules:boolean}
@@ -68,7 +69,8 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // Announcements for the user's own plans (macrev2-1291-5). An official limit window sits on the day it STARTS (a
  // multi-day window names its range in the words; never its midpoint). A banked reset is a reserve event, not a clock
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
- for(const e of data.details?.resetEvents??[]){
+ // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const sub=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;

@@ -70,7 +70,10 @@ func pendingResetAt(d *digest.Digest, s store.State, now time.Time) time.Time {
 	return at
 }
 
-func scheduledPublicationSyncDue(d *digest.Digest, s store.State, now time.Time) bool {
+// scheduledPublicationSyncDue is the shared background-sync gate for base; the cached state of
+// another source carries no deadline, spacing or backoff for it (AUD-03).
+func scheduledPublicationSyncDue(d *digest.Digest, s store.State, base string, now time.Time) bool {
+	s = publication.StateFor(s, base)
 	if now.Before(s.NextCheckAt) {
 		return false
 	}
@@ -163,6 +166,10 @@ type appPublication struct {
 	// testCadence is set only by a binary built with the modelplan_test_cadence tag (never in a release): it replaces
 	// the 10-minute wake-up and the 15-30 minute reset-notice interval.
 	testCadence time.Duration
+	// base is the publication source this scheduler serves; cached timing state of another source is ignored.
+	base string
+	// wake interrupts the wait when the shared publication state file changes (AUD-06).
+	wake chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -177,7 +184,8 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	return &appPublication{st: st, now: time.Now, ctx: ctx, cancel: cancel, done: make(chan struct{}), wait: func(ctx context.Context, d time.Duration) error {
+	a := &appPublication{st: st, base: publication.NormalizeBase(base), wake: make(chan struct{}, 1), now: time.Now, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	a.wait = func(ctx context.Context, d time.Duration) error {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
@@ -185,8 +193,11 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 			return ctx.Err()
 		case <-timer.C:
 			return nil
+		case <-a.wake: // another client changed the shared state: look again at the latest cache
+			return nil
 		}
-	}, sync: func(ctx context.Context) (publication.Result, error) {
+	}
+	a.sync = func(ctx context.Context) (publication.Result, error) {
 		// The app-server only locates its cache so that read-only sessions create nothing.
 		opened, err := store.Open()
 		if err != nil {
@@ -203,7 +214,16 @@ func newAppPublication(ctx context.Context, st *store.Store, base string) *appPu
 		ctx, cancel := context.WithTimeout(ctx, appPublicationSyncLimit)
 		defer cancel()
 		return client.Sync(ctx, false)
-	}}
+	}
+	return a
+}
+
+// Wake makes a sleeping scheduler recompute eligibility from the latest cache. It never blocks.
+func (a *appPublication) Wake() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Start begins on the first initialized session. It never holds up the session.
@@ -236,6 +256,7 @@ func (a *appPublication) run(ctx context.Context) {
 // the next look. An empty cache can bootstrap immediately once the persisted deadline passes.
 func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration {
 	d, s, _ := publication.Load(a.st)
+	s = publication.StateFor(s, a.base)
 	now := a.now()
 	if delay := s.NextCheckAt.Sub(now); delay > 0 {
 		return delay
@@ -256,6 +277,7 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 		// Another client can write a later deadline after this pass reads the cache.
 		// Keep the retry and interval until a check actually runs.
 		after, _ := a.st.State()
+		after = publication.StateFor(after, a.base)
 		if delay := after.NextCheckAt.Sub(now); delay > 0 {
 			return delay
 		}
@@ -266,12 +288,14 @@ func (a *appPublication) pass(ctx context.Context, failures *int) time.Duration 
 	a.retryAt = time.Time{}
 	if err == nil {
 		d, s, _ = publication.Load(a.st)
+		s = publication.StateFor(s, a.base)
 		if d != nil {
 			*failures = 0
 			return a.untilDue(d, s, now)
 		}
 	} else {
 		s, _ = a.st.State()
+		s = publication.StateFor(s, a.base)
 	}
 	eligibleIn := s.NextCheckAt.Sub(now)
 	if d != nil {

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
 // SPDX-License-Identifier: MIT
 // Runner and trigger rules for public workflows. Defence in depth only: the enforced boundaries
@@ -23,7 +24,12 @@ export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-r
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
-export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch"]);
+export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
+
+// The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
+export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
+export const GATES_APP_SECRETS = Object.freeze({ "app-id": "${{ secrets.GATES_APP_ID }}", "private-key": "${{ secrets.GATES_APP_PRIVATE_KEY }}" });
+const GATES_APP_SECRET_LINES = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
 
 export function mergeGatesProblems(text) {
   const problems = [];
@@ -32,18 +38,23 @@ export function mergeGatesProblems(text) {
   if (parsed.unavailable) {
     // Non-authoritative local checks retain the existing text guards; repo-checks requires PyYAML.
     const keys = onKeys(text);
-    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
     if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
     if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
-    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (!/^    environment: merge-gates$/m.test(text)) problems.push("merge-gates.yml runs in the merge-gates environment");
+    const appUses = text.split("\n").filter((l) => /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/.test(l));
+    if (appUses.some((l) => !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+    if (text.split("\n").some((l) => GATES_APP_SECRET_LINES.test(l)) && !appUses.length) problems.push("merge-gates.yml may read the gates App secrets only in the pinned actions/create-github-app-token step");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
     return problems;
   }
   const doc = parsed.doc;
   const on = doc?.on;
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
-  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run or workflow_dispatch");
+  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
   const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
   if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
@@ -53,7 +64,25 @@ export function mergeGatesProblems(text) {
   }
   // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
   // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
-  const usesSecrets = strings(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
+  const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
+  const mintJobs = jobs.filter((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses)));
+  if (!mintJobs.length || mintJobs.some((job) => job.environment !== "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
+  if (mintJobs.some((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses) && !GATES_APP_ACTION.test(s.uses)))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+  // The minted token (steps.gates_app.outputs) is consumed only as the evaluator step's GITHUB_TOKEN, never in a script or another step.
+  for (const job of jobs) for (const s of stepsOf(job)) {
+    const hits = strings(s).filter((v) => /gates_app\.outputs/.test(v));
+    const ok = s.run === "node scripts/merge-gates/evaluate.mjs" && s.env?.GITHUB_TOKEN === "${{ steps.gates_app.outputs.token || github.token }}" && hits.length === 1;
+    if (hits.length && !ok) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+  }
+  // The App-token step's two inputs are exempt only when the step is the pinned action and the values are exactly the two secrets.
+  const exempt = new Set();
+  for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+    if (typeof step?.uses === "string" && GATES_APP_ACTION.test(step.uses) && step.with && typeof step.with === "object") {
+      for (const [k, v] of Object.entries(step.with)) if (GATES_APP_SECRETS[k] === v) exempt.add(step.with);
+    }
+  }
+  const strings2 = (v) => (v && typeof v === "object" && !Array.isArray(v) && exempt.has(v) ? Object.entries(v).filter(([k, x]) => GATES_APP_SECRETS[k] !== x).flatMap(([, x]) => strings(x)) : typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings2) : v && typeof v === "object" ? Object.values(v).flatMap(strings2) : []);
+  const usesSecrets = strings2(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
   const inherits = jobs.some((job) => job && typeof job === "object" && Object.hasOwn(job, "secrets") && (typeof job.secrets === "string" || job.secrets !== null && typeof job.secrets === "object"));
   if (usesSecrets || inherits) problems.push("merge-gates.yml may not use secrets");
   return problems;
@@ -696,7 +725,10 @@ function jobRunsMacos(lines) {
   return lines.some((l) => /^\s*runs-on:[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform):[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform|matrix):\s*\$\{/i.test(l))
-    || lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l));
+    || (lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l))
+      // D547: a caller whose only runner input is the literal ubuntu-latest (the Linux half of a split job) never reaches a Mac;
+      // any other form, expression or matrix value stays a macOS job.
+      && !lines.some((l) => /^\s+os: ubuntu-latest\s*$/.test(l)));
 }
 
 function jobDraftGuarded(lines) {
@@ -804,4 +836,39 @@ export function prCancelProblems(text) {
   if (/cancel-in-progress:\s*\$\{\{/.test(cancelLine) && /github\.sha/.test(groupLine) )
     problems.push("a non-PR run must not share a group by commit sha (a merge_group and the push to main carry the same sha)");
   return problems;
+}
+
+// Step timeouts (CI hang review 2026-12-04: the hosted GUI leg hung 15 to 66 min with no step limit). In a macOS job
+// every step that runs `swift test` or `xcodebuild ... test` carries its own `timeout-minutes`, so a hung XCTest run
+// fails fast and the retry-once path can take it. The rule applies to new or changed steps only: a step without a
+// timeout is accepted while its run text still hashes to the entry in scripts/step-timeout-baseline.json, keyed by
+// "<workflow path>::<job>::<step name>" (a second step of one name in the same job gets "#2", "#3"), so an exact copy in a
+// new job, or a second copy in the same job, is a new step and needs its own timeout. Shell line continuations are
+// joined before matching, so `xcodebuild ... \\\n test` is seen.
+const TEST_RUN = /\bswift\s+test\b(?!\s+list\b)|\bxcodebuild\b[^\n]*\btest\b/;
+const MACOS_JOB = /macos|ARM64|modelplan-mac/i;
+export function stepRunHash(run) {
+  return createHash("sha256").update(String(run).trim()).digest("hex").slice(0, 16);
+}
+const joinContinuations = (run) => String(run).replace(/\\\r?\n\s*/g, " ");
+export function stepsNeedingTimeout(doc, path) {
+  const found = [];
+  for (const [jobName, job] of Object.entries(doc?.jobs ?? {})) {
+    if (!job || typeof job !== "object" || !MACOS_JOB.test(JSON.stringify([job["runs-on"], job.strategy]))) continue;
+    const seen = new Map();
+    for (const [i, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+      const name = step?.name ?? `#${i + 1}`;
+      const nth = (seen.get(name) ?? 0) + 1;
+      seen.set(name, nth);
+      const run = typeof step?.run === "string" ? step.run : "";
+      if (!TEST_RUN.test(joinContinuations(run)) || step["timeout-minutes"] !== undefined) continue;
+      found.push({ key: `${path}::${jobName}::${name}${nth > 1 ? `#${nth}` : ""}`, job: jobName, name, hash: stepRunHash(run) });
+    }
+  }
+  return found;
+}
+export function stepTimeoutProblems(doc, path, baseline = {}) {
+  return stepsNeedingTimeout(doc, path)
+    .filter((s) => baseline[s.key] !== s.hash)
+    .map((s) => `${path} job ${s.job}: step "${s.name}" runs swift test / xcodebuild test in a macOS job without timeout-minutes`);
 }

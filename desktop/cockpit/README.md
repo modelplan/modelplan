@@ -260,7 +260,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | --- | --- | --- |
 | OpenAI / Codex | `#6aa8ff` | `#1352a1` |
 | Anthropic / Claude | `#ff9a6a` | `#a0440a` |
-| Zhipu / Z.ai / GLM | `#8f7dff` | `#4422a0` |
+| Zhipu / Z.ai / GLM | `#0096ae` | `#003f4b` |
 | Copilot | `#c08cff` | `#6c35a1` |
 | Kimi | `#ff8fcf` | `#a03878` |
 | OpenCode | `#b5d65a` | `#647c04` |
@@ -270,7 +270,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | MiniMax | `#f16f7e` | `#900d30` |
 | Meta | `#a6dcff` | `#5084a4` |
 | Alibaba | `#4ab89a` | `#025e4b` |
-| DeepSeek | `#00aad6` | `#0e5166` |
+| DeepSeek | `#576fff` | `#1d0899` |
 | Xiaomi | `#e89700` | `#794e08` |
 
 Alts are the same hue, lightness lowered by 0.28 in OKLab (`deriveAlt`), so they separate from the main colours. Antigravity `#68d7a1`, Kiro `#f8d376`

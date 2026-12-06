@@ -204,7 +204,7 @@ test('CKP-MFD-10 subscription header and quota windows use delivered reading and
  // An unknown vendor has no mark (as on the engine keys); c-subscription-header.spec.mjs covers a known vendor's mark.
  await expect(page.locator('.sp-h .mg')).toHaveCount(0);await expect(page.locator('.sp-h b')).toHaveText(data.projection.rows[0].name.en);await expect(page.locator('.sp-sub .pl')).toContainText(account.plan.name.en);
  await expect(page.locator('.sp-sub .src')).toContainText('5');await expect(page.locator('.sp-sub .src')).toHaveAttribute('title','modelplan CLI');
- const w=page.locator('.sp-w').first();await expect(w.locator('.v')).toHaveText('75%');await expect(w.locator('.mb10 i')).toHaveCount(10);await expect(w.locator('em')).toContainText('1h');await expect(w).not.toContainText('2026');
+ const w=page.locator('.sp-w').filter({hasText:'75%'}).first();await expect(w.locator('.v')).toHaveText('75%');await expect(w.locator('.sg i')).toHaveCount(10);await expect(w.locator('em.rst')).toContainText('1h');await expect(w).not.toContainText('2026');await expect(w.locator('.td i')).toHaveCount(10);
 });
 
 test('CKP-MFD-03 screen option keys remain in one row with choices and active indicator',async({page})=>{
@@ -321,15 +321,15 @@ test('CKP-MFD-06 Overview shows delivered today total and puts threshold notices
 
 test('CKP-MFD-11 reported reset count shows compact expiries and all expiries on hover',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);const detail=data.details.subscriptions[0];detail.resetCards={state:'complete',count:5,truncated:false,sources:[],items:Array.from({length:5},(_,i)=>({id:(i+1).toString(16).padStart(64,'0'),expiresAt:`2026-11-${String(6+i).padStart(2,'0')}T12:00:00Z`}))};
- const {send,receive}=await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();const cards=page.locator('.pg-sub .rc');await expect(cards).toContainText('5');await expect(cards.locator('.rc-exp i:not(.more)')).toHaveCount(4);await expect(cards.locator('.rc-exp .more')).toHaveText('+1');const title=await cards.getAttribute('title');expect(title.split('\n')).toHaveLength(5);detail.resetCards.count=null;detail.resetCards.items=[];expect(await receive(send('display',{data}))).toBe(true);await expect(cards.locator('b')).toHaveText('--');delete detail.resetCards;expect(await receive(send('display',{data}))).toBe(true);await expect(cards).toHaveCount(0);
+ const {send,receive}=await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();const cards=page.locator('.pg-sub .pill.rc');await expect(cards).toContainText('5 banked');await expect(cards.locator('em')).toContainText('expire');const title=await cards.getAttribute('data-tip');expect(title.split('\n')).toHaveLength(5);detail.resetCards.count=null;detail.resetCards.items=[];expect(await receive(send('display',{data}))).toBe(true);await expect(cards).toContainText('banked --');delete detail.resetCards;expect(await receive(send('display',{data}))).toBe(true);await expect(cards).toHaveCount(0);
 });
 
 test('CKP-MFD-12 scoped subscription shows reported credits and reading age without a fabricated history',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.details.subscriptions[0].credits={balance:19613.957,observedAt:'2026-11-04T11:55:00Z'};
  const {send,receive}=await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();
- const credits=page.locator('.cr-l').filter({has:page.locator('.cr-bal')});await expect(credits.locator('.cr-bal')).toHaveText('19,614');await expect(credits).toContainText('Read 5m ago');await expect(page.locator('.cr-30')).toHaveCount(0);
+ const credits=page.locator('.sp-rs .pill.cr');await expect(credits.locator('.cr-bal')).toHaveText('19,614');await expect(credits).toContainText('Credits');await expect(page.locator('.cr-30')).toHaveCount(0);
  for(const [balance,expected] of [[0.2,'<1'],[0,'0']]){data.details.subscriptions[0].credits.balance=balance;expect(await receive(send('display',{data}))).toBe(true);await expect(credits.locator('.cr-bal')).toHaveText(expected);}
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(credits).toContainText('5m前读取');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(credits).toHaveAttribute('data-tip','5m前读取');
 });
 
 test('CKP-STRIP-06 a new caution blinks three times, then stays lit; a new condition retriggers',async({page})=>{

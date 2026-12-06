@@ -927,7 +927,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
   // The shipped comparison function (D508: fail closed), then a call to it.
-  const command = /queue_paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + "\nqueue_paths_changed";
+  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\nqueue_paths_changed() { paths_changed "$BASE"; }\nqueue_paths_changed';
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -939,7 +939,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
       writeFileSync(join(dir, name), "x");
       git("add", "-A");
       git("commit", "-q", "-m", "change");
-      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
+      return spawnSync("bash", ["-c", command], { cwd: dir, env: { ...process.env, BASE: base, WINDOW_BASE: base, QUEUE_PATHS: paths, RUNNER_TEMP: dir } }).status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -989,9 +989,17 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     assert.ok(names.includes("queue-scope") && names.length >= 2, `${path}: queue-scope plus the checked job(s)`);
     for (const job of names.filter((n) => n !== "queue-scope")) {
       const body = new RegExp(`^  ${job}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)[1];
-      assert.match(body, /needs: (queue-scope|\[queue-scope, [\w-]+\])/, `${path}: ${job} must wait for queue-scope`);
+      if (job === "mac-tail") {
+        // D547: the reusable tail decision, called with this workflow's own file and watched paths.
+        assert.match(body, /uses: \.\/\.github\/workflows\/mac-tail\.yml\n/, `${path}: mac-tail calls the reusable workflow`);
+        assert.ok(body.includes(`workflow: ${path}\n`), `${path}: mac-tail names this workflow`);
+        assert.ok(body.includes(`paths: ${/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]}\n`), `${path}: mac-tail watches the queue-scope paths`);
+        assert.match(body, /needs: queue-scope\n/);
+        continue;
+      }
+      assert.match(body, /needs: (queue-scope|\[queue-scope(?:, [\w-]+)+\])/, `${path}: ${job} must wait for queue-scope`);
       // D489 (macrevb-1320-3): U11's visual job follows queue-scope's own `visual` output, which never reuses the PR head's run.
-      const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'/;
+      const gate = path.endsWith("/u11-cockpit.yml") && job === "visual" ? /needs\.queue-scope\.outputs\.visual == 'true'/ : /needs\.queue-scope\.outputs\.run == 'true'|needs\.mac-tail\.outputs\.mac == 'true'/;
       assert.match(body, gate, `${path}: ${job} must follow queue-scope`);
     }
   }
@@ -1022,8 +1030,51 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
   assert.doesNotMatch(jobIf, /conclusion != 'cancelled'\n/, "cancelled runs are not dropped outright");
   assert.match(jobIf, /conclusion != 'cancelled' \|\| github\.event\.workflow_run\.event == 'merge_group'\n\s+\|\| github\.event\.workflow_run\.pull_requests\[0\]\.head\.sha == github\.event\.workflow_run\.head_sha\)/);
-  assert.match(gates, /group: merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) \|\| github\.event\.workflow_run\.conclusion == 'cancelled' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.match(gates, /group: merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) \|\| github\.event\.workflow_run\.conclusion == 'cancelled' && github\.event\.workflow_run\.event != 'merge_group' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
   assert.match(readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8"), /cancelledRunSuperseded\(wr, /, "the evaluator re-checks the live head");
+});
+
+test("merge-gates: group evaluations are keyed by queue SHA, never cancelled, and every awaited workflow triggers the gate", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  // Group evaluations (merge_group runs, group_sha dispatches) never cancel; PR evaluations keep superseding.
+  assert.match(gates, /cancel-in-progress: \$\{\{ !\(github\.event\.workflow_run\.event == 'merge_group' \|\| inputs\.group_sha != ''\) \}\}/);
+  // A merge_group run never takes the cancelled-<sha> key: it shares the group of every other event for that queue SHA.
+  assert.match(gates, /conclusion == 'cancelled' && github\.event\.workflow_run\.event != 'merge_group' && format\('cancelled-/);
+  // Trigger-list audit: every workflow the gate awaits (anchor, queue, data-sync checks, probe) is in workflow_run.workflows.
+  const dir = join(root, ".github/workflows");
+  const nameOf = (p) => /^name:\s*(.+)$/m.exec(readFileSync(join(root, p), "utf8"))[1].trim();
+  const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()).filter(Boolean));
+  for (const p of [R.ANCHOR_WORKFLOW, ...R.QUEUE_WORKFLOWS, ...R.MAC_TAIL_WORKFLOWS, R.DATA_SYNC.repoChecks, ".github/workflows/merge-gates-probe.yml"])
+    assert.ok(listed.has(nameOf(p)), `merge-gates does not trigger on '${nameOf(p)}' (${p})`);
+  assert.ok(readdirSync(dir).length > 0);
+});
+
+// Expression-level routing (macrevc-1511-1, macrevb-1511-1): the job's concurrency group and cancel flag, evaluated for each event shape.
+test("merge-gates: concurrency routing by event shape (group_sha wins over pr; group never cancels)", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const g = /^      group: merge-gates-\$\{\{ (.+) \}\}$/m.exec(gates)[1];
+  const c = /^      cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(gates)[1];
+  const js = (e) => e.replace(/\.(?=[A-Za-z_])/g, "?.").replace(/\[0\]/g, "?.[0]");
+  const fmt = (f, a) => f.replace("{0}", a);
+  const run = (e, ctx) => new Function("github", "inputs", "format", `return (${js(e)});`)(ctx.github ?? { event: {}, run_id: 999 }, { runner_probe: false, pr: "", group_sha: "", ...ctx.inputs }, fmt);
+  const SHA = "a".repeat(40);
+  const wr = (o) => ({ github: { run_id: 999, event: { workflow_run: { head_sha: SHA, pull_requests: [], conclusion: "success", event: "merge_group", ...o } } } });
+  const key = (ctx) => run(g, ctx), cancel = (ctx) => run(c, ctx);
+  // completed and cancelled merge-group runs: queue SHA key, no cancel
+  for (const conclusion of ["success", "cancelled", "failure"]) {
+    assert.equal(key(wr({ conclusion })), SHA); assert.equal(cancel(wr({ conclusion })), false);
+  }
+  // group dispatch, alone and with pr: the same queue SHA key, no cancel
+  const disp = { github: { run_id: 999, event: {} } };
+  assert.equal(key({ ...disp, inputs: { group_sha: SHA } }), SHA);
+  assert.equal(key({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), SHA);
+  assert.equal(cancel({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), false);
+  // controls: PR dispatch and PR-run events keep the PR key and cancel; a cancelled PR run keeps its own key; a probe keeps its own key
+  assert.equal(key({ ...disp, inputs: { pr: "7" } }), "7"); assert.equal(cancel({ ...disp, inputs: { pr: "7" } }), true);
+  assert.equal(key(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), 7);
+  assert.equal(cancel(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), true);
+  assert.equal(key(wr({ event: "pull_request", conclusion: "cancelled" })), "cancelled-" + SHA);
+  assert.equal(key({ ...disp, inputs: { runner_probe: true, group_sha: SHA, pr: "7" } }), "probe-999");
 });
 
 // ---- data-sync admission ----
@@ -1298,6 +1349,49 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   }
 });
 
+
+test("D507 original: a Ported from 'original' line exempts that destination file only", () => {
+  const all = new Proxy({}, { get: () => "ok" });
+  const ok = (body, paths) => evalPr({ p: pr({ body }), files: paths.map((p) => file(p)), rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  const KIMI = "cli/internal/quota/kimi.go";
+  const LOCK = "cli/internal/quota/zaiconfig_state.go";   // tool-mapped (zai), so it needs a citation unless declared original
+  const PORTED = `- CodexBar@0827f30 a/b.swift:f -> ${KIMI}:g`;
+  const ORIG = `- original -> ${LOCK}: ModelPlan-original retry timing, no reference app has one`;
+  const body = (...lines) => `Scenarios: none\nReference: CodexBar@0827f30 a/b.swift\nPorted from:\n${lines.join("\n")}\nDeviations: none`;
+  // the original file passes with no port citation; the ported file beside it is still checked
+  assert.equal(ok(body(PORTED, ORIG), [KIMI, LOCK]).state, R.SUCCESS);
+  assert.equal(ok(body(ORIG), [LOCK]).state, R.SUCCESS);
+  const unported = ok(body(ORIG), [KIMI, LOCK]);
+  assert.equal(unported.state, R.FAILURE);
+  assert.match(unported.why, /kimi\.go .* needs a Ported from line/);
+  // without the line the original file still fails
+  assert.equal(ok(body(PORTED), [KIMI, LOCK]).state, R.FAILURE);
+  // a short or empty reason is malformed
+  for (const bad of [`- original -> ${LOCK}: too short`, `- original -> ${LOCK}:`, `- original -> ${LOCK}: nineteen chars!!!!`]) {
+    const r = ok(body(PORTED, bad), [KIMI, LOCK]);
+    assert.equal(r.state, R.FAILURE, bad);
+    assert.match(r.why, /Ported from: block has an 'original' line/, bad);
+  }
+  // a path not changed in the diff is rejected
+  const stray = ok(body(PORTED, `- original -> cli/internal/detect/other.go: ModelPlan-original retry timing, no reference app`), [KIMI]);
+  assert.equal(stray.state, R.FAILURE);
+  assert.match(stray.why, /'original' names a path not changed in this PR: cli\/internal\/detect\/other\.go/);
+  // macrevb-1474-1: an unmapped (new adapter) file stays a failure even when declared original
+  const NEWAD = "cli/internal/quota/brandnewtool.go";
+  const na = ok(body(PORTED, `- original -> ${NEWAD}: ModelPlan-original adapter with no reference app`), [KIMI, NEWAD]);
+  assert.equal(na.state, R.FAILURE);
+  assert.match(na.why, /new adapter/);
+  // macrevb-1474-2: the reference-none-ok waiver still validates an original line it is given
+  const waived = (...lines) => evalPr({ p: pr({ body: `Scenarios: none\nReference: none (no reference app does this at all)\nPorted from:\n${lines.join("\n")}\nDeviations: none`, labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
+  assert.equal(waived(ORIG).state, R.SUCCESS, "valid original under the waiver");
+  assert.equal(waived(`- original -> ${LOCK}: too short`).state, R.FAILURE);
+  assert.equal(waived(`- original -> ${LOCK}:`).state, R.FAILURE);
+  assert.equal(waived(`- original -> cli/internal/quota/elsewhere.go: ModelPlan-original retry timing, no reference app`).state, R.FAILURE);
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none\nReference: none (no reference app does this at all)", labels: [{ name: R.PORT_NONE_LABEL }] }), files: [file(LOCK)], rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS, "legacy waiver body unchanged");
+  const p = R.parsePorted(body(PORTED, ORIG));
+  assert.deepEqual(p.originals.map((o) => o.ours), [LOCK]);
+  assert.equal(p.entries.length, 1);
+});
 test("D507: reader PRs need Ported from and Deviations blocks, existing citations, and the label for none", async () => {
   const reader = [file("cli/internal/quota/kimi.go")];
   const ok = (body, { refs = PORTED_REFS, labels } = {}) => evalPr({ p: pr({ body, ...(labels ? { labels } : {}) }), files: reader, rawPort: true, portRefs: refs, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
@@ -2090,7 +2184,7 @@ test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never b
   assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(src, /strictGui \? \{ maps: await guiMaps\(pr, files\), error: null \} : await advisoryMaps\(/);
-  assert.match(src, /await prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
+  assert.match(src, /\(\) => prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
   assert.match(src, /await prResult\(number\);|await prResult\(number\)/, "the PR-head path is advisory");
 });
 
@@ -2103,6 +2197,16 @@ test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its reco
   assert.equal(evalGui({ runs: run(noOwner), ownerGui: [first] }).state, R.FAILURE, "an ownerGui class is in the record: the owner leg must have run");
   assert.equal(R.guiPoolState(noOwner.slice(0, 2), { ownerSkipped: true }).state, R.SUCCESS);
   assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
+});
+
+test("hosted GUI leg disabled: the gate counts no class as skippable and reads the repository manifest that way (macrevb-1485-6)", () => {
+  assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
+  assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
+  const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
+  assert.equal(R.ownerGuiList(real), null);
+  const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
+  const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "a hosted-only run no longer covers the GUI classes");
 });
 
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
@@ -2287,9 +2391,9 @@ const GUI_JOB = "native (macos-latest) / native (macos-latest)";
 const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40), SHA3 = "3".repeat(40);
 const djob = (name, conclusion, steps = []) => ({ name, conclusion, steps });
 const coverRun = (over = {}) => ({ id: 902, path: ".github/workflows/desktop.yml", event: "merge_group", head_sha: SHA3,
-  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", ...over });
+  head_branch: `gh-readonly-queue/main/pr-1306-${SHA2}`, head_repository: { full_name: "modelplan/modelplan" }, created_at: "2026-11-28T09:33:00Z", status: "completed", conclusion: "success", ...over });
 const HL_JOB = "native-headless (macos-latest) / native-headless (macos-latest)";
-const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success")];
+const coverJobs = [djob("gui-scope", "success"), djob("gui-defer", "success"), djob(GUI_JOB, "success"), djob(HL_JOB, "success"), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")];
 const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
   djob("gui-defer", "success", [{ name: "GUI covered by a later group", conclusion: "success" }]), djob("native (${{ matrix.os }})", "skipped")];
 
@@ -2307,7 +2411,7 @@ test("D524: native-headless waits for gui-defer and skips only on an explicit ow
   assert.equal(runs("skipped", ""), true, "gui-defer skipped: runs");
   assert.equal(runs("success", "true"), true);
   // D524 rollout: until main's rules.mjs carries this marker gui-defer answers own=true, so the skip cannot precede the verifier.
-  assert.equal(R.GUI_COVER_MARKER, "D524-v2");
+  assert.equal(R.GUI_COVER_MARKER, "D547-v1");
   assert.doesNotMatch(job, /github\.event_name != 'pull_request' &&[^\n]*gui-defer/, "PR and push runs do not depend on gui-defer");
 });
 
@@ -2426,7 +2530,7 @@ test("D488 defer: a non-tail entry is covered only by a later group containing i
   const queue = [[entry(1302, 1), entry(1306, 2)]];
   // Covered at the third poll: the later group's GUI leg finishes then.
   const gh = stubGh({ queues: queue, runs: () => [later], compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } },
-    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null)] } });
+    jobs: { 902: (poll) => [djob("gui-scope", "success"), djob(GUI_JOB, poll >= 3 ? "success" : null), djob(HL_JOB, poll >= 3 ? "success" : null), djob("cockpit-spi-tests", "success"), djob("app-smoke", "success")] } });
   const covered = await runDefer(gh);
   assert.equal(covered.own, false, covered.why);
   assert.equal(covered.cover.id, 902);
@@ -2687,9 +2791,9 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   let n = 0; const flaps = [];
   await R.postSettled(async () => ({ state: n++ % 2 ? R.SUCCESS : R.PENDING }), async (r) => flaps.push(r.state));
   assert.equal(flaps.length, 1 + R.SETTLE_ROUNDS);
-  // The evaluator posts group statuses only through postSettled.
+  // The evaluator posts group statuses only through group-pass.mjs settleStack (the same contract for a stack of commits).
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /await postSettled\(\(\) => groupResult\(groupSha\), \(r\) => post\(groupSha, r\)\)/);
+  assert.match(src, /await settleStack\(shas, \(sha, reads\) => groupResult\(sha, reads\), \(sha, r\) => post\(sha, r\)/);
   assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
 });
 
@@ -2903,4 +3007,13 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
     const plain = await probe({ runner_probe: false });
     assert.equal(plain.code, 0, plain.out); assert.deepEqual(calls, []);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN", () => {
+  const env = G.gitEnv({ GITHUB_TOKEN: "canary-a", GH_TOKEN: "canary-b", PATH: process.env.PATH });
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.GH_TOKEN, undefined);
+  assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
+  process.env.GITHUB_TOKEN = "canary-a";
+  try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
 });
