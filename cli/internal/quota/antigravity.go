@@ -190,13 +190,11 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
 	{
+		var servers []AntigravityServer
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err != nil {
-			e.Error = antigravityNext("not_detected")
-			e.ErrorCode = "runtime_missing"
-			return e
+		if err == nil {
+			servers = antigravityServers(raw)
 		}
-		servers := antigravityServers(raw)
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
@@ -208,6 +206,16 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		if keepGrouped && slices.ContainsFunc(servers, func(s AntigravityServer) bool { return s.Hub }) {
 			servers = slices.DeleteFunc(servers, func(s AntigravityServer) bool { return !s.Hub })
 		}
+		return fetchAntigravityCandidates(ctx, c, servers, now, keepGrouped)
+	}
+}
+
+// fetchAntigravityCandidates asks every language server this user runs, best kind first, and the first reading wins.
+// A refusal (401/403) from one server is "not me", not a refused account, so the rest are asked before anything is
+// reported. Each candidate passes the same loopback verification before any token is sent to it.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:languageServer.
+func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
+	{
 		// Ported from Token Monitor@0bb85fd4 src/shared/providers/antigravity/probe.js: probe() walks
 		// PROCESS_KIND_ORDER, and within a kind groupedQuotaFromCandidates runs the same-kind processes at once
 		// (firstSnapshotOrAll: the first reading ends the kind); only when every process of a kind fails does the next
@@ -344,8 +352,8 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			conn.Close()
 			return nil, err
 		}
-		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwner(dialCtx, s, la.Port)) {
-			conn.Close() // send no bytes, hence no token, to a socket the pid does not own
+		if la, ok := conn.LocalAddr().(*net.TCPAddr); !ok || !antigravitySocketOwner(dialCtx, s, la.Port) {
+			conn.Close() // send no bytes, hence no token, to a socket the pid does not own (hub and legacy alike)
 			return nil, errors.New("Antigravity socket owner unverified")
 		}
 		return conn, nil
@@ -420,11 +428,60 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		// First reads can still use GetUserStatus for older Hub builds.
 		// The doctor can explicitly request either or both response shapes.
 	}
-	b, fail := rpc("GetUserStatus", `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`)
+	b, fail := rpc("GetUserStatus", antigravityStatusBody)
 	if fail != nil {
 		return *fail
 	}
-	return parseAntigravity(b, now)
+	got := parseAntigravity(b, now)
+	if got.Status == "ok" {
+		got.Plan = antigravityPlan(b)
+	}
+	return got
+}
+
+const antigravityStatusBody = `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`
+
+// antigravityPlan: the Google AI tier (userTier.name, "Google AI " dropped) wins; the Codeium plan
+// underneath (planStatus.planInfo.planName) said "Pro" for an Ultra account, so it is the fallback.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:plan(from:).
+func antigravityPlan(b []byte) string {
+	var r struct {
+		UserStatus *struct {
+			Tier *struct {
+				Name string `json:"name"`
+			} `json:"userTier"`
+			PlanStatus *struct {
+				Info *struct {
+					Name string `json:"planName"`
+				} `json:"planInfo"`
+			} `json:"planStatus"`
+		} `json:"userStatus"`
+	}
+	if json.Unmarshal(b, &r) != nil || r.UserStatus == nil {
+		return ""
+	}
+	clean := func(name string) string {
+		name = strings.TrimSpace(name)
+		for _, prefix := range []string{"Google AI ", "Google One AI "} {
+			if len(name) > len(prefix) && strings.HasPrefix(name, prefix) {
+				name = name[len(prefix):]
+				break
+			}
+		}
+		if !labelRe.MatchString(name) {
+			return ""
+		}
+		return name
+	}
+	if r.UserStatus.Tier != nil {
+		if n := clean(r.UserStatus.Tier.Name); n != "" {
+			return n
+		}
+	}
+	if r.UserStatus.PlanStatus != nil && r.UserStatus.PlanStatus.Info != nil {
+		return clean(r.UserStatus.PlanStatus.Info.Name)
+	}
+	return ""
 }
 
 type antigravityRawKey struct{}
@@ -464,7 +521,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	out := map[string][]byte{}
 	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
 	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
-		out[method] = append([]byte(nil), body...)
+		if _, seen := out[method]; !seen { // several candidates: keep the first answer per method
+			out[method] = append([]byte(nil), body...)
+		}
 	}))
 	e := fetchAntigravity(ctx, nil, "", "", now)
 	if len(out) == 0 {
@@ -787,4 +846,3 @@ func antigravityEffortVariant(label, slug string) string {
 	}
 	return slug + "-" + level
 }
-

@@ -131,7 +131,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -200,33 +200,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		return out, nil
 	case "amp":
-		var r struct {
-			Messages []struct {
-				Role  string          `json:"role"`
-				ID    json.RawMessage `json:"messageId"`
-				Usage *struct {
-					Model      string `json:"model"`
-					At         string `json:"timestamp"`
-					Input      *int64 `json:"inputTokens"`
-					Output     *int64 `json:"outputTokens"`
-					CacheRead  *int64 `json:"cacheReadInputTokens"`
-					CacheWrite *int64 `json:"cacheCreationInputTokens"`
-				} `json:"usage"`
-			} `json:"messages"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Messages) > 50000 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for _, m := range r.Messages {
-			if m.Role != "assistant" || m.Usage == nil || len(m.ID) == 0 {
-				continue
-			}
-			u := m.Usage
-			at, _ := time.Parse(time.RFC3339Nano, u.At)
-			out = append(out, historyDatum{ID: string(m.ID), Model: historyModel(u.Model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}})
-		}
-		return out, nil
+		return decodeAmpHistory(b)
 	case "droid":
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.

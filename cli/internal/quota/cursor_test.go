@@ -154,3 +154,62 @@ func TestCursorOmittedPlanFlagRequiresExplicitPeriod(t *testing.T) {
 		t.Fatal("omitted false lost monthly usage")
 	}
 }
+
+// Pulse@d92b381 supplies both cycle timestamps for a 31-day month. The
+// native read route has the same pair on the monthly plan or its period reply.
+func TestCursorUsesMeasuredMonthlyCycle(t *testing.T) {
+	reset := "2026-11-01T00:00:00Z"
+	for _, tc := range []struct {
+		name, planStart, periodDates string
+		want                         int
+	}{
+		{"plan has both ends", `,"billingCycleStart":"2026-10-01T00:00:00Z"`, "", 31 * 1440},
+		{"period has both ends", "", `,"billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z"`, 31 * 1440},
+		{"28 day plan", `,"billingCycleStart":"2026-10-04T00:00:00Z"`, "", 28 * 1440},
+		{"reset only", "", "", 0},
+		{"backwards", `,"billingCycleStart":"2026-11-02T00:00:00Z"`, "", 0},
+		{"reported period end conflicts with plan reset", "", `,"billingCycleStart":"2026-10-02T00:00:00Z","billingCycleEnd":"2026-11-02T00:00:00Z"`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := `{"isMerged":false,"planInfo":{"planName":"pro","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY","billingCycleEnd":"` + reset + `"` + tc.planStart + `}}`
+			_, details := parseCursorPlan([]byte(plan))
+			raw := `{"enabled":true,"planUsage":{"totalPercentUsed":12}` + tc.periodDates + `}`
+			stamp := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
+			ws, ok := parseCursorPeriod([]byte(raw), details, stamp)
+			if !ok || len(ws) != 1 || ws[0].ResetsAt == nil {
+				t.Fatalf("missing monthly quota: %+v", ws)
+			}
+			w := ws[0]
+			evalWindow(&w, stamp)
+			projected := managedRowsAccount("cursor", "fixture", &Account{Windows: []Window{w}}, "", stamp, true)
+			duration := projected.Windows[0].DurationSeconds
+			if tc.want == 0 {
+				if w.WindowMinutes != 30*1440 || w.ElapsedPercent != nil || w.ProjectedPercent != nil || duration != nil {
+					t.Fatalf("sort-only cycle produced a clock: %+v", w)
+				}
+			} else if w.WindowMinutes != tc.want || w.ElapsedPercent == nil || duration == nil || *duration != int64(tc.want)*60 {
+				t.Fatalf("reported cycle did not produce a clock: %+v", w)
+			}
+		})
+	}
+}
+
+func TestCursorSummaryUsesOneMeasuredCycleForAllWindows(t *testing.T) {
+	plan := []byte(`{"isMerged":false,"planInfo":{"planName":"pro"}}`)
+	summary := []byte(`{
+		"membershipType":"pro","billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z",
+		"individualUsage":{"plan":{"used":500,"limit":2000,"autoPercentUsed":10,"apiPercentUsed":2},
+		"onDemand":{"used":350,"limit":1000}}
+	}`)
+	at := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
+	e := parseCursor(summary, plan, nil, nil, at)
+	if e.Status != "ok" || len(e.Windows) != 4 {
+		t.Fatalf("unexpected Cursor summary: %+v", e)
+	}
+	for _, w := range e.Windows {
+		evalWindow(&w, at)
+		if w.WindowMinutes != 31*1440 || w.ElapsedPercent == nil || *w.ElapsedPercent != 32.3 {
+			t.Fatalf("window did not use the 31-day cycle: %+v", w)
+		}
+	}
+}

@@ -36,6 +36,13 @@ type State struct {
 	OtherAttemptAt   time.Time `json:"otherAttemptAt,omitempty"`
 	OtherNextCheckAt time.Time `json:"otherNextCheckAt,omitempty"`
 	OtherFailures    int       `json:"otherFailures,omitempty"`
+
+	// Sources keeps every other source's own verified publication and polling state (its pointer ETag,
+	// freshness deadline, attempts and backoff), keyed by normalized base, so two healthy sources that
+	// share this cache (the app on one base, a hook on another) never reset each other's schedule
+	// (AUD-01). An entry never holds Sources or the Other* fields itself. It replaces Other*, which
+	// older clients wrote and which are read once and folded in.
+	Sources map[string]State `json:"sources,omitempty"`
 }
 
 type Store struct{ Dir string }
@@ -104,6 +111,25 @@ func (s *Store) PutObject(hash string, b []byte) error {
 	p := s.ObjectPath(hash)
 	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, b) {
 		return nil
+	}
+	return writeAtomic(p, b)
+}
+
+// ManifestCopyPath is one source's verified manifest, kept by its hash beside manifest.json: two sources can
+// publish the same publication ID with different manifest bytes (macrevb-1515-2), and manifest.json holds only
+// the displayed one.
+func (s *Store) ManifestCopyPath(publicationID, manifestHash string) string {
+	return filepath.Join(s.Dir, "releases", publicationID, manifestHash+".json")
+}
+
+// PutManifestCopy stores manifest bytes whose hash the caller has verified. Copies are immutable.
+func (s *Store) PutManifestCopy(publicationID, manifestHash string, b []byte) error {
+	p := s.ManifestCopyPath(publicationID, manifestHash)
+	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, b) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
 	}
 	return writeAtomic(p, b)
 }
