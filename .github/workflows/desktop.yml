@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       gui:
-        description: Run the GUI-native job on the single GUI test machine (the coordinator's dispatch queue owns its order)
+        description: Run the GUI-native job on the maintainer GUI runner (a maintainer-controlled queue owns its order)
         type: boolean
         default: false
       gui_full:
@@ -414,7 +414,7 @@ jobs:
         run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --pin codex/cli-pin.json
       - name: Assert packaged production wiring (known baseline failures remain red)
         run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke-report" --expect-unverified
-      # Interim until the v1 candidate workflow (#522) lands: the on-device lanes need the native app this job
+      # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
       # packages, not the legacy Tauri DMG above. Unverified consent identity, cockpit off, ad-hoc signed.
       - name: Zip the packaged native app for on-device checks
         if: always()

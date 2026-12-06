@@ -39,7 +39,7 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
-    # requested (D481, macrev2-1310-3): only a PR GUI run's start re-evaluates (the job's if: below), so a newer
+    # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
     # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
     types: [completed, requested]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in

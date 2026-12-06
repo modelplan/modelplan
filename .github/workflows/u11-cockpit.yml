@@ -86,7 +86,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     runs-on: ubuntu-24.04-arm
     # The webkit suite (1048 tests on 2026-11-29) runs 34-37 minutes on the hosted arm runner, so the
-    # old 40-minute cap cancelled healthy runs (#1341 twice, others). 60 minutes leaves room for one
+    # old 40-minute cap cancelled healthy runs (more than once). 60 minutes leaves room for one
     # retry round; sharding the suite is the follow-up that brings the time back down.
     timeout-minutes: 60
     steps:
