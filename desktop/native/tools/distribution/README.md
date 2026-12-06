@@ -2,7 +2,12 @@
 
 The v1 neutral build is an ad-hoc-signed Apple silicon application for macOS
 15 or later. It does not include Sparkle, a Sparkle feed URL or automatic
-updates. The independently approved credential helper remains byte-for-byte
+updates. The one exception is the opt-in updater edition (D531,
+`MODELPLAN_SPARKLE=1`, see `desktop/native/update/README.md`): the
+architecture check then takes `--update-feed-url` and
+`--update-public-key-file` and admits exactly that feed and key, Sparkle only
+in `Contents/Frameworks` without XPC services, and no profiling or silent
+install keys. The independently approved credential helper remains byte-for-byte
 universal and is the only permitted non-arm64 bundle executable. The app and
 bundled CLI are arm64-only. The architecture check rejects an unknown or
 modified helper, any other non-arm64 Mach-O, `Sparkle.framework` anywhere in

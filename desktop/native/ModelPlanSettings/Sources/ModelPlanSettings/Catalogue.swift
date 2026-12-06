@@ -15,7 +15,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case visible, alias, source, projectNames, retention, clearCLI, clearAppCache, privacyStatement
     case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, licenses, consentHelp
     case dockEdge, dockDisplay, dockPosition, detectedReaders, optionalReaders
-    case updateStatus, websiteLink, methodologyLink, privacyLink, repositoryLink
+    case updateStatus, updateChannel, websiteLink, methodologyLink, privacyLink, repositoryLink
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
@@ -156,6 +156,7 @@ public struct SettingsPageContext: Sendable {
         for key in [SettingKey.menuDisplay, .projectNames] { unavailableControls[key] = surfaces }
         unavailableControls[.automaticUpdates] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
         unavailableControls[.updateStatus] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
+        unavailableControls[.updateChannel] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
         unavailableControls[.clearAppCache] = .init("Unavailable until app cache clearing is supported.", "支持清除应用缓存前不可用。")
         unavailableControls[.resetHints] = .init("Unavailable until help hints are connected.", "帮助提示接通前不可用。")
     }
@@ -302,6 +303,7 @@ public enum SettingsCatalogue {
         .init(.feedback,"Feedback","反馈","Open the public issue template; nothing is submitted automatically.","打开公开问题模板，不自动提交内容。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
+        .init(.updateChannel,"Update channel","更新渠道","Stable gets tested releases. Beta gets new builds first and may have problems.","正式版只收到测试过的版本；测试版会先收到新版本，可能有问题。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),
         .init(.methodologyLink,"Methodology","方法说明","Read how the published recommendations are worked out.","了解公开推荐的方法。"),
         .init(.privacyLink,"Privacy","隐私政策","Read what stays on this Mac.","了解哪些数据保留在本机。"),
@@ -334,7 +336,7 @@ public enum SettingsCatalogue {
                     // ALR-52 (WP-11; supersedes SET-9-18/SET-9-29): v1 offers only the kinds it sends,
                     // "Quota reset" and "Official reset"; the forecast shows on the ALERT lamp instead.
                     if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
-                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
+                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
                     if c.v1NormalEntry && key == .exportDiagnostics && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
@@ -372,7 +374,7 @@ public enum SettingsCatalogue {
         case .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.
         case .clearAppCache: return c.capabilities.appCacheClearAvailable ? .available : .cacheUnavailable
-        case .updateStatus: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
+        case .updateStatus, .updateChannel: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
         case .exportDiagnostics: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
         default: return .available
         }
@@ -474,6 +476,7 @@ public enum SettingsCatalogue {
         case .privacyLink: return .link(SettingsPublicLink.privacy.url)
         case .repositoryLink: return .link(SettingsPublicLink.repository.url)
         case .updateStatus: return .text(c.updateState.rawValue)
+        case .updateChannel: return choices(p.updateChannel)
         case .exportDiagnostics: return .action(nil)
         }
     }

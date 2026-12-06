@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import XCTest
+import ModelPlanSettings
+@testable import ModelPlanAppIntegration
+
+/// D531 plumbing without Sparkle: configuration gate, schedule and outcome mapping.
+final class AppUpdateTests: XCTestCase {
+    private let key = Data(repeating: 7, count: 32).base64EncodedString()
+    private let feed = "https://updates.modelplan.ai/macos/appcast.xml"
+
+    func testConfigurationNeedsAPlainHTTPSFeedAnd32ByteKey() {
+        XCTAssertEqual(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key])?.feedURL.absoluteString, feed)
+        XCTAssertNil(AppUpdateConfiguration(info: [:]), "a default build carries no feed (D5)")
+        XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed]))
+        for bad in ["http://updates.modelplan.ai/a.xml", "https://u:p@updates.modelplan.ai/a.xml",
+                    "https://updates.modelplan.ai/a.xml?id=1", "https://updates.modelplan.ai/a.xml#x", "not a url"] {
+            XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": bad, "SUPublicEDKey": key]), bad)
+        }
+        XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": Data(count: 16).base64EncodedString()]))
+    }
+
+    func testConfigurationRefusesProfilingAndSilentInstalls() {
+        for forbidden in ["SUEnableSystemProfiling", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates"] {
+            XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key, forbidden: true]), forbidden)
+            XCTAssertNotNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key, forbidden: false]), forbidden)
+        }
+    }
+
+    func testScheduleIsDailyWithUpToAnHourOfJitter() {
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0.5), 88_200)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 1), 90_000)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: -3), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: .nan), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 90_000)
+    }
+
+    func testOutcomesMapToTheAboutRowAndDismissalKeepsIt() {
+        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.0, .available)
+        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.1, "1.2.0")
+        XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState?.0, .current)
+        XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState?.0, .failed)
+        XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)
+    }
+
+    @MainActor func testDefaultBuildHasNoUpdater() {
+        // The test bundle carries no SUFeedURL, and without MODELPLAN_SPARKLE no updater is compiled in.
+        XCTAssertNil(AppUpdateServiceFactory.make(bundle: Bundle(for: AppUpdateTests.self)))
+    }
+}
