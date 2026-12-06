@@ -340,6 +340,7 @@ func revision(in Input) string {
 		Kind, Limit, ResetMode  string
 		Used, UsedUSD, LimitUSD *float64
 		Minutes                 int
+		DurationUnreported      bool `json:"durationUnreported,omitempty"`
 		ResetsAt                *time.Time
 		ObservedAt              time.Time
 	}
@@ -396,7 +397,7 @@ func revision(in Input) string {
 		for _, w := range a.Windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
-				Minutes: w.WindowMinutes, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
+				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
 		}
 		v.Accounts = append(v.Accounts, x)
 	}
