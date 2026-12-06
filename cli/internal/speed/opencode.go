@@ -99,16 +99,16 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at) != nil {
 			continue
 		}
-		if b, ok := tokenacct.OpenCodeTokens(tokens); ok {
-			r.out = b.Output + b.Reasoning
-			if r.out < b.Output {
-				r.out = b.Output // saturated
-			}
+		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
+		if b, reportedTotal, ok := tokenacct.OpenCodeTokens(tokens); ok {
+			r.out = sat(b.Output, b.Reasoning)
+			// Keep the recorded total for ranking and unpriced-token coverage.
+			total := max(reportedTotal, b.Total)
+			r.TotalTokens = &total
 		}
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts
 		}
-		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
 		r.key = "opencode:" + id
 		if id == "" {
 			r.key = "opencode~" + itoa64(r.start) + "|" + r.model + "|" + tokens
