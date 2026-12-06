@@ -926,7 +926,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1583,8 +1583,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
   if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train });
   if (!trainMode) {
-    if (ci.state === SUCCESS && builtInTrainMode(desktopJobs))
-      ci = { state: FAILURE, why: `built without macOS legs ("${TRAIN_MARKER_STEP}") but QUEUE_MAC_MODE is legacy now: needs a fresh group` };
+    // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
+    // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
+    const trainBuilt = [...(builtInTrainMode(desktopJobs) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
+    if (ci.state !== FAILURE && trainBuilt.length)
+      ci = { state: FAILURE, why: `built without macOS legs in train mode (${trainBuilt.join(", ")}) but QUEUE_MAC_MODE is legacy now: needs a fresh group` };
     if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
     if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   }

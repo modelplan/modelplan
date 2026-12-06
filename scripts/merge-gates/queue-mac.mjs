@@ -91,6 +91,64 @@ export function isTrainLeg(workflowPath, job) {
 }
 
 const OK = new Set(["success", "skipped", "neutral"]);
+
+// D587 WP1 (macrevb-1541-1): the Linux jobs a merge-group run of each queue workflow must show before a train-mode verdict judges
+// it by its jobs. "always": the scope job itself, which runs in every group and must be present and green. {scope, out}: a job
+// whose merge_group condition is `needs.<scope>.outputs.<out> == 'true'`: it must be listed, and it may be skipped only when its
+// scope job succeeded and every job behind the same scope output skipped with it (a scope decision skips them together; one
+// skipped beside a sibling that ran is an unexpected skip and fails). A job of a reusable call matches with its children; the
+// entry ran when any of them ran. scripts/tests/queue-mac.test.mjs checks this table against main's workflows: every job a
+// merge group can start is either here or in TRAIN_LEGS.
+const ALWAYS = "always";
+const gated = (scope, out = "run") => ({ scope, out });
+const exact = (name) => new RegExp(`^${name.replace(/[()]/g, (c) => `\\${c}`)}(?: \\/ .+)?$`);
+const L = (workflow, entries) => entries.map(([key, gate, name = key]) => ({ workflow, key, gate, label: name, name: exact(name) }));
+export const TRAIN_LINUX = Object.freeze([
+  ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")], ["checks", gated("queue-reuse")]]),
+  ...L(DESKTOP, [["queue-scope", ALWAYS], ["app", gated("queue-scope")], ["shell", gated("queue-scope")], ["native-partition", gated("queue-scope")], ["cockpit-pins", gated("queue-scope")]]),
+  ...L(".github/workflows/u11-cockpit.yml", [["queue-scope", ALWAYS], ["webkit", gated("queue-scope")], ["visual", gated("queue-scope", "visual")]]),
+  ...L(".github/workflows/official-visuals.yml", [["queue-scope", ALWAYS], ["integrity", gated("queue-scope")]]),
+  ...L(".github/workflows/u11a-aggregate.yml", [["queue-scope", ALWAYS], ["synthetic-samples", gated("queue-scope")]]),
+  ...L(".github/workflows/u14-harness.yml", [["queue-scope", ALWAYS], ["engine", gated("queue-scope")]]),
+  ...L(".github/workflows/transport-fuzz.yml", [["queue-scope", ALWAYS], ["linux", gated("queue-scope")]]),
+  ...L(".github/workflows/repo-checks.yml", [["checks", ALWAYS]]),
+  ...L(".github/workflows/u10-candidate.yml", [["queue-scope", ALWAYS], ["contracts", gated("queue-scope")]]),
+  ...L(".github/workflows/u14-engine-drive.yml", [["queue-scope", ALWAYS], ["engine-drive-linux", gated("queue-scope"), "engine-drive (ubuntu-latest)"]]),
+  ...L(".github/workflows/u4-swift-wire.yml", [["queue-scope", ALWAYS], ["generated-contract", gated("queue-scope")]]),
+  ...L(".github/workflows/u4b-engine-client.yml", [["queue-scope", ALWAYS], ["transport-linux", gated("queue-scope"), "transport (ubuntu-latest)"]]),
+  ...L(".github/workflows/u6-engine-store-core.yml", [["queue-scope", ALWAYS], ["sequences-linux", gated("queue-scope"), "sequences (ubuntu-latest)"]]),
+  ...[".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml", ".github/workflows/official-dock.yml",
+    ".github/workflows/u11-native.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u7-credential-agent.yml",
+    ".github/workflows/u7-helper-producer.yml", ".github/workflows/verification-pointer-helper.yml"].flatMap((w) => L(w, [["queue-scope", ALWAYS]])),
+]);
+
+// The Linux evidence problems of one run judged by its jobs: {missing: [...], unexpected: [...]} (empty when complete).
+export function linuxEvidence(path, jobs) {
+  const entries = TRAIN_LINUX.filter((e) => e.workflow === path);
+  const missing = [], unexpected = [];
+  const state = new Map();
+  for (const e of entries) {
+    const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(path, j));
+    if (!J.length) { missing.push(`${e.key} not listed`); continue; }
+    const ran = J.some((j) => !(j.status === "completed" && j.conclusion === "skipped"));
+    state.set(e.key, { ran, done: J.every((j) => j.status === "completed"), ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
+    if (e.gate === ALWAYS && !ran) unexpected.push(`${e.key} skipped`);
+  }
+  const groups = new Map();
+  for (const e of entries.filter((x) => x.gate !== ALWAYS && state.has(x.key))) {
+    const k = `${e.gate.scope}.${e.gate.out}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  for (const [k, list] of groups) {
+    const skipped = list.filter((e) => !state.get(e.key).ran);
+    if (!skipped.length) continue;
+    const scope = state.get(list[0].gate.scope);
+    if (!scope || !scope.ok) { unexpected.push(`${skipped.map((e) => e.key).join(", ")} skipped without a green ${list[0].gate.scope}`); continue; }
+    if (skipped.length !== list.length) unexpected.push(`${skipped.map((e) => e.key).join(", ")} skipped while ${list.filter((e) => state.get(e.key).ran).map((e) => e.key).join(", ")} ran (${k})`);
+  }
+  return { missing, unexpected };
+}
 // One queue run judged by its jobs with the train legs set aside. Same shape as hosted.mjs runWithoutHostedLegs:
 // {state, failed, waiting, hosted (the set-aside legs that are not green)} or null = judge the whole run as before.
 export function runWithoutTrainLegs(run) {
@@ -117,6 +175,10 @@ export function runWithoutTrainLegs(run) {
   }
   // An unfinished run with no unfinished set-aside leg is still running something not yet listed: wait for it.
   if (run.status !== "completed" && !asidePending) return null;
+  // macrevb-1541-1: every expected Linux job of the workflow is listed, and a skip is a consistent scope decision.
+  const ev = linuxEvidence(String(run.path ?? "").split("@")[0], jobs);
+  failed.push(...ev.unexpected.map((x) => `${x} (unexpected skip)`));
+  waiting.push(...ev.missing);
   return { state: failed.length ? "failure" : waiting.length ? "pending" : "success", failed, waiting, hosted };
 }
 
@@ -130,3 +192,22 @@ export function trainJobIds(runs) {
 // The legacy gate's check that a queue commit was not built in train mode (desktop.yml queue-scope recorded the marker step).
 export const builtInTrainMode = (desktopJobs) => (Array.isArray(desktopJobs) ? desktopJobs : []).some((j) => j.name === "queue-scope"
   && (j.steps ?? []).some((s) => s.name === TRAIN_MARKER_STEP && s.conclusion === "success"));
+
+// macrevb-1541-2: each workflow's own record of train mode, because a mode flip can land between one group's workflow runs (desktop
+// started under legacy, repo-checks under train). In a merge group the legacy mac-tail job always runs unless an earlier job failed
+// or the run was cancelled; so a mac-tail job skipped in a run where nothing failed or was cancelled was skipped by the train guard.
+// runs: the commit's latest queue runs with their jobs (rules.mjs reads them). Returns the run names built in train mode.
+const MAC_TAIL_RECORD = /^mac-tail(?: \/ .+)?$/;
+export function trainBuiltRuns(runs) {
+  const out = [];
+  for (const r of runs) {
+    const path = String(r.path ?? "").split("@")[0];
+    if (!MAC_TAIL_CALLERS.includes(path) || !Array.isArray(r.jobs)) continue;
+    const tail = r.jobs.filter((j) => MAC_TAIL_RECORD.test(String(j.name ?? "")));
+    if (!tail.length || !tail.every((j) => j.status === "completed" && j.conclusion === "skipped")) continue;
+    if (r.jobs.some((j) => j.status === "completed" && ["failure", "cancelled", "timed_out", "startup_failure"].includes(j.conclusion))) continue;
+    if (r.status === "completed" && r.conclusion !== "success") continue;
+    out.push(r.name ?? path);
+  }
+  return out;
+}
