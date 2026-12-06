@@ -339,12 +339,14 @@ public struct FirstRunReading: Sendable, Equatable {
     /// after this grant is the only thing that may make macOS show its dialog, and the user's own answer there
     /// ("Always Allow") is what lets later background reads work. Nothing here pre-approves or bypasses it.
     public func allowKeychain(tool: String) async {
-        let scope = ["zai", "zcode", "glm"].contains(tool) ? zcodeSavedLogin : claudeSavedLogin
-        guard canMutate, let id = scope?.scope else { return }
+        guard canAllowKeychain(tool: tool), let id = keychainScope(tool: tool)?.scope else { return }
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [id], keychain: [id])))
         phase = .confirmation(value)
         await confirm(value.id)
     }
+    private func keychainScope(tool: String) -> WireConsentScope? { ["zai", "zcode", "glm"].contains(tool) ? zcodeSavedLogin : claudeSavedLogin }
+    /// macrevb-1390-5: the row's Allow reading button is enabled only when the same path its press grants is there.
+    public func canAllowKeychain(tool: String) -> Bool { canMutate && keychainScope(tool: tool) != nil }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }
     /// D27 (owner 11-06): a standard reader the engine reads without a consent click — no saved
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
@@ -464,6 +466,8 @@ public struct FirstRunReading: Sendable, Equatable {
     /// switched on in Settings, Select all) includes them; only the path's own checkbox allows one, by itself.
     /// The engine refuses an allow that names one together with any other scope. Off still refuses them.
     /// G3-154/155: ZCode's QR-code / OAuth sign-in (D369) is a credential read with its own scope, off by default.
+    /// b8-owner-37 exception: when the engine's row says the sign-in is the route it waits on and the user has not
+    /// refused it (`savedLoginFollowsTool`), the tool's own tick or switch stands for it; a refusal is never overridden.
     public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope]
     /// D380: Keychain-capable scopes whose Keychain read depends on the tool's own store format (ZCode 3.19+ only).
     public static let conditionalKeychainScopes: Set<String> = ["zai.account_usage.saved_login"]
@@ -523,7 +527,10 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Off refuses every path (`requestToolChoice`), so On here always means one click stops all reading.
     public func isToolReading(_ tool: String) -> Bool {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
-        return entry.scopes.contains { isReading($0) }
+        if entry.scopes.contains(where: { isReading($0) }) { return true }
+        // macrevb-1390-3: an allowed ZCode sign-in reads too (the row's Allow reading grants only that path), so the switch
+        // shows On and its press sends Off, which refuses every allowed path including this one.
+        return facts?.scopes.contains { $0.tool == tool && $0.scope == ZCodeSavedLogin.scope && !$0.retired && $0.state == .allowed } ?? false
     }
     /// Settings: turn a whole tool on or off with one confirmed choice (the same grant the first-run Done sends).
     /// #910-1: Off refuses every saved or default-on path of the tool, not only the paths detected now. A path
@@ -531,19 +538,21 @@ public struct FirstRunReading: Sendable, Equatable {
     /// against the user's Off once it is detected again. On still allows only the paths shown on the row.
     @discardableResult public func requestToolChoice(_ tool: String, on: Bool) -> ScopeConsentConfirmation? {
         guard canMutate, let facts, let entry = firstRunTools.first(where: { $0.tool == tool && $0.canRead }) else { return nil }
-        var allow: [String] = [], deny: [String] = []
+        var allow: [String] = [], deny: [String] = [], keychain: [String] = []
         if on {
             for id in entry.scopes {
                 guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
                 if scope.state != .allowed { allow.append(id) }
             }
+            // b8-owner-36: when ZCode's sign-in is the route, switching the tool on allows that sign-in too.
+            if savedLoginFollowsTool(tool), let optIn = firstRunOptIn(forTool: tool) { savedLoginAllow(optIn, allow: &allow, keychain: &keychain) }
         } else {
             for scope in facts.scopes where scope.tool == tool && !scope.retired && scope.state != .denied {
                 if entry.scopes.contains(scope.scope) || scope.state == .allowed || isOnByDefault(scope.scope) { deny.append(scope.scope) }
             }
         }
         guard !allow.isEmpty || !deny.isEmpty else { return nil }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: deny, keychain: [])))
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain)))
         phase = .confirmation(value); changed(); return value
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
@@ -555,10 +564,38 @@ public struct FirstRunReading: Sendable, Equatable {
         facts?.scopes.first { $0.tool == tool && $0.scope == ZCodeSavedLogin.scope
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
-    /// Off unless the user ticked it, or it is already allowed.
+    /// Off unless the user ticked it, or it is already allowed. b8-owner-37: when the engine says the sign-in is the
+    /// route it reads (`savedLoginIsTheRoute`), the box follows the tool's own tick; the user can still untick it.
     public func isFirstRunOptInChosen(_ scope: String) -> Bool {
         if let choice = firstRunOptInChoices[scope] { return choice }
-        return facts?.scopes.first { $0.scope == scope }?.state == .allowed
+        guard let entry = facts?.scopes.first(where: { $0.scope == scope }) else { return false }
+        if entry.state == .allowed { return true }
+        return savedLoginFollowsTool(entry.tool) && isFirstRunToolChosen(entry.tool)
+    }
+    /// b8-owner-36/37: the engine's row for this tool says ZCode's QR-code sign-in is the route it would read and what it
+    /// still waits for (its permission or its Keychain choice): no provider-file key took the route. Then the tool's own
+    /// tick or switch is the choice for the sign-in too, and the row's one button allows it. A key that reads, or no
+    /// sign-in found, leaves the sign-in to its separate box (G3-155).
+    public func savedLoginIsTheRoute(_ tool: String) -> Bool {
+        guard firstRunOptIn(forTool: tool)?.scope == ZCodeSavedLogin.scope, let code = rowCodes[tool]?.rawValue else { return false }
+        return Self.savedLoginWaitingCodes.contains(code)
+    }
+    /// macrevb-1390-2 (D380): the tool's tick or switch stands for the sign-in only while the user has not refused it. A
+    /// standing refusal of the sign-in or of its Keychain read is the user's own choice: only the sign-in's own box or the
+    /// row's Allow reading button may replace it, never an inherited (untouched) tool tick or the tool switch.
+    public func savedLoginFollowsTool(_ tool: String) -> Bool {
+        guard savedLoginIsTheRoute(tool), let optIn = firstRunOptIn(forTool: tool) else { return false }
+        return optIn.state != .denied && optIn.keychain != .deny
+    }
+    static let savedLoginWaitingCodes: Set<String> = ["consent_required", "consent_denied", "keychain_unset", "keychain_denied",
+                                                      "keychain_unavailable", "keychain_not_found"]
+    /// The saved-login allow with its own Keychain choice, as one consent (D380): the engine reads a ZCode store only
+    /// after both, and its foreground read after this grant is what lets macOS ask (Always Allow).
+    private func savedLoginAllow(_ scope: WireConsentScope, allow: inout [String], keychain: inout [String]) {
+        // Only a Keychain-capable path carries a Keychain choice (the engine refuses one for any other path).
+        let needsKeychain = scope.keychain != nil && scope.keychain != .allow
+        if scope.state != .allowed || needsKeychain { allow.append(scope.scope) }
+        if needsKeychain { keychain.append(scope.scope) }
     }
     public func chooseFirstRunOptIn(_ scope: String, chosen: Bool) {
         guard canMutate, let entry = facts?.scopes.first(where: { $0.scope == scope }), firstRunOptIn(forTool: entry.tool) != nil else { return }
@@ -595,10 +632,17 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         // G3-155: a separate opt-in path is allowed only by its own tick, never because its tool is ticked; unticked
         // after being allowed, it is refused. Untouched and not allowed, it stays as it is.
+        // b8-owner-37: the tick also sends the path's Keychain choice; without it the engine kept the sign-in waiting
+        // (keychain_unset) and Done read nothing. When the sign-in is the only route, the tool's tick stands for it.
         for entry in firstRunTools where entry.canRead {
-            guard let optIn = firstRunOptIn(forTool: entry.tool), let choice = firstRunOptInChoices[optIn.scope] else { continue }
-            if choice, isFirstRunToolChosen(entry.tool) { if optIn.state != .allowed { allow.append(optIn.scope) } }
-            else if optIn.state != .denied { deny.append(optIn.scope) }
+            guard let optIn = firstRunOptIn(forTool: entry.tool) else { continue }
+            let explicit = firstRunOptInChoices[optIn.scope]
+            guard explicit != nil || savedLoginFollowsTool(entry.tool) else { continue }
+            if isFirstRunOptInChosen(optIn.scope), isFirstRunToolChosen(entry.tool) {
+                savedLoginAllow(optIn, allow: &allow, keychain: &keychain)
+            } else if (explicit != nil || optIn.state == .allowed), optIn.state != .denied {
+                deny.append(optIn.scope)
+            }
         }
         guard !allow.isEmpty || !deny.isEmpty else { return nil }
         return .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain))

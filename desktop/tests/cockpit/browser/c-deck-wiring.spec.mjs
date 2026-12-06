@@ -35,8 +35,10 @@ test('CKP-MFD-10 scoped extra windows list under their subscription and never be
  const extra=page.locator('.sa-list .sa-x');await expect(extra).toHaveCount(1);
  await expect(extra.locator('b')).toHaveText('Opus weekly');await expect(extra.locator('.v')).toHaveText('10%');
  await item.click();
- await expect(page.locator('.sp-w.x')).toHaveCount(1);
- await expect(page.locator('.sp-w:not(.x) .lbl')).toHaveText(['5h']);
+ // b8-owner-45: the limiting window (Opus weekly, 10%) is the hero row; the plan-wide 5h window follows as a plain row.
+ await expect(page.locator('.sp-w')).toHaveCount(2);
+ await expect(page.locator('.sp-w.hero .lbl')).toHaveText('Opus weekly');
+ await expect(page.locator('.sp-w:not(.hero) .lbl')).toHaveText(['5h']);
 });
 
 // Prototype: mfd-pages/where.js:25-39 (时间 list, running first); public v1 shows the bounded last-seen part only.

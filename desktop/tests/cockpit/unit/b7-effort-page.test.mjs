@@ -21,59 +21,73 @@ const terra={id:'model0',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',pool:
  e:[['Low',42.38,0.073,0.123],['Med',52.6,0.2,0.2],['High',57.6,0.35,0.3],['XHigh',61.1,0.6,0.45],['Max',70.3,1.1,0.8]]};
 const view={models:[terra],speedTiers:{},sessionRanking:[],accounts:[],now:0};
 const ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
-const delta=html=>html.match(/<span class="cmp-d">([^<]*)<\/span>/)?.[1] ?? null;
+// The effort screen v2 (handoff effort-screen-v2): cost first, then ability; the change of each is its own raw values' ratio.
+const changes=html=>[...html.matchAll(/<b class="er-d"[^>]*>(.*?)<\/b>/g)].map(m=>m[1].replace(/<[^>]*>/g,''));
 const css=readFileSync(new URL('../../../cockpit/prototype/prototype-mfd.css',import.meta.url),'utf8');
 
-test('D177(3) a trial shows the relative change against the current effort (en and zh)',()=>{
- // High -> XHigh: ability .8691/.8193 = +6 %, cost .5454/.3182 = +71 % (relative change of the Max-% figures)
+test('D177(3) a trial shows the relative change against the current effort, cost then ability (en and zh)',()=>{
+ // High -> XHigh: ability 61.1/57.6 = +6 %, cost .6/.35 = +71 % (raw values, rounded once)
  setLanguage('en');
- assert.equal(delta(comparison(view,ui,{modelId:'model0',current:'High',trial:'XHigh'})),'vs current ability +6% · cost +71%');
+ assert.deepEqual(changes(comparison(view,ui,{modelId:'model0',current:'High',trial:'XHigh'})),['+71%','+6%']);
  setLanguage('zh-CN');
- assert.equal(delta(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High',trial:'XHigh'})),'比当前 能力 +6% · 成本 +71%');
+ assert.deepEqual(changes(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High',trial:'XHigh'})),['+71%','+6%']);
  // down: High -> Low is negative with a real minus sign
  setLanguage('en');
- assert.match(delta(comparison(view,ui,{modelId:'model0',current:'High',trial:'Low'})),/^vs current ability −26% · cost −79%$/);
- // no trial: no delta text
- assert.equal(delta(comparison(view,ui,{modelId:'model0',current:'High'})),'');
+ assert.deepEqual(changes(comparison(view,ui,{modelId:'model0',current:'High',trial:'Low'})),['−79%','−26%']);
+ // no trial: nothing to compare, an em dash (never a made-up zero)
+ assert.deepEqual(changes(comparison(view,ui,{modelId:'model0',current:'High'})),['—','—']);
 });
 
 test('b7-owner-11e an unreported current is compared with ★ and says so, instead of the bare "current unknown"',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:null,trial:'Max'});
- assert.equal(delta(html),'vs ★ ability +22% · cost +214%');
- assert.match(html,/<em>unreported · vs ★<\/em>/);assert.doesNotMatch(html,/current unknown/);
+ assert.deepEqual(changes(html),['+214%','+22%']);
+ assert.match(html,/<span class="er-now ref">Ref ★High<\/span><i class="er-arrow"[^>]*>→<\/i><span class="er-try">Try Max<\/span>/);assert.doesNotMatch(html,/current unknown/);
  setLanguage('zh-CN');
  const zh=comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:null,trial:'Max'});
- assert.equal(delta(zh),'比 ★ 能力 +22% · 成本 +214%');assert.match(zh,/<em>未报告 · 比 ★<\/em>/);
+ assert.deepEqual(changes(zh),['+214%','+22%']);assert.match(zh,/<span class="er-now ref">参考 ★High<\/span>/);
+ // no trial and no current: the screen says so and reads the recommended effort
+ const idle=comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:null});
+ assert.match(idle,/<span class="er-now ref">档位未报告<\/span>/);assert.match(idle,/<span class="er-r base"[^>]*><b class="er-id">推荐 ★High<\/b>/);
 });
 
-test('D165 the absolute ability index is small secondary text of the shown configuration',()=>{
+test('D165 the ability index (absolute) and the cost per task are the reading line of the shown configuration',()=>{
+ const reading=html=>[...html.matchAll(/<span class="er-r base[^"]*"[^>]*><b class="er-id">([^<]*)<\/b>.*?<b class="er-a">([^<]*)<\/b>.*?<b class="er-p">([^<]*)<\/b>/g)].map(m=>m.slice(1));
  setLanguage('en');
- assert.match(comparison(view,ui,{modelId:'model0',current:'High'}),/<span class="cmp-idx">index 57\.6<\/span>/);
- assert.match(comparison(view,ui,{modelId:'model0',current:'High',trial:'Max'}),/<span class="cmp-idx">index 70\.3<\/span>/);
+ assert.deepEqual(reading(comparison(view,ui,{modelId:'model0',current:'High'})),[['Now High','57.6','$0.350']]);
+ assert.deepEqual(reading(comparison(view,ui,{modelId:'model0',current:'High',trial:'Max'})),[['Try Max','70.3','$1.10']]);
  setLanguage('zh-CN');
- assert.match(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High'}),/<span class="cmp-idx">指数 57\.6<\/span>/);
- assert.match(css,/\.cmp-idx\{[^}]*opacity/);
+ assert.deepEqual(reading(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High'})),[['当前 High','57.6','$0.350']]);
 });
 
-test('D165 ability is a share of the model\'s own Max, even when another effort scores higher; Max is named on the bar',()=>{
+test('D165 ability is a share of the model\'s own Max, even when another effort scores higher; Max is named on the gauge',()=>{
  const odd={...terra,e:[['Low',40,1,1],['High',60,2,2],['Max',50,4,4]],rec:'High'};
  assert.equal(configShare(odd,null,'High').abl,60/50);
  setLanguage('en');
- const html=comparison({...view,models:[{...odd,rec:'Low'}]},ui,{modelId:'model0',current:'Max'});
- assert.doesNotMatch(html,/100% = /);assert.match(html,/>Max<\/text>/);
+ const html=comparison({...view,models:[{...odd,rec:'Low'}]},ui,{modelId:'model0',current:'High'});
+ assert.match(html,/<span class="eg-of">of Max<\/span>/);
+ // High is above Max: the lane stops at the end stop, a chevron says it went past, and the number is exact
+ assert.match(html,/class="eg-cur" data-v="1\.2" x="0" y="1" width="100\.00"/);assert.match(html,/<i class="eg-over cur"/);assert.match(html,/<b class="ev ev-cur" data-role="current">120%<\/b>/);
 });
 
-test('b7-owner-7 the 当前 / 试 column labels are at least 10 px (they were 7 px)',()=>{
- const px=Number(css.match(/\.dk-mfd \.cmp-chart \.pc-col-l\{font:(\d+(?:\.\d+)?)px/)?.[1]);
- assert.ok(px >= 10, 'column label font is ' + px);
+test('b7-owner-7 every text of the effort screen is at least 10 px (D516: the floor includes axis labels)',()=>{
+ const rules=[...css.matchAll(/(^|\n)([^\n{]*\b(?:cmp-|er-|eg-|pc-|\.lad)[^\n{]*)\{([^}]*)\}/g)];
+ assert.ok(rules.length>20);
+ for(const [,,sel,body] of rules){
+  for(const m of body.matchAll(/font(?:-size)?:\s*(?:[a-z0-9]+\s+)*?(\d+(?:\.\d+)?)px/g)){
+   const px=Number(m[1]);
+   if(/\.er-bolt|\.g-bolt/.test(sel))continue;
+   assert.ok(px>=10||/\.er-d small/.test(sel)&&px>=10,sel.trim()+' uses '+px+'px');
+  }
+ }
+ assert.match(css,/\.dk-mfd \.cmp-chart \.pc-tick-l\{font:10px/);
 });
 
-test('b7-owner-7 the numbers under each key are ONE line: ability, then $cost',()=>{
+test('the effort keys carry only the effort name and its state; both values are in the accessible name',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:'High'});
- assert.match(html,/<b class="lad-a">82%<\/b><i class="lad-dot" aria-hidden="true">·<\/i><b class="lad-c">\$32%<\/b>/);
- assert.match(css,/\.lad-n\{[^}]*flex-direction:row/);assert.doesNotMatch(css,/\.lad-n\{[^}]*flex-direction:column/);
+ assert.doesNotMatch(html,/lad-n|lad-a|lad-c/);
+ assert.match(html,/<button type="button" class="lad cur +rec"[^>]*aria-label="Try High: ability 57\.6, cost \$0\.350 per task">★High<\/button>/);
 });
 
 test('C8 one order: 7-day tokens descending, ties by ability; the helper itself',()=>{

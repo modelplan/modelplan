@@ -185,15 +185,16 @@ test('CKP-ENG-56 three or more subscriptions show no add affordance',async({page
  await expect(page.locator('.ec-add')).toHaveCount(0);
 });
 
-for(const [locale,text,button] of [['en','No quota read yet. Sign in to a coding tool and it appears here.','Open Settings › Subscriptions'],['zh-CN','还没读到订阅额度。登录一个编程工具后，这里会自动显示。','去设置 › 订阅']])
- test(`CKP-ENG-57 no subscriptions: one line, one way in, and the rest stays dark (${locale})`,async({page})=>{
+for(const [locale,text,key] of [['en','No subscriptions yet','Connect your first tool ›'],['zh-CN','还没有订阅','连接第一个工具 ›']])
+ test(`CKP-ENG-57 / b8-owner-55 no subscriptions: one line, one way in (the Overview key), faders and strip stay dark (${locale})`,async({page})=>{
   const {data}=fixture(1);for(const r of data.projection.rows)r.surfaces=r.surfaces.filter(s=>s!=='dock');
   await open(page,data,locale);
   await expect(page.locator('.ck-eng .ec-empty')).toHaveText(text);
-  await page.locator('.ck-eng .ec-empty-open').click();
+  // Accounts are read but none is shown here: the text link opens Settings › Subscriptions as before.
+  await page.locator('.ck-eng .ec-empty-link').click();
   expect(await page.evaluate(()=>window.sent.filter(m=>m.type==='action').at(-1)?.action)).toBe('openSettingsSubscriptions');
   await expect(page.locator('#cockpit')).toHaveAttribute('data-engine-empty','true');
-  expect(await page.locator('.ck-deck').evaluate(e=>getComputedStyle(e).filter)).toContain('brightness');
+  expect(await page.locator('.dk-fad').evaluate(e=>getComputedStyle(e).filter)).toContain('brightness');
  });
 
 // G3-156 / CKP-ENG-53: the range row follows the header range (label, ≈cost, tokens, speed) in all three ranges, and a

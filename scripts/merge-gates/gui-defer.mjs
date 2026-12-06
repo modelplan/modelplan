@@ -49,15 +49,18 @@ export function queuePosition(entries, { pr, sha }) {
   const mine = entries.find((e) => e?.pullRequest?.number === pr || (sha && e?.headCommit?.oid === sha));
   if (!mine) return { found: false };
   const later = entries.filter((e) => e !== mine && ACTIVE.has(e?.state) && Number(e?.position) > Number(mine.position));
-  return { found: true, position: mine.position, tail: later.length === 0, later: later.map((e) => e.pullRequest?.number) };
+  return { found: true, position: mine.position, tail: later.length === 0, later: later.map((e) => e.pullRequest?.number), laterEntries: later };
 }
 
 // A later merge_group desktop run whose commit contains `sha` and whose GUI leg is green. `contained` caches the
 // (immutable) compare answers per commit; read errors skip a candidate for this round.
-export async function findCover({ gh, repo, sha, runId, sinceMs, contained = new Map(), log = () => {} }) {
+export async function findCover({ gh, repo, sha, runId, sinceMs, contained = new Map(), log = () => {}, seen = [] }) {
   const runs = await gh.all(`/actions/workflows/${DESKTOP_WORKFLOW.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
+  seen.length = 0; seen.push(...runs);
   for (const r of runs) {
     if (!coverCandidate(r, { repo, runId, groupSha: sha })) continue;
+    // macrev2-1467-1: the whole covering run must be green, not only its listed jobs (its Linux jobs can fail independently).
+    if (r.status !== "completed" || r.conclusion !== "success") continue;
     if (!(Date.parse(r.created_at) >= sinceMs)) continue;
     if (!contained.has(r.head_sha)) {
       try {
@@ -86,9 +89,10 @@ export async function defer({ gh, repo, sha, runId, ref, supportsCover = () => m
   const start = now();
   const contained = new Map();
   let queueFails = 0, missing = 0;
+  const seen = [];
   for (;;) {
     let cover = null;
-    try { cover = await findCover({ gh, repo, sha, runId, sinceMs: start - 15 * 60000, contained, log }); }
+    try { cover = await findCover({ gh, repo, sha, runId, sinceMs: start - 15 * 60000, contained, log, seen }); }
     catch (e) { log(`runs list: ${String(e).slice(0, 120)}`); }
     if (cover && !(await gate())) return notYet;
     if (cover) return { own: false, cover, why: `covered by #${queuePrOf(cover.head_branch)} merge_group run ${cover.id}` };
@@ -103,6 +107,10 @@ export async function defer({ gh, repo, sha, runId, ref, supportsCover = () => m
     } else if (pos) {
       missing = 0;
       if (pos.tail && now() - start >= settleMs) return { own: true, why: `#${pr} is the tail of the building window (position ${pos.position})` };
+      // macrev2-1467-2: every later entry's desktop run has finished without covering this group (it failed, or ran no GUI leg
+      // because its net change needs none): nothing is left to wait for, so this entry runs its own legs.
+      const waiting = (pos.laterEntries ?? []).filter((e) => seen.find((r) => r.head_sha === e.headCommit?.oid)?.status !== "completed");
+      if (!pos.tail && waiting.length === 0 && now() - start >= settleMs) return { own: true, why: `#${pr}: every later entry's desktop run finished without covering it, so it runs its own GUI leg` };
       if (!pos.tail) log(`#${pr} at position ${pos.position}; later entries: ${pos.later.map((n) => `#${n}`).join(", ")}`);
     }
     if (now() - start >= deadlineMs) return { fail: true, why: `no verified covering GUI run within ${Math.round(deadlineMs / 60000)} min and #${pr} is still not the tail` };

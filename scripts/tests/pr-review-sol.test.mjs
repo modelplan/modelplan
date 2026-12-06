@@ -9,6 +9,8 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
+import * as C from "../merge-gates/codex.mjs";
+import * as RW from "../merge-gates/review-watch.mjs";
 import { PR_REVIEW_SOL_PATH, prReviewSolProblems, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1484,4 +1486,350 @@ test("D428 prDelta (macrevb-1245-4): a file or edit the repair removed after a m
     assert.ok(d.includes("existing.txt") && d.includes("risky edit"), "the reverted edit to an existing file is visible");
     assert.ok(d.length < 2000, `still small: ${d.length}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+// ---- WP4b: official Codex review for routine heads; the workflow reviewer only on the Codex fallback ----
+const CXBOT = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
+const cxDone = (sha) => ({ user: CXBOT, created_at: at(), updated_at: at(), body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->` });
+
+test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the fallback marker or a dispatch says otherwise", () => {
+  const d = (o = {}) => S.decideSol({ pr: pr(), files: t1n, items: R.feed(o.comments ?? []), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+  assert.equal(d({ codex: false }).review, true, "mode off: unchanged");
+  assert.equal(d().review, false);
+  assert.match(d().why, /official Codex review decides it/);
+  assert.equal(d({ dispatched: true }).review, true, "a dispatch (owner or fallback) reviews");
+  const mark = comment(`CODEX-FALLBACK: timeout @ ${H}`);
+  assert.equal(d({ comments: [mark] }).review, true, "after the fallback marker");
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: quota @ ${H}`)] }).review, true);
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${OLD}`)] }).review, false, "an older head's marker");
+  assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${H}`, { login: "x", id: 9 })] }).review, false, "an untrusted marker");
+  // D520 risk path (IMPORTANT): the Sol review runs as before.
+  assert.equal(d({ files: t1 }).review, true);
+  assert.equal(d({ files: t2 }).review, true);
+});
+
+test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  const req = { user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) };
+  assert.deepEqual(next([]), { action: "request", reason: "no request for this head" });
+  assert.equal(next([], { ciGreen: false }).action, "none", "only after the PR-stage checks are green");
+  assert.equal(next([], { routine: false }).action, "none", "risk paths keep Sol");
+  assert.equal(next([], { pr: pr({ draft: true }) }).action, "none");
+  assert.equal(next([], { pr: pr({ user: { login: "x", id: 3 } }) }).action, "none");
+  assert.equal(next([cxDone(H)]).action, "none", "Codex already reviewed this head (the on-open review)");
+  assert.equal(next([cxDone(OLD)]).action, "request", "an older head's review asks again for the new head");
+  assert.equal(next([req]).action, "none", "requested 10 minutes ago: wait");
+  assert.equal(next([{ ...req, body: C.requestBody(OLD) }]).action, "request", "a request for an older head does not count");
+  assert.equal(next([{ ...req, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts");
+  assert.deepEqual(next([req], { now: T0 + 21 * 60000 }), { action: "fallback", reason: "timeout" });
+  const quota = { user: CXBOT, created_at: "2026-12-04T00:52:00Z", body: "You have reached your Codex usage limits for code reviews. Try again later." };
+  assert.deepEqual(next([req, quota]), { action: "fallback", reason: "quota" });
+  assert.equal(next([req, { ...quota, created_at: "2026-12-04T00:40:00Z" }]).action, "none", "a quota reply before this request is old news");
+  assert.equal(next([req, { ...quota, user: { ...CXBOT, id: 2 } }]).action, "none", "a look-alike's quota text");
+  assert.equal(next([req, comment(`CODEX-FALLBACK: quota @ ${H}`)], { now: T0 + 3600000 }).action, "none", "one fallback per head");
+  assert.equal(next([req], { now: T0 + 3600000, reviewed: true }).action, "none", "a workflow verdict already settled the head");
+  assert.match(C.fallbackBody("quota", H), new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
+  assert.match(C.requestBody(H), /^@codex review\n/);
+});
+
+test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
+  const gate = [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
+  assert.equal(S.prRoute(pr(), gate, [], true).cls, R.IMPORTANT, "Codex first: still IMPORTANT for lanes until the fallback");
+  assert.equal(S.prRoute(pr(), gate, [], true).codexDecided, true);
+  assert.equal(S.prRoute(pr(), gate, [], true).tier, S.prRoute(pr(), gate, [], false).tier);
+  for (const files of [t1, t2, [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
+    assert.equal(S.prRoute(pr(), files, [], true).cls, R.IMPORTANT, files[0].filename);
+  // The reviewer workflow leaves a non-sensitive head to Codex until the fallback, and lets the fallback GLM verdict count.
+  const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+  assert.equal(d({}).review, false, "Codex decides the head first");
+  assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
+  const sens = d({ files: t1 });
+  assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
+  const fb = [comment(C.fallbackBody("timeout", H))];
+  assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, R.feed(fb), true).tier }), null, "the GLM fallback verdict may post on it");
+  // macrevb-1508-3: before the fallback the head is still IMPORTANT for lanes, so an old advisory GLM merge settles nothing and the sweep asks Codex.
+  const old = R.feed([comment(v("merge", H, "ghglm"))]);
+  const pre = S.prRoute(pr(), gate, old, true);
+  assert.equal(pre.cls, R.IMPORTANT); assert.equal(pre.codexDecided, true);
+  assert.equal(C.reviewSettled(R.verdicts(old, H, []), pre.tier, pre.cls, []), false, "an advisory GLM merge does not settle it");
+  assert.equal(C.codexNext({ pr: pr(), comments: [], routine: pre.codexDecided, ciGreen: true, reviewed: false, now: 0 }).action, "request");
+  const post = S.prRoute(pr(), gate, R.feed([...fb, ...old]), true);
+  assert.equal(post.cls, R.NORMAL, "after the fallback marker GLM counts");
+  assert.equal(S.decideSol({ pr: pr(), files: gate, items: old, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, comments: [] }).review, false, "no workflow review before the fallback");
+  // D567 (macrevb-1508-3): at the fallback an earlier advisory GLM verdict is ignored, so the fallback review runs fresh.
+  const stale = [comment(v("merge", H, "ghglm")), comment(C.fallbackBody("timeout", H))];
+  const fresh = S.decideSol({ pr: pr(), files: gate, items: R.feed(stale), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: stale });
+  assert.equal(fresh.review, true, "the fallback review is prepared although an old GLM verdict exists");
+  assert.equal(fresh.since, null, "and it is a full review, not a delta on the old verdict");
+  assert.equal(S.postProblem({ pr: pr(), items: R.feed(stale), head: H, lane: "ghglm", files: gate, codex: true, tier: fresh.tier, cls: "normal" }), null, "the fresh GLM verdict may post");
+  // macrevb-1508-4: a delta prepared for a NORMAL head is rejected once an explicit label makes it IMPORTANT at the same tier.
+  const labelled = pr({ labels: [{ name: "review:codex" }] });
+  const tier = S.prRoute(pr(), gate, R.feed(fb), true).tier;
+  assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), null);
+  assert.match(S.postProblem({ pr: labelled, items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), /^scope changed, full review required/);
+  assert.match(S.renderScopeNote({ head: H, lane: "ghsol", preparedTier: tier, tier, preparedCls: "normal", cls: "important" }), /\(important\)/);
+});
+
+test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "codex-request-"));
+  const repo = "modelplan/modelplan";
+  const TOKEN = "github_pat_testtoken0123456789";
+  const state = { comments: [], dispatched: [], files: t1n, ci: "success" };
+  const server = createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    res.setHeader("content-type", "application/json");
+    const send = (x) => res.end(JSON.stringify(x));
+    if (u === "/user") return send(ME);
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+    if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
+    if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (u === `/repos/${repo}/pulls`) return send([{ number: 7, ...pr() }]);
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci }] });
+    let b = ""; req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      res.statusCode = 404; res.end("{}");
+    });
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const run = (env = {}) => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: TOKEN, CODEX_NOW: "2026-12-04T01:00:00Z", CODEX_REVIEW_MODE: "on", ...env } });
+    let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    let r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 1);
+    assert.equal(state.comments[0].body, C.requestBody(H));
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(state.comments.length, 1, "at most one request per head");
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: OLD });
+    assert.equal(state.comments.length, 1, "a ci completion for an older head does nothing");
+    r = await run({ CODEX_NOW: "2026-12-04T01:30:00Z" });   // the sweep, 40 minutes after the request
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 2);
+    assert.match(state.comments[1].body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }]);
+    r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
+    assert.equal(state.dispatched.length, 1, "one fallback per head");
+    assert.ok(!r.log.includes(TOKEN));
+    // A risk-path PR is never asked or fallen back here (Sol path).
+    state.comments = []; state.files = t1;
+    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(state.comments.length, 0);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
+  const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
+  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", dispatched: env\.EVENT === "workflow_dispatch", comments/);
+});
+
+
+// ---- Verdict watch (owner 2026-12-04): a finished review without a machine-readable verdict never waits silently ----
+// Invariant: a review at the current head with no VERDICT line gets exactly one verdict-only re-request to its lane, and if no
+// verdict follows within 30 minutes, exactly one fallback note and a dispatch of the fallback reviewer.
+// The #1467 @ 25ca5113 shape (2026-12-03 22:10Z): a macrev2 HOLD re-review with closed finding IDs and no VERDICT line.
+const hold = (sha = H, at = "2026-12-04T00:00:00Z") => ({ user: ME, created_at: at, html_url: "https://github.com/modelplan/modelplan/pull/7#issuecomment-9",
+  body: `HOLD: GitHub returned HTTP 403 on the U14 release-tag lookup at \`${sha}\`.\n\nRe-review contract\n...\nClosed: macrev2-7-1, macrev2-7-2.\nHold closure: exact-head U14 release fetch.` });
+
+test("verdict watch: verdict-less review -> one re-request -> fallback after 30 minutes", () => {
+  const T = (min) => Date.parse("2026-12-04T00:00:00Z") + min * 60000;
+  const w = (comments, min = 1, o = {}) => RW.verdictWatch({ pr: pr(), comments, items: R.feed(comments), now: T(min), ...o });
+  assert.deepEqual(w([hold()]).action, "rerequest");
+  assert.equal(w([hold()]).lane, "(macrev2)");
+  const req = { user: ME, created_at: "2026-12-04T00:05:00Z", body: RW.requestNote("(macrev2)", H) };
+  assert.equal(w([hold(), req], 20).action, "none", "one re-request, then wait");
+  assert.equal(w([hold(), req], 36).action, "fallback");
+  const fb = { user: ME, created_at: "2026-12-04T00:40:00Z", body: RW.fallbackNote("(macrev2)", H) };
+  assert.equal(w([hold(), req, fb], 120).action, "none", "one fallback per head");
+  // Settled: the lane answers with a verdict line (or the review itself had one).
+  const later = (body) => ({ user: ME, created_at: "2026-12-04T00:10:00Z", body });
+  assert.equal(w([hold(), req, later(v("block", H, "macrev2"))], 36).action, "none");
+  assert.equal(w([{ ...hold(), body: hold().body + `\n\nVERDICT: merge @ ${H} (macrev2)` }]).action, "none");
+  // Another lane's verdict does not answer for macrev2.
+  assert.equal(w([hold(), req, later(v("merge", H, "macrevb"))], 36).action, "fallback");
+  // Only the current head; only the trusted account; not ordinary comments.
+  assert.equal(w([hold(OLD)]).action, "none");
+  assert.equal(w([{ ...hold(), user: { login: "x", id: 3 } }]).action, "none");
+  assert.equal(w([comment(`macrev2-7-1 fixed @ ${H}`), comment(`PR-OVERLAP: #7 touches x @ ${H}`)]).action, "none");
+  assert.equal(w([hold()], 1, { pr: pr({ draft: true }) }).action, "none");
+  // A re-request written before the newest verdict-less review does not count for it.
+  assert.equal(w([{ ...req, created_at: "2026-12-03T23:00:00Z" }, hold()], 40).action, "rerequest");
+  // Lane from a workflow no-verdict note, from findings, from the assignment.
+  assert.equal(RW.reviewLane(`review answer invalid, no verdict @ ${H} (ghsol)`, 7), "(ghsol)");
+  assert.equal(RW.reviewLane(`Complete review of \`${H}\`\nBLOCKER macrevb-7-1\nmacrevb-7-2`, 7), "(macrevb)");
+  assert.equal(RW.reviewLane(`Complete review of \`${H}\``, 7, R.feed([comment("REVIEWER: macrevd")])), "(macrevd)");
+  // The request note is not itself a verdict or a review.
+  assert.equal(R.verdicts(R.feed([req]), H, []).size, 0);
+  assert.equal(RW.isReviewShaped(req.body), false);
+});
+
+test("verdict watch: after the fallback note the workflow reviewer reviews despite another lane's assignment (Sol on D520, GLM routine)", () => {
+  const fbNote = { user: ME, created_at: at(), body: RW.fallbackNote("(macrev2)", H) };
+  const items = R.feed([comment("REVIEWER: macrev2")]);
+  const d = (files, comments) => S.decideSol({ pr: pr(), files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, comments, dispatched: true });
+  assert.equal(d(t2, []).review, false, "assigned to macrev2: the workflow waits");
+  assert.equal(d(t2, [fbNote]).review, true, "D520 head: Sol takes over");
+  assert.ok(d(t2, [fbNote]).providers.includes("openai"));
+  const routine = S.decideSol({ pr: pr(), files: t1n, items, lane: S.SOL_LANE, triggerSha: H, checks: green, comments: [fbNote], codex: true });
+  assert.equal(routine.review, true, "routine head in Codex mode: the GLM routing reviews it");
+  assert.ok(routine.providers.includes("glm"));
+});
+
+test("verdict watch in codex-request.mjs: re-requests once, then falls back with a dispatch; Codex mode may be off", async () => {
+  const repo = "modelplan/modelplan";
+  const state = { comments: [hold(H, "2026-12-04T00:00:00Z")], dispatched: [] };
+  const server = createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    res.setHeader("content-type", "application/json");
+    const send = (x) => res.end(JSON.stringify(x));
+    if (u === "/user") return send(ME);
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+    if (u === `/repos/${repo}/pulls/7/files`) return send(t2);
+    if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [] });
+    let b = ""; req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: state.now, body: JSON.parse(b).body }); return send({}); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      res.statusCode = 404; res.end("{}");
+    });
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const run = (now) => new Promise((ok) => {
+    state.now = now;
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: now, VERDICT_WATCH_MODE: "on", PR_INPUT: "7" } });
+    let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    let r = await run("2026-12-04T00:02:00Z");
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 2);
+    assert.equal(state.comments[1].body.split("\n")[0], RW.requestLine("(macrev2)", H));
+    assert.equal(state.dispatched.length, 0, "an interactive lane is asked by comment");
+    await run("2026-12-04T00:20:00Z");
+    assert.equal(state.comments.length, 2, "one re-request only");
+    r = await run("2026-12-04T00:40:00Z");
+    assert.equal(state.comments.length, 3, r.log);
+    assert.equal(state.comments[2].body.split("\n")[0], RW.fallbackLine("(macrev2)", H));
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }]);
+    await run("2026-12-04T02:00:00Z");
+    assert.equal(state.comments.length, 3);
+    assert.equal(state.dispatched.length, 1, "one fallback only");
+  } finally {
+    server.close();
+  }
+});
+
+test("verdict watch for Codex: a finished Codex review with an unreadable state is re-requested once, then falls back", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const junk = { user: CXBOT, created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:41:00Z", body: "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {broken -->" };
+  const next = (comments, min) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0 + min * 60000 });
+  assert.equal(C.codexReview({ head: H, comments: [junk], threads: [] }).state, "pending", "never a pass");
+  assert.equal(next([junk], 0).action, "request");
+  const req = { user: ME, created_at: "2026-12-04T01:00:00Z", body: C.requestBody(H) };
+  assert.equal(next([junk, req], 10).action, "none");
+  assert.deepEqual(next([junk, req], 31), { action: "fallback", reason: "timeout" });
+});
+
+// AUD-07: a fallback whose dispatch was refused is not recorded as done; the next sweep retries until a dispatch is accepted.
+for (const mode of ["codex", "watch"]) {
+  test(`AUD-07: ${mode} fallback: a refused dispatch leaves no marker, and the next sweep dispatches and then marks it`, async () => {
+    const repo = "modelplan/modelplan";
+    const state = { comments: mode === "codex" ? [{ user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) }] : [hold(H, "2026-12-04T00:00:00Z"), { user: ME, created_at: "2026-12-04T00:02:00Z", body: RW.requestNote("(macrev2)", H) }],
+      dispatched: [], refuse: true, order: [] };
+    const server = createServer((req, res) => {
+      const u = req.url.split("?")[0];
+      res.setHeader("content-type", "application/json");
+      const send = (x) => res.end(JSON.stringify(x));
+      if (u === "/user") return send(ME);
+      if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+      if (u === `/repos/${repo}/pulls/7/files`) return send(mode === "codex" ? t1n : t2);
+      if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+      if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      let b = ""; req.on("data", (d) => (b += d));
+      req.on("end", () => {
+        if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.order.push("comment"); state.comments.push({ user: ME, created_at: "2026-12-04T01:30:00Z", body: JSON.parse(b).body }); return send({}); }
+        if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+          state.order.push("dispatch");
+          if (state.refuse) { res.statusCode = 403; return res.end("{}"); }
+          state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end();
+        }
+        res.statusCode = 404; res.end("{}");
+      });
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const run = () => new Promise((ok) => {
+      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on" } : { VERDICT_WATCH_MODE: "on" }) } });
+      let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+      c.on("close", (code) => ok({ code, log }));
+    });
+    try {
+      const before = state.comments.length;
+      await run();
+      assert.equal(state.comments.length, before, "no marker while the dispatch is refused");
+      assert.deepEqual(state.order, ["dispatch"]);
+      state.refuse = false;
+      const r = await run();
+      assert.equal(r.code, 0, r.log);
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }], "the retry dispatches");
+      assert.equal(state.comments.length, before + 1, "and now records the fallback");
+      assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
+      await run();
+      assert.equal(state.dispatched.length, 1, "one accepted fallback per head");
+    } finally { server.close(); }
+  });
+}
+
+// AUD-04: a completed Codex summary that the gate cannot turn into a pass or block must not end the fallback clock.
+test("AUD-04: a completed but unusable Codex review keeps the request/fallback path open; a usable one still suppresses it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const req = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const unresolved = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
+  assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  assert.equal(next([unresolved, req], { codexUsable: false }).action, "fallback", "40 minutes after the request, GLM takes it");
+  assert.equal(next([unresolved], { codexUsable: false }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
+  assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
+  assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodex\(\{ gh, repo, number: n, comments, head/);
+});
+
+// AUD-06: only a verdict the gate counts at this tier and class settles the review.
+test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; counting verdicts and any block do", () => {
+  const lanes = (...pairs) => new Map(pairs);
+  const NORMAL = "normal", IMPORTANT = "important";
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 2, NORMAL, R.DEFAULT_GLM_TIERS ?? []), false, "Terra is advice on tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "merge"]), 1, NORMAL, []), true, "Terra admits tier 1");
+  assert.equal(C.reviewSettled(lanes(["(macrev2)", "merge"]), 2, NORMAL, []), true, "Sol admits tier 2");
+  assert.equal(C.reviewSettled(lanes(["(macrevc)", "block"]), 2, NORMAL, []), true, "a Terra block still stops the gate");
+  // macrevb-1500-1: an advisory lane's block is ignored by the gate, so it cannot settle the review; a counting lane's block still does
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 2, NORMAL, []), false, "advisory (sonnet) block");
+  assert.equal(C.reviewSettled(lanes(["(sonnet)", "block"]), 1, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, IMPORTANT, []), false, "(ghglm) cannot block an IMPORTANT head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "block"]), 2, NORMAL, []), true);
+  assert.equal(C.reviewSettled(lanes(["(unnamed)", "block"]), 2, NORMAL, []), true);
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, NORMAL, []), true, "(ghglm) decides a NORMAL head");
+  assert.equal(C.reviewSettled(lanes(["(ghglm)", "merge"]), 2, IMPORTANT, []), false, "but not an IMPORTANT one");
+  assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
+  assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
+  assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
 });
