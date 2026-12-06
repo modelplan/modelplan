@@ -95,9 +95,9 @@ const OK = new Set(["success", "skipped", "neutral"]);
 // D587 WP1 (macrevb-1541-1): the Linux jobs a merge-group run of each queue workflow must show before a train-mode verdict judges
 // it by its jobs. "always": the scope job itself, which runs in every group and must be present and green. {scope, out}: a job
 // whose merge_group condition is `needs.<scope>.outputs.<out> == 'true'`: it must be listed, and it may be skipped only when its
-// scope job succeeded and every job behind the same scope output skipped with it (a scope decision skips them together; one
-// skipped beside a sibling that ran is an unexpected skip and fails). A job of a reusable call matches with its children; the
-// entry ran when any of them ran. scripts/tests/queue-mac.test.mjs checks this table against main's workflows: every job a
+// scope job succeeded and recorded that output false (step SCOPE_DECISION(out, false), macrevb-1541-1). A skip under a recorded
+// true decision fails; a skip with no recorded decision (a candidate built before the record existed, or an unread step list)
+// stays pending. A job of a reusable call matches with its children; the entry ran when any of them ran. scripts/tests/queue-mac.test.mjs checks this table against main's workflows: every job a
 // merge group can start is either here or in TRAIN_LEGS.
 const ALWAYS = "always";
 const gated = (scope, out = "run") => ({ scope, out });
@@ -122,30 +122,37 @@ export const TRAIN_LINUX = Object.freeze([
     ".github/workflows/u7-helper-producer.yml", ".github/workflows/verification-pointer-helper.yml"].flatMap((w) => L(w, [["queue-scope", ALWAYS]])),
 ]);
 
-// The Linux evidence problems of one run judged by its jobs: {missing: [...], unexpected: [...]} (empty when complete).
+// The step every scope job runs to record each output it decides (workflows: "Queue scope decision: run=true" and "...=false").
+export const SCOPE_DECISION = (out, value) => `Queue scope decision: ${out}=${value}`;
+const stepOk = (jobs, name) => jobs.some((j) => (j.steps ?? []).some((s) => s.name === name && s.conclusion === "success"));
+// A scope job's recorded decision for one output: true, false, "conflict" or null (not recorded).
+export function scopeDecision(scopeJobs, out) {
+  const t = stepOk(scopeJobs, SCOPE_DECISION(out, true)), f = stepOk(scopeJobs, SCOPE_DECISION(out, false));
+  return t && f ? "conflict" : t ? true : f ? false : null;
+}
+
+// The Linux evidence problems of one run judged by its jobs: {missing: [...] (pending), unexpected: [...] (failure)}.
 export function linuxEvidence(path, jobs) {
   const entries = TRAIN_LINUX.filter((e) => e.workflow === path);
   const missing = [], unexpected = [];
-  const state = new Map();
+  const found = new Map();
   for (const e of entries) {
     const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(path, j));
     if (!J.length) { missing.push(`${e.key} not listed`); continue; }
     const ran = J.some((j) => !(j.status === "completed" && j.conclusion === "skipped"));
-    state.set(e.key, { ran, done: J.every((j) => j.status === "completed"), ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
+    found.set(e.key, { jobs: J, ran, ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
     if (e.gate === ALWAYS && !ran) unexpected.push(`${e.key} skipped`);
   }
-  const groups = new Map();
-  for (const e of entries.filter((x) => x.gate !== ALWAYS && state.has(x.key))) {
-    const k = `${e.gate.scope}.${e.gate.out}`;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(e);
-  }
-  for (const [k, list] of groups) {
-    const skipped = list.filter((e) => !state.get(e.key).ran);
-    if (!skipped.length) continue;
-    const scope = state.get(list[0].gate.scope);
-    if (!scope || !scope.ok) { unexpected.push(`${skipped.map((e) => e.key).join(", ")} skipped without a green ${list[0].gate.scope}`); continue; }
-    if (skipped.length !== list.length) unexpected.push(`${skipped.map((e) => e.key).join(", ")} skipped while ${list.filter((e) => state.get(e.key).ran).map((e) => e.key).join(", ")} ran (${k})`);
+  for (const e of entries) {
+    const f = found.get(e.key);
+    if (e.gate === ALWAYS || !f || f.ran) continue;
+    const scope = found.get(e.gate.scope);
+    if (!scope) continue; // the scope job itself is reported missing above
+    if (!scope.ok) { unexpected.push(`${e.key} skipped without a green ${e.gate.scope}`); continue; }
+    const d = scopeDecision(scope.jobs, e.gate.out);
+    if (d === true) unexpected.push(`${e.key} skipped although ${e.gate.scope} decided ${e.gate.out}=true`);
+    else if (d === "conflict") unexpected.push(`${e.key} skipped and ${e.gate.scope} recorded both ${e.gate.out} decisions`);
+    else if (d === null) missing.push(`${e.key} skipped and ${e.gate.scope} recorded no ${e.gate.out} decision`);
   }
   return { missing, unexpected };
 }

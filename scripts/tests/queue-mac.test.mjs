@@ -42,7 +42,11 @@ function qrun(path, jobs, { sha = G, pr = 7 } = {}) {
     head_repository: { full_name: REPO }, head_branch: `gh-readonly-queue/main/pr-${pr}-${BASE}`, event: "merge_group",
     pull_requests: [], created_at: at(-40), updated_at: at(-30) };
 }
-const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed", { steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }, ...steps] });
+// A scope job's recorded decision steps (macrevb-1541-1): outs = { run: true, visual: false, ... }.
+const decided = (outs) => Object.entries(outs).map(([o, v]) => ({ name: Q.SCOPE_DECISION(o, v), conclusion: "success" }));
+const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed", { steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }, ...decided({ run: true }), ...steps] });
+// The scope outputs a workflow's TRAIN_LINUX entries are gated by, all decided true by default.
+const outsOf = (p) => Object.fromEntries(Q.TRAIN_LINUX.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
 
 // One queue commit: ci.yml (Linux checks + macOS claude-code-macos + mac-tail waiter), desktop.yml (Linux app/shell + GUI and
 // macOS legs + waiters), repo-checks (Linux + notices-macos), u11-native (macOS leg on the owner non-GUI Mac), every other
@@ -53,9 +57,9 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
     const f = over[`${wf}:${j.name}`] ?? over[j.name];
     return f ? { ...j, ...f(j) } : j;
   });
-  const linuxOf = (p) => Q.TRAIN_LINUX.filter((e) => e.workflow === p).map((e) => job(e.label));
+  const linuxOf = (p) => Q.TRAIN_LINUX.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
   const runs = [
-    qrun(CI, pick([job("queue-reuse"), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
+    qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
     qrun(DESKTOP, pick([qscope(desktopSteps), job("app"), job("shell"), job("native-partition"), job("cockpit-pins"), job("gui-scope"), job("gui-defer"),
       job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
@@ -255,9 +259,14 @@ test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and
     ["cli skipped while checks and codex ran", { over: { ...macQueued, cli: skip } }, R.FAILURE],
     ["queue-reuse skipped", { over: { ...macQueued, "queue-reuse": skip, cli: skip, codex: skip, "ci.yml:checks": skip } }, R.FAILURE],
     ["queue-reuse missing", { drop: ["queue-reuse"], over: macQueued }, R.PENDING],
-    ["cli, codex and checks all skipped by a green queue-reuse (tree reuse)", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip } }, R.SUCCESS],
+    ["cli, codex and checks all skipped by a queue-reuse that recorded run=false (tree reuse)", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: decided({ run: false }) }) } }, R.SUCCESS],
+    ["cli, codex and checks all skipped together although queue-reuse recorded run=true", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip } }, R.FAILURE],
+    ["cli, codex and checks all skipped, queue-reuse recorded no decision (older candidate)", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: [] }) } }, R.PENDING],
+    ["queue-reuse recorded both decisions", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: decided({ run: true }).concat(decided({ run: false })) }) } }, R.FAILURE],
+    ["transport-fuzz linux (single consumer) skipped although queue-scope recorded run=true", { over: { "transport-fuzz.yml:linux": skip } }, R.FAILURE],
     ["ci checks skipped while cli and codex ran (completed run, red macOS leg)", { over: { "claude-code-macos": red, "ci.yml:checks": skip } }, R.FAILURE],
-    ["u11-cockpit visual skipped alone (its own scope output)", { over: { "visual": skip, "u11-cockpit.yml:queue-scope": (j) => ({}) } }, R.SUCCESS],
+    ["u11-cockpit visual skipped under a recorded visual=false", { over: { "visual": skip, "u11-cockpit.yml:queue-scope": () => ({ steps: decided({ run: true, visual: false }) }) } }, R.SUCCESS],
+    ["u11-cockpit visual skipped under a recorded visual=true", { over: { "visual": skip } }, R.FAILURE],
     ["desktop shell missing beside a queued GUI leg", { drop: ["shell"], over: { "native (macos-latest) / native (macos-latest)": () => ({ status: "queued", conclusion: null }) } }, R.PENDING],
     ["desktop app skipped while shell ran", { over: { app: skip, "app-smoke": () => ({ status: "queued", conclusion: null }) } }, R.FAILURE],
     ["repo-checks checks missing beside notices-macos red", { drop: ["repo-checks.yml:checks"], over: { "notices-macos": red } }, R.PENDING],
@@ -435,4 +444,72 @@ test("desktop.yml queue-scope: train mode turns every macOS and GUI selection of
   }
   const docs = scopeRun([["docs/a.txt"], ["docs/b.txt"]], { QUEUE_MAC_MODE: "train" });
   assert.deepEqual([docs.gui, docs.hosted, docs.headless, docs.run], ["false", "false", "false", "false"]);
+});
+
+// Runs one workflow's real scope step (job `job`, step id `id`) in a scratch repo and returns its outputs and the decision steps the
+// job then records (each "Queue scope decision" step's `if` evaluated against those outputs).
+function realScope(path, job, id, commits, { base = "parent" } = {}) {
+  const text = wfText(path);
+  const block = text.slice(text.indexOf(`\n  ${job}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
+  const step = block.split(`\n      - id: ${id}\n`)[1];
+  const lines = step.split("\n"), r = lines.findIndex((l) => /^        run: \|$/.test(l));
+  const body = [];
+  for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const repo = mkdtempSync(join(tmpdir(), "queue-scope-real-"));
+  const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
+  sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
+  const commitFile = (f, content) => { mkdirSync(join(repo, f, ".."), { recursive: true }); writeFileSync(join(repo, f), content ?? String(Math.random())); sh("git", "add", "-A"); sh("git", "commit", "-qm", f); };
+  commitFile("README.txt", "main");
+  sh("git", "update-ref", "refs/remotes/origin/main", "HEAD");
+  // A moved base: main gains a commit after the PR branched; the group commit merges the PR onto the new main.
+  const pr = sh("git", "rev-parse", "HEAD");
+  commitFile("docs/main-moved.txt");
+  const movedBase = sh("git", "rev-parse", "HEAD");
+  sh("git", "checkout", "-q", "-b", "pr", pr);
+  for (const [f, c] of commits) commitFile(f, c);
+  sh("git", "checkout", "-q", movedBase);
+  sh("git", "merge", "-q", "--no-ff", "-m", "group", "pr");
+  const out = join(repo, "out.txt"); writeFileSync(out, "");
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
+  assert.equal(x.status, 0, x.stderr + x.stdout);
+  const outputs = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("=")));
+  const steps = [];
+  for (const m of block.matchAll(/- name: "(Queue scope decision: ([a-z]+)=(true|false))"\n {8}if: \$\{\{ steps\.([a-z]+)\.outputs\.([a-z]+) (==|!=) 'true' \}\}/g)) {
+    assert.equal(m[4], id, `${path}: decision step reads its scope step`);
+    assert.equal(m[2], m[5], `${path}: decision step names its output`);
+    const val = outputs[m[5]] === "true";
+    if (m[6] === "==" ? val : !val) steps.push({ name: m[1], conclusion: "success" });
+  }
+  return { outputs, steps };
+}
+
+test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true on a watched path with a moved base; a skipped linux job fails head and member", () => {
+  const TF = ".github/workflows/transport-fuzz.yml";
+  const watched = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]]);
+  assert.equal(watched.outputs.run, "true");
+  assert.deepEqual(watched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", true)]);
+  const skip = () => ({ status: "completed", conclusion: "skipped" });
+  const replay = (scope, sha = G, pr = 7) => commit({ sha, pr, over: { "transport-fuzz.yml:queue-scope": () => ({ steps: scope.steps }), "transport-fuzz.yml:linux": skip } });
+  for (const [label, r] of [["head", group(replay(watched))], ["member", group(commit(), { members: [{ ...replay(watched, M1, 6), pr: 6, sha: M1 }] })]]) {
+    assert.equal(r.state, R.FAILURE, `${label}: ${r.why}`);
+    assert.match(r.why, /linux skipped although queue-scope decided run=true/);
+  }
+  // The same real step on an unwatched change records run=false: the skipped linux job is that decision and passes.
+  const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
+  assert.equal(unwatched.outputs.run, "false");
+  assert.deepEqual(unwatched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", false)]);
+  assert.equal(group(replay(unwatched)).state, R.SUCCESS);
+  assert.equal(group(commit(), { members: [{ ...replay(unwatched, M1, 6), pr: 6, sha: M1 }] }).state, R.SUCCESS);
+});
+
+test("every scope job behind a TRAIN_LINUX gate records each output it decides, from its own scope step", () => {
+  for (const e of Q.TRAIN_LINUX.filter((x) => x.gate !== "always")) {
+    const text = wfText(e.workflow);
+    const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
+    const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];
+    assert.ok(id, `${e.workflow} ${e.gate.scope}: job output ${e.gate.out}`);
+    for (const [v, op] of [[true, "=="], [false, "!="]])
+      assert.ok(block.includes(`- name: "${Q.SCOPE_DECISION(e.gate.out, v)}"\n        if: \${{ steps.${id}.outputs.${e.gate.out} ${op} 'true' }}`), `${e.workflow} ${e.gate.scope}: ${e.gate.out}=${v} step`);
+  }
 });
