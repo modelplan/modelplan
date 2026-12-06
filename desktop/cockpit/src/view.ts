@@ -23,6 +23,7 @@ import {mountPluginHost,pluginHostOf,type PluginReports} from './plugin-host.js'
 import {newsClock,drawnNews,newsMark,renderedMarks} from './news-clock.js';
 import {mountHoverCards} from './hover-card.js';
 import {expireSessionActivity,nextSessionActivityDeadline} from './session-activity.js';
+import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from './first-run-guide.js';
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -201,6 +202,15 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   shellControls();help.refresh();
  }
  const bilingual=(e:HTMLElement,en:string,zh:string)=>{e.dataset.en=en;e.dataset.zh=zh;return e;};
+ // b8-owner-55: the host's detection list (`detected`); the empty quota table and the MFD guide name what it found.
+ let detection:readonly DetectedTool[]=[],detectionIdle=false;
+ // The same destination as the Overview's key, as a text link. With accounts read but none shown here (every subscription
+ // unticked for the widget), the link opens Settings › Subscriptions as before (CKP-SHELL-39).
+ const emptyLines=()=>{const en=engineEmptyLines((k,v)=>ht('en',k,v),detection),zh=engineEmptyLines((k,v)=>ht('zh-CN',k,v),detection),now=locale==='en'?en:zh;
+  const accounts=!!lastData?.projection.rows.some(r=>r.accounts.length>0),target=(l:string)=>connectTarget((k,v)=>ht(l,k,v),detection);
+  const link=accounts?bilingual(element('button',ht(locale,'host.emptyOpen'),'ec-empty-link'),ht('en','host.emptyOpen'),ht('zh-CN','host.emptyOpen')):bilingual(element('button',target(locale).label,'ec-empty-link'),target('en').label,target('zh-CN').label);
+  (link as HTMLButtonElement).type='button';link.onclick=e=>{if(!e.isTrusted)return;if(accounts)action('openSettingsSubscriptions');else action('openSettingsRow',connectTarget((k,v)=>ht(locale,k,v),detection).key);};
+  return [bilingual(element('p',now.title,'ec-empty ec-empty-title'),en.title,zh.title),bilingual(element('p',now.text,'ec-empty-sub'),en.text,zh.text),link];};
  frame.settings.onclick=e=>{if(e.isTrusted)action('openSettings');};
  // A website link never navigates the page: native opens the typed page it names, on a real press only.
  root.addEventListener('click',e=>{const link=(e.target as Element).closest?.<HTMLAnchorElement>('a.website-link');if(!link)return;e.preventDefault();const target=websiteAction(link.href);if(e.isTrusted&&target)action('openWebsite',target);});
@@ -230,8 +240,9 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  const syncWaitLine=()=>{if(root.dataset.engineWait!=='waiting')return;const line=frame.engine.querySelector<HTMLElement>('.ec-empty');if(!line)return;const k=waitLineKey('waiting');line.textContent=ht(locale,'host.'+k);bilingual(line,ht('en','host.'+k),ht('zh-CN','host.'+k));};
  const dropFloatingCards=()=>{dropEngineTips();for(const tip of root.ownerDocument.querySelectorAll('.hc-card,.ec-next'))tip.remove();};
  const setEmpty=(key:'waiting'|'cleared'|'empty',keepDeck=false)=>{detachEngineHover?.();detachEngineHover=null;dropFloatingCards();caution.removeAttribute('title');/* the lamp's tooltip names a subscription, its quota and reset */root.dataset.engineEmpty=String(key==='empty');root.dataset.engineWait=key==='empty'?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait(now);headerRange.dim(key==='empty');plugins.bindEngine(null);plugins.clearPlacement();plugins.display(null,lastRenderedAt);base.clear();frame.hud.replaceChildren();frame.hud.hidden=true;hudSelected=null;markPorthole(null);caution.classList.remove('flash');refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.classList.remove('lit','red','amber');alert.setAttribute('aria-label',ht(locale,'host.alertInactive'));applyScope=null;engineRange=null;const lineKey=waitLineKey(key);const line=bilingual(element('p',ht(locale,'host.'+lineKey),'ec-empty'),ht('en','host.'+lineKey),ht('zh-CN','host.'+lineKey));
-  // CKP-SHELL-39: with no subscription read yet the screen says so in one line and offers one way in, Settings > Subscriptions.
-  if(key==='empty'){const open=element('button',ht(locale,'host.emptyOpen'),'ec-empty-open');bilingual(open,ht('en','host.emptyOpen'),ht('zh-CN','host.emptyOpen'));open.type='button';open.setAttribute('aria-label',ht(locale,'host.emptyOpen'));open.onclick=e=>{if(e.isTrusted)action('openSettingsSubscriptions');};const box=element('div',undefined,'ec-empty-box');box.append(line,open);frame.engine.replaceChildren(box);}
+  // CKP-SHELL-39, b8-owner-55 (D549): with no subscription read yet the quota table says so in two lines, naming a detected
+  // tool when the host found one. The one way in is the Overview's key (and a text link on the other pages), not a button here.
+  if(key==='empty'){const box=element('div',undefined,'ec-empty-box');box.dataset.detected=String(foundTools(detection).length);box.append(...emptyLines());frame.engine.replaceChildren(box);}
   else frame.engine.replaceChildren(line);frame.hud.replaceChildren();if(!keepDeck){deck.clear(key==='empty');tape.clear();}};
  function nextDeadline(data:WireCockpitData,now:number):number|null {
   let next=nextSessionActivityDeadline(data,now);
@@ -373,6 +384,8 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   noteNews(now,openLook);
  }
  setEmpty('waiting');
+ // b8-owner-55 (D549): the empty state's connect key and links open Settings › Subscriptions at the row the host named.
+ deck.bindConnect(key=>{if(!active)return false;action('openSettingsRow',key);return true;});
  return {
   restoreAcked(ids){cautions.restore(ids);},
   restorePins(ids){deck.restorePins(ids);},
@@ -389,10 +402,11 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   nextDeadline(){if(!lastData)return null;const own=minDeadline(minDeadline(nextDeadline(lastData,lastRenderedAt),newsClock.nextChange(drawnNews(lastData,lastRenderedAt),lastRenderedAt)),holdEnds()),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
   expire(now){expireHold(now);},
   tick(now){if(expireHold(now))return;refreshDeadlines(now);},
-  clear(){forgetSeenSubscriptions();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();setEmpty('cleared');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
+  clear(){forgetSeenSubscriptions();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();setEmpty('cleared');if(detectionIdle)setEmpty('empty');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
   active(value,now){const was=active;active=value;plugins.setInteractive(value);root.dataset.active=String(value);if(!value)finishShutter();frame.settings.disabled=!value;shellControls();if(!value){deck.cancelPress();stop();caution.classList.remove('flash');help.hide();}else if(!was&&lastData){if(now!==undefined)lastRenderedAt=now;syncCaution(lastData,lastRenderedAt);expireHold(now);}},
   news(items){newsClock.host(items);if(lastData)refreshDeadlines(lastRenderedAt);},
   seen(ids){if(setSeenSubscriptions(ids)&&lastData)renderData(lastData,lastRenderedAt);},
+  detected(tools,idle=false){detection=tools;detectionIdle=idle;/* macrevb-1463-1: nothing is allowed to be read, so no display will come: with none shown, the guide replaces "Reading" */if(idle&&!lastData&&root.dataset.engineEmpty!=='true')setEmpty('empty');else if(!idle&&!lastData&&root.dataset.engineEmpty==='true')setEmpty('waiting');deck.detection(tools);const box=root.dataset.engineEmpty==='true'?frame.engine.querySelector<HTMLElement>('.ec-empty-box'):null;if(box){box.dataset.detected=String(foundTools(tools).length);box.replaceChildren(...emptyLines());}},
   visible(value){root.dataset.visible=String(value);plugins.setVisible(value);if(value!==pageShown){pageShown=value;painted=false;armWait();}if(present!==value)newsClock.present(value,lastRenderedAt);if(value&&!present)openLook=true;present=value;},
   plugins(raw){return plugins.applyHostState(raw);},
   pluginData(id,data){return plugins.deliver(id,data);},

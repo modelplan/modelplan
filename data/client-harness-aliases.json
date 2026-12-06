@@ -1,6 +1,6 @@
 {
-  "revision": "2026-11-20.1",
-  "checkedAt": "2026-11-20",
+  "revision": "2026-12-02.1",
+  "checkedAt": "2026-12-02",
   "records": [
     {
       "modelId": "opus",
@@ -234,6 +234,32 @@
         "https://docs.z.ai/devpack/tool/claude"
       ],
       "qualification": "Claude Code identifier requires custom Z.ai endpoint https://api.z.ai/api/anthropic and explicit family-model configuration; never resolve global opus/sonnet aliases to GLM.",
+      "requiredEndpoints": {
+        "claude-code": "https://api.z.ai/api/anthropic"
+      }
+    },
+    {
+      "modelId": "glm-5.4",
+      "sourceModelId": "zhipuai/glm-5.4",
+      "harnessIds": {
+        "api": [
+          "glm-5.4",
+          "GLM-5.4",
+          "glm-5-4"
+        ],
+        "claude-code": [
+          "glm-5.4",
+          "GLM-5.4",
+          "glm-5-4",
+          "glm-5.4[1m]"
+        ],
+        "codex": []
+      },
+      "sourceUrls": [
+        "https://docs.z.ai/guides/llm/glm-5.4",
+        "https://docs.z.ai/devpack/tool/claude"
+      ],
+      "qualification": "The API model code is glm-5.4. Case and punctuation variants are client display aliases. Claude Code requires explicit GLM model configuration and the Z.ai endpoint.",
       "requiredEndpoints": {
         "claude-code": "https://api.z.ai/api/anthropic"
       }

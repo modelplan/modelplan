@@ -18,6 +18,9 @@ type Locale='en'|'zh-CN';
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className?:string,text?:string)=>{const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
 const pct=(v:number)=>`${(Math.max(0,Math.min(1,v))*100).toFixed(3)}%`;
 const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub];return s?(locale==='en'?s.name.en:s.name.zh).split(' / ')[0]!:'';};
+/** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
+const officialWord=(x:CalItem)=>t(x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());
 
 /** What an item says, without its time and subscription. */
@@ -108,7 +111,7 @@ export interface CalendarPageOptions {
  readonly day:number;
  clearFilter():void;pickDay(day:number):void;wider():void;
 }
-interface Ctx {readonly model:CalModel;readonly o:CalendarPageOptions;readonly box:HTMLElement;readonly head:HTMLElement;readonly pops:Pop[];readonly picked:number|null;pick(day:number):void}
+interface Ctx {readonly page:HTMLElement;readonly model:CalModel;readonly o:CalendarPageOptions;readonly box:HTMLElement;readonly head:HTMLElement;readonly pops:Pop[];readonly picked:number|null;pick(day:number):void}
 /** What a popover says: a heading (with the subscription's bar), plain lines, or a day's rows. */
 interface Pop {
  readonly colour:string|null;readonly title:string;
@@ -117,6 +120,17 @@ interface Pop {
  readonly quiet?:string;
 }
 const POP_ATTR='calPop';
+/** Apple day/week views: one line and one label per hour on a scrollable 24 h axis (HOUR_PX per hour), opened near the now line. */
+const HOUR_PX=22,SCROLL_ATTR='calScroll';
+function hourLines(inner:HTMLElement,lineClass:string,labelClass:string,from:number){
+ for(let h=from;h<24;h++){const g=el('i',lineClass);g.style.top=pct(h/24);inner.append(g);const l=el('i',labelClass,String(h).padStart(2,'0'));l.style.top=pct(h/24);inner.append(l);}
+}
+/** The scroll position survives the host's redraws; the first paint puts the now line a third of the way down. */
+function keepScroll(page:HTMLElement,scroller:HTMLElement,inner:HTMLElement,nowFraction:number){
+ scroller.addEventListener('scroll',()=>{page.dataset[SCROLL_ATTR]=String(Math.round(scroller.scrollTop));});
+ const saved=page.dataset[SCROLL_ATTR],want=saved===undefined?Math.max(0,nowFraction*24*HOUR_PX-scroller.clientHeight/3):Number(saved);
+ inner.style.height=24*HOUR_PX+'px';scroller.scrollTop=want;
+}
 /** The picked day's marks go with its popover (no repaint needed). */
 const unselect=(box:HTMLElement)=>{for(const e of box.querySelectorAll<HTMLElement>('.sel')){e.classList.remove('sel');if(e.hasAttribute('aria-pressed'))e.setAttribute('aria-pressed','false');}};
 const intlTag=(locale:Locale)=>locale==='en'?'en':'zh-CN';
@@ -130,7 +144,7 @@ const rangeWords=(a:number,b:number,locale:Locale)=>t('cal.range',{a:dateWords(a
 /** "58m", "2h35m", "1d20h": how far ahead a moment is. */
 const rel=(ms:number)=>{const m=Math.max(1,Math.round(ms/60_000));if(m<60)return m+'m';const h=Math.floor(m/60);if(h<24)return m%60?h+'h'+String(m%60).padStart(2,'0')+'m':h+'h';const d=Math.floor(h/24);return h%24?d+'d'+(h%24)+'h':d+'d';};
 /** A short chip word for a drawn reset ("5小时", "每周", the monthly window's name). */
-const chipWord=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.chip5h'):x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):t('cal.officialChip');
+const chipWord=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.chip5h'):x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):officialWord(x);
 /** A reset said short, for the day view's chips ("5 小时重置"). */
 const shortWords=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.reset5hS'):x.kind==='resetWeek'?t('cal.resetWeekS'):x.kind==='resetMonth'?t('cal.resetMonthS',{w:x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')}):x.kind==='runout'?t('cal.runChip'):itemWords(x,locale);
 
@@ -187,7 +201,7 @@ if(typeof window!=='undefined')window.addEventListener('keydown',e=>{if(e.key===
 /** The compact legend of the header: the marks the view draws (a month has no peaks, and a reset is a dot there). */
 function legend(locale:Locale,monthly:boolean):HTMLElement {
  const box=el('p','cal-legend');box.setAttribute('aria-label',t('cal.legend'));
- const items:(readonly [string,string])[]=[...(monthly?[]:[['lg-pk','cal.legPeak'] as const]),[monthly?'lg-dot':'lg-rc','cal.legReset'],['lg-run','cal.legRun'],['lg-off','cal.legOfficial']];
+ const items:(readonly [string,string])[]=[...(monthly?[]:[['lg-pk','cal.legPeak'] as const]),[monthly?'lg-dot':'lg-rc','cal.legReset'],['lg-run','cal.legRun'],['lg-off','cal.legOfficial'],['lg-conf','cal.legConfirmed']];
  for(const [cls,key] of items){const g=el('span','lg');g.append(el('i',cls),el('em','',t(key)));box.append(g);}
  void locale;return box;
 }
@@ -204,7 +218,7 @@ export function paintCalendarPage(page:HTMLElement,model:CalModel,o:CalendarPage
  const raw=page.dataset[POP_ATTR],at=raw===undefined?NaN:Number(raw);
  if(o.range==='today'||!(at>=0&&at<days))delete page.dataset[POP_ATTR];
  const picked=page.dataset[POP_ATTR]===undefined?null:at;
- const ctx:Ctx={model,o,box,head,pops:[],picked,pick(day){if(page.dataset[POP_ATTR]===String(day))delete page.dataset[POP_ATTR];else page.dataset[POP_ATTR]=String(day);o.pickDay(day);}};
+ const ctx:Ctx={page,model,o,box,head,pops:[],picked,pick(day){if(page.dataset[POP_ATTR]===String(day))delete page.dataset[POP_ATTR];else page.dataset[POP_ATTR]=String(day);o.pickDay(day);}};
  if(o.range==='today')agenda(ctx);else if(o.range==='7d')week(ctx);else month(ctx);
  head.append(legend(o.locale,o.range==='30d'));
  // Hover: a mark's popover. Click: a day's list stays; a click elsewhere (or Esc) closes it.
@@ -227,8 +241,8 @@ function settle(rows:readonly HTMLElement[],want:readonly number[],h:number,lh:n
  for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-lh:ys[i+1]!-lh));
  rows.forEach((r,i)=>{r.style.top=ys[i]!.toFixed(1)+'px';});
 }
-const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):t('cal.officialChip');
-const allDayClass=(x:CalItem)=>x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'');
+const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):officialWord(x);
+const allDayClass=(x:CalItem)=>x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')+stateClass(x);
 
 /** 今天: the Apple day view (00–24 with an all-day lane and the now line) and the next 24 hours as a list on its right. */
 function agenda(ctx:Ctx){
@@ -241,8 +255,8 @@ function agenda(ctx:Ctx){
  for(const x of within(model.items,today,tomorrow).filter(x=>x.allDay)){
   const chip=marked(el('span','ag-chip '+allDayClass(x),allDayText(x,L)),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
  }
- const area=el('div','ag-body'),lane=el('div','ag-lane');
- for(let h=0;h<24;h+=3){const g=el('i','ag-g');g.style.top=pct(h/24);area.append(g);const l=el('i','ag-h',String(h).padStart(2,'0'));l.style.top=pct(h/24);area.append(l);}
+ const scroller=el('div','ag-body'),area=el('div','ag-in'),lane=el('div','ag-lane');scroller.append(area);
+ hourLines(area,'ag-g','ag-h',0);
  // Peaks (blocks, clipped to today), resets (chips), run-outs (an amber dashed line).
  const chips:{e:HTMLElement;y:number}[]=[];
  for(const x of within(model.items,today,tomorrow).filter(x=>!x.allDay)){
@@ -258,12 +272,12 @@ function agenda(ctx:Ctx){
   if(x.kind==='runout'){
    const r=el('i','ag-run');r.style.top=pct(wallHours(x.at)/24);r.append(el('span','',nameOf(model,x.sub,L)+' '+t('cal.runChip')));withPop(ctx,r,itemPop(model,x,L));lane.append(r);continue;
   }
-  const c=marked(el('span','ag-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):''),nameOf(model,x.sub,L)+' '+shortWords(x,L)),x);
+  const c=marked(el('span','ag-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),nameOf(model,x.sub,L)+' '+shortWords(x,L)),x);
   c.style.setProperty('--c',s.colour);withPop(ctx,c,itemPop(model,x,L));lane.append(c);chips.push({e:c,y:wallHours(x.at)/24});
  }
  const nowAt=pct(wallHours(now)/24),nl=el('i','ag-now');nl.style.top=nowAt;lane.append(nl);
  const nt=el('b','ag-nt',hhmm(now));nt.style.top=nowAt;area.append(nt);
- area.append(lane);day.append(ad,area);
+ area.append(lane);day.append(ad,scroller);
  // The next 24 hours.
  const upcoming=within(model.items,now,now+24*HOUR).filter(x=>!x.allDay&&!(x.kind==='peak'&&x.at<=now)).sort((a,b)=>a.at-b.at);
  const state=model.subs.map((s,i)=>s.rules?nextLines(model,i,L).now:null).map((v,i)=>v?(many?nameOf(model,i,L)+' ':'')+v:'').filter(Boolean);
@@ -281,8 +295,9 @@ function agenda(ctx:Ctx){
  for(const x of later)foot.append(el('span',tone(x),weekday(x.at)+' '+hhmm(x.at)+' '+(many?nameOf(model,x.sub,L)+' ':'')+itemWords(x,L)));
  side.append(el('p','ag-sh',t('cal.next24h')),nowRow,words,foot);
  body.append(day,side);box.append(body);
+ keepScroll(ctx.page,scroller,area,wallHours(now)/24);
  // Chips never overlap: laid out once drawn (the lane's height is known only then).
- const h=lane.clientHeight||140;chips.sort((a,b)=>a.y-b.y);
+ const h=lane.clientHeight||24*HOUR_PX;chips.sort((a,b)=>a.y-b.y);
  settle(chips.map(c=>c.e),chips.map(c=>c.y*h-6.5),h,14);
 }
 const DAYS=7;
@@ -290,9 +305,9 @@ const DAYS=7;
 function week(ctx:Ctx){
  const {model,o,box,head,picked}=ctx,now=model.now,today=startOfDay(now),end=addDays(today,DAYS),L=o.locale;
  head.append(el('span','cal-range',rangeWords(today,addDays(today,DAYS-1),L)));
- const grid=el('div','cal-wk7'),days=el('div','w7-days'),allDay=el('div','w7-ad'),body=el('div','w7-body');
+ const grid=el('div','cal-wk7'),days=el('div','w7-days'),allDay=el('div','w7-ad'),scroller=el('div','w7-body'),body=el('div','w7-in');scroller.append(body);
  allDay.append(el('span','w7-adl',t('cal.allDay')));
- for(let h=3;h<24;h+=3){const g=el('i','w7-g');g.style.top=pct(h/24);body.append(g);const l=el('i','w7-hl',String(h).padStart(2,'0'));l.style.top=pct(h/24);body.append(l);}
+ hourLines(body,'w7-g','w7-hl',1);
  const col=(i:number)=>'calc(var(--w7-g) + (100% - var(--w7-g)) * '+(i/DAYS)+')',colW='calc((100% - var(--w7-g)) / '+DAYS+')';
  const place=(e:HTMLElement,i:number)=>{e.style.left=col(i);e.style.width=colW;};
  for(let i=0;i<DAYS;i++){
@@ -336,7 +351,7 @@ function week(ctx:Ctx){
   const i=dayOffset(now,x.at);if(i<0||i>=DAYS)continue;
   if(x.kind==='reset5h'){if(i!==0||next5.has(x.sub))continue;next5.add(x.sub);}
   if(x.kind==='runout'){const line=el('i','w7-run');line.style.top=pct(wallHours(x.at)/24);place(line,i);line.append(el('span','',t('cal.runChip')));withPop(ctx,line,itemPop(model,x,L));body.append(line);continue;}
-  const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):''),chipWord(x,L));
+  const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),chipWord(x,L));
   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);chip.style.top=pct(wallHours(x.at)/24);chip.style.left='calc('+col(i)+' + 2px)';chip.style.maxWidth='calc('+colW+' - 4px)';
   withPop(ctx,chip,itemPop(model,x,L));body.append(chip);
  }
@@ -344,7 +359,8 @@ function week(ctx:Ctx){
  const nowAt=pct(wallHours(now)/24),across=el('i','w7-now across');across.style.top=nowAt;across.style.left='var(--w7-g)';across.style.right='0';body.append(across);
  const nowLine=el('i','w7-now');nowLine.style.top=nowAt;place(nowLine,0);body.append(nowLine);
  const nt=el('b','w7-nt',hhmm(now));nt.style.top=nowAt;body.append(nt);
- grid.append(days,allDay,body);box.append(grid);
+ grid.append(days,allDay,scroller);box.append(grid);
+ keepScroll(ctx.page,scroller,body,wallHours(now)/24);
 }
 const MONTH=30,MONTH_KINDS:readonly string[]=['resetMonth','resetWeek','runout','reserve','official','credit'];
 /** One mark of a month cell: a dot and a word (a reset), a dash and a word (a run-out), or a chip (reserve, announcement). */

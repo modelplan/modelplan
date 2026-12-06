@@ -8,6 +8,7 @@ import {effectiveRedBelow,type RedBelow} from './threshold.js';
 import {isCockpitRange,type CockpitRange} from './range.js';
 import {parsePluginState,type PluginState} from './plugin-state.js';
 import {PLUGIN_ID} from './plugin-registry.js';
+import {validDetection,type DetectedTool} from './first-run-detection.js';
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export interface Context { readonly sessionId:string; readonly storeEpoch:string; readonly generation:string; readonly viewRevision:string }
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
@@ -15,7 +16,7 @@ export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'
 export type LiveAppearance = Appearance;
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly redBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -37,7 +38,9 @@ export type HostMessage = Header & (
   /** D466 (#1289): the app's shared news clock, `newsUntil` per announcement (null = no longer news). */
   {readonly type:'news'; readonly items:readonly NewsItem[]} |
   /** D474 decision 3 (#1289): the subscription keys that have had a good reading on this Mac (seen-subscriptions.json). */
-  {readonly type:'seen'; readonly ids:readonly string[]});
+  {readonly type:'seen'; readonly ids:readonly string[]} |
+  /** b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts; sent even before any subscription exists. */
+  {readonly type:'detected'; readonly tools:readonly DetectedTool[]; readonly idle?:boolean});
 /** D466: one announcement's news clock as the host keeps it (`DockNewsClock`, key eventID#status). */
 export interface NewsItem {readonly id:string;readonly status:'announced'|'confirmed';readonly untilUnixMs:string|null}
 export interface CockpitView {
@@ -72,6 +75,9 @@ export interface CockpitView {
   news?(items:readonly {readonly id:string;readonly status:'announced'|'confirmed';readonly until:number|null}[]):void;
   /** D474 decision 3: the host's seen subscriptions; columns appear only for these or a good reading now. */
   seen?(ids:readonly string[]):void;
+  /** b8-owner-55: the host's detection list; the empty state names a detected tool and opens its Settings row. */
+  /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
+  detected?(tools:readonly DetectedTool[],idle?:boolean):void;
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -137,6 +143,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'news': if(!keys(['items'])||!Array.isArray(m.items)||m.items.length>64||!m.items.every(x=>exact(x,['id','status','untilUnixMs'])&&identity(x.id)&&(x.status==='announced'||x.status==='confirmed')&&(x.untilUnixMs===null||timestamp(x.untilUnixMs)))) return no('news.fields'); break;
     // D474 decision 3: at most 64 member keys, no repeats (tests/shared/seen-subscriptions.json pins the contract).
     case 'seen': if(!keys(['ids'])||!Array.isArray(m.ids)||m.ids.length>64||!m.ids.every(k=>k!=='all'&&validScope(k))||new Set(m.ids).size!==m.ids.length) return no('seen.fields'); break;
+    // b8-owner-55: at most 32 tools, unique lowercase ids, short printable names.
+    case 'detected': if(!keys(['tools'],['idle'])||!validDetection(m.tools)||(m.idle!==undefined&&typeof m.idle!=='boolean')) return no('detected.fields'); break;
     default:return no('msg.type');
   }
   return m as unknown as HostMessage;
@@ -318,6 +326,9 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'seen':
         this.view.seen?.(m.ids);this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
+      case 'detected':
+        // No receipt: the page only reads it. Only a tool the host named as detected may be asked for by name.
+        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true);this.sequence=BigInt(m.sequence);return true;
       default:return this.no('recv.type');
     }
   }
@@ -341,8 +352,15 @@ export class CockpitBridge {
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
+  /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
+  private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string):boolean {
-    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember'].includes(action)) return false;
+    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember'].includes(action)) return false;
+    // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
+    if(action==='openSettingsRow') {
+      if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
+      this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
     // CKP-SHELL-50: one of the three ranges, by key; the host decides and echoes it in the shell.
     if(action==='rangeSelect') {
       if(!isCockpitRange(tool))return false;

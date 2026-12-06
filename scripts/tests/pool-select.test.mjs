@@ -133,13 +133,16 @@ test("a deferral is recorded by the job, the gate accepts nothing else", async (
   assert.equal(R.guiLegState([queueScope, hosted, { ...deferral(), name: "gui-owner-deferral-x" }]).state, R.FAILURE, "only the exact job name");
   const scope = { name: "gui-scope", conclusion: "success" };
   const headless = { name: "native-headless (macos-15) / native-headless (macos-15)", conclusion: "success" };
-  assert.equal(R.coverGuiState([scope, hosted, headless, deferral()]).state, R.SUCCESS, "a validly deferred tail covers earlier entries");
+  // D547: the covering run's hosted desktop Mac jobs (the ones a deferred entry skipped) must be green too.
+  const spi = { name: "cockpit-spi-tests", conclusion: "success" }, smoke = { name: "app-smoke", conclusion: "success" };
+  assert.equal(R.coverGuiState([scope, hosted, headless, spi, smoke, deferral()]).state, R.SUCCESS, "a validly deferred tail covers earlier entries");
+  assert.equal(R.coverGuiState([scope, hosted, headless, deferral()]).state, R.PENDING, "SPI and app-smoke must have run too (D547)");
   assert.equal(R.coverGuiState([scope, hosted, deferral()]).state, R.PENDING, "headless must still be green");
   assert.equal(R.coverGuiState([scope, headless, deferral()]).state, R.PENDING, "hosted must still run");
   assert.equal(R.coverGuiState([scope, hosted, headless]).state, R.PENDING, "no record: no cover");
   assert.equal(R.coverGuiState([scope, hosted, headless, deferral("skipped")]).state, R.PENDING, "a skipped deferral is no record");
   assert.equal(R.coverGuiState([scope, { ...hosted, conclusion: "failure" }, headless, deferral()]).state, R.FAILURE);
-  const cover = { run: { id: 7, path: R.DESKTOP_WORKFLOW, event: "merge_group", head_repository: { full_name: R.REPO }, head_branch: "gh-readonly-queue/main/pr-9-" + "a".repeat(40), head_sha: "b".repeat(40) }, contains: true, jobs: [scope, hosted, headless, deferral()] };
+  const cover = { run: { id: 7, path: R.DESKTOP_WORKFLOW, event: "merge_group", head_repository: { full_name: R.REPO }, head_branch: "gh-readonly-queue/main/pr-9-" + "a".repeat(40), head_sha: "b".repeat(40), status: "completed", conclusion: "success" }, contains: true, jobs: [scope, hosted, headless, spi, smoke, deferral()] };
   const covered = { name: R.GUI_DEFER_JOB, conclusion: "success", steps: [{ name: R.GUI_COVERED_STEP, conclusion: "success" }] };
   assert.equal(R.guiLegState([queueScope, covered], { cover, groupSha: "c".repeat(40), runId: 1 }).state, R.SUCCESS, "earlier entry covered by a deferred tail");
 });
