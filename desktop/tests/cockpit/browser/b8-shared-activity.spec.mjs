@@ -7,7 +7,11 @@ const NOW=Date.parse('2026-12-01T08:00:00Z');
 const iso=at=>new Date(at).toISOString();
 
 test('Codex working light and record strip follow the same turn, including its expiry',async({page})=>{
- const data=visualFixture().data,account=data.projection.rows[0].accounts[0];
+ const data=visualFixture().data,row=data.projection.rows[0],account=row.accounts[0];
+ // The reading is current at the test clock (the fixture's own row expired in October): the widget's freshness rule
+ // admits it until the row's expiry, which is after the turn.
+ Object.assign(row,{state:'fresh',consent:'allowed',expiresAt:iso(NOW+3_600_000)});
+ Object.assign(account,{valueState:'current',freshUntil:iso(NOW+3_600_000)});
  const subscriptionRef=account.subscriptionRef,sessionRef='abcdabcdabcdabcd';
  // The row verdict is also the Dock ring input. The cockpit query projects
  // its session even when the history sampler has no tokens or model yet.
@@ -60,4 +64,24 @@ test('Codex working light and record strip follow the same turn, including its e
  await expect(bell).toHaveClass('bz idle');
  await expect(bell.locator('.bz-sheet')).toHaveCount(0);
  await expect(line).toHaveAttribute('data-state','idle');
+});
+
+test('an expired Codex row idles the nozzle even while a verified turn runs (the widget freshness rule)',async({page})=>{
+ const data=visualFixture().data,row=data.projection.rows[0],account=row.accounts[0];
+ Object.assign(row,{state:'fresh',consent:'allowed',expiresAt:iso(NOW-1000)});
+ Object.assign(account,{valueState:'current',freshUntil:iso(NOW+3_600_000)});
+ const subscriptionRef=account.subscriptionRef,sessionRef='abcdabcdabcdabcd';
+ account.activity=[{sessionRef,subscriptionRef,bindingVerified:true,phase:'model',recordAt:iso(NOW),expiresAt:iso(NOW+90_000)}];
+ data.subscriptions[0].accounts[0].account=structuredClone(account);
+ data.details.sessions=[{sessionRef,source:'codex',subscriptionRef,model:'unknown',effort:null,projectLabel:null,
+  projectState:'hidden',lastObservedAt:iso(NOW),state:'running',rate:null}];
+ await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
+ await page.clock.setFixedTime(new Date(NOW));
+ await page.goto('/?pageId='+pageId);
+ await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
+ expect(await receive(send('load',{appearance,shell:{...shell,attached:false}}))).toBe(true);
+ expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(page.locator('.ck-base .bz').first()).toHaveClass('bz idle');
 });

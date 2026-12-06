@@ -16,7 +16,7 @@ import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
-import { CODEX_LANE } from "./codex.mjs";
+import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
@@ -60,14 +60,49 @@ export function isTrusted(user) {
   return !!user && user.login === TRUSTED.login && user.id === TRUSTED.id;
 }
 
+// WP4 (D552, owner 2026-12-03): the separate reviewer identity. The modelplan-reviewer GitHub App (App ID 6050054, installed
+// only on this repository) submits the workflow reviewer's result as a native PR review. Its key lives only in the
+// main-only Actions environment pr-review and is used only by pr-review-sol.yml's mint step (scripts/workflow-policy.mjs),
+// so a review from this bot user is as trusted as a VERDICT comment from TRUSTED. Login, numeric user id and type are all
+// checked, like TRUSTED: a renamed or recycled login never inherits the trust.
+export const REVIEWER_APP = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot", appId: 6050054 });
+export function isReviewerApp(user) {
+  return !!user && user.login === REVIEWER_APP.login && user.id === REVIEWER_APP.id && user.type === REVIEWER_APP.type;
+}
+// Lanes the App may speak for: only the workflow reviewer's counting lanes (pr-review-sol.yml posts (ghsol) or (ghglm));
+// interactive lanes and every shadow lane never come through the App.
+export const APP_REVIEW_LANES = Object.freeze(["(ghsol)", "(ghglm)"]);
+// First line of the App's review body (scripts/pr-review/app.mjs writes it): "REVIEWER-APP: merge|block @ <40 hex> (<lane>)".
+export const APP_REVIEW_RE = /^REVIEWER-APP: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+(?:-[a-z0-9]+)*)\)$/;
+// A native review from the App counts as that lane's VERDICT at the reviewed commit only when everything agrees: the
+// review state (APPROVED = merge, CHANGES_REQUESTED = block; COMMENTED, DISMISSED and PENDING never count), the commit the
+// review is bound to (commit_id) and the first body line, which names the same verdict, the same commit and a lane in
+// APP_REVIEW_LANES. Anything else is null and the review is ignored.
+export function appReviewVerdict(r) {
+  if (!r?.submitted_at || !isReviewerApp(r.user)) return null;
+  const want = r.state === "APPROVED" ? "merge" : r.state === "CHANGES_REQUESTED" ? "block" : null;
+  if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
+  const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
+  if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
+  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+}
+
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
 // submission time (a pending draft review) is not visible to anyone and never counts.
+// A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
+// VERDICT line, so every rule that reads VERDICT lines (verdicts, carry, blocks) treats it as that lane's verdict; the
+// App's own text is never read. Its other reviews are dropped like any untrusted author's.
 export function feed(comments = [], reviews = []) {
   const items = [
     ...comments.map((c, i) => ({ kind: "comment", user: c.user, body: c.body ?? "", at: c.created_at ?? "", i })),
-    ...reviews.filter((r) => r.submitted_at).map((r, i) => ({ kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i })),
+    ...reviews.filter((r) => r.submitted_at).map((r, i) => {
+      const app = isReviewerApp(r.user) ? appReviewVerdict(r) : null;
+      return app
+        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}`, at: r.submitted_at, i: comments.length + i }
+        : { kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i };
+    }),
   ];
-  return items.filter((x) => isTrusted(x.user)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
+  return items.filter((x) => isTrusted(x.user) || x.app === true).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
 }
 
 const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));
@@ -277,10 +312,71 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // D482 (macrevb-1311-1): the PR's review tier and class together, the one entry point of the gate, the workflow reviewer and the
 // coordinator (decide.py review_tier). An IMPORTANT PR is at least importantMinTier (1): a workflow-only or docs-only IMPORTANT PR
 // (path tier 0) still needs an exact-head Sol verdict. A NORMAL tier-0 PR keeps needing none.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false } = {}) {
+//
+// D566 (owner 2026-12-05): with the official Codex review on (codexDecides: vars.CODEX_REVIEW_MODE "on"), an IMPORTANT head that
+// is not "sensitive" (sensitiveReview below) is decided by Codex first. Until the Codex fallback (fallback: the CODEX-FALLBACK marker
+// for this head) it stays IMPORTANT for lane purposes, so an earlier advisory GLM verdict neither counts nor suppresses the
+// Codex request; codexDecided marks it for the gate (the Codex lane counts) and for the reviewer workflow (leave it to Codex).
+// After the fallback it is routed as NORMAL (GLM counts). The tier keeps the importantMinTier floor. Sensitive heads, an
+// explicit label or REVIEW-TIER request and an unreadable file list stay IMPORTANT (Sol required). With the mode on, a head
+// D482 calls NORMAL (a desktop.yml edit) whose diff changes CI trust (sensitiveReview kind "ci") becomes IMPORTANT too.
+// Without codexDecides nothing changes.
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
-  return { tier: route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base, cls: route.cls, why: route.why };
+  const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  if (codexDecides && Array.isArray(files)) {
+    const s = files.length ? sensitiveReview({ files }) : null;
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
+      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+  }
+  return { tier, cls: route.cls, why: route.why };
+}
+// Reasons that always keep Sol: an explicit label or REVIEW-TIER request, or no usable file list (reviewClass whys).
+const EXPLICIT_IMPORTANT = /^(label |REVIEW-TIER|no file list)/;
+
+// D566: the heads that keep Sol (and only Sol) required whatever Codex says. Returns { sensitive, why, kind } (kind "ci" for a
+// CI-trust finding from the diff). Fail closed: a file list that may be truncated, or a CI file record without a diff (either
+// path of a rename, a mode-only change, a binary or oversized diff), is sensitive.
+//  - credentials/tokens: the review-routing areas credentials (credential helpers, keychain, auth/login, token and key code),
+//    pins of credential helpers and CLIs, and any path with an auth or token word;
+//  - privacy/consent: the review-routing areas privacy and consent, reader allow-lists and the readers' privacy docs;
+//  - CI permissions/secrets/runner trust: trusted-mac.yml, runner groups, and a changed line (either side of the diff) in a
+//    workflow, action, gate or reviewer script that names permissions (the key, or a scope entry such as "contents: read", which
+//    a hunk may show without its mapping header), environment(s), secrets, an id-token, a runner group or a self-hosted runner.
+// Test files never match a path rule (rules.mjs TEST_RE), as for the D482 areas.
+const SENSITIVE_AREAS = new Set(["consent", "privacy", "credentials"]);
+const SENSITIVE_PATH = [
+  { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i, not: /\.(css|md|svg|png)$/i },
+  { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
+  { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
+];
+const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
+const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+// D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
+// fallback review runs fresh. The feed without the (ghglm) verdict comments that precede the newest CODEX-FALLBACK marker of
+// this head; unchanged when there is none.
+export function withoutStaleGlm(items, head) {
+  const i = items.findLastIndex((x) => fallbackMarked([x], head));
+  if (i < 0) return items;
+  return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
+}
+export function sensitiveReview({ files = [] } = {}) {
+  if (!files.length) return { sensitive: true, why: "no file list" };
+  if (files.length >= FILE_LIST_LIMIT) return { sensitive: true, why: "file list may be truncated" };
+  for (const f of files) {
+    const ci = [f.filename, f.previous_filename].filter((x) => x && CI_FILE.test(x) && !TEST_RE.test(x));
+    if (!ci.length) continue;
+    if (typeof f.patch !== "string") return { sensitive: true, kind: "ci", why: `ci-trust: no diff for ${ci[0]}` };
+    const line = f.patch.split("\n").find((l) => /^[+-](?![+-]{2})/.test(l) && CI_TRUST_LINE.test(l.slice(1)));
+    if (line) return { sensitive: true, kind: "ci", why: `ci-trust: ${ci[0]}` };
+  }
+  for (const p of prPaths(files).filter((x) => !TEST_RE.test(x))) {
+    for (const a of ROUTING_AREAS) if (SENSITIVE_AREAS.has(a.area) && a.re.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+    for (const a of SENSITIVE_PATH) if (a.re.test(p) && !a.not?.test(p)) return { sensitive: true, why: `${a.area}: ${p}` };
+  }
+  return { sensitive: false, why: "no credential, privacy or CI-trust change" };
 }
 // The GPT/GLM lanes whose verdict decides a head of this tier: Sol always; Terra on tier 1 (never on an IMPORTANT PR,
 // macrevb-1311-2); (ghglm), by D395, on every
@@ -865,6 +961,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -908,11 +1005,22 @@ export function queueRunScope(repo) {
 export const RERUN_GRACE_MS = 10 * 60 * 1000;
 export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
   && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
-export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, now = Date.now() } = {}) {
+// D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
+// waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
+export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
   for (const r of latest) {
-    const v = hosted ? runWithoutHostedLegs(r) : null;
+    if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
+      failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
+      continue;
+    }
+    const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
+    if (train && v?.failed.length && rerunPending(r, now)) {
+      waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
+      continue;
+    }
     if (v) {
       aside.push(...v.hosted);
       failed.push(...v.failed.map((j) => `${r.name}: ${j}`));
@@ -1035,8 +1143,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head) });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
+  if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const chain = carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)
@@ -1054,7 +1163,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && route.cls === NORMAL && (tier === 1 || tier === 2) && !dataSync;
+  const codexCounts = !!codex && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2) && !dataSync;
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
@@ -1165,13 +1274,15 @@ export const QUEUED_WAIT_MS = (Number(process.env.QUEUED_WAIT_MINUTES) > 0 ? Num
 const mins = (ms) => Math.round(ms / 60000);
 // The first timeout rule that fired for the unfinished jobs of one queue commit, or null. Running time is measured from
 // each job's own started_at; a queued job (GitHub sets its started_at to the time it was queued) is only held to the queued cap.
-export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now(), jobs = []) {
+// skip: job ids (= check-run ids) that never time a group out (D587 train legs).
+export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.now(), jobs = [], skip = new Set()) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
   const suites = new Map(counted.map((r) => [r.check_suite_id, r]).filter(([id]) => id != null));
   const covered = new Set(); // runs with any per-job evidence: their own jobs decide, never the workflow's age
   const t = (x) => Date.parse(x);
   const fired = [];
-  const judge = (name, status, since) => {
+  const judge = (name, status, since, id) => {
+    if (skip.has(id)) return;
     if (!Number.isFinite(since)) return; // an unknown job start is never replaced by the workflow's time
     if (status === "in_progress") { if (now - since > GROUP_WAIT_MS) fired.push(`running cap: ${name} running ${mins(now - since)} min (cap ${mins(GROUP_WAIT_MS)} min)`); }
     else if (now - since > QUEUED_WAIT_MS) fired.push(`queued cap: ${name} queued ${mins(now - since)} min without a runner (cap ${mins(QUEUED_WAIT_MS)} min)`);
@@ -1187,8 +1298,8 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
     if (!run) continue;
     covered.add(run);
     const j = freshJob.get(c.id);
-    if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j)); continue; }
-    if (c.status !== "completed") judge(c.name, c.status, t(c.started_at));
+    if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j), j.id); continue; }
+    if (c.status !== "completed") judge(c.name, c.status, t(c.started_at), c.id);
   }
   // The Jobs API is read after the Checks API, so it may show a job the checks snapshot does not have yet (a job queued
   // after its upstream finished): it counts too, from its own created_at.
@@ -1196,7 +1307,7 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
     if (seenJobs.has(j.id ?? j)) continue;
     seenJobs.add(j.id ?? j);
     covered.add(r);
-    if (j.status !== "completed") judge(j.name, j.status, jobSince(j));
+    if (j.status !== "completed") judge(j.name, j.status, jobSince(j), j.id);
   }
   for (const r of counted) {
     // A run with no job evidence at all: only one that never started can be timed (queued cap from its creation); a started
@@ -1209,10 +1320,11 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
 }
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
-export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false } = {}) {
+// D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
+export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
   const suites = new Set(counted.map((r) => r.check_suite_id).filter((x) => x != null));
-  const skip = hosted ? hostedJobIds(counted) : new Set();
+  const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
   const failed = [], waiting = [];
   for (const c of queueCheckRuns) {
     if (!suites.has(c.check_suite?.id) || skip.has(c.id)) continue;
@@ -1494,14 +1606,29 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
 
 // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
 // PRs still set them aside (hosted legs never start on a pull request).
-export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now() }) {
+// D587 WP1 (queue-mac.mjs): queueMac = "train" (repository variable QUEUE_MAC_MODE) takes every macOS and GUI leg off the group:
+// with macExempt (no PR of the group changes a workflow) each run is judged by its jobs with the train legs set aside, those
+// legs never time the group out, and no GUI leg or macOS cover is read or judged. Without macExempt every job that ran is
+// judged (hosted.mjs rule 3); the candidate's own producers start no macOS leg in train mode anyway. Every Linux job, commit
+// status, the required-workflow list and both timeouts stay as before. In legacy mode a commit built in train mode fails.
+export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), queueMac = "legacy", macExempt = false }) {
   const hosted = false;
-  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted });
-  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted });
-  if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
-  if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
+  const trainMode = queueMac === TRAIN;
+  const train = trainMode && macExempt === true;
+  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
+  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train });
+  if (!trainMode) {
+    // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
+    // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
+    const trainBuilt = [...(builtInTrainMode(desktopJobs) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
+    if (ci.state !== FAILURE && trainBuilt.length)
+      ci = { state: FAILURE, why: `built without macOS legs in train mode (${trainBuilt.join(", ")}) but QUEUE_MAC_MODE is legacy now: needs a fresh group` };
+    if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+    if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
+  }
   if (ci.state === PENDING) {
-    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, desktopJobs ?? []);
+    const skip = train ? trainJobIds(latestRuns(queueRuns, queueRunScope(repo))) : new Set();
+    const fired = groupTimeout(queueRuns, queueCheckRuns, repo, now, (desktopJobs ?? []).filter((j) => !skip.has(j?.id)), skip);
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
     // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
@@ -1518,8 +1645,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
 // it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
 // merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [] }) {
+// queueMac (D587 WP1): "train" judges the head and every member without their macOS and GUI legs, unless a PR of the group
+// changes a workflow (its prResult.hostedExempt is not true: hosted.mjs rule 3), in which case every job that ran is judged.
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy" }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
+  const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   for (const s of steps) {
     const n = `#${s.pr}`;
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
@@ -1527,14 +1657,14 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   }
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
   const memberState = (m, i) => {
-    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now });
+    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
     if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
     const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
   };
   const legs = [
-    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now }) },
+    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now, queueMac, macExempt }) },
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);

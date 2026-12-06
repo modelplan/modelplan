@@ -22,8 +22,10 @@ const (
 	ScopeCopilotLocalHistory          = "copilot.local_history"
 	ScopeCopilotRuntimeUsage          = "copilot.runtime_usage"
 	ScopeAntigravityRuntimeUsage      = "antigravity.runtime_usage"
-	ScopeZaiLocalHistory              = "zai.local_history"
-	ScopeZaiAccountUsageAPIKey        = "zai.account_usage.api_key"
+	// Antigravity conversation databases, per-model local usage: an opt-in seam like OpenCode V2.
+	ScopeAntigravityLocalHistory = "antigravity.local_history"
+	ScopeZaiLocalHistory         = "zai.local_history"
+	ScopeZaiAccountUsageAPIKey   = "zai.account_usage.api_key"
 	// ZCode's own sign-in (QR code / OAuth), D369: opt-in, read-only, memory only.
 	ScopeZaiAccountUsageSavedLogin    = "zai.account_usage.saved_login"
 	ScopeOpenCodeGoLocalHistory       = "opencodego.local_history"
