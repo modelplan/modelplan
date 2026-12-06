@@ -61,7 +61,7 @@ test('G3-171 opening Subscriptions before the first reply shows a loading state,
  await page.locator('[data-range-key="30d"]').click();
  await plans(page);
  await expect(page.locator('.mfd-page')).toHaveAttribute('aria-busy','true');
- await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading');
+ await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading…');
  await expect(page.locator('.mfd-page .fr-guide')).toHaveCount(0);
  expect(await receive(send('display',{data:history()}))).toBe(true);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');

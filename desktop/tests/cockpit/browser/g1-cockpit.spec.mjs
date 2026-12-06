@@ -328,7 +328,7 @@ test('CKP-MFD-12 scoped subscription shows reported credits and reading age with
  const {send,receive}=await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();
  const credits=page.locator('.sp-rs .pill.cr');await expect(credits.locator('.cr-bal')).toHaveText('19,614');await expect(credits).toContainText('Credits');await expect(page.locator('.cr-30')).toHaveCount(0);
  for(const [balance,expected] of [[0.2,'<1'],[0,'0']]){data.details.subscriptions[0].credits.balance=balance;expect(await receive(send('display',{data}))).toBe(true);await expect(credits.locator('.cr-bal')).toHaveText(expected);}
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(credits).toHaveAttribute('data-tip','5m前读取');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(credits).toHaveAttribute('data-tip','5m 前读取');
 });
 
 test('CKP-STRIP-06 a new caution blinks three times, then stays lit; a new condition retriggers',async({page})=>{
