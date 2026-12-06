@@ -97,7 +97,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
-| `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
+| `u11-native.yml` | `native` | hosted | hosted on PR, push and dispatch (13 of 14 recent hosted runs passed in 18 min median); D575: in the merge queue the owner non-GUI pool while MAC_NONGUI_POOL_STATE is fresh with count >= 1, hosted otherwise |
 | `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
 | `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min |
 
@@ -180,6 +180,35 @@ so the GUI Mac is never selected; the job also refuses to start on a runner whos
 The owner gate is the same as above. Unset or any other value, or an outside actor, uses hosted `macos-15`,
 the oldest supported macOS. `U11 native cockpit` calls the task at a pinned commit, so enabling it needs
 that commit admitted by the runner group as well.
+
+D575 (owner 2026-12-06, Astra design): in the merge queue only, `u11-native` uses the same non-GUI pool when it is known
+to be up, because hosted macOS backlogs pushed queue heads into the 180-minute check timeout. `trusted-mac.yml` runs a
+hosted Linux job `u11-route` first (merge_group runs of the task only). It reads `MAC_NONGUI_POOL_STATE`
+(`<epoch seconds>:<online count>`, published every 5 minutes by the coordinator's `mac-pool-state.sh`) through `env`, and
+outputs `pool=owner` only for exactly that shape with a stamp younger than 10 minutes (at most 60 s in the future) and a
+count of at least 1, and only when the caller is exactly `modelplan/modelplan/.github/workflows/u11-native.yml@<GITHUB_REF>`
+with `GITHUB_REF` a `refs/heads/gh-readonly-queue/main/pr-<n>-<sha>` ref, compared case-sensitively in the shell (expression
+`==` and `startsWith` ignore case, file paths do not); stale, zero, missing or unparsable values or any other caller give
+`pool=hosted`, and the step never fails.
+`u11-native` `needs: u11-route` (with `!cancelled()`, so a failed route job means hosted, not a missing leg) and picks
+`modelplan-mac-nongui` only when all of these hold: `u11-route` succeeded (`result == 'success'`, whatever outputs a failed job recorded) and `pool == 'owner'`, event `merge_group` on
+`refs/heads/gh-readonly-queue/main/`, caller `modelplan/modelplan/.github/workflows/u11-native.yml` on that queue branch,
+the owner identity gate, and `MAC_CI_RUNNER_V2 == 'self-hosted'`. Everything else falls through to the shared route, so
+`MAC_CI_NONGUI` keeps its meaning for pull_request, push and dispatch (it stays `disabled`). The policy
+(`u11QueueRouteProblems` in `scripts/workflow-policy.mjs`) pins the exact route line to the `u11-native` job, and
+`scripts/tests/workflow-policy.test.mjs` evaluates that line (`scripts/tests/gh-expr.mjs`) and runs the route step for the
+D575 canaries. A pool that goes offline after a fresh stamp leaves the queued job waiting for the runner (no fallback
+inside the run); the 10-minute window bounds how stale that belief can be.
+
+D575 live canary (Astra 2026-12-06; macrevc-1534-1/-2): the repository variable `D575_CANARY=<PR number>` is set only
+while that PR's canary merge group runs and removed after. Only the group on `gh-readonly-queue/main/pr-<that number>-...`
+fails closed: `u11-route` fails unless it emits `pool=owner`, the `u11-native` job fails unless `RUNNER_NAME` is
+`modelplan-mac-arm64-5` on a non-GitHub runner (it writes the runner and the group commit to the job summary), and
+`u11-native.yml` skips `mac-tail` for that group and runs its own leg (no wait for a later group's cover, no deferral).
+Every other group, and any value that is not a PR number, behaves exactly as without the variable.
+
+Timeout (owner 2026-12-06 05:25Z): `u11-native` gets 60 minutes when the same predicate as its owner `runs-on` branch holds
+(including `u11-route` success and `pool == 'owner'`), 30 minutes on hosted and for PR legs.
 
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no

@@ -70,7 +70,8 @@ jobs:
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' }}
+    # D575 canary (macrevc-1534-1): the canary group (D575_CANARY=<its PR number>) never waits for a later group's cover.
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && !(github.event_name == 'merge_group' && vars.D575_CANARY != '' && startsWith(github.ref, format('refs/heads/gh-readonly-queue/main/pr-{0}-', vars.D575_CANARY))) }}
     permissions:
       contents: read
       actions: read
@@ -82,10 +83,13 @@ jobs:
 
   native:
     needs: [queue-scope, mac-tail]
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || vars.MAC_CI_NONGUI == 'enabled') }}
+    # D575 live canary: only the group of the PR named by D575_CANARY (set for it, removed after) runs this leg itself without
+    # mac-tail, so its own leg must pass on modelplan-mac-arm64-5 (trusted-mac.yml); every other group is unchanged.
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true' || (github.event_name == 'merge_group' && vars.D575_CANARY != '' && startsWith(github.ref, format('refs/heads/gh-readonly-queue/main/pr-{0}-', vars.D575_CANARY)))) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || vars.MAC_CI_NONGUI == 'enabled') }}
     # Runs in the pinned trusted-mac.yml (docs/mac-ci.md): the ordinary owner Macs with MAC_CI_NONGUI=enabled,
     # hosted macos-15 otherwise.
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4deed09e82cbd57cdf864ff917735b237cfa6822
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@aad7136e8d667c3e27f0190e94d7c4650ad2e9eb
     with:
       task: u11-native
       os: macos-15
+
