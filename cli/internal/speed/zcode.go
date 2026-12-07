@@ -123,9 +123,12 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 	})
 }
 
-// splitZCodeKinds takes the cache out of a stored input that still includes it (what a build before the
-// split kept): input := input - cache read - cache write. A figure smaller than the cache it would
-// lose is already uncached input and stays. Reports whether it changed.
+// splitZCodeKinds takes the cache out of a stored input that still includes it:
+// input := max(0, input - cache read - cache write), as ccusage does. Every stored zcode-db/1 row came
+// from the reader before the split: no shipped CLI release has it (v0.5.80, 12-01 08:51Z, was cut before
+// ba20ecef9, 12-01 10:09Z; v0.5.81, 12-03, does not contain it either, and desktop/native/consent-cli-pin.json
+// pins 0.5.81), so no stored /1 row is already split and there is no guard to apply
+// (TestZCodeSplitClampsAtZero, TestZCodeSavedHistoryIsNormalisedInPlaceNotReplayed). Reports whether it changed.
 func splitZCodeKinds(k *TokenKinds) bool {
 	if k == nil || k.InputTokens == nil {
 		return false
@@ -136,10 +139,10 @@ func splitZCodeKinds(k *TokenKinds) bool {
 			cache += *n
 		}
 	}
-	if cache == 0 || *k.InputTokens < cache {
+	if cache == 0 {
 		return false
 	}
-	rest := *k.InputTokens - cache
+	rest := max(0, *k.InputTokens-cache)
 	k.InputTokens = &rest
 	return true
 }

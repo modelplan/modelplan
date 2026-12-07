@@ -156,15 +156,11 @@ func TestZCodeSavedHistorySurvivesAMissingDatabase(t *testing.T) {
 	}
 }
 
-// Input below the cache it would lose is already uncached input (a build that had the split): untouched.
-func TestZCodeSplitLeavesUncachedInputAlone(t *testing.T) {
+// ccusage clamps at zero: a cache larger than the stored input leaves no uncached input. Not repeated.
+func TestZCodeSplitClampsAtZero(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
-	k := TokenKinds{InputTokens: n(10), CacheReadTokens: n(990)}
-	if splitZCodeKinds(&k) || *k.InputTokens != 10 {
-		t.Fatal(k)
-	}
-	k = TokenKinds{InputTokens: n(1000), CacheReadTokens: n(990)}
-	if !splitZCodeKinds(&k) || *k.InputTokens != 10 || splitZCodeKinds(&k) && *k.InputTokens != 10 {
+	k := TokenKinds{InputTokens: n(100), CacheReadTokens: n(400), CacheWriteTokens: n(50)}
+	if !splitZCodeKinds(&k) || *k.InputTokens != 0 {
 		t.Fatal(k)
 	}
 }
