@@ -4,11 +4,11 @@
 // renders and ticks (no timers) and names its next change as a deadline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture} from '../fixture.mjs';
 
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+linkCompiledStudy();
 globalThis.document??={documentElement:{}};
 const {createNewsClock,newsClock,NEWS_LOOK_MS,NEWS_CAP_MS,NEWS_PRESENT_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
 const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
