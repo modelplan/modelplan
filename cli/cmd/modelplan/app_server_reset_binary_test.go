@@ -83,7 +83,9 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
-	p := startQueryBinaryCaps(t, binary, []string{"rows", "resetEvents"})
+	// These two sessions wait for a rows/changed after a consent change, so give them a
+	// lifetime that outlasts the 60 s wait on a busy machine (the default is 30 s).
+	p := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "resetEvents"})
 	var handshake struct {
 		Data struct {
 			Capabilities []string `json:"capabilities"`
@@ -126,7 +128,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(response["result"]), `"links"`) {
 		t.Fatal("old events client received links")
 	}
-	linked := startQueryBinaryCaps(t, binary, []string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
+	linked := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
 	linkedRows := linked.call("rows/subscribe", map[string]any{})
 	linkedCockpit := linked.call("cockpit/query", map[string]any{})
 	for name, response := range map[string]map[string]json.RawMessage{"rows": linkedRows, "cockpit": linkedCockpit} {
@@ -210,7 +212,10 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 		if grant["error"] != nil {
 			t.Fatalf("grant: %s", grant["error"])
 		}
-		deadline := time.After(5 * time.Second)
+		// The wait only costs time when it fails; a busy machine can take far longer than 5 s
+		// to deliver the notification, so the deadline is generous rather than tight.
+		deadline := time.After(60 * time.Second)
+		var seen []string
 		for {
 			var raw []byte
 			if len(client.notifications) > 0 {
@@ -224,14 +229,16 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 						t.Fatalf("the session ended after a consent change; unterminated tail %d bytes", len(client.dropped))
 					}
 				case <-deadline:
-					t.Fatal("rows/changed timed out")
+					t.Fatalf("rows/changed timed out (%s, deny %s); skipped %v", requestID, scope, seen)
 				}
 			}
 			var msg map[string]json.RawMessage
 			if json.Unmarshal(raw, &msg) != nil || string(msg["method"]) != `"rows/changed"` {
+				seen = append(seen, string(msg["method"]))
 				continue
 			}
 			if !strings.Contains(string(msg["params"]), `"synthetic-announcement"`) {
+				seen = append(seen, "rows/changed without announcement")
 				continue
 			}
 			linksMatch("changed notification", string(msg["params"]))
@@ -291,6 +298,13 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(old["result"]), "resetEvents") {
 		t.Fatal("unnegotiated client received reset events")
 	}
+	// Run these before the cache is tampered with: a rows/changed built while the publication
+	// is corrupt or absent has no reset events and nothing refreshes it until the next poll,
+	// which made this wait time out on a busy machine.
+	assertChanged(p, consent.ScopeCursorLocalHistory, "old-link-capability", false)
+	assertChanged(linked, consent.ScopeCodexLocalHistory, "new-link-capability", true)
+	// The consent changes above ended detailsClient's fence, so open a fresh session.
+	detailsClient = startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
 	// Cache corruption and absence must omit the field on the real query path.
 	if err := os.WriteFile(st.ObjectPath(hash), []byte(`{"tampered":true}`), 0600); err != nil {
 		t.Fatal(err)
@@ -314,8 +328,6 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: syntheticHash(manifest), Component: "client", ComponentHash: hash}); err != nil {
 		t.Fatal(err)
 	}
-	assertChanged(p, consent.ScopeCursorLocalHistory, "old-link-capability", false)
-	assertChanged(linked, consent.ScopeCodexLocalHistory, "new-link-capability", true)
 }
 
 func containsCapability(caps []string, want string) bool {
