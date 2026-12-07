@@ -43,7 +43,8 @@ func MergeFallback(published, fallback []Event, publicationAt time.Time) []Event
 	for _, e := range published {
 		have[e.ID] = true
 	}
-	out := append([]Event(nil), published...)
+	// Never nil: a negotiated empty list is [] on the wire, not null (macrev2-1484-2).
+	out := append(make([]Event, 0, len(published)+len(fallback)), published...)
 	for _, e := range fallback {
 		if have[e.ID] || (!publicationAt.IsZero() && !e.PublishedAt.After(publicationAt)) {
 			continue

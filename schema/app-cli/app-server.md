@@ -398,18 +398,22 @@ needs no consent and carries no account data; `--offline` and `--read-only` star
 no fetch. The events themselves start no fetch, and queries read only the cache.
 
 The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
-While the publication's last successful check is older than 2 hours, or its last sync
-failed, the engine reads AIhot's public reset feeds
+While the engine has no usable publication (the cache cannot be loaded or verified,
+whatever its timestamps say; a fresh cache waits for its first sync's outcome), its last successful check is older than 2 hours, or its last
+sync failed, the engine reads AIhot's public reset feeds
 (`https://aihot.news/api/v1/{codex,antigravity,claude,grok-bot}-resets/recent`, mapped to the
 codex, antigravity (Gemini on Antigravity included), claude and grok rows, and only for rows the user has).
 Requests are anonymous GETs with no credentials or user data, conditional (If-None-Match, 304 handled),
-at most once per 15 minutes per feed, with backoff on errors, 429 and 5xx (Retry-After honoured), a
+at most once per 15 minutes per feed, with backoff on errors, 429 and 5xx (capped at 2 hours; a longer Retry-After is honoured in full), a
 one-hour stop on every feed after AIhot's 566/567 block, and none with `--offline` or `--read-only`.
 Reported events join `resetEvents` with `source.kind` `"aihot-fallback"`, a report ModelPlan has not
 confirmed, keeping AIhot's canonical page and the original post as typed links. Only clients that declare
 the capability receive them. The publication always wins: an event with the same id, or one published no
-later than the publication, is not added, so the id the client notifies on never changes when the
-publication takes over.
+later than the publication, is not added. A record observed on AIhot keeps AIhot's id in the
+publication too, even when the publication adds an instant (`at`), so the id the client notifies on
+never changes when the publication takes over. A negotiated empty list is `[]`, never `null`.
+The Swift app does not declare the capability yet (its UI follow-up will), so it receives no
+fallback event.
 
 The server also advertises `resetEventLinksV1` when the publication source is
 configured. Clients independently declare it to receive `source.links` on reset

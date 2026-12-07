@@ -234,8 +234,19 @@ func sourceLinks(r record) []Link {
 	return out
 }
 
+// observedOnAIhot reports whether the record was observed on AIhot. AIhot identities are
+// stable (the producer keeps them: modelplans.ai server/reset-announcements.ts), so such a
+// record keeps its upstream id even when the publication adds an instant. The D559 fallback
+// shows the same AIhot id, so a publication taking over a fallback event keeps the identity
+// clients deduplicate notifications by (macrev2-1484-5). Producer records observed on AIhot
+// carry no instant today, so no published id changes.
+func observedOnAIhot(r record) bool {
+	u, err := url.Parse(r.ObservationURL)
+	return err == nil && u.Scheme == "https" && u.User == nil && strings.ToLower(u.Hostname()) == "aihot.news"
+}
+
 func eventID(r record) (string, bool) {
-	if r.At == nil || r.URL == "" {
+	if r.At == nil || r.URL == "" || observedOnAIhot(r) {
 		return r.ID, publicID.MatchString(r.ID)
 	}
 	u, err := url.Parse(r.URL)

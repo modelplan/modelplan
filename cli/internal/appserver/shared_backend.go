@@ -39,7 +39,7 @@ type SharedConfig struct {
 	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
 	// failing, nil otherwise, and never blocks (D559). Optional.
 	ResetFallback func(has func(row string) bool) []json.RawMessage
-	Detect           func() detect.Report
+	Detect        func() detect.Report
 	// LaterInstalled records each detection report and returns the tools detected now that
 	// were absent when this Mac's engine first looked (D238). Optional.
 	LaterInstalled func(detect.Report) map[string]bool

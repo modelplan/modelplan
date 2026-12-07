@@ -2,6 +2,7 @@
 package aihotfallback
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/resetevents"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -362,6 +365,81 @@ func TestD559_PublicationLaterConfirmsWithoutDuplicate(t *testing.T) {
 	for id, n := range seen {
 		if n != 1 {
 			t.Errorf("event %s appears %d times: a second notification", id, n)
+		}
+	}
+}
+
+// macrev2-1484-4: a Retry-After longer than the two-hour backoff cap is AIhot's stated minimum
+// and wins over the cap, for 429 and 503 alike.
+func TestRetryAfterBeyondTheBackoffCapIsHonoured(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		now := now0
+		fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "10800")
+			w.WriteHeader(status)
+		})
+		f := newFallback(fs, &now)
+		f.Records(true, all)
+		settle(t, f)
+		for _, step := range []time.Duration{MaxBackoff + time.Minute, 50 * time.Minute} {
+			now = now.Add(step)
+			f.Records(true, all)
+			settle(t, f)
+			if fs.total() != 4 {
+				t.Fatalf("%d: hits = %d at %v, before Retry-After (3h) elapsed", status, fs.total(), now.Sub(now0))
+			}
+		}
+		now = now.Add(10 * time.Minute)
+		f.Records(true, all)
+		settle(t, f)
+		if fs.total() != 8 {
+			t.Fatalf("%d: hits = %d after Retry-After, want 8", status, fs.total())
+		}
+	}
+}
+
+// The ordinary exponential backoff (no Retry-After) stays capped at two hours.
+func TestOrdinaryBackoffStaysCappedAtTwoHours(t *testing.T) {
+	now := now0
+	fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	f := newFallback(fs, &now)
+	f.Records(true, all)
+	settle(t, f)
+	for i := 2; i <= 7; i++ {
+		now = now.Add(MaxBackoff + time.Minute)
+		f.Records(true, all)
+		settle(t, f)
+		if fs.total() != 4*i {
+			t.Fatalf("failure %d: hits = %d, want %d: the backoff exceeded two hours", i, fs.total(), 4*i)
+		}
+	}
+}
+
+// macrev2-1484-3: a publication the engine cannot use calls for the fallback, whatever its
+// state's timestamps say; a usable, recently checked one does not.
+func TestNeededWhenThePublicationIsUnusable(t *testing.T) {
+	fresh := store.State{CheckedAt: now0.Add(-time.Minute), VerifiedAt: now0.Add(-time.Minute)}
+	if Needed(&digest.Digest{}, fresh, nil, now0) {
+		t.Fatal("a usable, fresh publication called for the fallback")
+	}
+	if Needed(nil, store.State{}, publication.ErrNoData, now0) {
+		t.Fatal("a fresh install called for the fallback before its first sync had an outcome")
+	}
+	if !Needed(nil, store.State{LastError: "offline", Failures: 1}, publication.ErrNoData, now0) {
+		t.Fatal("a failed first sync did not call for the fallback")
+	}
+	for name, c := range map[string]struct {
+		d   *digest.Digest
+		st  store.State
+		err error
+	}{
+		"object missing, recent check": {nil, fresh, errors.New("publication: no verified data")},
+		"cache unreadable, zero state": {nil, store.State{}, errors.New("state unreadable")},
+		"no digest without an error":   {nil, fresh, nil},
+		"stale":                        {&digest.Digest{}, store.State{CheckedAt: now0.Add(-3 * time.Hour)}, nil},
+	} {
+		if !Needed(c.d, c.st, c.err, now0) {
+			t.Errorf("%s: fallback not used", name)
 		}
 	}
 }

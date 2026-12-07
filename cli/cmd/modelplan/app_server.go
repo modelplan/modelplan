@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -106,6 +107,10 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)
+	// Like MODELPLAN_BASE for the publication: tests point it at a host they set up.
+	if base := os.Getenv("MODELPLAN_AIHOT_BASE"); base != "" {
+		aihot.Base = base
+	}
 	shared, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Granted: func() {
 			if importer != nil {
@@ -124,8 +129,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			if options.Offline || options.ReadOnly {
 				return nil
 			}
-			_, state, _ := publication.LoadShared(st)
-			return aihot.Records(aihotfallback.Stale(state, time.Now()), has)
+			d, state, err := publication.LoadShared(st)
+			return aihot.Records(aihotfallback.Needed(d, state, err, time.Now()), has)
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {

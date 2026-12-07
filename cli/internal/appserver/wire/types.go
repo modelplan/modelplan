@@ -121,7 +121,13 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	}
 	if enabled {
 		if events != nil {
-			projected := ProjectResetEventLinks(*events, len(sourceEnabled) > 2 && sourceEnabled[2])
+			// A negotiated client always gets an array: an empty list is [], never null
+			// (the schema and the Swift decoder reject null; macrev2-1484-2).
+			base := *events
+			if base == nil {
+				base = []rows.ResetEvent{}
+			}
+			projected := ProjectResetEventLinks(base, len(sourceEnabled) > 2 && sourceEnabled[2])
 			if !(len(sourceEnabled) > 5 && sourceEnabled[5]) {
 				projected = withoutFallbackEvents(projected)
 			}

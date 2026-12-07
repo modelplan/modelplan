@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
@@ -32,6 +34,8 @@ const (
 	timeout     = 10 * time.Second
 	maxBytes    = 1 << 20
 	maxEvents   = 100
+	// maxRetryAfter bounds a Retry-After (in seconds) only against overflow: a week.
+	maxRetryAfter = 7 * 24 * 3600
 )
 
 // Stale reports whether the publication state calls for the fallback: the newest successful
@@ -45,6 +49,24 @@ func Stale(st store.State, now time.Time) bool {
 		last = st.VerifiedAt
 	}
 	return !last.IsZero() && now.Sub(last) > StaleAfter
+}
+
+// Needed reports whether reset events call for the fallback: the engine has no usable
+// publication (the cache could not be loaded or verified, whatever the state's timestamps
+// say: macrev2-1484-3), or the publication is stale or its last sync failed.
+// A cache that holds nothing yet, with no sync outcome recorded (a fresh install before its
+// first sync), waits for that first sync: its failure records LastError, which calls for the
+// fallback, and its success makes the request unnecessary.
+func Needed(d *digest.Digest, st store.State, loadErr error, now time.Time) bool {
+	if errors.Is(loadErr, publication.ErrNoData) && neverSynced(st) {
+		return false
+	}
+	return loadErr != nil || d == nil || Stale(st, now)
+}
+
+func neverSynced(st store.State) bool {
+	return st.PublicationID == "" && st.ComponentHash == "" && st.CheckedAt.IsZero() && st.VerifiedAt.IsZero() &&
+		st.LastAttemptAt.IsZero() && st.LastError == "" && st.Failures == 0
 }
 
 // Feed is one AIhot reset feed and the ModelPlan provider and tool row it feeds.
@@ -145,7 +167,9 @@ func (f *Fallback) fetch(feed Feed, s *feedState) {
 	switch {
 	case res.err != nil:
 		s.failures++
-		wait := min(max(MinInterval<<min(s.failures, 4), res.retryAfter), MaxBackoff)
+		// Our own exponential backoff is capped at MaxBackoff; AIhot's Retry-After is its stated
+		// minimum and always wins, also beyond the cap (macrev2-1484-4).
+		wait := max(min(MinInterval<<min(s.failures, 4), MaxBackoff), res.retryAfter)
 		if res.block {
 			// 566/567 block this address on every AIhot API path for an hour.
 			f.blockedUntil = now.Add(Blocked)
@@ -203,7 +227,7 @@ func (f *Fallback) get(ctx context.Context, feed Feed, etag string) result {
 	default:
 		var wait time.Duration
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			wait = time.Duration(s) * time.Second
+			wait = time.Duration(min(s, maxRetryAfter)) * time.Second
 		}
 		return result{retryAfter: wait, err: errors.New("aihot status " + strconv.Itoa(resp.StatusCode))}
 	}
