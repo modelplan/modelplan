@@ -180,7 +180,7 @@ import CoreText
             let drawing = try NeutralOverviewRecipe.make(overview,in:content)
             commands += drawing.commands; regions += drawing.regions
         } else if p.lines.isEmpty {
-            text("screen.empty", [p.language == .chinese ? "暂无信息" : "No information available"], CGRect(x: screen.minX + 8, y: y + 12, width: screen.width - 16, height: 24), 12, muted)
+            text("screen.empty", [p.language == .chinese ? "还没有信息" : "No information available"], CGRect(x: screen.minX + 8, y: y + 12, width: screen.width - 16, height: 24), 12, muted)
         } else {
             // Lines belong to the supplied page/body snapshot; no future page layout is implemented here.
         }

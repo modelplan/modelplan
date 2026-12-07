@@ -26,7 +26,7 @@ const lines=html=>[...html.matchAll(/<em class="qtxt([^"]*)" data-full="([^"]*)"
 // D474: line 2 (.ql2) carries the estimate; line 1 (.ql1) the reset.
 const estimates=html=>lines(html).filter(l=>/\bql2\b/.test(l.cls));
 
-for(const [lang,unknown] of [['en','reset ?'],['zh-CN','重置未知']])test(`CKP-ENG-26 an unknown reset leaves the cell line empty, hover still says it (${lang})`,()=>{
+for(const [lang,unknown] of [['en','reset time unknown'],['zh-CN','重置时间未知']])test(`CKP-ENG-26 an unknown reset leaves the cell line empty, hover still says it (${lang})`,()=>{
  const html=view([account('a',[win('5h',75,null),win('week',40,null)]),account('b',[win('5h',60,null),win('week',30,null)])],lang);
  for(const line of lines(html)){assert.equal(line.full,'');assert.equal(line.short,'');}
  assert.equal(lines(html).length,4);

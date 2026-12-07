@@ -41,7 +41,7 @@ final class HelpCatalogTests: XCTestCase {
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.reserve).title, "储备")
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.credits).title, "点数")
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.recommended).title, "★推荐")
-        XCTAssertEqual(HelpCatalog(.english).explanation(.window).title, "Window")
+        XCTAssertEqual(HelpCatalog(.english).explanation(.window).title, "Porthole")
         XCTAssertTrue(HelpCatalog(.english).explanation(.screen).body.contains("Destinations"))
     }
 

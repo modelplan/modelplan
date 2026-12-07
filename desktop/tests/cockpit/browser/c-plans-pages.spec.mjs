@@ -218,8 +218,8 @@ test('CKP-MFD-67 the Sessions view titles its count; an empty period says so',as
 
 test('unreadable: with no publication and no history the Models and Breakdown pages say the data is unavailable',async({page})=>{
  await open(page,dataFor(2));
- await page.locator('[data-mfd="page:tune"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('Data unavailable');
- await page.locator('[data-mfd="page:where"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('Data unavailable');
+ await page.locator('[data-mfd="page:tune"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No data');
+ await page.locator('[data-mfd="page:where"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No data');
 });
 
 test('CKP-MFD-68 the Models and Breakdown lists scroll inside the page, so a short cockpit shows fewer rows',async({page})=>{
