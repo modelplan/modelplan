@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: MIT
+# D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
+# commit at a time, instead of in the merge queue. Each leg is an existing trusted-mac.yml task with its existing
+# commands; the pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
+# scripts/workflow-policy.mjs) to the owner Macs: the non-GUI legs on modelplan-mac-nongui (native-headless restores the
+# mac-compile seed there), the full GUI share and the cockpit measurement on the GUI Mac. transport and sequences stay on
+# hosted macos-15 (D512), and every hosted macOS leg of hosted.mjs runs through its own workflow, called below. No pull
+# request or merge-group code reaches this workflow: it runs on pushes to main and on a main dispatch only.
+#
+# Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
+# with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
+# evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
+#
+# This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
+# exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
+# (unset = every job skips: no runner is taken and nothing is published).
+name: main train
+run-name: "main train ${{ github.sha }}"
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record the train commit
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Expression == ignores case; only main itself is a train (a case-variant ref fails here, so no leg starts).
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
+          echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+  native:
+    name: train-native
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: native
+      os: macos-latest
+      gui_classes: full
+
+  native-headless:
+    name: train-native-headless
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: native-headless
+      os: macos-latest
+
+  u11-native:
+    name: train-u11-native
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: u11-native
+      os: macos-latest
+
+  perf:
+    name: train-perf
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: perf
+      os: macos-latest
+
+  transport:
+    name: train-transport
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: transport
+      os: macos-15
+
+  sequences:
+    name: train-sequences
+    needs: plan
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    with:
+      task: sequences
+      os: macos-15
+
+  # Every GitHub-hosted macOS leg of scripts/merge-gates/hosted.mjs, at this commit, by calling its own workflow (no
+  # reliance on push-path runs; macrevb-1543-2). The called workflow sees this run's push or dispatch event, so its
+  # pull_request and merge_group guards keep the legs on; its Linux jobs run too. Permissions: what each one declares.
+  hosted-ci:
+    name: hosted-ci
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/ci.yml
+
+  hosted-desktop:
+    name: hosted-desktop
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: write
+    uses: ./.github/workflows/desktop.yml
+
+  hosted-dock-host-port:
+    name: hosted-dock-host-port
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/dock-host-port.yml
+
+  # No hosted-e2e-journey: the legacy beta07 app journey is frozen and manual-only (workflow_dispatch) until it is
+  # revived; the train judge treats it as not applicable (scripts/train/train.mjs TRAIN_NOT_APPLICABLE).
+
+  hosted-macos-distribution:
+    name: hosted-macos-distribution
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/macos-distribution.yml
+
+  hosted-official-dock:
+    name: hosted-official-dock
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/official-dock.yml
+
+  hosted-repo-checks:
+    name: hosted-repo-checks
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/repo-checks.yml
+
+  hosted-u10-candidate:
+    name: hosted-u10-candidate
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u10-candidate.yml
+
+  hosted-u11-native:
+    name: hosted-u11-native
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u11-native.yml
+
+  hosted-u14-engine-drive:
+    name: hosted-u14-engine-drive
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u14-engine-drive.yml
+
+  hosted-u14-macos:
+    name: hosted-u14-macos
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u14-macos.yml
+
+  hosted-u4-swift-wire:
+    name: hosted-u4-swift-wire
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u4-swift-wire.yml
+
+  hosted-u7-credential-agent:
+    name: hosted-u7-credential-agent
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u7-credential-agent.yml
+
+  hosted-u7-helper-producer:
+    name: hosted-u7-helper-producer
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/u7-helper-producer.yml
+
+  hosted-verification-pointer-helper:
+    name: hosted-verification-pointer-helper
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/verification-pointer-helper.yml

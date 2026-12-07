@@ -9,6 +9,7 @@
 import type { WireCockpitData } from '../generated/wire.js';
 import { cockpitMembers } from './members.js';
 import { sessionMember } from './session-binding.js';
+import { accountWorkingUntil } from './session-activity.js';
 type Session=NonNullable<WireCockpitData['details']>['sessions'][number];
 type Member=ReturnType<typeof cockpitMembers>[number];
 
@@ -22,13 +23,13 @@ export type BaseLight={key:string;col:string;x:number;w:number;cw:number;colour:
 
 // Glow sheet length: 30 t/s or less -> 12, 120 t/s or more -> 24, no rate -> the middle (study flameLen).
 // D454/D468 per-nozzle flame dynamics, deterministic per nozzle index (bells then empty sockets), spread wide enough to read at a glance:
-// flip 9-11 fps (4-step loop), each nozzle starting at its own point of the loop (0, 1/3, 2/3, 1/2 for the first four), length breath +-3.5% over 1.1-1.9 s
-// (the +-3.5% lives in bells.css), brightness floor 88-95% per nozzle (--fmin, up to 100%), flicker 0.9-1.3 s.
+// flip 9-11 holds a second (12-hold uneven loop, b8-owner-42), each nozzle starting at its own point of the loop (0, 1/3, 2/3, 1/2 for the first four), length breath +-10% and a 1-2 deg sway over 1.7-2.5 s (1.7/1.9/2.1/2.3 s for the first four)
+// (the amplitude lives in bells.css), brightness floor 78-90% per nozzle (--fmin, up to 100%), flicker 0.9-1.3 s.
 const FLAME_PHASE=[0,1/3,2/3,1/2];
 export function flameDynamics(j:number):[string,string][] {
- const fp=4/(9+(j*7%11)*.2),phase=(FLAME_PHASE[j%4]+Math.floor(j/4)*.07)%1;
- return [['--fp',fp.toFixed(3)+'s'],['--fb',(1.1+(j*13%9)*.1).toFixed(2)+'s'],['--fbo',(-(j*37%5)*.31).toFixed(2)+'s'],
-  ['--fl',(.9+(j*29%5)*.1).toFixed(2)+'s'],['--flo',(-(j*53%7)*.17).toFixed(2)+'s'],['--fo',(-phase*fp).toFixed(3)+'s'],['--fmin',['.88','.91','.93','.95'][j*3%4]]];
+ const fp=12/(9+(j*7%11)*.2),phase=(FLAME_PHASE[j%4]+Math.floor(j/4)*.07)%1;
+ return [['--fp',fp.toFixed(3)+'s'],['--fb',(1.7+(j%4)*.2+(Math.floor(j/4)%3)*.07).toFixed(2)+'s'],['--fbo',(-(j*37%5)*.31).toFixed(2)+'s'],
+  ['--fl',(.9+(j*29%5)*.1).toFixed(2)+'s'],['--flo',(-(j*53%7)*.17).toFixed(2)+'s'],['--fo',(-phase*fp).toFixed(3)+'s'],['--sw',['1','-1','.8','-.7'][j%4]],['--fa',['1','.7','1.2','.85'][j%4]],['--fmin',['.78','.82','.86','.9'][j*3%4]]];
 }
 export function flameLength(rate:number|null):number {
  if(rate===null)return (FLAME_MIN+FLAME_MAX)/2;
@@ -42,18 +43,21 @@ export function sessionMemberKey(members:readonly Member[],session:Pick<Session,
 }
 
 // A member works while one of its sessions is running (the in-use state the engine reports).
-function running(data:WireCockpitData,members:readonly Member[],key:string) {
+// b9-owner-80: it also works while the account's own verified activity says so (the widget ring's signal), bound or not.
+function running(data:WireCockpitData,members:readonly Member[],key:string,now:number) {
  const detail=data.details;
  const live=detail?.sessionCoverage==='local-last-seen'?
   detail.sessions.filter(s=>s.state==='running'&&sessionMemberKey(members,s)===key):[];
  const rates=live.map(s=>s.rate).filter((r):r is number=>typeof r==='number'&&Number.isFinite(r)&&r>=0);
- const activity=members.find(m=>m.key===key)?.account.activity??[];
+ const member=members.find(m=>m.key===key),account=member?.account;
+ const activity=account?.activity??[];
  const observedActivity=live.some(s=>s.subscriptionRef===key&&activity.some(a=>
   a.bindingVerified&&a.subscriptionRef===key&&a.sessionRef===s.sessionRef));
- return {working:live.length>0,observedActivity,rate:rates.length?rates.reduce((a,b)=>a+b,0):null};
+ const accountWorks=!!account&&accountWorkingUntil(account,now,member?.row)!==null;
+ return {working:live.length>0||accountWorks,observedActivity:observedActivity||accountWorks,rate:rates.length?rates.reduce((a,b)=>a+b,0):null};
 }
 
-export function baseLights(root:HTMLElement,data:WireCockpitData):{lights:BaseLight[];sockets:{x:number;cw:number}[]} {
+export function baseLights(root:HTMLElement,data:WireCockpitData,now:number=Date.now()):{lights:BaseLight[];sockets:{x:number;cw:number}[]} {
  const box=root.getBoundingClientRect(),k=box.width?root.offsetWidth/box.width:1;
  const members=cockpitMembers(data),keys=new Set(members.map(m=>m.key));
  const lights:BaseLight[]=[];
@@ -63,7 +67,7 @@ export function baseLights(root:HTMLElement,data:WireCockpitData):{lights:BaseLi
   const r=(column??key).getBoundingClientRect();if(!r.width)continue;
   const vendor=key.querySelector<HTMLElement>('.bl')?.style.getPropertyValue('--v').trim()??'';
   const level=[...(column?.querySelectorAll<HTMLElement>('.qcell')??[])].map(c=>['ok','mid','low'].find(l=>c.classList.contains('lv-'+l))).filter((l):l is string=>!!l).sort((a,b)=>RANK[b]-RANK[a])[0];
-  const grey=!!column?.classList.contains('grey'),live=keys.has(member)?running(data,members,member):{working:false,observedActivity:false,rate:null};
+  const grey=!!column?.classList.contains('grey'),live=keys.has(member)?running(data,members,member,now):{working:false,observedActivity:false,rate:null};
   const state=grey?'stale':live.working?'work':'idle',cw=r.width*k;
   lights.push({key:member,col:id,x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:COLOUR.test(vendor)?vendor:'#7d868e',
    fuel:level?FUEL[level]:'#7d868e',state,rate:live.rate,len:state==='work'?flameLength(live.rate):0,observedActivity:live.observedActivity});

@@ -18,6 +18,7 @@
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
           "D504PlentyHintTests",
+          "D535BoundaryDotTests",
           "D65ZeroQuotaTests",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
@@ -75,6 +76,7 @@
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
           "D504PlentyHintTests",
+          "D535BoundaryDotTests",
           "D65ZeroQuotaTests",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
@@ -179,6 +181,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
@@ -241,6 +244,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
           "D377StatusAutoDisplayTests",

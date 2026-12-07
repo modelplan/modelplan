@@ -1,0 +1,48 @@
+{
+  "_doc": "D587 WP2 (merge-pipeline-v3.md): what a main train must prove before train-ok and the green ref move to its commit. Read from main by scripts/train/train.mjs (train-ok.yml runs main's copy). Every leg is matched by its exact jobs-API name in the train run's current attempt, at the train commit, with a success conclusion; runner owner-gui / owner-nongui must be an owner Mac (self-hosted label, a non-hosted runner group, that label set); any = wherever trusted-mac.yml routes it. hostedMain: the GitHub-hosted macOS legs of scripts/merge-gates/hosted.mjs, proven by their own push run at the train commit or at an ancestor whose difference touches none of that workflow's push paths. Adding a leg here makes every train without it fail closed.",
+  "version": 1,
+  "workflow": ".github/workflows/train.yml",
+  "context": "train-ok",
+  "greenRef": "green",
+  "planJob": "plan",
+  "legs": [
+    {
+      "key": "native",
+      "job": "train-native / native (macos-latest)",
+      "runner": "owner-gui",
+      "covers": "native lane XCTests, Settings, the full app-integration GUI share (ownerGui classes included), Dock visual probes, window/input, AppKit and primitive checks"
+    },
+    {
+      "key": "native-headless",
+      "job": "train-native-headless / native-headless (macos-latest)",
+      "runner": "owner-nongui",
+      "covers": "the headless app-integration share (memory budget classes included) and the integrated Community entry"
+    },
+    {
+      "key": "u11-native",
+      "job": "train-u11-native / u11-native (macos-latest)",
+      "runner": "owner-nongui",
+      "covers": "U11 cockpit web/native pins, real-CLI journeys"
+    },
+    {
+      "key": "perf",
+      "job": "train-perf / perf (macos-latest)",
+      "runner": "owner-gui",
+      "covers": "WP-17 cockpit measurement (cold start, open/close, idle CPU)"
+    },
+    {
+      "key": "transport",
+      "job": "train-transport / transport",
+      "runner": "any",
+      "covers": "U4b engine client against the real binary (hosted macos-15 by D512)"
+    },
+    {
+      "key": "sequences",
+      "job": "train-sequences / sequences",
+      "runner": "any",
+      "covers": "U6 event sequence tables (hosted macos-15 by D512)"
+    }
+  ],
+  "hostedMain": true,
+  "window": 300
+}

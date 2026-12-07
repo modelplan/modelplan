@@ -17,13 +17,16 @@ import (
 	"time"
 )
 
-const antigravityFixture = `{"userStatus":{"email":"private-email-canary","cascadeModelConfigData":{"clientModelConfigs":[{"label":"private-label-canary","modelOrAlias":{"model":"MODEL_CLAUDE"},"quotaInfo":{"remainingFraction":0.25,"resetTime":"2026-11-01T00:00:00Z"}},{"modelOrAlias":{"model":"MODEL_GEMINI"},"quotaInfo":{"remainingFraction":0}},{"modelOrAlias":{"model":"MISSING"},"quotaInfo":{}}]}}}`
+const antigravityFixture = `{"userStatus":{"email":"private-email-canary","cascadeModelConfigData":{"clientModelConfigs":[{"label":"private/label@canary.example","modelOrAlias":{"model":"MODEL_CLAUDE"},"quotaInfo":{"remainingFraction":0.25,"resetTime":"2026-11-01T00:00:00Z"}},{"modelOrAlias":{"model":"MODEL_GEMINI"},"quotaInfo":{"remainingFraction":0}},{"modelOrAlias":{"model":"MISSING"},"quotaInfo":{}}]}}}`
 
 func antigravityTestServer(t *testing.T, h http.HandlerFunc) (AntigravityServer, *httptest.Server) {
 	t.Helper()
 	old := antigravityVerify
 	t.Cleanup(func() { antigravityVerify = old })
 	antigravityVerify = func(context.Context, AntigravityServer) error { return nil }
+	oldOwner := antigravitySocketOwner
+	t.Cleanup(func() { antigravitySocketOwner = oldOwner })
+	antigravitySocketOwner = func(context.Context, AntigravityServer, int) bool { return true }
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
 	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
@@ -68,7 +71,7 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 	}
 	b, _ := os.ReadFile(antigravityStatePath(cache))
 	out, _ := json.Marshal(r)
-	for _, canary := range []string{"csrf-canary", "private-email-canary", "private-label-canary", "private-error-canary"} {
+	for _, canary := range []string{"csrf-canary", "private-email-canary", "private/label@canary.example", "private-error-canary"} {
 		if bytes.Contains(append(b, out...), []byte(canary)) {
 			t.Fatal("private text persisted")
 		}

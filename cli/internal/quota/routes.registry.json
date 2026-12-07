@@ -479,9 +479,21 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "env",
-      "summary": "Z_AI_API_KEY from the environment"
+      "summary": "Z_AI_API_KEY from the environment",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "zai.claude_code_settings_key",
@@ -489,9 +501,21 @@
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
       "upstream": [],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "claude-code",
-      "summary": "GLM key in Claude Code's settings.json env block"
+      "summary": "GLM key in Claude Code's settings.json env block",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "zai.manual_key",
@@ -501,9 +525,21 @@
       "upstream": [
         "Pulse"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "configSource": "manual",
-      "summary": "key entered in ModelPlan (D90), wins over every other source"
+      "summary": "key entered in ModelPlan (D90), wins over every other source",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
     },
     {
       "id": "claude.saved_login",
@@ -515,7 +551,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "covers": "usage limits, scoped weekly windows, profile"
+          }
+        ]
+      }
     },
     {
       "id": "gemini.saved_login",
@@ -527,7 +575,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Gemini/GeminiStatusProbe.swift",
+            "covers": "quota endpoint, refresh policy, consumer-tier migration"
+          }
+        ]
+      }
     },
     {
       "id": "grok.saved_login",
@@ -538,7 +598,19 @@
         "CodexBar",
         "Pulse"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/GrokUsageService.swift",
+            "covers": "billing credits request and parse"
+          }
+        ]
+      }
     },
     {
       "id": "kimi.saved_login",
@@ -550,7 +622,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
     },
     {
       "id": "kimi.api_key",
@@ -561,7 +645,19 @@
         "CodexBar",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
     },
     {
       "id": "cursor.saved_login",
@@ -573,7 +669,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/CursorUsageService.swift",
+            "covers": "get-plan-info and current-period requests"
+          }
+        ]
+      }
     },
     {
       "id": "minimax.api_key",
@@ -585,7 +693,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxUsageFetcher.swift",
+            "covers": "token_plan/remains request, region, legacy fallback"
+          }
+        ]
+      }
     },
     {
       "id": "opencodego.api_key",
@@ -597,7 +717,31 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoUsageFetcher.swift",
+            "covers": "fetchAPIUsage: zen/go usage request and parse"
+          }
+        ]
+      }
+    },
+    {
+      "id": "opencodego.opencode_store",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.opencode_store",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
     },
     {
       "id": "kiro.runtime",
@@ -609,7 +753,19 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/KiroACPClient.swift",
+            "covers": "kiro-cli acp getUsage client (our port source)"
+          }
+        ]
+      }
     },
     {
       "id": "copilot.runtime",
@@ -622,6 +778,122 @@
         "Token Monitor"
       ],
       "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+    },
+    {
+      "id": "antigravity.local_history",
+      "reader": "antigravity",
+      "scope": "antigravity.local_history",
+      "status": "local",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations and ~/.config/antigravity/conversations, protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "ours": [
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "62-110",
+          "covers": "AntigravityDatabases: newest-first discovery, bounded, no symlinks"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "160-480",
+          "covers": "protobuf decode of generation, step and trajectory blobs, retry mirror drop"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "496-640",
+          "covers": "model id table, display-name table, provider-name form"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "682-870",
+          "covers": "usage events, identity and step-index de-duplication"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "875-1290",
+          "covers": "read-only database read and per-day, per-model aggregation"
+        },
+        {
+          "path": "cli/internal/localusage/production.go",
+          "lines": "1-260",
+          "covers": "consent gate before any listing, production refresh and snapshot rows"
+        }
+      ],
+      "authority": {
+        "app": "ccusage",
+        "repo": "ccusage/ccusage",
+        "commit": "fa4fdc2262cafe07cc3db64857d7f885977f2d5e",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "rust/adapters/antigravity/src/parser/sqlite.rs",
+            "lines": "28-220",
+            "covers": "parse_sqlite_file: tables, timestamp map, event order"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/proto.rs",
+            "lines": "21-306",
+            "covers": "generation and step metadata, usage, retry mirror drop, varint decode"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser.rs",
+            "lines": "98-300",
+            "covers": "identity keys, mirror test, append_usage_event, merge_usage_event"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/loader.rs",
+            "lines": "46-94",
+            "covers": "deduplicate_events across databases"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/model.rs",
+            "lines": "17-147",
+            "covers": "model id table and display-name normalization"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/paths.rs",
+            "lines": "12-48",
+            "covers": "default conversation roots"
+          }
+        ]
+      },
+      "custom": [
+        {
+          "behaviour": "a model label is an id-table or display-name match or a provider-name form; free text and the word unknown become Antigravity",
+          "gap": "privacy",
+          "reason": "ccusage passes unmapped display text through; model text is free vendor text (D541)",
+          "ours": "cli/internal/localusage/antigravity_usage.go:592"
+        },
+        {
+          "behaviour": "the conversation store is not listed or opened before antigravity.local_history is recorded",
+          "gap": "privacy",
+          "reason": "ccusage reads without consent; consent boundary of this reader (D542)",
+          "ours": "cli/internal/localusage/production.go:167"
+        },
+        {
+          "behaviour": "records with no timestamp at all are dropped and the result is partial; ccusage falls back to file modification time",
+          "gap": "no_coverage",
+          "reason": "a file time is not an observation time and would put usage on the wrong day",
+          "ours": "cli/internal/localusage/antigravity_usage.go:682"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/localusage -run 'TestAntigravity' -count=1",
+        "cases": [
+          "TestAntigravityLoadsBucketsAndCarriesModelForward",
+          "TestAntigravityStepIndexDedupesUnkeyedMirrorUsage",
+          "TestAntigravityRetryMirrorDroppedDistinctRetryKept",
+          "TestAntigravityDedupesAcrossRootsAndKeepsBetterModel",
+          "TestAntigravityTimestampFallbackAndDroppedRecords",
+          "TestAntigravityNothingListedBeforeScopeGranted",
+          "TestAntigravityModelLabelsAreProviderNamesOnly",
+          "TestAntigravityDiscoveryKeepsNewestAndReportsLimit"
+        ]
+      },
+      "reuse": {
+        "verdict": "port",
+        "runtime": "none",
+        "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
+        "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
+      }
     }
   ]
 }

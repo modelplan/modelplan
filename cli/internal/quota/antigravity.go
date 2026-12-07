@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
+	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"net"
@@ -174,29 +176,49 @@ func antigravityCSRF(s string) bool {
 	}
 	return true
 }
+
+// fetchAntigravity tries every language server this user runs, best first. Antigravity IDE runs
+// two and only one answers: a refusal (401/403) from one is "not me", not a refused account, so the
+// next candidate is asked before anything is reported. Each candidate passes the same loopback
+// verification before any token is sent to it.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:languageServer.
 func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer)
-	if !ok {
+	var servers []AntigravityServer
+	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
+		servers = []AntigravityServer{s}
+	} else {
+		e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err != nil {
-			e.Error = antigravityNext("not_detected")
-			e.ErrorCode = "runtime_missing"
-			return e
+		if err == nil {
+			servers = antigravityServers(raw)
 		}
-		servers := antigravityServers(raw)
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
 			return e
 		}
-		if len(servers) != 1 {
-			e.Error = antigravityNext("not_supported_yet")
-			e.ErrorCode = "unsupported_login"
-			return e
-		}
-		s = servers[0]
 	}
+	return fetchAntigravityCandidates(ctx, c, servers, now)
+}
+
+func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []AntigravityServer, now time.Time) codexbarEntry {
+	var first *codexbarEntry
+	for _, s := range servers {
+		got := fetchAntigravityServer(ctx, c, s, now)
+		if got.Status == "ok" {
+			return got
+		}
+		// A failure that came from an answering server says more than "could not verify this one".
+		if first == nil || (first.ErrorCode == "unsupported_login" && got.ErrorCode != "unsupported_login") {
+			g := got
+			first = &g
+		}
+	}
+	return *first
+}
+
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)
@@ -256,8 +278,8 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			conn.Close()
 			return nil, err
 		}
-		if la, ok := conn.LocalAddr().(*net.TCPAddr); s.Hub && (!ok || !antigravitySocketOwner(dialCtx, s, la.Port)) {
-			conn.Close() // send no bytes, hence no token, to a socket the pid does not own
+		if la, ok := conn.LocalAddr().(*net.TCPAddr); !ok || !antigravitySocketOwner(dialCtx, s, la.Port) {
+			conn.Close() // send no bytes, hence no token, to a socket the pid does not own (hub and legacy alike)
 			return nil, errors.New("Antigravity socket owner unverified")
 		}
 		return conn, nil
@@ -322,11 +344,60 @@ func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time
 			return *fail
 		}
 	}
-	b, fail := rpc("GetUserStatus", `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`)
+	b, fail := rpc("GetUserStatus", antigravityStatusBody)
 	if fail != nil {
 		return *fail
 	}
-	return parseAntigravity(b, now)
+	got := parseAntigravity(b, now)
+	if got.Status == "ok" {
+		got.Plan = antigravityPlan(b)
+	}
+	return got
+}
+
+const antigravityStatusBody = `{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`
+
+// antigravityPlan: the Google AI tier (userTier.name, "Google AI " dropped) wins; the Codeium plan
+// underneath (planStatus.planInfo.planName) said "Pro" for an Ultra account, so it is the fallback.
+// Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:plan(from:).
+func antigravityPlan(b []byte) string {
+	var r struct {
+		UserStatus *struct {
+			Tier *struct {
+				Name string `json:"name"`
+			} `json:"userTier"`
+			PlanStatus *struct {
+				Info *struct {
+					Name string `json:"planName"`
+				} `json:"planInfo"`
+			} `json:"planStatus"`
+		} `json:"userStatus"`
+	}
+	if json.Unmarshal(b, &r) != nil || r.UserStatus == nil {
+		return ""
+	}
+	clean := func(name string) string {
+		name = strings.TrimSpace(name)
+		for _, prefix := range []string{"Google AI ", "Google One AI "} {
+			if len(name) > len(prefix) && strings.HasPrefix(name, prefix) {
+				name = name[len(prefix):]
+				break
+			}
+		}
+		if !labelRe.MatchString(name) {
+			return ""
+		}
+		return name
+	}
+	if r.UserStatus.Tier != nil {
+		if n := clean(r.UserStatus.Tier.Name); n != "" {
+			return n
+		}
+	}
+	if r.UserStatus.PlanStatus != nil && r.UserStatus.PlanStatus.Info != nil {
+		return clean(r.UserStatus.PlanStatus.Info.Name)
+	}
+	return ""
 }
 
 type antigravityRawKey struct{}
@@ -366,7 +437,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	out := map[string][]byte{}
 	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
 	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
-		out[method] = append([]byte(nil), body...)
+		if _, seen := out[method]; !seen { // several candidates: keep the first answer per method
+			out[method] = append([]byte(nil), body...)
+		}
 	}))
 	e := fetchAntigravity(ctx, nil, "", "", now)
 	if len(out) == 0 {
@@ -550,8 +623,11 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		reported = append(reported, m.Model.Model)
 		if slug := antigravityLabelSlug(m.Label); slug != "" {
 			reported = append(reported, slug)
+			if variant := antigravityEffortVariant(m.Label, slug); variant != "" {
+				reported = append(reported, variant)
+			}
 		}
-		if slug := antigravityEnumSlugs[strings.ToLower(strings.TrimSpace(m.Model.Model))]; slug != "" {
+		if slug, ok := modelid.ToolAlias("native:antigravity", m.Model.Model); ok {
 			reported = append(reported, slug)
 		}
 	}
@@ -645,37 +721,44 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 }
 
 // antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models
-// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Only a gemini-, claude- or gpt-
-// name is kept (b8-owner-15); the model enum beside it is opaque and any other label is vendor text, never stored.
+// (normalize_antigravity_model): the part before "(", lower case, spaces to hyphens. Any provider name is kept
+// (D541, replacing the b8-owner-15 gemini-/claude-/gpt- rule) once it passes the display sanitiser: letters, digits,
+// spaces, dots, hyphens and parentheses, 48 characters at most. Paths, e-mails, key-like words and long text are never
+// stored; the model enum beside the label stays opaque.
 func antigravityLabelSlug(label string) string {
-	base := strings.ToLower(strings.TrimSpace(label))
+	base := strings.TrimSpace(label)
 	if i := strings.Index(base, "("); i >= 0 {
 		base = strings.TrimSpace(base[:i])
 	}
-	slug := strings.Join(strings.Fields(base), "-")
-	if !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") && !strings.HasPrefix(slug, "gpt-") {
+	name, ok := modeldisplay.Display(base)
+	if !ok {
 		return ""
 	}
+	slug := strings.Join(strings.Fields(strings.ToLower(name)), "-")
 	if !reportedSlug.MatchString(slug) {
 		return ""
 	}
 	return slug
 }
 
-// antigravityEnumSlugs are the model enums Antigravity reports in place of a model id, with the slug each names, as
-// ccusage maps them (rust/adapters/antigravity/src/parser/model.rs normalize_antigravity_model, reviewed placeholder
-// table). A reviewed enum adds its slug even without a usable picker label (macrevb-1352-6); any other enum stays
-// opaque and adds nothing.
-var antigravityEnumSlugs = map[string]string{
-	"model_placeholder_m318": "gemini-3.8-flash-high", "model_placeholder_m319": "gemini-3.8-flash-medium", "model_placeholder_m320": "gemini-3.8-flash-low",
-	"model_placeholder_m298": "gemini-3.7-flash-high", "model_placeholder_m299": "gemini-3.7-flash-medium", "model_placeholder_m300": "gemini-3.7-flash-low",
-	"model_placeholder_m71": "gemini-3.6-flash-high", "model_placeholder_m72": "gemini-3.6-flash-medium", "model_placeholder_m73": "gemini-3.6-flash-low",
-	"model_placeholder_m417": "gemini-4-argon", "model_placeholder_m418": "gemini-4-argon", "model_placeholder_m419": "gemini-4-argon",
-	"model_placeholder_m402": "claude-opus-5-5", "model_placeholder_m50": "gemini-3.1-flash-lite",
-	"model_placeholder_m26": "claude-opus-4-6", "model_placeholder_m35": "claude-sonnet-4-6",
-	"model_placeholder_m36": "gemini-3.1-pro", "model_placeholder_m37": "gemini-3.1-pro", "model_placeholder_m16": "gemini-3.1-pro",
-	"model_placeholder_m18": "gemini-3-flash-preview", "model_placeholder_m84": "gemini-3-flash-preview", "model_placeholder_m47": "gemini-3-flash-preview",
-	"model_placeholder_m132": "gemini-3.5-flash-high", "model_placeholder_m133": "gemini-3.5-flash-high",
-	"model_placeholder_m187": "gemini-3.5-flash-extra-low", "model_placeholder_m20": "gemini-3.5-flash-medium",
-	"model_openai_gpt_oss_120b_medium": "gpt-oss-120b-medium",
+// antigravityEffortVariant names the effort variant of a Gemini Flash label, "Gemini 3.8 Flash (High)" ->
+// gemini-3.8-flash-high, as ccusage's gemini_flash_effort_variant does. Only Flash labels carry an effort level in
+// their parenthesis (a Pro "(Thinking)" is a mode, not a variant), and only a known level is kept.
+func antigravityEffortVariant(label, slug string) string {
+	if !strings.HasPrefix(slug, "gemini-") || !strings.HasSuffix(slug, "-flash") {
+		return ""
+	}
+	open := strings.Index(label, "(")
+	if open < 0 || !strings.HasSuffix(strings.TrimSpace(label), ")") {
+		return ""
+	}
+	level := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label[open+1:]), ")")))
+	switch level {
+	case "high", "medium", "low", "minimal":
+	case "extra low", "extra-low":
+		level = "extra-low"
+	default:
+		return ""
+	}
+	return slug + "-" + level
 }

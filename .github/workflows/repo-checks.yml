@@ -6,6 +6,8 @@
 # head, and the run that replaces it must still check that head, or a skipped run would count as green.
 name: repo checks
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -80,11 +82,17 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: "source-policy: i18n pairs (D18)"
+        if: ${{ !cancelled() }}
+        run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
       - name: "source-policy: workflow policy tests"
         if: ${{ !cancelled() }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/workflow-policy.test.mjs
+      - name: "source-policy: auto-merge on approval tests (WP5)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/auto-merge.test.mjs
       - name: "source-policy: mac-compile plan tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-plan.test.mjs
@@ -94,6 +102,9 @@ jobs:
       - name: "source-policy: mac-compile hosted overflow tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-overflow.test.mjs
+      - name: "source-policy: rerun-once tests"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/rerun-once.test.mjs
       - name: "source-policy: native-headless build seed tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-headless-seed.test.mjs
@@ -109,15 +120,27 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: PR-body checker parity with the gate"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/check-pr-body.test.mjs
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
+      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/ci-ok.test.mjs
+      - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/queue-mac.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: main train evidence and green ref (D587 WP2)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
@@ -178,11 +201,25 @@ jobs:
             echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and #470 staging manually.'
           fi
 
+  # D547 (owner 2026-12-03): in a queue window only the last entry runs the macOS notices leg (it has no path scope in the
+  # queue); an earlier one waits for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it).
+  # Keep the job id "mac-tail".
+  mac-tail:
+    if: ${{ github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/repo-checks.yml
+      paths: '*'
+
   # The third-party notices macOS leg evaluates the Swift manifests. Ready PRs run it only when a manifest or
   # the notices inputs changed; main pushes and manual runs always do.
   notices-macos:
-    needs: checks
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
+    needs: [checks, mac-tail]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:

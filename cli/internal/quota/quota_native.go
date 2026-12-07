@@ -390,6 +390,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var hasManual bool
+		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 		} else {
@@ -404,6 +405,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// macrev2-1162-2: a pasted GLM key kept after its own API-key Deny is never sent, whatever
 				// else admitted this provider; the row shows the consent cause instead.
 				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
+			} else if hasManual && x.Provider == "opencodego" && openCodeGoSource(p, x.KeyEnv) != openCodeGoFromManual {
+				// macrevb-1388-2: an entered OpenCode Go key goes only under the key scope. Allowing just the OpenCode
+				// store scope (D529) never sends it, and the entered key is the only one used (D90).
+				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
 			} else if hasManual {
 				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
 				// the only one used; it goes only to the compiled official host of its region.
@@ -412,9 +417,25 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
 				e = n.Collect(readerCtx, nativeClient, p.Cache, now)
+			} else if x.Provider == "opencodego" {
+				switch openCodeGoSource(p, x.KeyEnv) {
+				case openCodeGoFromStore:
+					// D529: with its own consent, the key OpenCode saved in its store, held in memory for this one
+					// pinned request; the scope is checked live before the read and before the dispatch. It is not
+					// kept: the reference below is a keyed hash, as for a detected key.
+					e, key = fetchOpenCodeGoFromStore(ctx, nativeClient, state.Fence(), x.Region, now)
+					stampScope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+				case openCodeGoFromEnv:
+					// D230: the configured key variable (OPENCODE_API_KEY by default) under the key scope.
+					e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+					stampScope = consent.ScopeOpenCodeGoAccountUsageAPIKey
+				default:
+					key = ""
+					e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
+				}
 			} else {
-				// D230: for OpenCode Go only OPENCODE_API_KEY is a detected key; OpenCode's own saved
-				// login is checked for existence by detection and never read here.
+				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
+				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(ctx, nativeClient, x.Region, key, now)
 			}
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
@@ -444,7 +465,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.ReadingGeneration = legacyReadingGeneration(p, x.Provider)
 		}
 		if e.Status == "ok" && e.Admission == nil {
-			e.Admission = state.CaptureStamp(captureScope(p, x.Provider, false))
+			scope := stampScope
+			if scope == "" {
+				scope = captureScope(p, x.Provider, false)
+			}
+			e.Admission = state.CaptureStamp(scope)
 		}
 		e.Provider, e.Source = x.Provider, "api"
 		if x.Provider == "kimi" || x.Provider == "minimax" {
@@ -578,6 +603,11 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 	}
 	defer resp.Body.Close()
 	switch {
+	case resp.StatusCode == http.StatusForbidden && isEntitlementError(io.LimitReader(resp.Body, 16<<10)):
+		// The key is good and the account has no plan: a quiet state, not an error. Read from the
+		// application's own error type, never from the status alone (a proxy or WAF can also answer 403).
+		// Token Monitor src/shared/providers/opencode/goApi.js:234-238 @0bb85fd4.
+		return codeError("no_plan", "no subscription on this account")
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return codeError(httpErrorCode(resp.StatusCode), "the API key was rejected (HTTP "+strconv.Itoa(resp.StatusCode)+")")
 	case resp.StatusCode != http.StatusOK:
@@ -595,6 +625,15 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError("parse_error", "unreadable response")
 	}
 	return nil
+}
+
+func isEntitlementError(r io.Reader) bool {
+	var body struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	return json.NewDecoder(r).Decode(&body) == nil && body.Error.Type == "EntitlementError"
 }
 
 func nativeProviderIDs() []string {

@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detach"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/diagnostics"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
@@ -153,7 +154,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.json, "json", false, "machine-readable output")
 	fs.BoolVar(&c.offline, "offline", false, "never touch the network")
 	fs.BoolVar(&c.noColor, "no-color", false, "disable ANSI colour")
-	fs.StringVar(&c.lang, "lang", env("MODELPLAN_LANG", "zh"), "zh or en")
+	fs.StringVar(&c.lang, "lang", defaultLang(), "zh or en")
 	fs.StringVar(&c.base, "base", env("MODELPLAN_BASE", publication.DefaultBase), "publication base URL")
 	return fs
 }
@@ -214,6 +215,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
+	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
+	detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -567,11 +570,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		s.Base = publication.DisplayBase(s.Base)
-		if s.LastError != "" {
-			s.LastError = "previous sync failed"
-		}
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": s}
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s)}
 		if d != nil {
 			out["source"], out["release"], out["models"], out["units"] = d.Source, d.Release, len(d.Models), d.Units
 		}
@@ -788,15 +787,14 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		quota.Evaluate(&a, now)
 		acct = &a
 	}
-	s, _ := st.State()
-	if !c.offline && time.Since(s.CheckedAt) > staleAfter && time.Since(s.LastAttemptAt) > backgroundEvery {
+	d, s, err := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
 	if in.FastMode != nil && *in.FastMode {
 		tail += " ⚡fast"
 	}
-	d, s, err := publication.Load(st)
 	hint := ""
 	if acct != nil {
 		// Explicit status-line flags also identify the current configuration for
@@ -957,19 +955,19 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	// Without the status line nothing else keeps the publication fresh for Claude Code. With no
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
-	// brief, and a sync that does not finish in time goes on in the background for the next
-	// prompt; otherwise a stale one is refreshed in the background.
-	d, _, _ := publication.Load(st)
-	if s, _ := st.State(); !c.offline && time.Since(s.LastAttemptAt) > backgroundEvery {
+	// brief. Further checks run in the background when due.
+	d, s, _ := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
 			_, _ = client.Sync(ctx, false)
 			cancel()
-			if d, _, _ = publication.Load(st); d == nil {
+			d, s, _ = publication.Load(st)
+			if d == nil && !time.Now().Before(publication.StateFor(s, c.base).NextCheckAt) {
 				_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 			}
-		} else if time.Since(s.CheckedAt) > staleAfter {
+		} else {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1161,7 +1159,10 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 		model = "" // as on a prompt: the status line's reading for this session
 	} else {
 		// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
-		if quota.CodexBackgroundThread(paths.CodexHome, session) {
+		// Only that log tells a subagent from the user's own thread, so with Codex local history
+		// refused (or readers off), up front or found mid-lookup, the hook says nothing at all
+		// (audit G1.4, macrevb-1408-3).
+		if quota.ClassifyCodexThread(paths.CodexHome, session) != quota.CodexThreadUser {
 			return 0
 		}
 		paths.CodexThread = session
@@ -1249,7 +1250,7 @@ func filterSource(es []advise.Event, source string) []advise.Event {
 
 // desktopCmd prints the personal snapshot (docs/personal-snapshot.md) for the desktop app: one
 // call gives it the sessions, quota, advice and measured speed. Like the hooks it refreshes the
-// Codex account reading, native readers, CodexBar and a stale publication in the background, records the quota
+// Codex account reading, native readers, CodexBar and the publication in the background when due, records the quota
 // history and Codex speed, and arms switch-back; it marks nothing as told, which the app does
 // for its own notifications.
 func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHistory bool) int {
@@ -1258,7 +1259,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if publicationSyncDue(d, ps, now) {
+		if scheduledPublicationSyncDue(st, d, ps, c.base, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1373,6 +1374,7 @@ func observeLive(st *store.Store, codexHome string, refs func() map[string]strin
 		codexHome = ""
 	}
 	logs := x.activeLogs(claude, codexHome, now)
+	logs = append(logs, x.idleLogs(claude, codexHome, now)...)
 	paths := make([]string, len(logs))
 	for i, log := range logs {
 		paths[i] = log.Path
