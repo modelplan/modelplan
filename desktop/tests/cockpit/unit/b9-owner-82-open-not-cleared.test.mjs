@@ -13,3 +13,8 @@ test('a clear on a hidden or never-painted page waits instead of saying cleared'
  assert.match(view,/setEmpty\(seen\?'cleared':'waiting'\);/);
  assert.doesNotMatch(view,/stop\(\);setEmpty\('cleared'\);/);
 });
+// macrevc-1486-1: native's close sends the clear and the hidden state in either order; the page relabels a 'cleared' line to
+// 'waiting' on every hide or show, so both orders reopen waiting. Behaviour: browser/b9-owner-82-close-order.spec.mjs.
+test('a hide or show turns a cleared line into waiting, whatever order the close messages came in',()=>{
+ assert.match(view,/if\(value!==pageShown\)\{pageShown=value;painted=false;(?:\/\*[^*]*\*\/)?if\(root\.dataset\.engineWait==='cleared'\)\{root\.dataset\.engineWait='waiting';frame\.engine\.replaceChildren\(waitLine\('waiting'\)\);\}armWait\(\);\}/);
+});
