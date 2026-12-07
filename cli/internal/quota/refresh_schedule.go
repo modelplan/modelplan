@@ -139,6 +139,12 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		}
 	case "zai":
 		next = laterRefreshTime(next, loadZaiConfigState(p.Cache).NextAt)
+		// b8-owner-61 (macrevb-1413-1): a moved ZCode route generation (a reseal, a provider-file
+		// rewrite) is read at the one-minute floor, not behind the old deadlines; the dispatcher
+		// admits it the same way (refreshNativeSelected, zcodeGenerationRetryDue).
+		if at, ok := zcodeGenerationRetryAt(p); ok {
+			next = at
+		}
 	}
 	plan.At = laterRefreshTime(now, next)
 	if p.Cache == "" {

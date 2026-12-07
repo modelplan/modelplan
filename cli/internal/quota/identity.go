@@ -237,7 +237,7 @@ func ZCodeSubscription(cache string, admission consent.Admission, now time.Time)
 	s := loadZaiConfigState(cache)
 	generation := readerGenerationID(g.Generation)
 	if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
-		!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > nativeKeep ||
+		!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
 		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
 		return ""
 	}

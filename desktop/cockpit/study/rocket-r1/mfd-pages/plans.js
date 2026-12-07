@@ -20,9 +20,15 @@ const lvOf = (w, ui, fresh) => levelOf(w.remaining, ui.redAt, {fresh, runOutBefo
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
 const qbar = (r, lv, colour) => { const f = lv === 'none' ? null : fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
 
+const subscriptionMarks = {cursor: 'cursor.svg', copilot: 'copilot.svg', opencode: 'opencode.svg'};
 // Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
-export const glyph = (a, white = false) => (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(a.logo)) ? `<img class="mg orig" src="assets/brands/${esc(a.logo)}" alt="">`
-  : `<i class="mg" style="--v:${white ? 'var(--lcd-ink)' : a.colour};-webkit-mask-image:url('assets/brands/${esc(a.logo)}');mask-image:url('assets/brands/${esc(a.logo)}')"></i>`;
+export function glyph(a, white = false) {
+  const logo = a.logo || (Object.hasOwn(subscriptionMarks, a.vendor) ? subscriptionMarks[a.vendor] : '');
+  if (!logo) return '';
+  return (a.colourLogo || ['nozzle-p1/zai-white.svg', 'zhipu.svg'].includes(logo))
+    ? `<img class="mg orig" src="assets/brands/${esc(logo)}" alt="">`
+    : `<i class="mg" style="--v:${white ? 'var(--lcd-ink)' : a.colour};-webkit-mask-image:url('assets/brands/${esc(logo)}');mask-image:url('assets/brands/${esc(logo)}')"></i>`;
+}
 
 function header(a, ui) {
   // D535 / b8-owner-45: line 1 = mark, name, plan link; line 2 = "{plan} · {n} 分钟前更新" (the plan is dropped when the name already says it).

@@ -537,3 +537,13 @@ test('macrevb-1290-1 late negotiation: looks before the first news message are r
   assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until}]}),source),true);
   assert.equal(looks().length,1);
 });
+test('b8-owner-63: the shell carries an optional boolean busy to the view; anything else is refused',()=>{
+  const seen=[];const f=fixture();f.bridge.view.shell=v=>seen.push(v);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:true}),source),true);
+  assert.equal(seen.at(-1)?.busy,true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:false}),source),true);
+  assert.equal(seen.at(-1)?.busy,false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
+  assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
+});

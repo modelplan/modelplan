@@ -965,6 +965,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.title = "ModelPlan"
     panel.isReleasedWhenClosed = false
     panel.delegate = self
+    // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
+    panel.onHideRequest = { [weak self] in self?.requestClose() }
     let root = NSView(frame: .zero)
     root.addSubview(view)
     let drag = CockpitTitleDrag(frame: .zero)
@@ -1831,6 +1833,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // Settings "Cockpit size" applies live to an open cockpit; the relayout publishes the appearance.
     if resized, window != nil { applyLayout() } else { publishAppearance() }
   }
+  /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
+  public private(set) var engineBusy = false
+  public func setEngineBusy(_ value: Bool) {
+    guard value != engineBusy else { return }
+    engineBusy = value
+    CockpitFailureLog.record("engine-busy=\(value)")
+    guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
+    do {
+      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+    } catch { degrade("shell", error: error) }
+  }
   private var memberRefreshActive = false
   public func updateMemberRefreshInFlight(_ value: Bool) {
     guard value != memberRefreshActive else { return }
@@ -1843,10 +1856,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var currentShell: CockpitShellState? {
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy)
     }
     #endif
-    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive)
+    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2918,6 +2931,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// cockpit: AppKit's constraint otherwise pulled the open-sized window down under the menu bar, so the body moved by
   /// up to the porthole band and the remembered origin (and the reopen) came back lower than where it was put.
   var pendingTopDrop: CGFloat = 0
+  /// D510 (2026-11-30): the window has no minimize button (borderless, never .miniaturizable). Command-M and
+  /// performMiniaturize hide it through the controller's close path, exactly like the close control; it is never
+  /// miniaturized and never goes to the Dock.
+  var onHideRequest: (() -> Void)?
+  override func performMiniaturize(_ sender: Any?) { onHideRequest?() }
+  override func miniaturize(_ sender: Any?) { onHideRequest?() }
+  override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    item.action == #selector(NSWindow.performMiniaturize(_:)) ? onHideRequest != nil : super.validateUserInterfaceItem(item)
+  }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+       event.charactersIgnoringModifiers?.lowercased() == "m", onHideRequest != nil {
+      onHideRequest?(); return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
   /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull
   /// (not the flame margin) is what reaches the screen's bottom edge.
   var bottomOverhang: CGFloat = 0
