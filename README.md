@@ -25,8 +25,8 @@ A quota cockpit for Claude Code, Codex, Gemini CLI, Cursor, ZCode and more, buil
 
 ModelPlan lives in your menu bar. Click the icon and the **cockpit** opens: one engine per subscription, one fader per model.
 
-- **Every quota in one table.** Each subscription gets a column with its 5-hour, weekly and extra limits side by side (scoped windows such as MCP or Opus are named), each with its reset countdown. It stays quiet while you have enough, and turns red only when a window may run out before it resets. A glowing nozzle shows which tool is working right now.
-- **The quota widget on your screen edge.** A row of rings, one per subscription, docks beside your work, so you see your quota without opening anything. Point at a ring and it magnifies; click it for a card with every window and its reset time. Drag the widget to the left, right or bottom edge and it snaps there; pick size S, M or L, or let it fold into a thin sliver that still shows a used-up plan in red.
+- **Every quota in one table (the engine table).** Each subscription gets a column with its 5-hour, weekly and extra limits side by side (scoped windows such as MCP or Opus are named), each with its reset countdown. It stays quiet while you have enough, and turns red only when a window may run out before it resets. A glowing nozzle shows which tool is working right now.
+- **The Quota Widget on your screen edge.** A row of rings, one per subscription, docks beside your work, so you see your quota without opening anything. Point at a ring and it magnifies; click it for a card with every window and its reset time. Drag the widget to the left, right or bottom edge and it snaps there; pick size S, M or L, or let it fold into a thin sliver that still shows a used-up plan in red.
 - **Alerts you can trust.** The alert lamp flashes when a window is about to run out, when a vendor announces or confirms a quota reset, or when a reserve expires. Press it for the list.
 - **Connects to the tools you already use.** It detects Codex, Claude Code, Gemini CLI, Cursor, ZCode and more on your Mac, and reads each one only after you allow it.
 
@@ -34,9 +34,9 @@ ModelPlan lives in your menu bar. Click the icon and the **cockpit** opens: one 
 
 ## Only in ModelPlan
 
-### Try an effort before you switch
+### Try an effort before you commit
 
-Each fader is a model you use, with its ★ recommended effort engraved beside it. Push a fader one step and the screen shows what that step adds in ability and multiplies in cost and time. It is a local comparison: your running session is never changed. Press the model's name for its effort page, every effort side by side, Fast included.
+Each fader is a model you use, with its ★ recommended effort engraved beside it. Push a fader one step and the main screen shows what that step adds in ability and multiplies in cost and time. It is a local comparison: your running session is never changed. Press the model's name for its effort page, every effort side by side, Fast included.
 
 <!-- GIF 3 (after test build 10): push a fader one detent, the screen updates ± ability, × cost, × time; press the name strip, the effort page opens -->
 <img src="docs/assets/effort-en.webp" alt="Effort console: ability, cost and task time at every effort, with Fast" width="100%">
@@ -56,7 +56,7 @@ A 7-day calendar for every subscription: 5-hour, weekly and monthly resets, peak
 
 ### Where your usage went
 
-The big screen keeps the rest: usage and cost for today, 7 or 30 days, as bars or an hour-by-day heatmap; the models you use and their share; and a breakdown by project and session.
+The main screen keeps the rest: usage and cost for today, 7 or 30 days, as bars or an hour-by-day heatmap; the models you use and their share (Models page); and a breakdown by project and session.
 
 ## Without the app
 
