@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -393,6 +394,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		readerCtx := productionReaderContext(ctx, p, x.Provider)
+		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
+		// the request. keyCtx binds the same fence to every outgoing key request (the read transport asks
+		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
+		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
+		fence := state.Fence()
+		keyCtx := readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(fence) })
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var hasManual bool
@@ -400,7 +407,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 		} else {
-			key = os.Getenv(x.KeyEnv)
+			if x.Provider != "opencodego" {
+				// PRIV-05 (D529): OpenCode Go resolves its permitted source first and loads only that
+				// source's key; a store-only grant never loads the configured key variable.
+				key = os.Getenv(x.KeyEnv)
+			}
 			mk, pasted, manualErr := loadManualKeyChecked(p.Cache, x.Provider)
 			hasManual = pasted
 			if manualErr != nil {
@@ -418,7 +429,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else if hasManual {
 				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
 				// the only one used; it goes only to the compiled official host of its region.
-				e, key = fetchManualKey(ctx, nativeClient, x.Provider, mk, now), mk.Key
+				e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, mk, now), mk.Key
 			} else if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
@@ -429,11 +440,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 					// D529: with its own consent, the key OpenCode saved in its store, held in memory for this one
 					// pinned request; the scope is checked live before the read and before the dispatch. It is not
 					// kept: the reference below is a keyed hash, as for a detected key.
-					e, key = fetchOpenCodeGoFromStore(ctx, nativeClient, state.Fence(), x.Region, now)
+					e, key = fetchOpenCodeGoFromStore(keyCtx, nativeClient, fence, x.Region, now)
 					stampScope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 				case openCodeGoFromEnv:
 					// D230: the configured key variable (OPENCODE_API_KEY by default) under the key scope.
-					e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+					key = os.Getenv(x.KeyEnv)
+					e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 					stampScope = consent.ScopeOpenCodeGoAccountUsageAPIKey
 				default:
 					key = ""
@@ -442,7 +454,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else {
 				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
-				e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
