@@ -461,6 +461,85 @@ class Notarization(unittest.TestCase):
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
+class UpdaterBuild(unittest.TestCase):
+    """D531 + D594: an updater build (Sparkle compiled in, feed and key in Info.plist) signs and notarizes only with the
+    exact update configuration, and Sparkle's nested code is signed before the framework (Sparkle code-signing docs)."""
+    FEED = 'https://updates.modelplan.ai/macos/appcast.xml'
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        self.key = base64.b64encode(bytes(range(32))).decode()
+        self.key_file = self.root / 'sparkle-public-key.txt'; self.key_file.write_text(self.key + '\n')
+        sparkle = self.app / 'Contents/Frameworks/Sparkle.framework'
+        version = sparkle / 'Versions/B'
+        (version / 'Updater.app/Contents/MacOS').mkdir(parents=True)
+        (version / 'Sparkle').write_bytes(MACHO + b'CODE:sparkle|SIG:adhoc')
+        (version / 'Autoupdate').write_bytes(MACHO + b'CODE:autoupdate|SIG:adhoc')
+        (version / 'Updater.app/Contents/MacOS/Updater').write_bytes(MACHO + b'CODE:updater|SIG:adhoc')
+        (sparkle / 'Versions/Current').symlink_to('B')
+        (sparkle / 'Sparkle').symlink_to('Versions/Current/Sparkle')
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        info.update(SUFeedURL=self.FEED, SUPublicEDKey=self.key, CFBundleShortVersionString='1.0.0', CFBundleVersion='4321')
+        info_path.write_bytes(plistlib.dumps(info))
+        self.output = self.root / 'signed-artifact'
+
+    def update(self):
+        return devid.update_configuration(self.FEED, key_file=self.key_file)
+
+    def sign(self, mac, update):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        return devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=update)
+
+    def test_sparkle_is_signed_inside_out_and_the_receipt_names_the_feed(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac, self.update())
+        self.assertEqual(record['updateFeedURL'], self.FEED)
+        version = self.app / 'Contents/Frameworks/Sparkle.framework/Versions/B'
+        order = mac.signed
+        for inner in (version / 'Autoupdate', version / 'Updater.app', version / 'Sparkle'):
+            self.assertLess(order.index(inner), order.index(self.app / 'Contents/Frameworks/Sparkle.framework'), inner)
+        self.assertLess(order.index(version / 'Updater.app/Contents/MacOS/Updater'), order.index(version / 'Updater.app'))
+        self.assertEqual(order[-1], self.app)
+        self.assertFalse(any(path.is_symlink() for path in order))
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update())
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertIs(receipt['updateCandidate'], True)
+        self.assertEqual(receipt['updateFeedURL'], self.FEED)
+        self.assertEqual((receipt['version'], receipt['build']), ('1.0.0', '4321'))
+
+    def test_sparkle_without_the_update_configuration_is_refused_before_any_signature(self):
+        mac = FakeMac(self.app)
+        with self.assertRaisesRegex(devid.StageError, 'Sparkle|feed'):
+            self.sign(mac, None)
+        self.assertEqual(mac.signed, [])
+
+    def test_another_feed_or_key_is_refused_before_any_signature(self):
+        other_key = self.root / 'other-key.txt'; other_key.write_text(base64.b64encode(bytes(32)).decode())
+        for update in (('https://evil.example/appcast.xml', self.key), devid.update_configuration(self.FEED, key_file=other_key)):
+            with self.subTest(update=update[0]):
+                mac = FakeMac(self.app)
+                with self.assertRaises(devid.StageError):
+                    self.sign(mac, update)
+                self.assertEqual(mac.signed, [])
+
+    def test_notarizing_with_another_update_configuration_is_refused(self):
+        mac = FakeMac(self.app); self.sign(mac, self.update())
+        with self.assertRaisesRegex(devid.StageError, 'update configuration'):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=None)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
+
+    def test_missing_or_linked_public_key_file_is_refused(self):
+        with self.assertRaises(devid.StageError):
+            devid.update_configuration(self.FEED, key_file=self.root / 'absent.txt')
+        link = self.root / 'linked-key.txt'; link.symlink_to(self.key_file)
+        with self.assertRaises(devid.StageError):
+            devid.update_configuration(self.FEED, key_file=link)
+        self.assertIsNone(devid.update_configuration(None))
+
+
 class WorkflowShape(unittest.TestCase):
     """Text checks of the release workflow (no YAML parser on the macOS runner)."""
     @classmethod
@@ -484,16 +563,23 @@ class WorkflowShape(unittest.TestCase):
         for event in ('pull_request', 'merge_group', 'workflow_call', 'push:', 'schedule', 'workflow_run'):
             self.assertNotIn(event, on)
 
-    def test_secrets_only_in_the_protected_signing_job(self):
+    def test_secrets_only_in_the_two_protected_jobs(self):
         jobs = self.jobs()
         holders = [name for name, text in jobs.items() if 'secrets.' in text]
-        self.assertEqual(holders, ['sign'])
+        self.assertEqual(holders, ['sign', 'feed'])
         self.assertIn('\n    environment: macos-release\n', '\n' + jobs['sign'] + '\n')
+        self.assertIn('\n    environment: macos-update\n', '\n' + jobs['feed'] + '\n')
         for name, text in jobs.items():
-            if name != 'sign':
+            if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
-        named = set(re.findall(r'secrets\.([A-Z0-9_]+)', self.workflow))
-        self.assertEqual(named, set(devid.ALL_SECRETS))
+        # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])),
+                         {'SPARKLE_ED25519_PRIVATE_KEY', 'R2_UPDATES_ACCOUNT_ID', 'R2_UPDATES_ACCESS_KEY_ID', 'R2_UPDATES_SECRET_ACCESS_KEY'})
+        self.assertIn('needs: [build, sign]', jobs['feed'])
+        self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
+        self.assertIn('if: ${{ inputs.publish }}', jobs['feed'])
+        self.assertIn('--draft', jobs['feed'])
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)

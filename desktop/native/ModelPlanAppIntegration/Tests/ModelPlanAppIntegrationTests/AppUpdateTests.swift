@@ -44,6 +44,16 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)
     }
 
+    /// D532 option B: the gear lamp lights for a found update, clears on "no update" (or a skipped version) and a
+    /// channel change, and a failed check keeps whatever it showed.
+    func testUpdateLampFollowsTheUpdater() {
+        XCTAssertTrue(AppUpdateLamp.lit(after: .available, wasLit: false))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .current, wasLit: true))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .notChecked, wasLit: true))
+        XCTAssertTrue(AppUpdateLamp.lit(after: .failed, wasLit: true))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .failed, wasLit: false))
+    }
+
     @MainActor func testDefaultBuildHasNoUpdater() {
         // The test bundle carries no SUFeedURL, and without MODELPLAN_SPARKLE no updater is compiled in.
         XCTAssertNil(AppUpdateServiceFactory.make(bundle: Bundle(for: AppUpdateTests.self)))

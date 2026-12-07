@@ -70,8 +70,33 @@ workflow that names that environment. `developer_id.py` runs four steps:
 
 Secret values are read from step environments only, never passed to child processes'
 environments, and redacted from tool output; `security` output is never shown. The
-workflow publishes nothing: it uploads a 14-day CI artifact. Publication and Sparkle
-(#1393) are separate.
+workflow itself publishes nothing from these jobs: it uploads a 14-day CI artifact.
+
+### Updater path (D531, build 11 onward)
+
+With the `updater` input (default on), the `build` job packages with
+`MODELPLAN_SPARKLE=1`, the version from the `version` input, the build number
+`git rev-list --count HEAD` and the feed fixed in the workflow
+(`https://updates.modelplan.ai/macos/appcast.xml`). `developer_id.py sign` and
+`notarize` then take `--update-feed-url`, check the bundle against exactly that feed
+and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
+`Autoupdate`, `Updater.app` and framework before the app. The receipt records
+`updateCandidate: true` and the feed.
+
+The `feed` job is the only job bound to the `macos-update` environment (owner
+approval, `main` and `macos-v*` only). It never sees a Developer ID or notary key,
+and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
+It runs `update_publish.py receipt` (the stapled archive of this version, build and
+feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle
+2.9.6's `sign_update` by pinned URL and SHA-256, signs the archive with
+`SPARKLE_ED25519_PRIVATE_KEY` (stdin only, checked against the app's own public
+key) into the one appcast (`update_feed.py`), and leaves a draft GitHub release
+with the archive, `appcast.xml`, `SHA256SUMS` and the receipt. With the `publish`
+input it then runs `update_publish.py upload`: archive first, appcast last, to the
+`modelplan-updates` R2 bucket through its S3 API (`R2_UPDATES_ACCOUNT_ID`,
+`R2_UPDATES_ACCESS_KEY_ID`, `R2_UPDATES_SECRET_ACCESS_KEY`, handed to curl on
+stdin), never replacing an existing archive, and reads both back from
+`updates.modelplan.ai`.
 
 ### Credential helper re-pin
 

@@ -102,27 +102,34 @@ class UpdateFeedTests(unittest.TestCase):
 
 
 class UpdateWorkflowShapeTests(unittest.TestCase):
-    """D531: the update workflow stays off by default and keeps the key in one approved job."""
+    """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
     def setUp(self):
-        self.text = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-update.yml').read_text()
-        self.build, self.sign = self.text.split('\n  sign:\n', 1)
+        root = Path(__file__).resolve().parents[4]
+        self.assertFalse((root / '.github/workflows/macos-update.yml').exists(), 'one release workflow signs and feeds')
+        self.text = (root / '.github/workflows/macos-release.yml').read_text()
+        self.before, self.feed = self.text.split('\n  feed:\n', 1)
 
-    def test_manual_main_only_behind_a_repository_switch(self):
+    def test_manual_only_and_the_feed_is_fixed_in_the_repository(self):
         self.assertIn('workflow_dispatch:', self.text)
         for trigger in ('\n  push:', '\n  pull_request', '\n  schedule:', 'merge_group'):
             self.assertNotIn(trigger, self.text)
-        self.assertIn("vars.MODELPLAN_UPDATES_ENABLED == 'true'", self.build)
-        self.assertIn("github.ref == 'refs/heads/main'", self.build)
+        self.assertIn('MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml\n', self.text)
+        self.assertNotIn('vars.MODELPLAN_UPDATE', self.text)
 
-    def test_only_the_approved_sign_job_reads_the_key(self):
-        self.assertNotIn('secrets.', self.build)
-        self.assertNotIn('contents: write', self.build)
-        self.assertIn('environment: macos-update', self.sign)
-        self.assertEqual(self.text.count('secrets.'), 1)
-        self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.sign)
+    def test_only_the_approved_feed_job_reads_the_key_and_only_after_notarization(self):
+        self.assertNotIn('SPARKLE_ED25519_PRIVATE_KEY', self.before)
+        self.assertIn('environment: macos-update', self.feed)
+        self.assertIn('needs: [build, sign]', self.feed)
+        self.assertEqual(self.text.count('secrets.SPARKLE_ED25519_PRIVATE_KEY'), 1)
+        self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.feed)
+        self.assertIn('name: modelplan-macos-developer-id', self.feed)
+        self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
 
-    def test_publishes_nothing_but_a_draft(self):
-        self.assertIn('--draft', self.sign)
+    def test_draft_first_and_upload_only_on_request(self):
+        self.assertIn('--draft', self.feed)
+        self.assertLess(self.feed.index('--draft'), self.feed.index('update_publish.py upload'))
+        upload = self.feed[self.feed.index('Upload to the update host'):]
+        self.assertIn('if: ${{ inputs.publish }}', upload.split('run:')[0])
         for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
             self.assertNotIn(publisher, self.text)
 

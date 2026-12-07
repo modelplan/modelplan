@@ -1492,12 +1492,17 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
-test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
+test("D594/D531: only the sign and feed jobs of macos-release.yml name the release environments or a secret", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   assert.deepEqual(workflowProblems(real, MACOS_RELEASE_PATH), []);
   const borrowed = "on: pull_request\njobs:\n  steal:\n    runs-on: macos-latest\n    environment: macos-release\n";
-  assert.ok(workflowProblems(borrowed, ".github/workflows/other.yml").includes("only macos-release.yml may use the macos-release environment"));
+  assert.ok(workflowProblems(borrowed, ".github/workflows/other.yml").includes("only macos-release.yml may use the macos-release or macos-update environment"));
+  assert.ok(workflowProblems(borrowed.replace("macos-release", "macos-update"), ".github/workflows/other.yml").length > 0);
+  // The two jobs never hold each other's keys.
+  assert.ok(macosReleaseProblems(real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"), MACOS_RELEASE_PATH).length > 0);
+  assert.ok(macosReleaseProblems(real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"), MACOS_RELEASE_PATH).length > 0);
+  assert.ok(macosReleaseProblems(real.replace("    environment: macos-update\n", ""), MACOS_RELEASE_PATH).length > 0);
   const objectForm = "jobs:\n  steal:\n    environment:\n      name: \"macos-release\"\n";
   assert.ok(macosReleaseProblems(objectForm, ".github/workflows/other.yml").length > 0);
   assert.ok(macosReleaseProblems(real.replace("on:\n  workflow_dispatch:", "on:\n  workflow_dispatch:\n  pull_request:"), MACOS_RELEASE_PATH).length > 0);

@@ -1038,9 +1038,11 @@ struct StatusNoticePresentation {
         }
     }
     var hasReadings: Bool { composition.provider.dockContent.dockRows.contains { !$0.accounts.isEmpty } }
-    /// D531: the updater's outcome reaches Settings > About (and, once D532 is approved, the update lamp).
+    /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
     private func observeUpdate(_ state: SettingsUpdateState, version: String?) {
         guard !terminating else { return }
+        let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
+        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
         guard context.updateState != state || context.availableUpdateVersion != version else { return }
         context.updateState = state; context.availableUpdateVersion = version

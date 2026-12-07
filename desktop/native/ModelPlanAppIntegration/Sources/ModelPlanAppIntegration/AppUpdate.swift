@@ -66,6 +66,19 @@ public enum AppUpdateOutcome: Equatable, Sendable {
     }
 }
 
+/// D532 option B: the gear's blue update lamp follows the updater. It lights for a found update, goes out when the
+/// check says there is none (also after "Skip this version") or the channel changed, and a failed check leaves it as it
+/// was: a version already found is still waiting when one later check cannot reach the feed.
+public enum AppUpdateLamp {
+    public static func lit(after state: SettingsUpdateState, wasLit: Bool) -> Bool {
+        switch state {
+        case .available: return true
+        case .failed: return wasLit
+        default: return false
+        }
+    }
+}
+
 public enum AppUpdateServiceFactory {
     /// nil unless this build has the updater compiled in and the bundle carries a valid configuration.
     @MainActor public static func make(bundle: Bundle) -> (any AppUpdateServing)? {
@@ -164,8 +177,16 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
         MainActor.assumeIsolated { owner?.observe(outcome) }
     }
 
+    /// "Skip this version" in Sparkle's window: that version is no longer offered, so the row and the lamp clear.
+    nonisolated func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+                             state: SPUUserUpdateState) {
+        guard choice == .skip else { return }
+        MainActor.assumeIsolated { owner?.observe(.noUpdate) }
+    }
+
     // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.
-    // The About row shows the version; the update lamp (D532) will be the visible reminder once approved.
+    // The About row shows the version and the gear's blue lamp (D532 option B) is the visible reminder; pressing it
+    // opens About, whose "Check for updates" shows Sparkle's own window.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
     nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,

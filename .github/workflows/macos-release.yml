@@ -6,8 +6,40 @@ name: macOS release signing
 # (macos-distribution.yml) is unchanged. Ported from CodexBar's release.yml (validate/build, then sign with an ephemeral
 # keychain removed in an always() step) and Sparkle's code-signing notes (inside-out, never --deep). Actions are pinned by
 # commit SHA because the sign job's runner later holds the Developer ID key.
+#
+# D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
+# feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
+# approval again), signs the stapled archive with the Sparkle EdDSA key, merges it into the one appcast (stable + beta)
+# and leaves a draft GitHub release. With publish it then uploads archive first, appcast last, to the R2 update host
+# and checks the served bytes. The Developer ID job never sees the EdDSA or R2 keys, and the feed job never sees the
+# Developer ID or notary keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Display version: x.y.z, or x.y.z-beta.N for the beta channel"
+        required: true
+      channel:
+        description: "Update channel for this build"
+        type: choice
+        options: [beta, stable]
+        default: beta
+      updater:
+        description: "Sparkle updater build: compile it in, then sign the archive into the feed"
+        type: boolean
+        default: true
+      bootstrap:
+        description: "First feed publication only: no appcast exists on the update host yet"
+        type: boolean
+        default: false
+      publish:
+        description: "Upload archive and appcast to the update host after the draft release (needs the R2 settings)"
+        type: boolean
+        default: false
+env:
+  # Fixed at build time inside every updater app; change only in a reviewed PR (Codex update-host request, 2026-12-07).
+  MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml
+  MODELPLAN_UPDATE_DOWNLOAD_BASE: https://updates.modelplan.ai/macos
 permissions:
   contents: read
 concurrency:
@@ -24,12 +56,36 @@ jobs:
     timeout-minutes: 30
     outputs:
       archive_sha256: ${{ steps.archive.outputs.sha256 }}
+      build_number: ${{ steps.version.outputs.build }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check the version, channel and release notes
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          UPDATER: ${{ inputs.updater }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-beta.N"; exit 1; }
+          case "$VERSION" in *-beta.*|*-rc.*) [ "$CHANNEL" = beta ] || { echo "::error::a pre-release version goes to the beta channel"; exit 1; } ;; esac
+          case "$GITHUB_REF" in refs/tags/macos-v*) [ "$GITHUB_REF" = "refs/tags/macos-v$VERSION" ] || { echo "::error::the tag must be macos-v$VERSION"; exit 1; } ;; esac
+          if [ "$UPDATER" = true ]; then
+            for lang in en zh; do
+              test -s "desktop/native/update/notes/$VERSION.$lang.md" || { echo "::error::missing desktop/native/update/notes/$VERSION.$lang.md"; exit 1; }
+            done
+            test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::publish needs an updater build"; exit 1
+          fi
+          # Monotonic on main, so every published build number is higher than the last (the feed check enforces it too).
+          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - name: A release tag must name a commit already on main
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -75,6 +131,9 @@ jobs:
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
+          MODELPLAN_SPARKLE: ${{ inputs.updater && '1' || '0' }}
+          MODELPLAN_APP_VERSION: ${{ inputs.version }}
+          MODELPLAN_APP_BUILD: ${{ steps.version.outputs.build }}
         run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
@@ -157,14 +216,22 @@ jobs:
       - name: Sign nested code and the app with Developer ID
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app"
+          UPDATER: ${{ inputs.updater }}
+        run: |
+          set -euo pipefail
+          update=(); [ "$UPDATER" = true ] && update=(--update-feed-url "$MODELPLAN_UPDATE_FEED_URL")
+          python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app" "${update[@]}"
       - name: Notarize, staple and verify
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact"
+          UPDATER: ${{ inputs.updater }}
+        run: |
+          set -euo pipefail
+          update=(); [ "$UPDATER" = true ] && update=(--update-feed-url "$MODELPLAN_UPDATE_FEED_URL")
+          python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" "${update[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: modelplan-macos-developer-id
@@ -174,3 +241,105 @@ jobs:
       - name: Delete the temporary keychain
         if: always()
         run: python3 desktop/native/tools/distribution/developer_id.py cleanup
+
+  feed:
+    needs: [build, sign]
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/macos-v')) && inputs.updater }}
+    # The only job that reads the Sparkle EdDSA key (and, with publish, the R2 upload key); its environment requires the
+    # owner's approval and allows main and macos-v* only. It receives the stapled archive, never a Developer ID secret.
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    environment: macos-update
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/native/tools/distribution
+            desktop/native/update
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: modelplan-macos-developer-id
+          path: ${{ runner.temp }}/signed-artifact
+      - name: Check the notarized archive and name it for the feed
+        id: archive
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 desktop/native/tools/distribution/update_publish.py receipt --artifact "$RUNNER_TEMP/signed-artifact" \
+            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --output "$RUNNER_TEMP/update-artifact" \
+            --github-output "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/app"
+          ditto -x -k "$RUNNER_TEMP/update-artifact/$(cat "$RUNNER_TEMP/update-artifact/ARCHIVE")" "$RUNNER_TEMP/app"
+      - name: Fetch Sparkle's sign_update (pinned release and SHA-256)
+        env:
+          # Sparkle 2.9.6, the version Package.swift compiles in; the digest is the one GitHub records for the asset.
+          SPARKLE_TOOLS_URL: https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
+          SPARKLE_TOOLS_SHA256: 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192
+        run: python3 desktop/native/tools/distribution/release.py fetch-sparkle --output "$RUNNER_TEMP/sparkle-tools"
+      - name: Read the published feed
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          set -euo pipefail
+          if [ "$BOOTSTRAP" = true ]; then
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$MODELPLAN_UPDATE_FEED_URL")
+            [ "$code" = 404 ] || { echo "::error::bootstrap needs a feed that does not exist yet (got HTTP $code)"; exit 1; }
+          else
+            curl -fsSL --proto '=https' --max-filesize 4194304 -H 'Cache-Control: no-cache' "$MODELPLAN_UPDATE_FEED_URL" -o "$RUNNER_TEMP/previous-appcast.xml"
+          fi
+      - name: Sign the archive with the Sparkle key and add it to the feed
+        env:
+          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+        run: |
+          set -euo pipefail
+          [ -n "$SPARKLE_ED25519_PRIVATE_KEY" ] || { echo "::error::SPARKLE_ED25519_PRIVATE_KEY is not set in the macos-update environment"; exit 1; }
+          previous=(--previous "$RUNNER_TEMP/previous-appcast.xml")
+          [ "$BOOTSTRAP" = true ] && previous=(--bootstrap)
+          python3 desktop/native/tools/distribution/update_feed.py sign \
+            --app "$RUNNER_TEMP/app/ModelPlan.app" --archive "$RUNNER_TEMP/update-artifact/$ARCHIVE" \
+            --archive-url "$MODELPLAN_UPDATE_DOWNLOAD_BASE/$ARCHIVE" --tool "$RUNNER_TEMP/sparkle-tools/sign_update" \
+            --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" "${previous[@]}" \
+            --notes-en "desktop/native/update/notes/$VERSION.en.md" --notes-zh "desktop/native/update/notes/$VERSION.zh.md" \
+            --output "$RUNNER_TEMP/update-artifact/appcast.xml"
+          rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
+          (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast.xml > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modelplan-macos-update-signed
+          path: ${{ runner.temp }}/update-artifact/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Leave a draft release (archive of every build, mirror for the previous version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/update-artifact"
+          gh release create "macos-v$VERSION" "$ARCHIVE" appcast.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
+            --draft --target "$GITHUB_SHA" --title "ModelPlan $VERSION for macOS ($CHANNEL)" \
+            --notes-file "$GITHUB_WORKSPACE/desktop/native/update/notes/$VERSION.en.md"
+      - name: Upload to the update host (archive first, appcast last) and check what it serves
+        if: ${{ inputs.publish }}
+        env:
+          R2_UPDATES_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}
+          R2_UPDATES_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
+          R2_UPDATES_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py upload --dir "$RUNNER_TEMP/update-artifact" \
+            --archive "$ARCHIVE" --feed "$MODELPLAN_UPDATE_FEED_URL" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE"

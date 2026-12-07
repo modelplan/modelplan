@@ -671,23 +671,31 @@ export function reviewLabelProblems(text) {
   return problems;
 }
 
-// D594: the macos-release environment holds the Developer ID certificate and the notary key. Only the sign job of
-// macos-release.yml names it, and that workflow starts only from workflow_dispatch; no other job there names a secret.
-// The enforced boundary is the environment itself (owner as required reviewer, deployment refs main and macos-v* only).
+// D594: the macos-release environment holds the Developer ID certificate and the notary key; D531: the macos-update
+// environment holds the Sparkle EdDSA key and the R2 upload key. Only macos-release.yml names either, that workflow
+// starts only from workflow_dispatch, its sign job is the one macos-release job, its feed job the one macos-update job,
+// and no other job there names a secret. Neither job sees the other's keys. The enforced boundary is each environment
+// itself (owner as required reviewer, deployment refs main and macos-v* only).
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
-const MACOS_RELEASE_NAME = /^\s*(?:-\s*)?(?:environment|name)\s*:\s*["']?macos-release["']?\s*(?:#.*)?$/m;
+const MACOS_RELEASE_NAME = /^\s*(?:-\s*)?(?:environment|name)\s*:\s*["']?macos-(?:release|update)["']?\s*(?:#.*)?$/m;
+const UPDATE_SECRETS = new Set(["SPARKLE_ED25519_PRIVATE_KEY", "R2_UPDATES_ACCOUNT_ID", "R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"]);
 export function macosReleaseProblems(text, path = "") {
   const problems = [];
   const named = [text, decodedVariant(text)].some((t) => t.split("\n").some((l) => !/^\s*#/.test(l) && MACOS_RELEASE_NAME.test(l)));
   if (path !== MACOS_RELEASE_PATH) {
-    if (named) problems.push("only macos-release.yml may use the macos-release environment");
+    if (named) problems.push("only macos-release.yml may use the macos-release or macos-update environment");
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
   const jobs = jobBlocks(text);
-  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: macos-release$/.test(l)));
+  const envJobs = (name) => jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${name}$`).test(l)));
+  const signJobs = envJobs("macos-release"), feedJobs = envJobs("macos-update");
   const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && /\bsecrets\b/.test(l)));
-  if (envJobs.length !== 1 || holders.length !== 1 || holders[0] !== envJobs[0]) problems.push("macos-release.yml reads secrets only in its one macos-release environment job");
+  if (signJobs.length !== 1 || feedJobs.length > 1 || holders.some((j) => j !== signJobs[0] && j !== feedJobs[0]))
+    problems.push("macos-release.yml reads secrets only in its one macos-release job and its one macos-update job");
+  const secretNames = (job) => new Set((job?.lines ?? []).filter((l) => !/^\s*#/.test(l)).flatMap((l) => [...l.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1])));
+  if ([...secretNames(signJobs[0])].some((s) => UPDATE_SECRETS.has(s)) || [...secretNames(feedJobs[0])].some((s) => !UPDATE_SECRETS.has(s)))
+    problems.push("macos-release.yml keeps the update keys in the macos-update job and the Developer ID keys out of it");
   if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
   return problems;
 }
