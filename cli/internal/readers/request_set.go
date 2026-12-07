@@ -94,7 +94,8 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 			p.limit, p.stage, p.crossHost = 2, 1, true
 			p.headers = append(p.headers, "X-Device-Mid", "X-Bigmodel-Authorization", "Bigmodel-Target-Type")
 		}
-	case consent.ScopeOpenCodeGoAccountUsageAPIKey:
+	case consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore:
+		// D529: the key from OpenCode's own store goes to the same single pinned GET, nowhere else.
 		valid = host == "opencode.ai" && path == "/zen/go/v1/usage"
 	case consent.ScopeGrokAccountUsageSavedLogin:
 		// D99: the billing call, then the model list on the same host with the same headers (stage 1).
