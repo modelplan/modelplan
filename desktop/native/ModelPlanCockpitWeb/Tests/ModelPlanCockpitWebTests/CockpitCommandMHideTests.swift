@@ -73,15 +73,15 @@ import XCTest
   func testDetachedReopenKeepsItsLastPosition() throws {
     let session = CockpitShellSession()
     let page = try make(detached: true, session: session)
-    guard let screen = NSScreen.main else { throw XCTSkip("needs a display") }
-    // A remembered origin is replayed clamped into the display's visible frame, so the origin must be one the cockpit
-    // can occupy on this display (hosted runners have a short one: a fixed y of 140 was clamped to 14 by the open
-    // itself, before any hide). The visible frame's bottom edge always fits; the assertion below is unchanged.
-    let origin = CGPoint(x: screen.visibleFrame.minX + 120, y: screen.visibleFrame.minY)
-    session.remember(origin, arrangement: page.arrangement)
+    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
+    session.remember(CGPoint(x: 120, y: 140), arrangement: page.arrangement)
     let window = try open(page)
+    // Opening replays the remembered origin clamped into the display's visible frame, and a short display (hosted
+    // runners) can clamp it: the cockpit's fitted size may be taller than the room. What hiding must keep is the
+    // origin the window actually had just before the hide, whatever this display made of the request.
+    let before = window.frame.origin
     window.performMiniaturize(nil)
-    XCTAssertEqual(session.origin(for: page.arrangement), origin, "hiding forgets nothing (D204)")
+    XCTAssertEqual(session.origin(for: page.arrangement), before, "hiding forgets nothing (D204)")
   }
 }
 #endif
