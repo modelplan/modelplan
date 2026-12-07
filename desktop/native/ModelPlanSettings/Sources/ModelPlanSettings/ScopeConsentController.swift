@@ -473,11 +473,12 @@ public struct FirstRunReading: Sendable, Equatable {
     public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
         var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
         for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
-            guard let capability = SubscriptionCapabilities.capability(forScope: scope.scope) else { continue }
             let tool = scope.tool.lowercased()
-            switch scope.state {
-            case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
-            default: break
+            for capability in SubscriptionCapabilities.capabilities(forScope: scope.scope) {
+                switch scope.state {
+                case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
+                default: break
+                }
             }
         }
         return result

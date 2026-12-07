@@ -80,6 +80,25 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertNil(s.fix, "the spec's buttons are for quota; a history or session cause gets none to retry")
     }
 
+    /// AUD-08: the engine projects sessions from the tools' local_history scopes (cockpit_details.go sourceScope), so a
+    /// production scope list with no "sessions" name still provides Sessions for codex, claude, opencodego and zai.
+    func testSessionsFollowTheEnginesLocalHistoryScopesForSessionTools() {
+        for (tool, scope) in [("codex", "codex.local_history"), ("claude", "claude.local_history"),
+                              ("opencodego", "opencodego.local_history"), ("zai", "zai.local_history")] {
+            let s = status(tool, scopes: ["\(tool).runtime_usage", scope])
+            XCTAssertEqual(words(s), ["已同步", "已同步", "已同步"], tool)
+            XCTAssertEqual(s.cells[2].mark, .filled, tool)
+        }
+        // A tool the engine reads no sessions from keeps an honest "not provided".
+        XCTAssertEqual(words(status("kiro", scopes: ["kiro.local_history"]))[2], "— 不提供")
+    }
+
+    func testDeniedLocalHistoryNamesBothHistoryAndSessions() {
+        XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "codex.local_history"), [.history, .session])
+        XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "kiro.local_history"), [.history])
+        XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "codex.runtime_usage"), [])
+    }
+
     func testDeniedPermissionOnHistoryNamesThatPart() {
         let s = status("codex", scopes: ["codex.local_history"], consent: .denied)
         XCTAssertEqual(s.cells[1].word.chinese, "需要授权")
@@ -115,7 +134,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
                                                isReading: { _ in true },
                                                capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
         let capability = model.added[0].capability
-        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "— 不提供"])
+        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "已同步"])
         XCTAssertEqual(capability?.cells[1].mark, .hollow)
         XCTAssertEqual(capability?.line?.chinese, "用量记录需要授权")
     }

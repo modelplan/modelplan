@@ -104,15 +104,20 @@ public enum SubscriptionCapabilities {
         switch capability {
         case .quota: return true
         case .history: return scopes.contains { $0.hasSuffix("local_history") }
-        case .session: return scopes.contains { $0.contains("session") && !$0.contains("browser") }
+        case .session: return scopes.contains { $0.contains("session") && !$0.contains("browser") || engineSessionScopes.contains($0) }
         }
     }
 
-    /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); nil for other scopes.
-    public static func capability(forScope scope: String) -> ReaderCapability? {
-        if scope.hasSuffix("local_history") { return .history }
-        if scope.contains("session") && !scope.contains("browser") { return .session }
-        return nil
+    /// AUD-08: the scopes the engine projects the cockpit session list from (cli/cmd/modelplan/cockpit_details.go, sourceScope).
+    /// These are the tools' usage-history scopes; no scope with "session" in its name exists in production.
+    static let engineSessionScopes: Set<String> = ["codex.local_history", "claude.local_history", "opencodego.local_history", "zai.local_history"]
+
+    /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); empty for other scopes.
+    public static func capabilities(forScope scope: String) -> [ReaderCapability] {
+        var result: [ReaderCapability] = []
+        if scope.hasSuffix("local_history") { result.append(.history) }
+        if (scope.contains("session") && !scope.contains("browser")) || engineSessionScopes.contains(scope) { result.append(.session) }
+        return result
     }
 
     /// The three cells and the problem line for one added row.
