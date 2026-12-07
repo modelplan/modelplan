@@ -58,7 +58,7 @@ actor RouteClient: EngineClient { // internal: the real-page size test (OwnerTes
     func open(){
         let raw=try! state.load(.init(theme:.day,locale:.en,profile:.full),shell:.init(closed:false,attached:true,forcedClosed:false,tier:.tall))
         var value=try! JSONSerialization.jsonObject(with:Data(raw.utf8)) as! [String:Any]
-        value["appearance"]=nil;value["shell"]=nil;value["redBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil;value["type"]="ready";value["sequence"]="1"
+        value["appearance"]=nil;value["shell"]=nil;value["redBelow"] = nil; value["yellowBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil;value["type"]="ready";value["sequence"]="1"
         value["appearanceVersion"]=2;value["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try! state.accept(String(decoding:try! JSONSerialization.data(withJSONObject:value),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"));onReady?()
     }
@@ -1355,7 +1355,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let shell=CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall)
         first.verificationNoWindowShell=shell
         var ready=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(first.bridge.load(owner.appearance,shell:shell).utf8)) as? [String:Any])
-        for key in ["appearance","shell","redBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
+        for key in ["appearance","shell","redBelow","yellowBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
         ready["type"]="ready";ready["sequence"]="1";ready["appearanceVersion"]=2;ready["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try first.bridge.accept(String(decoding:JSONSerialization.data(withJSONObject:ready),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"))
         try first.verificationConfirmVisible()
@@ -1419,7 +1419,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let shell=CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall)
         page.verificationNoWindowShell=shell
         var ready=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(page.bridge.load(owner.appearance,shell:shell).utf8)) as? [String:Any])
-        for key in ["appearance","shell","redBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
+        for key in ["appearance","shell","redBelow","yellowBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
         ready["type"]="ready";ready["sequence"]="1";ready["appearanceVersion"]=2;ready["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try page.bridge.accept(String(decoding:JSONSerialization.data(withJSONObject:ready),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"))
         try page.verificationConfirmVisible()

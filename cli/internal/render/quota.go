@@ -382,7 +382,13 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			continue
 		}
 		left := math.Max(0, 100-*x.UsedPercent)
-		tone := leftColour(left, x.Pace)
+		if x.RemainingPercent != nil {
+			left = *x.RemainingPercent
+		}
+		fresh := !a.Stale && !x.Stale
+		forecast := x.RunOutForecast()
+		beforeReset := forecast != nil && forecast.RunsOutAt != nil
+		tone := quotaColour(left, fresh, beforeReset, s.QuotaRed, s.QuotaYellow)
 		pct := fmt.Sprintf("%.0f%%", left)
 		reset := ""
 		if x.ResetsInMinutes != nil && (x.Kind == "five_hour" || *x.ResetsInMinutes < 24*60) {
@@ -405,7 +411,7 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			}
 		}
 		// Only a run-out soon enough to make the window tight; a long one over a week overstates a burst.
-		if x.RunsOutInMinutes != nil && *x.RunsOutInMinutes <= quota.RunsOutTight {
+		if fresh && x.RunsOutInMinutes != nil && *x.RunsOutInMinutes <= quota.RunsOutTight {
 			f := q.RunsOutShort
 			if s.Narrow {
 				f = q.RunsOutNarrow
@@ -422,6 +428,9 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		gap, join = " ", " "
 	}
 	arrow := map[string]string{"spend": s.c(okc, "↑"), "conserve": s.c(warn, "↓"), "exhausted": s.c(warn, "✕")}[a.Headroom]
+	if a.Stale {
+		arrow = ""
+	}
 	if hint != "" {
 		arrow = hint
 	}
@@ -429,18 +438,6 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		arrow = gap + arrow
 	}
 	return strings.Join(parts, join) + arrow
-}
-
-// leftColour: green with 30% or more left, amber from 10%, red below; amber too when the pace
-// says tight while plenty is left.
-func leftColour(left float64, pace string) string {
-	switch {
-	case left < 10 || pace == "exhausted":
-		return warn
-	case left < 30 || pace == "tight":
-		return above
-	}
-	return okc
 }
 
 func (s Style) leftBar(left float64, cells int, tone string) string {
