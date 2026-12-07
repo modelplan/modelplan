@@ -80,15 +80,42 @@ jobs:
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
+      - name: "Queue scope decision: visual=true"
+        if: ${{ steps.scope.outputs.visual == 'true' }}
+        run: echo "scope decision visual=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: visual=false"
+        if: ${{ steps.scope.outputs.visual == 'false' }}
+        run: echo "scope decision visual=false - the jobs behind it skip on this group commit"
 
-  webkit:
+  # Sharded (todo webkit-long-pole): the suite ran 38 minutes on one arm runner (2026-12-06: 37.8 min of 41), the long pole of
+  # every merge group. Playwright --shard splits it by spec file across four runners (about 10 min each plus 3 of setup). The
+  # per-run checks that need one place (types, unit tests, source policy) run on shard 1; the evidence checks run on the shard
+  # whose own spec list holds the spec that writes the evidence, so every spec and every check still runs exactly once.
+  webkit-shard:
     needs: queue-scope
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
-    # The webkit suite (1048 tests on 2026-11-29) runs 34-37 minutes on the hosted arm runner, so the
-    # old 40-minute cap cancelled healthy runs (#1341 twice, others). 60 minutes leaves room for one
-    # retry round; sharding the suite is the follow-up that brings the time back down.
-    timeout-minutes: 60
+    timeout-minutes: 30
+    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires all
+    # three, so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
+    outputs:
+      ev_visual_capture: ${{ steps.visual_capture.outputs.verified }}
+      ev_callback_counts: ${{ steps.callback_counts.outputs.verified }}
+      ev_click_walk: ${{ steps.click_walk.outputs.verified }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -97,10 +124,16 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/cockpit/package-lock.json
       - run: npm ci --prefix desktop/cockpit --ignore-scripts
-      - run: npm run check --prefix desktop/cockpit
-      - run: npm test --prefix desktop/cockpit
+        timeout-minutes: 5
+      - if: ${{ matrix.shard == 1 }}
+        run: npm run check --prefix desktop/cockpit
+        timeout-minutes: 5
+      - if: ${{ matrix.shard == 1 }}
+        run: npm test --prefix desktop/cockpit
+        timeout-minutes: 10
       - name: Install the pinned headless WebKit and system font fallback
         working-directory: desktop/cockpit
+        timeout-minutes: 10
         run: |
           npx playwright install --with-deps webkit
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
@@ -110,16 +143,45 @@ jobs:
           git rev-parse HEAD > .tmp/u11/subject.txt
           node --version >> .tmp/u11/subject.txt
           node desktop/cockpit/node_modules/@playwright/test/cli.js --version >> .tmp/u11/subject.txt
-      - name: WebKit lifecycle, callback counts and visual comparisons
-        run: npm run test:webkit --prefix desktop/cockpit
-      - name: Verify walk failure evidence and replay
+          echo "shard ${{ matrix.shard }}/4" >> .tmp/u11/subject.txt
+      - name: WebKit lifecycle, callback counts and visual comparisons (shard ${{ matrix.shard }}/4)
+        timeout-minutes: 25
+        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/4
+      - name: Find the evidence specs in this shard
+        id: where
         working-directory: desktop/cockpit
+        timeout-minutes: 3
+        run: |
+          set -eu
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --list --shard=${{ matrix.shard }}/4 > .tmp/shard-list.txt
+          for spec in visual-capture cockpit click-walk; do
+            if grep -q "› \(browser/\)\?$spec\.spec\.mjs" .tmp/shard-list.txt; then echo "has_${spec//-/_}=true" >> "$GITHUB_OUTPUT"; else echo "has_${spec//-/_}=false" >> "$GITHUB_OUTPUT"; fi
+          done
+      - name: Verify the visual capture evidence
+        id: visual_capture
+        if: ${{ steps.where.outputs.has_visual_capture == 'true' }}
+        working-directory: desktop/cockpit
+        timeout-minutes: 2
         run: |
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.png
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.json
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
+      - name: Verify the callback counts evidence
+        id: callback_counts
+        if: ${{ steps.where.outputs.has_cockpit == 'true' }}
+        working-directory: desktop/cockpit
+        timeout-minutes: 2
+        run: |
           callback=$(find .tmp/test-results -name callback-counts.json -type f -print -quit)
           test -n "$callback"
           test -s "$callback"
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
+      - name: Verify walk failure evidence and replay
+        id: click_walk
+        if: ${{ steps.where.outputs.has_click_walk == 'true' }}
+        working-directory: desktop/cockpit
+        timeout-minutes: 10
+        run: |
           find .tmp/test-results -type f -print0 | sort -z | xargs -0 sha256sum > .tmp/walk-suite-evidence.sha256
           if COCKPIT_WALK_FORCE_FAILURE=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --output .tmp/walk-probe-results click-walk.spec.mjs --grep 'click walk: empty' > .tmp/walk-probe.log 2>&1; then
             cat .tmp/walk-probe.log
@@ -131,12 +193,15 @@ jobs:
           test -s ../tests/cockpit/.tmp/walk/empty-failure.json
           COCKPIT_WALK_REPLAY=../tests/cockpit/.tmp/walk/empty-failure.json npx playwright test --config ../tests/cockpit/playwright.config.mjs --output .tmp/walk-probe-results click-walk.spec.mjs
           sha256sum --check .tmp/walk-suite-evidence.sha256
-      - run: node scripts/check-source-policy.mjs
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
+      - if: ${{ matrix.shard == 1 }}
+        run: node scripts/check-source-policy.mjs
+        timeout-minutes: 5
       - name: Preserve bounded synthetic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: u11-webkit-${{ github.sha }}
+          name: u11-webkit-${{ github.sha }}-${{ matrix.shard }}
           path: |
             .tmp/u11/
             desktop/cockpit/.tmp/test-results/
@@ -145,6 +210,26 @@ jobs:
             desktop/tests/cockpit/.tmp/walk/
           include-hidden-files: true
           retention-days: 14
+
+  # The single result the merge gate and ci-ok read under the old job name: green only when every shard is green.
+  webkit:
+    needs: [queue-scope, webkit-shard]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every webkit shard passed
+        env:
+          SHARDS: ${{ needs.webkit-shard.result }}
+          VISUAL_CAPTURE: ${{ needs.webkit-shard.outputs.ev_visual_capture }}
+          CALLBACK_COUNTS: ${{ needs.webkit-shard.outputs.ev_callback_counts }}
+          CLICK_WALK: ${{ needs.webkit-shard.outputs.ev_click_walk }}
+        run: |
+          echo "webkit-shard result: $SHARDS; verified: visual capture=$VISUAL_CAPTURE callback counts=$CALLBACK_COUNTS walk replay=$CLICK_WALK"
+          [ "$SHARDS" = success ]
+          [ "$VISUAL_CAPTURE" = yes ] || { echo "::error::no shard verified the visual capture evidence"; exit 1; }
+          [ "$CALLBACK_COUNTS" = yes ] || { echo "::error::no shard verified the callback counts evidence"; exit 1; }
+          [ "$CLICK_WALK" = yes ] || { echo "::error::no shard verified the walk replay evidence"; exit 1; }
 
   # D489: full-cockpit visual check without committed baselines. Renders the four full-* scenes for the base and the
   # subject on this one runner with the same Playwright/WebKit and pixel-diffs them (desktop/tests/cockpit/visual-diff.mjs).

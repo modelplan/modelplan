@@ -332,6 +332,12 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				if selected.Backend == quota.BackendNative && selected.Blocked == "reader-consent-or-privacy" && admission.Allows(selected.Provider, consent.Local) {
 					continue
 				}
+				// b8-owner-37/38: ZCode's own sign-in is the route and waits for its permission or Keychain
+				// choice, or ZCode keeps nothing readable. "No key" is not the cause there: as a veto it hid
+				// that state behind "No GLM key found" and the key form. The source's fixed cause stands.
+				if selected.Provider == "zai" && selected.Blocked == "no-key" && quota.ZCodeSignInIsTheCause(p) {
+					continue
+				}
 				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: selected.Blocked})
 			}
 		}
@@ -551,7 +557,9 @@ func (b *SharedBackend) zcodeKeepsDetectedSource(keyEnv string) bool {
 		return false
 	}
 	fi, err := os.Lstat(quota.ZCodeProviderConfig(home))
-	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home)
+	// b8-owner-38: ZCode present without a complete sign-in layout or provider file is still ZCode's
+	// route (its row then says why nothing can be read); an absent environment key is no source.
+	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home) || quota.ZCodePresent(home)
 }
 
 func grantError(err error) error {
