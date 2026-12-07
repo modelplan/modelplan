@@ -886,6 +886,9 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
+	if ok && openCodeGoStoreSwitched(p, e) {
+		return codexbarEntry{}, false // AUD-02: another key now, so the old key's reading is withdrawn
+	}
 	return e, ok
 }
 
@@ -894,7 +897,7 @@ const readingLostReason = "reading lost: read before under the same consent, not
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
-	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false) && !openCodeGoStoreSwitched(p, e)
 }
 
 // legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the

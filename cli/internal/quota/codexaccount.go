@@ -178,7 +178,7 @@ func codexModelsSource(previous *accountSnap) *accountSnap {
 // codexCarryModels copies the last model list and its times onto a failed snapshot. A failed
 // snapshot is never shown as a reading, so the list only waits there for the next good read.
 func codexCarryModels(s, previous *accountSnap) {
-	if last := codexModelsSource(previous); last != nil {
+	if last := codexModelsSource(previous); last != nil && sameCodexAccount(last, s.SubscriptionRef) {
 		s.ReportedModels, s.ModelsAt, s.ModelsTriedAt = last.ReportedModels, last.ModelsAt, last.ModelsTriedAt
 		if s.ModelsAt == nil && last.Route == "app-server" && len(last.ReportedModels) > 0 {
 			at := last.ObservedAt
@@ -193,6 +193,9 @@ func codexCarryModels(s, previous *accountSnap) {
 // failure never fails the quota reading.
 func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve func(context.Context) string, now time.Time) {
 	last := codexModelsSource(previous)
+	if !sameCodexAccount(last, s.SubscriptionRef) {
+		last = nil // another account's list, and its refresh timers, are not this account's
+	}
 	if last != nil && last.ModelsAt != nil && now.Sub(*last.ModelsAt) < codexModelsKeep {
 		s.ReportedModels, s.ModelsAt = last.ReportedModels, last.ModelsAt
 	}
@@ -219,6 +222,26 @@ func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve 
 	if models := askCodexModelsOnly(mctx, codex); len(models) > 0 {
 		s.ReportedModels, s.ModelsAt = models, &at
 	}
+}
+
+// sameCodexAccount: snap may be carried to a reading of the account ref. Only two references that are
+// both known and different prove another account; an unknown side keeps the earlier behaviour.
+func sameCodexAccount(snap *accountSnap, ref string) bool {
+	return snap == nil || snap.SubscriptionRef == "" || ref == "" || snap.SubscriptionRef == ref
+}
+
+// codexSignedInBinding names the account in Codex's saved sign-in (CodexBar ManagedCodexAccountStore
+// binds cached data to the auth file's provider account id) as the opaque subscription reference, from
+// the file alone: no request, and the same reference the reading would get. "" when unknown.
+func codexSignedInBinding(cache string, now time.Time) string {
+	if IdentityOff() || off() {
+		return ""
+	}
+	in, _, err := readCodexSignIn(CodexHome(), now)
+	if err != nil || in == nil || in.email == "" {
+		return ""
+	}
+	return assignSubscription(cache, "codex-account", in.email, now)
 }
 
 // accountFailureRing is how many recent failures the snapshot keeps.
@@ -646,6 +669,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	// shortcut: a refresh the user asked for reads before the back-off ends (one minute after a
 	// transient failure); its own result then sets the next automatic read.
 	shortcut := false
+	binding := "" // the opaque reference of the account signed in now, "" when it cannot be told
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
@@ -665,7 +689,12 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 				}
 			}
 			wait = accountFailureWait(s)
+			// AUD-03: a failed read carries forward only what belongs to the account signed in now.
+			s.SubscriptionRef = binding
 			s.Good = retainGood(previous, now)
+			if !sameCodexAccount(s.Good, binding) {
+				s.Good = nil
+			}
 			// macrev2-1493-3: a failed read keeps the last model list and its times, so a list read
 			// within codexModelsKeep survives a failure that outlives the retained reading.
 			codexCarryModels(s, previous)
@@ -699,6 +728,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		shortcut = true
 	}
 	previous = loadCurrentAccount(cache, state)
+	binding = codexSignedInBinding(cache, now)
 	if previous == nil && loadAccount(cache) != nil {
 		// The cache belongs to a consent store that was rebuilt: its schedule is no budget for this grant (G3-36).
 		// A first read after Forget (no snapshot) keeps the shared reservation.
@@ -783,6 +813,10 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	s := snapFrom(resp, now)
 	s.Route = route
 	s.ReportedModels = resp.models
+	// AUD-03: the account binding is established before anything of the previous reading is carried.
+	if resp.identity != "" {
+		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
+	}
 	if route == "app-server" {
 		at := now.UTC()
 		s.ModelsTriedAt = &at
@@ -793,9 +827,6 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		codexModelsForOAuth(ctx, s, previous, resolve, now)
 	}
 	attachResetCardIdentities(s, resp, cache)
-	if resp.identity != "" {
-		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
-	}
 	return commit(s)
 }
 

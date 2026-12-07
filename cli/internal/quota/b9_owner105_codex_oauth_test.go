@@ -692,3 +692,79 @@ func TestCodexSavedLoginRevokeAndForgetWithdrawTheReading(t *testing.T) {
 		})
 	}
 }
+
+// codexSignedInAs is codexSignedIn for another account: the id token's e-mail claim (the subscription
+// identity) and the account id differ.
+func codexSignedInAs(t *testing.T, exp time.Time, email string) map[string]any {
+	t.Helper()
+	auth := codexSignedIn(t, exp)
+	tokens := auth["tokens"].(map[string]any)
+	tokens["id_token"] = codexTestJWT(t, map[string]any{"email": email})
+	tokens["account_id"] = "acct-" + email
+	return auth
+}
+
+// AUD-03 (auto-audit 2026-12-07; CodexBar ManagedCodexAccountStore binds cached data to the auth
+// file's providerAccountID before it is reused): after the saved sign-in switches to another account,
+// the last model list, its refresh timers and the last good quota are not carried over, on a good
+// read or on a failed one.
+func TestCodexAccountSwitchDoesNotInheritModelsOrQuota(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "a@example.com"))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	a := loadAccount(cache)
+	if a == nil || a.Status != "ok" || len(a.ReportedModels) == 0 || len(a.Windows) == 0 {
+		t.Fatalf("account A not read: %+v", a)
+	}
+	broken := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Account B reads well one hour later, inside the six-hour model gate; its runtime cannot list models.
+	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "b@example.com"))
+	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	b := loadAccount(cache)
+	if b == nil || b.Status != "ok" {
+		t.Fatalf("account B not read: %+v", b)
+	}
+	if len(b.ReportedModels) != 0 || b.ModelsAt != nil {
+		t.Fatalf("B inherited A's model list: %v", b.ReportedModels)
+	}
+	if b.SubscriptionRef == a.SubscriptionRef {
+		t.Fatal("A and B share a subscription reference")
+	}
+	// Account A signs in again and reads, then account C's usage request fails: C shows nothing of A's.
+	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "a@example.com"))
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s.Status != "ok" || len(s.ReportedModels) == 0 {
+		t.Fatalf("A not read again: %+v", s)
+	}
+	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "c@example.com"))
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(3*time.Hour))
+	c := loadAccount(cache)
+	if c == nil || c.Status == "ok" {
+		t.Fatalf("account C should have failed: %+v", c)
+	}
+	if c.Good != nil || len(c.ReportedModels) != 0 || c.ModelsAt != nil {
+		t.Fatalf("C kept A's quota or models: good=%v models=%v", c.Good != nil, c.ReportedModels)
+	}
+	// The same account failing still keeps its own last good reading.
+	srv.status = 200
+	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "c@example.com"))
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(5*time.Hour))
+	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
+		t.Fatalf("the same account lost its last good reading: %+v", s)
+	}
+}

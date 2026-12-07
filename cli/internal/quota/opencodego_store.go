@@ -247,6 +247,23 @@ func openCodeGoStoreLive(fence consent.Fence) func() bool {
 	}
 }
 
+// openCodeGoStoreSwitched (AUD-02): e is a reading taken with the key in OpenCode's store, and the store's
+// active key is now another one. The reading is bound to its key's keyed reference (never the key itself),
+// looked up and never allocated, so a key switch under the same consent does not keep showing the old
+// key's quota or subscription binding. An unreadable store proves nothing and leaves the reading; with
+// identity off no reference exists to compare. The key is read only while the store scope is admitted.
+func openCodeGoStoreSwitched(p Paths, e codexbarEntry) bool {
+	if e.Provider != "opencodego" || e.SubscriptionRef == "" || IdentityOff() || e.Admission == nil ||
+		e.Admission.Scope != consent.ScopeOpenCodeGoAccountUsageOpenCodeStore || !captureAllowed(p, e.Provider, e.Admission, false) {
+		return false
+	}
+	key := readOpenCodeGoStoredKey()
+	if key == "" {
+		return false
+	}
+	return lookupSubscription(p.Cache, nativeIdentityBasis(Selection{Provider: "opencodego"}), key) != e.SubscriptionRef
+}
+
 // readOpenCodeGoStoredKey is openCodeGoStoredKey; tests replace it to act between the key read and the dispatch.
 var readOpenCodeGoStoredKey = openCodeGoStoredKey
 

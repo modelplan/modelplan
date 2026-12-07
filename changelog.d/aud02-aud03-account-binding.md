@@ -1,0 +1,1 @@
+Codex quota no longer carries one account's model list, refresh timers or last good reading to another account after the saved sign-in changes, and an OpenCode Go reading taken with the key in OpenCode's store is withdrawn when OpenCode switches to another key, until the next read with the new key succeeds.

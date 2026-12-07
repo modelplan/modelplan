@@ -867,3 +867,46 @@ func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
 		t.Fatalf("copies left behind: %v", left)
 	}
 }
+
+// AUD-02 (auto-audit 2026-12-07): a reading taken with the key in OpenCode's store belongs to that key.
+// After OpenCode switches to another active key under the same consent the old reading is not shown
+// (neither as a current reading nor as a retained one) until a read with the new key succeeds.
+func TestD529StoreKeySwitchWithdrawsTheOldReading(t *testing.T) {
+	isolateHome(t)
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	p := nativePaths(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	openCodeSavedLogin(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	d529Grant(t, true)
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	if !hasOpenCodeGoAccount(Read(p, now)) {
+		t.Fatal("no OpenCode Go reading with the stored key")
+	}
+	dbPath := filepath.Join(openCodeGoDataDir(), "opencode.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`UPDATE credential SET value = '{"type":"key","key":"fake-opencode-key-switched"}' WHERE integration_id = 'opencode-go'`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasOpenCodeGoAccount(Read(p, now.Add(time.Minute))) {
+		t.Fatal("the previous key's reading is still shown after the key switch")
+	}
+	// The next read with the new key shows its own reading again.
+	if err := RefreshNative(context.Background(), p, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if !hasOpenCodeGoAccount(Read(p, now.Add(time.Hour))) {
+		t.Fatal("no reading after a read with the new key")
+	}
+}

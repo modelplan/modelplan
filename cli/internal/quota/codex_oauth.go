@@ -79,23 +79,36 @@ type codexSignIn struct {
 // required, as CodexBar tokenCredentials), the account id (tokens.account_id, else the JWT claim),
 // the e-mail claim for the subscription identity, and whether the token needs a refresh.
 func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
+	in, expired, err := readCodexSignIn(home, now)
+	if err != nil {
+		return nil, err
+	}
+	if expired {
+		return nil, codexHandOff{"expired"}
+	}
+	return in, nil
+}
+
+// readCodexSignIn is loadCodexSignIn that also hands back a sign-in whose token needs a refresh
+// (expired), so the account it belongs to can still be named.
+func readCodexSignIn(home string, now time.Time) (in *codexSignIn, expired bool, err error) {
 	if home == "" || !filepath.IsAbs(home) {
-		return nil, codexHandOff{"missing"}
+		return nil, false, codexHandOff{"missing"}
 	}
 	b, status := readBounded(filepath.Join(home, "auth.json"), codexAuthMaxBytes)
 	switch status {
 	case "":
 	case "missing":
-		return nil, codexHandOff{"missing"}
+		return nil, false, codexHandOff{"missing"}
 	default:
-		return nil, codexHandOff{"unreadable"}
+		return nil, false, codexHandOff{"unreadable"}
 	}
 	var f struct {
 		Tokens      map[string]any `json:"tokens"`
 		LastRefresh any            `json:"last_refresh"`
 	}
 	if json.Unmarshal(b, &f) != nil {
-		return nil, codexHandOff{"unreadable"}
+		return nil, false, codexHandOff{"unreadable"}
 	}
 	str := func(snake, camel string) string {
 		for _, k := range []string{snake, camel} {
@@ -107,18 +120,15 @@ func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
 	}
 	access, refresh := str("access_token", "accessToken"), str("refresh_token", "refreshToken")
 	if access == "" || refresh == "" {
-		return nil, codexHandOff{"no_tokens"} // an API-key-only auth.json included
+		return nil, false, codexHandOff{"no_tokens"} // an API-key-only auth.json included
 	}
 	idToken := str("id_token", "idToken")
-	in := &codexSignIn{access: access, account: str("account_id", "accountId")}
+	in = &codexSignIn{access: access, account: str("account_id", "accountId")}
 	if in.account == "" {
 		in.account = codexAccountFromJWT(idToken, access)
 	}
 	in.email = codexEmailFromJWT(idToken)
-	if codexNeedsRefresh(access, f.LastRefresh, now) {
-		return nil, codexHandOff{"expired"}
-	}
-	return in, nil
+	return in, codexNeedsRefresh(access, f.LastRefresh, now), nil
 }
 
 // codexNeedsRefresh (CodexBar needsRefresh): with an exp claim, within codexRefreshWindow of it;
