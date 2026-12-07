@@ -13,7 +13,7 @@ final class V2BridgeContractTests: XCTestCase {
     }
     func receipt(_ load: String, version: Int? = 2, capabilities: [String]? = ["appearanceUpdates", "shellState", "shellActions"]) throws -> [String: Any] {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
-        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["type"] = "ready"; object["sequence"] = "1"
+        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["yellowBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["type"] = "ready"; object["sequence"] = "1"
         object["appearanceVersion"] = version; object["capabilities"] = capabilities
         return object
     }
@@ -122,7 +122,7 @@ final class V2BridgeContractTests: XCTestCase {
         let header: Set<String> = ["version","pageId","requestId","sessionId","storeEpoch","generation","viewRevision","sequence","type"]
         let appearanceRaw = try value.setAppearance(.init(theme: .night, locale: .zhCN, profile: .full, reduceMotion: true, reduceTransparency: true, showProjectNames: false))
         let appearance = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(appearanceRaw.utf8)) as? [String: Any])
-        XCTAssertEqual(Set(appearance.keys), header.union(["theme","locale","reduceMotion","reduceTransparency","showProjectNames","redBelow","showUsedPercent","showAllModels"]))
+        XCTAssertEqual(Set(appearance.keys), header.union(["theme","locale","reduceMotion","reduceTransparency","showProjectNames","redBelow","yellowBelow","showUsedPercent","showAllModels"]))
         XCTAssertEqual(appearance["type"] as? String, "appearance")
         XCTAssertEqual(appearance["reduceTransparency"] as? Bool, true)
         XCTAssertEqual(appearance["showProjectNames"] as? Bool, false)

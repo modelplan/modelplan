@@ -273,3 +273,13 @@ func TestBoundariesOfAWindowWithoutAResetTime(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestD539EarlyWeeklyRunOut(t *testing.T) {
+	now := time.Date(2026, 12, 2, 20, 38, 0, 0, time.UTC)
+	w := forecastWindow(74, 8*time.Hour, 160*time.Hour, 0, now)
+	evalWindow(&w, now)
+	f := w.RunOutForecast()
+	if f == nil || f.Basis != "cycle-average" || f.RunsOutAt == nil || !f.RunsOutAt.After(now) || !f.RunsOutAt.Before(*w.ResetsAt) {
+		t.Fatalf("26%% left with 6d16h until reset must have an early forecast: %+v", f)
+	}
+}
