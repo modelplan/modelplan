@@ -32,21 +32,21 @@ import ModelPlanWire
     }
 
     /// macrev2-1289-9: in automatic window selection the tracked reading is the most urgent window of all windows of all
-    /// accounts. One account with a normal 40 % window and a 60 % window forecast to run out before its reset: the amber
-    /// 60 % wins and the number shows (the ring's own pick, the lowest number, would have hidden it).
+    /// accounts. One account with a normal 60 % window and an 80 % window forecast to run out before its reset: the amber
+    /// 80 % wins and the number shows (the ring's own pick, the lowest number, would have hidden it).
     func testD476TheMostUrgentWindowOfOneAccountWinsInAutomaticSelection() throws {
-        var five = DockQuotaWindowInput(id: "five", period: .fiveHour, label: "5h", remainingPercent: 40,
+        var five = DockQuotaWindowInput(id: "five", period: .fiveHour, label: "5h", remainingPercent: 60,
                                         resetsAt: base.addingTimeInterval(7200), durationSeconds: 18000)
         five.runOutAt = nil
-        var week = DockQuotaWindowInput(id: "week", period: .week, label: "Weekly", remainingPercent: 60,
+        var week = DockQuotaWindowInput(id: "week", period: .week, label: "Weekly", remainingPercent: 80,
                                         resetsAt: base.addingTimeInterval(3 * 86400), durationSeconds: 604800)
         week.runOutAt = base.addingTimeInterval(86400)
         var account = DockInstrumentInput(id: "aaaaaaaaaaaaaaaa", name: "Codex", windows: [five, week]); account.dataState = .fresh
         let input = EngineMenuBarTitle.autoInput(inputs: [account], preferences: SettingsPreferences(), now: base)
         guard case .reading(let tracked) = input else { return XCTFail("a tracked reading") }
-        XCTAssertEqual(tracked.shown, "60%"); XCTAssertTrue(tracked.amber)
+        XCTAssertEqual(tracked.shown, "80%"); XCTAssertTrue(tracked.amber)
         var auto = StatusAutoDisplay()
-        XCTAssertEqual(auto.resolve(input, squeezed: false, displayEpoch: 0, now: base), .number("60%"), "the amber window shows its number")
+        XCTAssertEqual(auto.resolve(input, squeezed: false, displayEpoch: 0, now: base), .number("80%"), "the amber window shows its number")
     }
 
     /// macrev2-1289-9: amber is not latched. An amber 28 % (red line 25) whose estimate now lasts to the reset is normal at
@@ -94,7 +94,7 @@ import ModelPlanWire
         XCTAssertEqual(tracked([input("aaaaaaaaaaaaaaaa", 60, runOut: 3600)])?.amber, true, "run-out before the reset: amber")
         XCTAssertEqual(tracked([input("aaaaaaaaaaaaaaaa", 60, runOut: 9000)])?.amber, false, "run-out after the reset: normal")
         XCTAssertEqual(tracked([input("aaaaaaaaaaaaaaaa", 60, runOut: nil)])?.amber, false)
-        let pick = tracked([input("aaaaaaaaaaaaaaaa", 40, runOut: nil), input("bbbbbbbbbbbbbbbb", 70, runOut: 3600)])
+        let pick = tracked([input("aaaaaaaaaaaaaaaa", 60, runOut: nil), input("bbbbbbbbbbbbbbbb", 80, runOut: 3600)])
         XCTAssertEqual(pick?.name, "bbbbbbbbbbbbbbbb", "amber before a lower normal quota")
         XCTAssertEqual(pick?.amber, true)
         let red = tracked([input("aaaaaaaaaaaaaaaa", 20, runOut: nil), input("bbbbbbbbbbbbbbbb", 70, runOut: 3600)])
