@@ -28,10 +28,18 @@ function jobs(r, over = {}) {
   return out.filter((j) => !over[keyOf(j)]?.absent);
 }
 
+test("the train has no self-hosted u11-native leg: hosted-u11-native (macos-15) is the U11 evidence", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  assert.ok(!/task: u11-native/.test(text), "no trusted-mac u11-native call in the train");
+  assert.ok(!/train-u11-native/.test(text));
+  assert.ok(!POLICY.legs.some((l) => l.key === "u11-native" || /u11-native/.test(l.job)), "train-ok requires no u11-native owner leg");
+  assert.match(text, /\n  hosted-u11-native:\n/);
+});
+
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: plan\n    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+)\n      os: ([a-z0-9.-]+)\n/g)];
-  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", "u11-native": "u11-native (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
+  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
   assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.map((l) => l.job).sort());
   // Owner legs ask for macos-latest (the train clause's os), hosted ones for macos-15 (D512).
   for (const m of calls) assert.equal(m[5], ["transport", "sequences"].includes(m[4]) ? "macos-15" : "macos-latest", m[1]);
@@ -107,8 +115,8 @@ test("canary: a missing owner class, a hosted measure-only pass, a superseded at
   const superseded = trainVerdict({ run: r2, jobs: [jobs(r2)[0], ...old.slice(1)], sha: A });
   assert.equal(superseded.state, "fail");
   assert.ok(superseded.failed.every((f) => f.cls === "missing" && /superseded/.test(f.why)));
-  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { u11: {} , "u11-native": { conclusion: "failure" } })], sha: A });
-  assert.deepEqual(mixed.failed.map((f) => f.key), ["u11-native"]);
+  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { perf: { conclusion: "failure" } })], sha: A });
+  assert.deepEqual(mixed.failed.map((f) => f.key), ["perf"]);
   // A rerun in progress, or a leg waiting for an offline owner Mac, keeps the run unfinished: pending, never pass.
   assert.equal(trainVerdict({ run: run(A, { status: "in_progress", conclusion: null }), jobs: [], sha: A }).state, "pending");
   assert.equal(trainVerdict({ run: r, jobs: jobs(r, { native: { status: "queued", conclusion: null, runner_name: "", runner_group_name: null } }), sha: A }).state, "fail");
