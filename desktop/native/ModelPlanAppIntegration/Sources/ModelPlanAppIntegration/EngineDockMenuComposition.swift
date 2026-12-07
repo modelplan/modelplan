@@ -66,6 +66,9 @@ public struct EngineMenuRefreshResult {
         HostDeadlineDriver(wallNow: deadlineWall, elapsed: deadlineElapsed, scheduler: deadlineScheduler,
             clear: { [weak self] in
                 guard let self else { return }
+                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its readings; the
+                // driver's withdrawals (a stale source, a timer) leave the face, and the resume after the hold reinstalls.
+                if self.provider.holdsLastReading, self.admittedCache.hasAdmittedContent { return }
                 self.admittedCache.clear()
                 // WP-17: the same empty state was withdrawn already and nothing was installed since; withdrawing and
                 // redrawing it again changes nothing (a kept card is never skipped: its replacement decides it).
@@ -123,6 +126,22 @@ public struct EngineMenuRefreshResult {
             })
     }()
     private var activityExpiryTask: Task<Void, Never>?
+    /// b8-owner-63: how long the widget may keep its readings while the engine is away; after that the hold ends and the
+    /// widget shows what the engine has (nothing yet), as before. Tests shorten it.
+    var readingHoldLimitDuration: Duration = .seconds(300)
+    private var readingHoldLimit: Task<Void, Never>?
+    private func armReadingHoldLimit() {
+        guard readingHoldLimit == nil else { return }
+        let wait = readingHoldLimitDuration
+        DiagnosticsLog.shared.info("widget", "reading-hold start limitS=\(Int(wait.components.seconds))")
+        readingHoldLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self else { return }
+            self.readingHoldLimit = nil
+            DiagnosticsLog.shared.info("widget", "reading-hold limit reached")
+            self.provider.releaseHold()
+        }
+    }
     private let clock: EngineDockClock
     // Internal injection seam: the production entry retains the system clock.
     var currentDate: @MainActor () -> Date {
@@ -191,6 +210,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.isHeld = { [weak self] in self?.provider.holdsLastReading == true }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -204,6 +224,15 @@ public struct EngineMenuRefreshResult {
         dock.setDockContentProvider(admittedCache)
         provider.dockContentDidChange = { [weak self] in
             guard let self else { return }
+            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the painted
+            // readings (no withdrawal, no redraw) and refresh only the menu; the hold ends with the engine's next rows,
+            // a privacy clear, or the hold limit.
+            if self.provider.holdsLastReading {
+                self.armReadingHoldLimit()
+                self.menuDidChange?()
+                return
+            }
+            self.readingHoldLimit?.cancel(); self.readingHoldLimit = nil
             let inputs = self.dockInputs()
             if inputs.status == .cleared { self.replacedInputs = nil; self.emptyClearInputs = nil }
             // WP-17: nothing the Dock projects changed (a health, consent or cockpit reply). The admitted content
@@ -390,7 +419,7 @@ public struct EngineMenuRefreshResult {
         case .loading:
             fallback = english ? "Loading readings. If this persists, check Settings." : "正在读取；若持续无响应，请检查设置。"
         case .empty:
-            fallback = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+            fallback = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed:
             fallback = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared:

@@ -294,7 +294,7 @@ actor EntrySyntheticClient: EngineClient {
         let editor = app.settingsHost.application.editor
         let original = try XCTUnwrap(editor.snapshot)
         let rows = try SettingsCatalogue.rows(preferences: original.preferences, context: editor.context)
-        for key in [SettingKey.redBelow, .showPercentages, .percentageMode, .percentagePin] {
+        for key in [SettingKey.redBelow, .yellowBelow, .showPercentages, .percentageMode, .percentagePin] {
             XCTAssertEqual(rows.first { $0.key == key }?.availability, .available, key.rawValue)
         }
         XCTAssertEqual(original.preferences.redBelow, 25)
@@ -311,12 +311,12 @@ actor EntrySyntheticClient: EngineClient {
         for option in options {
             let threshold = try XCTUnwrap(Int(option))
             _ = try await editor.commit(SettingsB20Edit.redBelow(threshold))
-            // D474 decision 2: above the red line with no estimate the ring is normal, never "under 50 %" amber.
-            XCTAssertEqual(try reading(first).status, threshold >= 25 ? .critical : .normal, option)
-            XCTAssertEqual(try reading(second).status, threshold >= 20 ? .critical : .normal, option)
+            // D539: above the red line these readings still meet the fixed warning threshold.
+            XCTAssertEqual(try reading(first).status, threshold >= 25 ? .critical : .warning, option)
+            XCTAssertEqual(try reading(second).status, threshold >= 20 ? .critical : .warning, option)
         }
         _ = try await editor.commit(SettingsB20Edit.redBelow(20))
-        XCTAssertEqual(try reading(first).status, .normal)
+        XCTAssertEqual(try reading(first).status, .warning)
         XCTAssertEqual(try reading(second).readout, "20%")
         XCTAssertEqual(try reading(second).status, .critical)
         _ = try await editor.commit(SettingsB20Edit.percentagePin(first, .fiveHour))
@@ -339,7 +339,7 @@ actor EntrySyntheticClient: EngineClient {
         let restored = try XCTUnwrap(relaunched.settingsHost.application.editor.snapshot)
         XCTAssertEqual(restored.preferences.redBelow, 20)
         let restoredReadings = relaunched.composition.dock.dockView.presentedReadingsForChecks
-        XCTAssertEqual(restoredReadings[first]?.status, .normal)
+        XCTAssertEqual(restoredReadings[first]?.status, .warning)
         XCTAssertEqual(restoredReadings[second]?.status, .critical)
         XCTAssertEqual(restoredReadings[first]?.readout, "75%")
 
@@ -369,9 +369,13 @@ actor EntrySyntheticClient: EngineClient {
             let card = try XCTUnwrap(dock.cardContent(for: id, at: wall), line: line)
             XCTAssertEqual(card.rows.first { $0.id == "quota:weekly:604800:main:main" }?.tone, expected, line: line)
         }
-        // D474 decision 2: 50 % with no estimate is normal (amber only for a run-out before the reset).
-        try assertBand(first, .normal)
+        // D539: the default warning threshold includes exactly 50%.
+        try assertBand(first, .warning)
         try assertBand(second, .normal)
+        _ = try await editor.commit(SettingsB20Edit.yellowBelow(40))
+        try assertBand(first, .normal)
+        _ = try await editor.commit(SettingsB20Edit.yellowBelow(50))
+        try assertBand(first, .warning)
 
         let delivery = try XCTUnwrap(app.composition.store.snapshot.delivery)
         var sequence = Int(fixture.sequence)
@@ -386,7 +390,7 @@ actor EntrySyntheticClient: EngineClient {
         try assertBand(first, .critical)
         try assertBand(second, .critical)
         _ = try await editor.commit(SettingsB20Edit.redBelow(10))
-        try assertBand(first, .normal)
+        try assertBand(first, .warning)
         try assertBand(second, .critical)
 
         let saved = try XCTUnwrap(editor.snapshot)
@@ -398,7 +402,7 @@ actor EntrySyntheticClient: EngineClient {
             _ = try await editor.commit(SettingsB20Edit.redBelow(threshold))
             try await deliver(weekly: Double(threshold), secondWeekly: Double(threshold) + 1)
             try assertBand(first, .critical)
-            try assertBand(second, .normal)
+            try assertBand(second, .warning)
         }
     }
 
@@ -662,11 +666,11 @@ actor EntrySyntheticClient: EngineClient {
             return try XCTUnwrap(content.rows.first { $0.id == "reserve" })
         }
         XCTAssertEqual(try balance().label, "Reserve")
-        XCTAssertEqual(try balance().value, "Resets 1 · Balance 14,207.86")
+        XCTAssertEqual(try balance().value, "Banked resets 1 · Balance 14,207.86")
         XCTAssertEqual(try balance().detail, "expired · Currency not reported")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try balance().label, "储备")
-        XCTAssertEqual(try balance().value, "重置次数 1 · 余额 14,207.86")
+        XCTAssertEqual(try balance().value, "额外重置 1 · 余额 14,207.86")
     }
 
     /// DOCK-3.6-18: an open card, including its scoped extra-quota rows, shows no native tooltip.
@@ -751,7 +755,7 @@ actor EntrySyntheticClient: EngineClient {
             try assertVisible(name, text: title)
             // The row's own "Reserve" label is not repeated in its value (owner 2026-11-28).
             // The line wraps inside its column when long, so check the text and that it is on the card, not its one-line width.
-            XCTAssertEqual(value.stringValue, language == .english ? "Resets 1 · 19,614" : "重置次数 1 · 19,614")
+            XCTAssertEqual(value.stringValue, language == .english ? "Banked resets 1 · 19,614" : "额外重置 1 · 19,614")
             XCTAssertFalse(value.isHiddenOrHasHiddenAncestor)
             XCTAssertTrue(dock.card.bounds.contains(dock.card.convert(value.bounds, from: value)), "the reserve text is not clipped by the card")
             XCTAssertLessThanOrEqual(dock.card.convert(name.bounds, from: name).maxX,
@@ -791,7 +795,7 @@ actor EntrySyntheticClient: EngineClient {
             ((root as? NSTextField).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : [$0.stringValue] } ?? []) + root.subviews.flatMap(texts)
         }
         func tooltips(_ root: NSView) -> [String] { (root.toolTip.map { [$0] } ?? []) + root.subviews.flatMap(tooltips) }
-        for (language, expected) in [(SettingsLanguage.english, "Resets 1 · Credits 19,614"), (.chinese, "重置次数 1 · 点数 19,614")] {
+        for (language, expected) in [(SettingsLanguage.english, "Banked resets 1 · Credits 19,614"), (.chinese, "额外重置 1 · 点数 19,614")] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
             let before = texts(dock.card)
             XCTAssertTrue(before.contains(expected), "the labelled reserve text is on the card without any hover: \(before)")
@@ -821,25 +825,25 @@ actor EntrySyntheticClient: EngineClient {
             DockContentRow.reserveText(resets: resets, credits: credits, creditsClass: cls, creditsLabel: english ? "Reserve" : "储备", english: english)
         }
         // Resets only.
-        XCTAssertEqual(text("↺3", nil, "", true), "Resets 3"); XCTAssertEqual(text("↺3", nil, "", false), "重置次数 3")
+        XCTAssertEqual(text("↺3", nil, "", true), "Banked resets 3"); XCTAssertEqual(text("↺3", nil, "", false), "额外重置 3")
         // Credits only (the producer's value carries a unit suffix that the label replaces).
         XCTAssertEqual(text(nil, "19,614 credits", "credits", true), "Credits 19,614")
         XCTAssertEqual(text(nil, "19,614 点数", "credits", false), "点数 19,614")
         // Both.
-        XCTAssertEqual(text("↺1", "19,614 credits", "credits", true), "Resets 1 · Credits 19,614")
-        XCTAssertEqual(text("↺1", "19,614 点数", "credits", false), "重置次数 1 · 点数 19,614")
+        XCTAssertEqual(text("↺1", "19,614 credits", "credits", true), "Banked resets 1 · Credits 19,614")
+        XCTAssertEqual(text("↺1", "19,614 点数", "credits", false), "额外重置 1 · 点数 19,614")
         // Money balance keeps the currency formatting it arrived with, and is never called credits.
-        XCTAssertEqual(text("↺1", "14,207.86", "money", true), "Resets 1 · Balance 14,207.86")
+        XCTAssertEqual(text("↺1", "14,207.86", "money", true), "Banked resets 1 · Balance 14,207.86")
         XCTAssertEqual(text(nil, "$14,207.86", "money", true), "Balance $14,207.86")
-        XCTAssertEqual(text("↺1", "14,207.86", "money", false), "重置次数 1 · 余额 14,207.86")
+        XCTAssertEqual(text("↺1", "14,207.86", "money", false), "额外重置 1 · 余额 14,207.86")
         XCTAssertEqual(text(nil, "¥14,207.86", "money", false), "余额 ¥14,207.86")
         // An unclassified unit makes no claim about what it is, and the row's own "Reserve" label is not
         // repeated in its text (owner bad case 2026-11-28: "储备   储备 1,865").
         XCTAssertEqual(text(nil, "19,614", "", true), "19,614"); XCTAssertEqual(text(nil, "19,614", "", false), "19,614")
-        XCTAssertEqual(DockContentRow.reserveText(resets: "↺1", credits: "19,614", creditsLabel: "储备", english: false), "重置次数 1 · 19,614")
+        XCTAssertEqual(DockContentRow.reserveText(resets: "↺1", credits: "19,614", creditsLabel: "储备", english: false), "额外重置 1 · 19,614")
         XCTAssertEqual(DockContentRow.reserveText(resets: nil, credits: "7", creditsLabel: "Tokens", english: true), "Tokens 7")
         // A reset line with no count.
-        XCTAssertEqual(text("↺", nil, "", true), "Resets --")
+        XCTAssertEqual(text("↺", nil, "", true), "Banked resets --")
     }
 
     func testResetSourceURLRejectsUnsafeAddressParts() throws {
@@ -963,7 +967,7 @@ actor EntrySyntheticClient: EngineClient {
         }
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Resets 2") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 2") })
         XCTAssertTrue(text(dock.card).contains("exp in 30h"))
         // DOCK-3.8-11: the announced reset is its own section: the title spans the readout window in reset blue.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
@@ -998,7 +1002,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("重置次数 2") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("额外重置 2") })
         XCTAssertTrue(text(dock.card).contains("30h 后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
@@ -1028,7 +1032,7 @@ actor EntrySyntheticClient: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Resets 1") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 1") })
         XCTAssertTrue(text(dock.card).contains("exp in 12m · Reported subset · Details truncated · Last known reading"))
         try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
@@ -1038,7 +1042,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "a restarted reading retires the confirmed direct reset")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Resets 1") })
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 1") })
         XCTAssertTrue(text(dock.card).contains("expired"))
         let confirmedAction = try XCTUnwrap(dock.card.onOpenURL)
         await store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: delivery, nextFloor: nil)))
@@ -1204,8 +1208,8 @@ actor EntrySyntheticClient: EngineClient {
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
-        let healthy = try Self.rows(weekly: 75, secondWeekly: 55)
-        let failed = try Self.rows(weekly: 75, secondWeekly: 55, sequence: 8, readerFailed: true)
+        let healthy = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55)
+        let failed = try Self.rows(weekly: 75, fiveHour: 60, secondWeekly: 55, sequence: 8, readerFailed: true)
         let surface = DiagnosticSettingsSurface()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,

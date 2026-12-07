@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// The edits released for this Settings increment. Other catalogue rows remain unavailable for editing.
 public enum SettingsB20Edit: Equatable, Sendable {
     case theme(SettingsTheme), size(SettingsSize), motion(AccessibilityPreference), transparency(AccessibilityPreference)
     case percentageMode(PercentageMode), showPercentages(Bool), percentagePin(String, PercentagePin)
-    case redBelow(Int), sliverAlert(Bool), showAllModels(Bool)
+    case redBelow(Int), yellowBelow(Int), sliverAlert(Bool), showAllModels(Bool)
 
     public static let keys: Set<SettingKey> = [
-        .theme, .size, .motion, .transparency, .percentageMode, .showPercentages, .percentagePin, .redBelow, .sliverAlert, .showAllModels,
+        .theme, .size, .motion, .transparency, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow, .sliverAlert, .showAllModels,
     ]
 
     public init(key: SettingKey, value: String, subscriptionID: String? = nil) throws {
@@ -24,6 +25,7 @@ public enum SettingsB20Edit: Equatable, Sendable {
                 self = .percentagePin(id, v); return
             }
         case .redBelow: if let v = Int(value), SettingsPreferences.redBelowChoices.contains(v) { self = .redBelow(v); return }
+        case .yellowBelow: if let v = Int(value), QuotaColour.yellowChoices.contains(v) { self = .yellowBelow(v); return }
         case .sliverAlert: if let v = Bool(value) { self = .sliverAlert(v); return }
         case .showAllModels: if let v = Bool(value) { self = .showAllModels(v); return }
         default: break
@@ -39,7 +41,10 @@ public enum SettingsB20Edit: Equatable, Sendable {
         case .transparency(let v): p.transparency = v
         case .percentageMode(let v): p.percentageMode = v
         case .showPercentages(let v): p.showPercentages = v
-        case .redBelow(let v): p.redBelow = v
+        case .redBelow(let v):
+            p.redBelow = v
+            p.yellowBelow = p.effectiveYellowBelow
+        case .yellowBelow(let v): p.yellowBelow = v
         case .sliverAlert(let v): p.sliverAlert = v
         case .showAllModels(let v): p.showAllModels = v
         case .percentagePin(let id, let v):

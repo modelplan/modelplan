@@ -63,7 +63,7 @@ test('b8-owner-73 week: the confirmed event is drawn once, announcements say a w
  expect(hollow.bg).toBe('rgba(0, 0, 0, 0)');expect(solid.bg).not.toBe('rgba(0, 0, 0, 0)');expect(hollow.w).toBe(solid.w);
  // The popover of the announcement says the whole sentence.
  await announced.hover();
- await expect(cal.locator('.cal-pop')).toContainText(locale==='en'?'Official limit reset · announced':'官方额度重置 · 已公告');
+ await expect(cal.locator('.cal-pop')).toContainText(locale==='en'?'Official reset · announced':'官方额度重置 · 已公告');
 });
 
 test('b8-owner-73 week: the legend has a row of its own, whole, under the date and the filter',async({page})=>{

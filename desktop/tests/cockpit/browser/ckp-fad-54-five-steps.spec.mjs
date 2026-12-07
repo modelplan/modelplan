@@ -109,7 +109,7 @@ test('CKP-FAD-55 the lamp reads every verified session: a running session at pos
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('data-state','used');
 });
 
-for(const [locale,one,two,off] of [['zh-CN','1 个会话在跑','2 个会话在跑','没有会话在跑'],['en','1 session running','2 sessions running','no session running']])
+for(const [locale,one,two,off] of [['zh-CN','1 个会话运行中','2 个会话运行中','没有运行中的会话'],['en','1 session running','2 sessions running','no session running']])
 test('D467 (G3-164) the session row has no label, and each lamp is named and has a tooltip ('+locale+')',async({page})=>{
  await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
  await expect(page.locator('.fd-scale .sc-led')).toHaveText('');
@@ -124,7 +124,7 @@ test('D467 (G3-164) the session row has no label, and each lamp is named and has
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('title','Sol 6.1 · '+two);
 });
 
-for(const [locale,caption] of [['en','Lamp = a session is running'],['zh-CN','灯 = 有会话在跑']])
+for(const [locale,caption] of [['en','Lamp = a session is running'],['zh-CN','灯 = 有会话运行中']])
 test('D467 / CKP-STRIP-07 the Option help map names the lamp ('+locale+')',async({page})=>{
  await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
  await page.keyboard.down('Alt');

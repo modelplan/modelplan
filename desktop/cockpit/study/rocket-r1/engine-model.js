@@ -5,6 +5,7 @@
 
 import {timeLeft, litTimeDots} from './window-time.js';
 import {reserveSoon} from './reserve-expiry.js';
+import {quotaColour} from './quota-colour.js';
 
 export const PER = 6; // the widest page (zh); a language's own capacity (D474 §3.1: zh 6, en 5, the pseudo-long test locale 4) arrives as ui.per
 export const KINDS = ['5h', 'day', 'week', 'month']; // window kinds by length
@@ -19,9 +20,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // the band's own geometry decides (588 pt less the label column over the slots): up to 3 columns are wide.
 export const WIDE_MIN = 140;
 export const widthClass = (n, colWidth = null) => Number.isFinite(colWidth) && colWidth > 0 ? (colWidth >= WIDE_MIN ? 'wide' : 'narrow') : n <= 3 ? 'wide' : 'narrow';
-// D474 decision 2 (C9): red (`low`) = at or under "turn red below" (settings, default 25), used up, or drawing points;
-// amber (`mid`) = the estimate runs out before the reset (it will be lost); otherwise `ok`. There is no 50 % rule.
-export const levelOf = (r, redAt = 25, {runOutBefore = false, drawing = false} = {}) => r == null ? 'none' : r <= redAt || r <= 0 || drawing ? 'low' : runOutBefore ? 'mid' : 'ok';
+// D539: fixed thresholds and run-out forecast, with retained readings in neutral ink.
+const BAR_LEVEL = {none: 'none', normal: 'ok', warning: 'mid', critical: 'low'};
+export const levelOf = (r, redAt, {runOutBefore = false, drawing = false, fresh = true, yellowAt} = {}) =>
+  BAR_LEVEL[quotaColour(drawing && r != null ? 0 : r, {fresh, forecast: runOutBefore, red: redAt, yellow: yellowAt})];
 // Lit segments of the 10-segment bar: tens, rounded, but a window with anything left keeps one segment lit, so only a
 // used-up window shows an empty bar.
 // In used mode (Settings "used", D130) the bar fills with what is used, 100 - r, by the same rule; colours stay keyed to r.
@@ -61,7 +63,7 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
   // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
   const full = r === 0 && !grey && w.full === true;
-  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, level = full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing});
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, level = full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !GREY.has(a.state), yellowAt: ui.yellowAt});
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
     drawing, full, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,

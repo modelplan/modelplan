@@ -350,17 +350,16 @@ do {
         }
     }
     try test("B06 boundary status and unknown/stale/passed resets are not invented fuel") {
-        // Master spec decision 2 (D474, C9): amber is no longer "under 50 %"; without an estimate a window above the red
-        // line is normal.
-        for (r,expected) in [(0.0,DockQuotaStatus.critical),(25.0,.critical),(25.01,.normal),(26.0,.normal),(50.0,.normal),(50.01,.normal),(51.0,.normal),(100.0,.normal)] {
+        // D539: inclusive fixed thresholds, plus an independent run-out forecast.
+        for (r,expected) in [(0.0,DockQuotaStatus.critical),(25.0,.critical),(25.01,.warning),(26.0,.warning),(50.0,.warning),(50.01,.normal),(51.0,.normal),(100.0,.normal)] {
             let w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:r,resetsAt:nil,durationSeconds:nil)
             var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
             let p=try DockInstrumentProjection.evaluate(i,now:now)
             try expect(p.status==expected && p.timeLeftFraction==nil,"quota threshold with unknown reset time")
         }
-        // Amber only when the estimate runs out before the reset; at or after the reset, or already past, it stays normal.
+        // Above 50%, the estimate warns only while it still runs out before reset.
         for (runOut,reset,expected) in [(3600.0,7200.0,DockQuotaStatus.warning),(7200.0,7200.0,.normal),(9000.0,7200.0,.normal),(-60.0,7200.0,.normal)] {
-            var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:80,resetsAt:now.addingTimeInterval(reset),durationSeconds:18000)
+            var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:60,resetsAt:now.addingTimeInterval(reset),durationSeconds:18000)
             w.runOutAt=now.addingTimeInterval(runOut)
             var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
             let p=try DockInstrumentProjection.evaluate(i,now:now)
@@ -381,6 +380,23 @@ do {
         try expect(old.dataState == .stale && old.readout=="--" && old.outer?.fraction==nil && old.litTimePoints(positions:37)==nil,"stale is neither zero nor full")
         i.dataState = .fresh;i.windows[0].resetsAt=now
         try expect(try DockInstrumentProjection.evaluate(i,now:now).readout=="--","passed reset retires quota")
+    }
+    try test("D539 owner weekly reading, settings changes and retained colour") {
+        var weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Week", remainingPercent: 26,
+                                         resetsAt: now.addingTimeInterval(160 * 3600), durationSeconds: 168 * 3600)
+        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [weekly])
+        input.dataState = .fresh
+        try expect(try DockInstrumentProjection.evaluate(input, now: now).outer?.status == .warning, "26% with 6d16h left is yellow")
+        try expect(DockCardAlertRule.alert(input: input, now: now)?.severity == .warning, "the card shares the threshold")
+        weekly.remainingPercent = 24; input.windows = [weekly]
+        try expect(try DockInstrumentProjection.evaluate(input, now: now).status == .critical, "24% is red")
+        weekly.remainingPercent = 45; input.windows = [weekly]
+        try expect(try DockInstrumentProjection.evaluate(input, now: now, yellowBelow: 40).status == .normal, "the selected warning threshold is used")
+        try expect(DockCardAlertRule.alert(input: input, yellowBelow: 40, now: now) == nil, "the card uses the changed threshold")
+        weekly.validity = .retained(observedAt: now.addingTimeInterval(-1800), until: now.addingTimeInterval(3600))
+        input.windows = [weekly]; input.dataState = .stale
+        let retained = try DockInstrumentProjection.evaluate(input, now: now)
+        try expect(retained.remainingPercent == 45 && retained.status == .unknown, "retained value has neutral colour")
     }
     try test("D129 clock dots follow the remaining/used choice") {
         func lit(_ left:Double,used:Bool)throws->Int?{
@@ -430,7 +446,7 @@ do {
                 for used in [false,true] {
                     input.showUsedPercent = used
                     let reading = try DockInstrumentProjection.evaluate(input,now:now,redBelow:threshold)
-                    let expected:DockQuotaStatus = remaining <= threshold ? .critical:.normal
+                    let expected:DockQuotaStatus = remaining <= threshold ? .critical:.warning
                     try expect(reading.status == expected && reading.outer?.status == expected,"readout mode never changes inclusive remaining threshold on a single-window ring")
                 }
             }
@@ -671,7 +687,7 @@ do {
         let stale=try DockCardProjection.content(input:input,at:now)
         try expect(stale.rows.allSatisfy{$0.value=="--" && $0.remainingFraction==nil},"stale data does not regain actionable quota")
     }
-    try test("WP-15 DOCK-3.2-50 a kept reading is normal for an hour, dim after, and -- once its window resets"){
+    try test("WP-15 DOCK-3.2-50 a kept reading has no status colour, dims after an hour, and lapses at reset"){
         let reset=now.addingTimeInterval(7200)
         func kept(observedAgo:TimeInterval,until:Date,state:DockDataState = .stale)->DockInstrumentInput{
             var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:12,resetsAt:until,durationSeconds:18000)
@@ -679,7 +695,7 @@ do {
             var i=DockInstrumentInput(id:"a",name:"Synthetic",windows:[w]);i.dataState=state;return i
         }
         let recent=try DockInstrumentProjection.evaluate(kept(observedAgo:30*60,until:reset),now:now)
-        try expect(recent.readout=="12%" && recent.status == .critical && !recent.readoutDimmed && recent.outer?.status == .critical,"within the hour a kept reading looks normal (D290 item 9)")
+        try expect(recent.readout=="12%" && recent.status == .unknown && !recent.readoutDimmed && recent.outer?.status == .unknown,"D539: the number stays readable and the stale ring is neutral")
         let old=try DockInstrumentProjection.evaluate(kept(observedAgo:3*3600,until:reset),now:now)
         try expect(old.readout=="12%" && old.status == .unknown && old.readoutDimmed && old.outer?.status == .unknown && old.outer?.fraction==0.12,"after an hour the number stays and the ring dims")
         let boundary=try DockInstrumentProjection.evaluate(kept(observedAgo:3600,until:reset),now:now)

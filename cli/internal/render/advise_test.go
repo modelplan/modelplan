@@ -294,3 +294,31 @@ func TestPaceWarningUserCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestD539StatusLineUsesThresholdsAndForecast(t *testing.T) {
+	now := time.Date(2026, 12, 2, 20, 38, 0, 0, time.UTC)
+	reset := now.Add(160 * time.Hour)
+	for _, tc := range []struct {
+		left            float64
+		yellow          int
+		forecast, stale bool
+		want            string
+	}{
+		{26, 50, false, false, above}, {60, 50, true, false, above},
+		{24, 50, true, false, warn}, {45, 40, false, false, okc},
+		{45, 50, false, false, above}, {24, 50, true, true, ""},
+	} {
+		used, hourly, minutes := 100-tc.left, 20.0, 180
+		w := quota.Window{Kind: "weekly", UsedPercent: &used, ObservedAt: now, ResetsAt: &reset}
+		if tc.forecast {
+			w.Pace, w.RecentPercentPerHour, w.RunsOutInMinutes = "tight", &hourly, &minutes
+		}
+		a := &quota.Account{Stale: tc.stale, Windows: []quota.Window{w}}
+		out := (Style{Color: true, T: EN, QuotaYellow: tc.yellow}).QuotaSegment(a, "")
+		for _, ink := range []string{above, warn, okc} {
+			if got := strings.Contains(out, "\x1b["+ink+"m▓"); got != (ink == tc.want) {
+				t.Errorf("%+v: quota ink %q present=%v in %q", tc, ink, got, out)
+			}
+		}
+	}
+}
