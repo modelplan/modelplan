@@ -321,6 +321,9 @@ type Report struct {
 	Note    string          `json:"note"`
 
 	ZaiSubscriptionEstablished bool `json:"-"` // local presentation evidence, independent of quota values
+	// Established (b8-owner-61): per tool, the identity an established subscription keeps while it has
+	// no reading (rows.Input.Established). Local presentation evidence only.
+	Established map[string]rows.Established `json:"-"`
 }
 
 const note = "Local observations only, read from files on this machine; never sent anywhere. Percentages are the harness's own usage meters, not token or task counts. Pace and headroom are estimates that assume the recent rate of use continues."
@@ -351,7 +354,15 @@ type Paths struct {
 	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
 	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
 	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
-	eraseGuard                  consent.EraseGuard        // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
+	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
+	// "selected_unresolved": selected, but the projection could not name the account of the sealed
+	// (Keychain-bound) store, so it waits for a read to settle it.
+	ZCodeLoginRoute string
+	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	ZCodeLoginSkipped string
+	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

@@ -241,9 +241,13 @@ import ModelPlanWire
         let value = ConnectionButton(title: text.value(language), identifier: id, invoke: action)
         value.isEnabled = enabled; buttons.append(value); return value
     }
+    static func scopeTitleName(forTool tool: String) -> String? {
+        ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
+         "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+    }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
-        let name = ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
-                    "zai": "Z.ai", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][scope.tool]
+        // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
+        let name = Self.scopeTitleName(forTool: scope.tool)
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
         if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }
         if scope.scope == OpenCodeStoredKey.scope { return Self.openCodeStoreTitle }
@@ -573,6 +577,14 @@ import ModelPlanWire
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
             line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
         }
+        // b8-owner-30: a row that reads but never decided its local history says so and offers it right here.
+        if settings, tool.detected, controller.undecidedHistoryScope(forTool: id) != nil {
+            line(Self.historyOfferLine, id: prefix + "history." + id, color: .systemOrange)
+            let offer = synchronousButton(Self.historyOfferButton, id: prefix + "history.allow." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestAllowHistory(forTool: id)
+            }
+            column.addArrangedSubview(offer)
+        }
         let row = NSStackView(views: [box, mark, column]); row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
         row.setAccessibilityIdentifier(prefix + "row." + id)
         addArrangedSubview(row)
@@ -644,6 +656,9 @@ import ModelPlanWire
                                                     "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
     static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
                                                           "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
+    static let historyOfferLine = SettingsText("Local history is not being read, so this tool's usage tab and 7/30-day views stay empty.",
+                                               "本机历史记录尚未读取，所以这个工具的用量页和 7/30 天视图是空的。")
+    static let historyOfferButton = SettingsText("Also read its local history…", "同时读取它的本机历史记录…")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",

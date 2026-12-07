@@ -52,8 +52,12 @@
 html[data-reduce-motion="true"] #cockpit[data-active][data-shell] .caution.flash{animation:none!important}
 /* G3-56: the row of the newest acknowledged caution is highlighted when the lamp opens the list: one flash, then a steady tint
    for as long as the list is open. Reduce Motion keeps the steady tint and drops the flash. */
-@keyframes cockpit-alert-row-flash{from{background:rgba(255,200,80,.6)}to{background:rgba(255,200,80,.16)}}
-#cockpit .mfd-alerts li.al-mark{background:rgba(255,200,80,.16);border-radius:3px}
+/* b8-owner-35 (D519): the marked row takes its own alert colour: red for a red alert, amber only for an amber one, neutral for
+   the rest. A red alert never sits in an amber box. */
+@keyframes cockpit-alert-row-flash{from{background:var(--al-mark-from)}to{background:var(--al-mark)}}
+#cockpit .mfd-alerts li.al-mark{--al-mark:rgba(255,255,255,.08);--al-mark-from:rgba(255,255,255,.3);background:var(--al-mark);border-radius:3px}
+#cockpit .mfd-alerts li.al-mark.al-red{--al-mark:rgba(255,95,95,.16);--al-mark-from:rgba(255,95,95,.6)}
+#cockpit .mfd-alerts li.al-mark.al-amber{--al-mark:rgba(255,200,80,.16);--al-mark-from:rgba(255,200,80,.6)}
 #cockpit .mfd-alerts li.al-mark.al-flash{animation:cockpit-alert-row-flash 900ms ease-out 1}
 html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animation:none!important}
 @media(prefers-reduced-motion:reduce){#cockpit .mfd-alerts li.al-mark.al-flash{animation:none!important}}
@@ -662,7 +666,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .ec-next .ln b{font-weight:500;color:#c6ced7}
 #cockpit .ec-next .ln em{font-style:normal}
 #cockpit .ec-next .ln.now b,#cockpit .ec-next .ln.now em{color:var(--st-ok)}
-#cockpit .ec-next .ln.peak b{color:#c4b5ff}
+#cockpit .ec-next .ln.peak :is(b,em){color:var(--trial)}
 #cockpit .ec-next .ln.warn :is(b,em){color:var(--st-mid)}
 #cockpit .ec-next .ln.news :is(b,em){color:var(--trial)}
 #cockpit .ec-next .ln.quiet{display:block;color:var(--lcd-muted)}
@@ -784,6 +788,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .mo-day.today .mo-n{border-radius:7px;background:var(--cal-now);color:#06120f}
 .cal-page .mo-ms{display:flex;flex-direction:column;min-width:0}
 .cal-page .mo-m{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:10px;min-width:0;font:10px/10px var(--f-lcd);color:#c6ced7;white-space:nowrap;overflow:hidden}
+.cal-page .mo-peak{flex:none;width:7px;height:7px;border-left:2px solid var(--c);border-radius:2px;background:color-mix(in srgb,var(--c) 38%,transparent)}
 .cal-page .mo-m>span{overflow:hidden;text-overflow:ellipsis}
 .cal-page .mo-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--c,var(--lcd-muted))}
 .cal-page .mo-dash{flex:none;width:7px;height:0;border-top:1.5px dashed var(--st-crit-text)}

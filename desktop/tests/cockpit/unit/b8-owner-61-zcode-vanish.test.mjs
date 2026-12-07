@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// b8-owner-61: an established subscription is always visible: a reading, a stale reading, or no reading with a reason.
+// The engine half (cli/internal/quota/b8_owner_61_zcode_vanish_test.go) drives a good read, a sign-in change and a
+// failed read through the real reader and rows, and writes what the rows say at each step to
+// tests/shared/b8-owner-61-zcode-vanish.json. This half holds the cockpit members (tab, column, fader), the widget's
+// show rule (members.ts seenMember, mirrored by EngineDockContentProvider) and the grey line to the same file, with the
+// worst host memory: nothing in the seen set (a fallback key after an app restart, or a forgotten set).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {existsSync,readFileSync,symlinkSync} from 'node:fs';
+import {cockpitMembers,seenMember,setSeenSubscriptions} from '../../../cockpit/.tmp/compiled/src/members.js';
+import {capture} from '../fixture.mjs';
+
+// The compiled page code imports the plain-JS study modules next to it; link them into the build output (ignored by git).
+const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
+if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+globalThis.document??={documentElement:{}};
+const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
+
+const fixture=JSON.parse(readFileSync(new URL('../../shared/b8-owner-61-zcode-vanish.json',import.meta.url),'utf8'));
+const REF='00000000000000a1',now=Date.parse('2026-12-02T03:00:00Z'),at=new Date(now-60000).toISOString();
+
+function data(step){
+ const base=capture(),seed=base.projection.rows[0],row=structuredClone(seed);
+ row.id='zai';row.surfaces=step.dock?['dock','menu','settings']:['menu','settings'];row.reason={...row.reason,code:step.reason};
+ row.accounts=step.accounts.map(f=>({...structuredClone(seed.accounts[0]),route:f.route,valueState:f.valueState,subscriptionRef:f.verified?REF:null,accountLocator:null,
+  observedAt:f.valueState==='none'?null:at,freshUntil:f.valueState==='current'?new Date(now+3600000).toISOString():null,
+  lastFailure:f.lastFailure?{code:f.lastFailure,at}:null,windows:[],credits:null}));
+ base.projection.rows=[row];
+ base.subscriptions=row.accounts.filter(a=>a.subscriptionRef).map(a=>({subscriptionRef:a.subscriptionRef,accounts:[{tool:'zai',account:structuredClone(a)}]}));
+ if(base.details){base.details.resetEvents=[];base.details.sessions=[];base.details.subscriptions=[];}
+ return base;
+}
+
+for(const sc of fixture.scenarios)for(const step of sc.steps)test(`b8-owner-61 ${sc.name}: ${step.step}`,()=>{
+ try{
+  setSeenSubscriptions([]);
+  const d=data(step),members=cockpitMembers(d);
+  assert.equal(members.length,step.accounts.length,'the subscription keeps its tab, column and fader');
+  for(const m of members)assert.equal(seenMember(m),true,'the widget keeps its ring (same rule)');
+  const grey=cautionItems(d,now,20).filter(i=>i.level==='grey');
+  for(const m of members){
+   const line=grey.find(i=>i.member===m.key);
+   if(m.account.valueState==='current')assert.equal(line,undefined,'a current reading has no grey line');
+   else assert.equal(line?.kind,m.account.valueState==='retained'?'stale':'unreadable',`${m.account.valueState}: the grey line says why`);
+  }
+ }finally{setSeenSubscriptions(null);}
+});
+
+test('b8-owner-61 a verified placeholder keeps the key its reading had',()=>{
+ const steps=fixture.scenarios[0].steps,before=steps.find(s=>s.accounts[0].valueState==='current'),after=steps.find(s=>s.accounts[0].valueState==='none');
+ assert.ok(before&&after);
+ assert.deepEqual(cockpitMembers(data(after)).map(m=>m.key),cockpitMembers(data(before)).map(m=>m.key));
+});

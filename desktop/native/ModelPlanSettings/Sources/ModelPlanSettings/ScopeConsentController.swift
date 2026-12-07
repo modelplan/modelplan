@@ -579,6 +579,19 @@ public struct FirstRunReading: Sendable, Equatable {
         // shows On and its press sends Off, which refuses every allowed path including this one.
         return facts?.scopes.contains { $0.tool == tool && $0.scope == ZCodeSavedLogin.scope && !$0.retired && $0.state == .allowed } ?? false
     }
+    /// b8-owner-30: a tool that reads (its key or sign-in path is on) while its local-history path was never decided.
+    /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
+    /// to grant it, so Settings offers it on the row. A path the user refused is not offered again.
+    public func undecidedHistoryScope(forTool tool: String) -> WireConsentScope? {
+        guard canMutate, isToolReading(tool) else { return nil }
+        return facts?.scopes.first { $0.tool == tool && ($0.route == .localLog || $0.route == .localSqlite) && $0.state == .unset
+            && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
+    }
+    @discardableResult public func requestAllowHistory(forTool tool: String) -> ScopeConsentConfirmation? {
+        guard let scope = undecidedHistoryScope(forTool: tool) else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [scope.scope], keychain: [])))
+        phase = .confirmation(value); changed(); return value
+    }
     /// Settings: turn a whole tool on or off with one confirmed choice (the same grant the first-run Done sends).
     /// #910-1: Off refuses every saved or default-on path of the tool, not only the paths detected now. A path
     /// that is undetected at this moment (an OpenCode Go key that is absent) would otherwise resume reading
