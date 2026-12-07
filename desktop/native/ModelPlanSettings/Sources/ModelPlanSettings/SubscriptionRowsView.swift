@@ -281,7 +281,7 @@ import AppKit
             switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
             if !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
-                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? .systemGreen : (cell.isProblem ? .labelColor : .secondaryLabelColor)
+                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
