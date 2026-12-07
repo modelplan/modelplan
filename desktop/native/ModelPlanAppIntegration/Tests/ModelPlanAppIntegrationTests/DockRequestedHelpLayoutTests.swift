@@ -12,7 +12,7 @@ import ModelPlanSettings
         let chinese = HelpMapCatalog(.chinese)
         let english = HelpMapCatalog(.english)
         let names: [(HelpMapRegion, String, String)] = [
-            (.window, "悬窗", "Window"), (.alert, "注意灯", "Alert lamp"),
+            (.window, "舷窗", "Porthole"), (.alert, "告警灯", "Alert lamp"),
             (.faders, "推杆", "Faders"), (.screen, "公共屏", "Main screen"),
             (.ignition, "点火钮", "Ignition"), (.sliver, "细条", "Sliver")
         ]

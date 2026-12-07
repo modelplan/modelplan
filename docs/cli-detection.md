@@ -46,11 +46,13 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   OpenCode app (`opencode`, `.config/opencode`); that says nothing about an
   OpenCode Go subscription (G3-105). The subscription is found only by the existence
   of an `opencode-go` entry in OpenCode's own key store (an active `opencode-go` row
-  in `opencode.db`'s `credential` table, opened read-only (not immutable, so committed WAL state counts) with a query
+  in `opencode.db`'s `credential` table, probed in place with `mode=ro&immutable=1`, which copies nothing, takes no lock and opens no `-wal` or `-shm`, so no credential byte reaches disk before the saved-key scope is granted and OpenCode's directory is never written; a row still only in OpenCode's live WAL counts once OpenCode checkpoints it) with a query
   that selects no value column, or an `opencode-go` top-level key in `auth.json`,
   scanned for key names only with the buffer zeroed afterwards) or a set
   `OPENCODE_API_KEY`. The key value is never read into a variable, stored, logged
-  or sent (owner decision D230). Without it the `opencodego.account_usage.api_key`
+  or sent by detection (owner decision D230); the reader reads it only under its own
+  opt-in scope `opencodego.account_usage.opencode_store` (D529), reported as not detected
+  unless the store has that entry. Without it the `opencodego.account_usage.api_key`
   path is reported as not detected and Settings says "OpenCode installed · no
   OpenCode Go subscription found".
 - `{"type":"command","name":"claude"}`: locate/stat a literal executable

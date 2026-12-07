@@ -93,6 +93,10 @@ func importOptions(st *store.Store, days int, auto bool, now time.Time, allow fu
 	if allow("codex") {
 		opts.Codex = &speed.ImportRoot{Dir: quotaPaths(st).CodexHome, Background: func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }}
 	}
+	if allow("zai") {
+		home, _ := os.UserHomeDir()
+		opts.ZCode = &speed.ImportRoot{Dir: speed.ZCodeDB(home)}
+	}
 	return opts
 }
 
@@ -103,7 +107,7 @@ func manualImport(tool string) bool { return consent.Allowed(tool, consent.Local
 // force. Automatic imports (first run, launch retry) read only such tools, never a default-on
 // scope nobody answered (glm-967-1).
 func recordedHistoryGrant(a consent.Admission, tool string) bool {
-	scope := map[string]string{"claude": consent.ScopeClaudeLocalHistory, "codex": consent.ScopeCodexLocalHistory}[tool]
+	scope := map[string]string{"claude": consent.ScopeClaudeLocalHistory, "codex": consent.ScopeCodexLocalHistory, "zai": consent.ScopeZaiLocalHistory}[tool]
 	s := a.State()
 	r, decided := s.Scopes[scope]
 	return scope != "" && decided && r.Allowed && s.AllowsScope(scope, a.Mode())
@@ -126,8 +130,11 @@ func owedHistoryTools(cache string) map[string]bool {
 }
 
 func consentToolOf(source string) string {
-	if source == "claude-code" {
+	switch source {
+	case "claude-code":
 		return "claude"
+	case "zcode":
+		return "zai"
 	}
 	return source
 }
@@ -159,7 +166,7 @@ func (e importEngine) Run(ctx context.Context, days int, firstRun bool, progress
 func (e importEngine) RunOwed(ctx context.Context, days int, progress func(done, total int)) ([]wire.HistoryImportSource, error) {
 	owed := owedHistoryTools(e.st.Dir)
 	var sources []string
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range []string{"claude-code", "codex", "zcode"} {
 		if owed[consentToolOf(source)] {
 			sources = append(sources, source)
 		}
@@ -179,6 +186,35 @@ const (
 	owedImportPause = 20 * time.Millisecond
 )
 
+// An automatic import (the first run after Done, an owed retry) is a low-priority background read:
+// after each log it rests autoImportRest times as long as that log took, so it uses about a
+// seventh of one core however large the history is (first-run-cpu-throttle: the owner's rule is a
+// 10 s mean under 35 % on an M1 Air). An import the user starts in Settings runs at full speed.
+const (
+	autoImportRest    = 6
+	autoImportRestMax = 2 * time.Second
+)
+
+// pacedImport wraps an import's progress callback, which the importer calls from its own
+// goroutine before each log, with the rest that paces the reads. A cancel ends a rest at once.
+func pacedImport(ctx context.Context, progress func(done, total int), rest int, most time.Duration) func(done, total int) {
+	var last time.Time
+	return func(done, total int) {
+		if progress != nil {
+			progress(done, total)
+		}
+		if !last.IsZero() {
+			timer := time.NewTimer(min(time.Since(last)*time.Duration(rest), most))
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		last = time.Now()
+	}
+}
+
 // NextOwedAt: when the next owed retry is due (the running engine wakes for it).
 func (e importEngine) NextOwedAt(now time.Time) (time.Time, bool) {
 	return speed.NextOwedAt(e.st.Dir, consent.Capture(), now)
@@ -193,6 +229,9 @@ func (e importEngine) Owed() bool { return len(owedHistoryTools(e.st.Dir)) > 0 }
 
 func (e importEngine) run(ctx context.Context, opts speed.ImportOptions, progress func(done, total int)) ([]wire.HistoryImportSource, error) {
 	opts.Progress = progress
+	if opts.Auto {
+		opts.Progress = pacedImport(ctx, progress, autoImportRest, autoImportRestMax)
+	}
 	res, err := speed.Import(ctx, e.st.Dir, opts)
 	if err == nil && res.Cancelled {
 		err = context.Canceled // nothing was written

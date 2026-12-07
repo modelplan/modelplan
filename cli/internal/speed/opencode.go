@@ -99,16 +99,16 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at) != nil {
 			continue
 		}
-		if b, ok := tokenacct.OpenCodeTokens(tokens); ok {
-			r.out = b.Output + b.Reasoning
-			if r.out < b.Output {
-				r.out = b.Output // saturated
-			}
+		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
+		if b, reportedTotal, ok := tokenacct.OpenCodeTokens(tokens); ok {
+			r.out = sat(b.Output, b.Reasoning)
+			// Keep the recorded total for ranking and unpriced-token coverage.
+			total := max(reportedTotal, b.Total)
+			r.TotalTokens = &total
 		}
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts
 		}
-		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
 		r.key = "opencode:" + id
 		if id == "" {
 			r.key = "opencode~" + itoa64(r.start) + "|" + r.model + "|" + tokens
@@ -125,8 +125,40 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode)
+		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
 	})
+}
+
+// openCodeSessions: every session's folder and project, as readOpenCode joins them.
+func openCodeSessions(db *sql.DB) ([]dbSession, error) {
+	for _, t := range []string{"session_v2", "session"} {
+		if !hasColumns(db, t, "id", "directory") {
+			continue
+		}
+		join, pid, pname := "", "''", "''"
+		if hasColumns(db, t, "project_id") {
+			pid = "COALESCE(s.project_id, '')"
+			if hasColumns(db, "project", "id", "worktree") {
+				join = " LEFT JOIN project p ON p.id = s.project_id"
+				pname = "COALESCE(NULLIF(" + projectNameExpr(db) + ", ''), p.worktree, '')"
+			}
+		}
+		rows, err := db.Query(`SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), ` + pid + `, ` + pname + ` FROM ` + t + ` s` + join)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []dbSession
+		for rows.Next() {
+			var s dbSession
+			if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Name) == nil && s.id != "" {
+				out = append(out, s)
+			}
+		}
+		return out, rows.Err()
+	}
+	return nil, nil
 }
 
 // openCodeAnchor: a message's own id and creation time, which a replaced database does not repeat.

@@ -3,7 +3,8 @@ import { createServer } from 'node:http';
 import { readFile,realpath } from 'node:fs/promises';
 import { resolve,sep,extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const root=await realpath(fileURLToPath(new URL('../../cockpit/.tmp/official/',import.meta.url)));
+import { port } from './port.mjs';
+const root=await realpath(process.env.COCKPIT_TEST_ROOT||fileURLToPath(new URL('../../cockpit/.tmp/official/',import.meta.url)));
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml','.json':'application/json'};
 const server=createServer(async(req,res)=>{
   try{
@@ -15,5 +16,5 @@ const server=createServer(async(req,res)=>{
     res.end(await readFile(file));
   }catch{res.writeHead(404);res.end();}
 });
-server.listen(41783,'127.0.0.1');
+server.listen(port,'127.0.0.1');
 for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>server.close());

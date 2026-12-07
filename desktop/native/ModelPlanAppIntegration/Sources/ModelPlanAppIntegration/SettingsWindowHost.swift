@@ -12,17 +12,22 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     func hide()
 }
 
+/// A Settings surface whose Plugins pane can be redrawn when the plugin choices change outside it.
+@MainActor public protocol SettingsPluginsRefreshing: AnyObject { func refreshPlugins() }
+
 /// While Settings is open the app is a regular app (Dock icon, standard main menu, so Command-comma, -W and -Q
 /// work). Native-shell spec item 4: the app's one `PulseDockPresence` decides, so closing Settings while a detached
 /// cockpit is open keeps the Dock icon (the old Settings-only presence dropped it).
-@MainActor final class NativeSettingsWindowSurface: SettingsWindowSurface {
+@MainActor final class NativeSettingsWindowSurface: SettingsWindowSurface, SettingsPluginsRefreshing {
     private let presence: PulseDockPresence
     private var closeObserver: NSObjectProtocol?
-    private let controller: SettingsWindowController
+    let controller: SettingsWindowController
     init(editor: SettingsEditor, environment: @escaping @MainActor () -> SettingsEnvironment, scopeConsentEntry: ScopeConsentEntry?,
          presence: PulseDockPresence) {
         controller = SettingsWindowController(editor: editor, environmentProvider: environment, scopeConsentEntry: scopeConsentEntry)
         self.presence = presence
+        // G3-161: an engine update does not rebuild Settings while its window is closed; showing it refreshes once.
+        controller.defersContextRefreshWhileHidden = true
     }
     func prepare() async { await controller.prepare() }
     func show(paneID: String?) {
@@ -41,7 +46,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         controller.window?.makeKeyAndOrderFront(nil)
     }
     func hide() { controller.window?.orderOut(nil); presence.apply(closing: controller.window) }
+    func refreshPlugins() { controller.refreshCockpitPlugins() }
     func attachCockpitPlugins(_ model: CockpitPluginSettingsModel) { controller.attachCockpitPlugins(model) }
+    /// The Plugins pane's rows as installed (for checks).
+    var cockpitPluginsViewForChecks: SettingsCockpitPluginsView? { controller.cockpitPluginsView }
 }
 
 /// Retain one per app. All Settings entry points share the existing application editor and one lazy window.
@@ -54,16 +62,26 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     private let activate: @MainActor () -> Void
     private let environment: @MainActor () -> SettingsEnvironment
     private let makeSurface: @MainActor (SettingsEditor) -> any SettingsWindowSurface
-    private var surface: (any SettingsWindowSurface)? {
+    var surface: (any SettingsWindowSurface)? {
         didSet { attachPlugins() }
     }
-    /// Settings › Subscriptions › Plugins (switch, interval, pin to page 1) edits this model.
+    /// Settings › Plugins (switch, interval, pin to page 1) edits this model.
     public var cockpitPlugins: CockpitPluginSettingsModel? { didSet { attachPlugins() } }
     private func attachPlugins() {
         guard let cockpitPlugins, let native = surface as? NativeSettingsWindowSurface else { return }
         native.attachCockpitPlugins(cockpitPlugins)
     }
+    /// D376: a plugin turned off from the widget (or any edit that does not go through the Settings window) leaves an open
+    /// Plugins pane stale. Observes the bridge's choices (the model has one onChange, owned by the bridge) and redraws the
+    /// pane on the main actor.
+    public func attachCockpitPlugins(_ bridge: CockpitPluginBridge) {
+        cockpitPlugins = bridge.model
+        bridge.observeChoices { [weak self] _ in Task { @MainActor [weak self] in self?.refreshPlugins() } }
+    }
+    func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
     private var request: UInt64 = 0
+    /// The native window's Plugins pane, when the native surface is in use (for checks).
+    var cockpitPluginsViewForChecks: SettingsCockpitPluginsView? { (surface as? NativeSettingsWindowSurface)?.cockpitPluginsViewForChecks }
 
     public init(application: SettingsApplicationCoordinator,
                 canPresent: @escaping @MainActor () -> Bool,

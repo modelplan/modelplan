@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -32,22 +34,27 @@ const (
 
 // PerfLedger is perf.json's content.
 type PerfLedger struct {
-	UsageRows     []PerfRow         `json:"-"` // response accounting, loaded independently of timing samples
-	SchemaVersion int               `json:"schemaVersion"`
-	Since         time.Time         `json:"since"` // UTC, when the file was created
-	Hourly        []Hourly          `json:"hourly,omitempty"`
-	Live          []LiveRecord      `json:"live,omitempty"`
-	Rows          []PerfRow         `json:"rows"`
-	Sessions      []PerfSession     `json:"sessions,omitempty"`
-	Files         map[string]Cursor `json:"files,omitempty"`
-	Counted       []CountedRequest  `json:"counted,omitempty"` // Claude requests already counted (speed.go)
+	UsageRows []PerfRow `json:"-"` // response accounting, loaded independently of timing samples
+	// UsageSessions: the same responses by the log they came from (PerfSession.Key), each counted once.
+	UsageSessions map[string][]SessionResponse `json:"-"`
+	SchemaVersion int                          `json:"schemaVersion"`
+	Since         time.Time                    `json:"since"` // UTC, when the file was created
+	Hourly        []Hourly                     `json:"hourly,omitempty"`
+	Live          []LiveRecord                 `json:"live,omitempty"`
+	Rows          []PerfRow                    `json:"rows"`
+	Sessions      []PerfSession                `json:"sessions,omitempty"`
+	Files         map[string]Cursor            `json:"files,omitempty"`
+	Counted       []CountedRequest             `json:"counted,omitempty"` // Claude requests already counted (speed.go)
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 
 	admission    consent.Admission
-	project      func(source, cwd string, np nativeProject) (ref, label string) // while observing: names a session's project
-	subscription string                                                         // while observing: the harness account's reference
-	cleared      Cleared                                                        // while observing: the clear boundaries (cleared.go)
+	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
+	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
+	titles       bool                                                   // while observing: project labels are on, so session titles are kept
+	subscription string                                                 // while observing: the harness account's reference
+	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
+	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -72,8 +79,13 @@ type PerfSession struct {
 	ProjectRef   string `json:"projectRef,omitempty"`
 	ProjectLabel string `json:"projectLabel,omitempty"`
 	// ProjectRule: the project rule that set ProjectRef (0 = the old git-root grouping, 1 = each tool's own
-	// definition, G3-100). An older session is re-attributed once on its next observation.
+	// definition, G3-100, 2 = the repository root with worktrees merged, then a workspace, then a bucket, D470). An older session is re-attributed once on its next observation.
 	ProjectRule int `json:"projectRule,omitempty"`
+	// ProjectKind: repo | workspace | independent | home | none (projectid.go); "" for a session recorded before it.
+	ProjectKind string `json:"projectKind,omitempty"`
+	// Title: the tool's own generated or user-set session title, only while project labels are on (D470 3).
+	// Never the first message. Local only, like the label.
+	Title string `json:"title,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string       `json:"subscriptionRef,omitempty"`
@@ -146,17 +158,27 @@ func LoadPerf(cache string) (PerfLedger, bool) {
 	}
 	return l, ok
 }
-func loadPerf(cache string) (l PerfLedger, ok bool) {
+func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache, maxFile) }
+
+// loadPerfUpTo reads perf.json up to limit bytes. Readers use maxFile; the writer uses recoverMax, so a file that grew past the
+// reader limit is read whole and shrunk by the next write instead of staying unreadable for good.
+func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
 		return PerfLedger{SchemaVersion: 1}, true
 	}
-	if err != nil || len(b) > maxFile {
+	if err == nil {
+		idlework.Open()
+		idlework.Read(len(b))
+	}
+	if err != nil || len(b) > limit {
 		return PerfLedger{}, false
 	}
+	idlework.Decode()
 	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
 		return PerfLedger{}, false
 	}
+	l.zsplit = l.splitZCodeV1() // readers see it at once; the next write keeps it
 	return l, true
 }
 
@@ -172,9 +194,13 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		return nil
 	}
 	defer unlock()
-	l, ok := loadPerf(cache)
+	l, ok := loadPerfUpTo(cache, recoverMax)
 	if !ok {
 		return nil // not ours to overwrite
+	}
+	oversize := false
+	if fi, err := os.Stat(PerfPath(cache)); err == nil && fi.Size() > maxFile {
+		oversize = true // written by an older build or grown past the limit: the next write shrinks it
 	}
 	created := l.Since.IsZero()
 	if created {
@@ -183,13 +209,13 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
-	l.project, l.subscription = projector(cache, labels), in.Subscription
+	l.project, l.subscription, l.titles = projectorInfo(cache, labels), in.Subscription, labels
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
 	for i := range l.Sessions {
-		if !labels && l.Sessions[i].ProjectLabel != "" {
-			l.Sessions[i].ProjectLabel, changed = "", true
+		if !labels && (l.Sessions[i].ProjectLabel != "" || l.Sessions[i].Title != "") {
+			l.Sessions[i].ProjectLabel, l.Sessions[i].Title, changed = "", "", true
 		}
 	}
 	for i := range l.Live {
@@ -197,11 +223,19 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 			l.Live[i].ProjectLabel, changed = "", true
 		}
 	}
-	if !f(&l) && !created && !changed {
+	if !f(&l) && !created && !changed && !oversize && !l.zsplit {
 		return nil
 	}
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
+	if b == nil {
+		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
+		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
+		if l.zsplit {
+			return observeLong(cache, now, l.Since, roll)
+		}
+		return nil
+	}
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
 	}
@@ -209,12 +243,114 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 }
 
 func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) bool {
+	return l.scanFresh(path, source, parser, p, nil, now)
+}
+
+// scanFresh is scan with a second, unused parser for the once-only re-attribution of an older session (nil: none).
+func (l *PerfLedger) scanFresh(path, source, parser string, p, fresh parser, now time.Time) bool {
+	migrated := l.reattribute(path, source, fresh, now)
 	done, changed := scanLog(l.Files, path, source, p, now)
+	changed = changed || migrated
+	thread := ""
+	if source == "codex" {
+		thread = codexThreadOfPath(path)
+	}
 	for _, t := range done {
 		l.add(source, parser, t)
+		if thread != "" {
+			t.np.Thread = thread
+		}
 		l.addSession(fileKey(path), source, t)
 	}
 	return changed
+}
+
+// attribute names a session's project from a turn's working directory and the tool's own project. The first
+// working directory names the project; a label comes once labels are on. A session recorded under an older rule
+// is recomputed once under the current one, dropping a guessed project.
+func (l *PerfLedger) attribute(s *PerfSession, key, source, cwd string, np nativeProject, epoch *GrantEpoch) {
+	if (cwd == "" && np.ID == "" && np.Thread == "") || l.project == nil || !(s.ProjectRule < projectRule || s.ProjectRef == "" || s.ProjectLabel == "" || s.ProjectKind == "") {
+		return
+	}
+	p := l.project(source, cwd, np)
+	ref, label := p.Ref, p.Label
+	if s.ProjectRule < projectRule {
+		// macrevb-909-1: the live record of the same session carries the old guess too; it follows the
+		// recomputed project at once instead of waiting for (or outliving) its next live observation.
+		for i := range l.Live {
+			if l.Live[i].Key == key && l.Live[i].Source == source && sameEpoch(l.Live[i].GrantEpoch, epoch) && l.Live[i].ProjectRef == s.ProjectRef {
+				l.Live[i].ProjectRef, l.Live[i].ProjectLabel = ref, label
+			}
+		}
+		s.ProjectRef, s.ProjectLabel, s.ProjectKind, s.ProjectRule = ref, label, p.Kind, projectRule
+	} else if s.ProjectRef == "" {
+		s.ProjectRef, s.ProjectLabel, s.ProjectKind = ref, label, p.Kind
+	} else if ref == s.ProjectRef {
+		s.ProjectLabel, s.ProjectKind = label, p.Kind
+	}
+}
+
+// stale: the sessions of a log (by key) recorded under an older project rule.
+func (l *PerfLedger) stale(key, source string) []*PerfSession {
+	var out []*PerfSession
+	for i := range l.Sessions {
+		if s := &l.Sessions[i]; s.Key == key && s.Source == source && s.ProjectRule < projectRule {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// reattribute re-reads a log whose session was recorded under an older project rule, only for the working
+// directory and the tool's project of its first turn, and recomputes the project once (macrevb-1299-4). The
+// session's counts are untouched and the log's cursor is not moved: a session with no new turns is migrated too.
+func (l *PerfLedger) reattribute(path, source string, fresh parser, now time.Time) bool {
+	key := fileKey(path)
+	stale := l.stale(key, source)
+	if len(stale) == 0 || l.project == nil || fresh == nil {
+		return false
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return false // not readable now: tried again on a later run
+	}
+	done, _ := scanLog(map[string]Cursor{}, path, source, fresh, now)
+	thread := ""
+	if source == "codex" {
+		thread = codexThreadOfPath(path)
+	}
+	for _, t := range done {
+		if thread != "" {
+			t.np.Thread = thread
+		}
+		if t.cwd == "" && t.np.ID == "" && t.np.Thread == "" {
+			continue
+		}
+		np := t.np
+		if np.Title == "" && source == "codex" && np.Thread != "" {
+			np.Title = l.codexLabels(np.Thread).name
+		}
+		for _, s := range stale {
+			l.attribute(s, key, source, t.cwd, np, s.GrantEpoch)
+		}
+		break
+	}
+	for _, s := range stale {
+		if s.ProjectRule < projectRule {
+			// The log no longer says where the session ran: the older rule's guess is dropped, not kept.
+			l.dropStale(s, key, source)
+		}
+	}
+	return true
+}
+
+// dropStale ends an older session's guessed project when the current rule cannot recompute it: no project.
+func (l *PerfLedger) dropStale(s *PerfSession, key, source string) {
+	for i := range l.Live {
+		if l.Live[i].Key == key && l.Live[i].Source == source && sameEpoch(l.Live[i].GrantEpoch, s.GrantEpoch) && l.Live[i].ProjectRef == s.ProjectRef {
+			l.Live[i].ProjectRef, l.Live[i].ProjectLabel = "", ""
+		}
+	}
+	s.ProjectRef, s.ProjectLabel, s.ProjectKind, s.ProjectRule = "", "", KindNone, projectRule
 }
 
 // maxSessions: the sessions kept; the ones last active longest ago go first.
@@ -249,23 +385,18 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
-	if (t.cwd != "" || t.np.ID != "") && l.project != nil && (s.ProjectRule < projectRule || s.ProjectRef == "" || s.ProjectLabel == "") {
-		// The first working directory names the project; a label comes once labels are on. A session recorded
-		// under the old grouping is recomputed once under the tool's own definition, dropping a guessed project.
-		ref, label := l.project(source, t.cwd, t.np)
-		if s.ProjectRule < projectRule {
-			// macrevb-909-1: the live record of the same session carries the old guess too; it follows the
-			// recomputed project at once instead of waiting for (or outliving) its next live observation.
-			for i := range l.Live {
-				if l.Live[i].Key == key && l.Live[i].Source == source && sameEpoch(l.Live[i].GrantEpoch, epoch) && l.Live[i].ProjectRef == s.ProjectRef {
-					l.Live[i].ProjectRef, l.Live[i].ProjectLabel = ref, label
-				}
-			}
-			s.ProjectRef, s.ProjectLabel, s.ProjectRule = ref, label, projectRule
-		} else if s.ProjectRef == "" {
-			s.ProjectRef, s.ProjectLabel = ref, label
-		} else if ref == s.ProjectRef {
-			s.ProjectLabel = label
+	// The project label guard uses the tool's actual thread name regardless of display settings.
+	// An opt-in first-message title is for display only.
+	np := t.np
+	title := np.Title
+	if np.Title == "" && source == "codex" && np.Thread != "" {
+		labels := l.codexLabels(np.Thread)
+		np.Title, title = labels.name, labels.title
+	}
+	l.attribute(s, key, source, t.cwd, np, epoch)
+	if l.titles {
+		if title := cleanTitle(title); title != "" {
+			s.Title = title
 		}
 	}
 	d := day(t.at)
@@ -396,8 +527,8 @@ func (l *PerfLedger) row(d, source, parser string, c config) *PerfRow {
 	return &l.Rows[len(l.Rows)-1]
 }
 
-// prune keeps PerfKeep, at most maxRows rows and maxFile bytes (dropping the oldest days first),
-// and returns the file's content.
+// prune keeps PerfKeep, at most maxRows rows and under writeLimit bytes (dropping the oldest days first),
+// and returns the file's content, or nil when it cannot get under maxFile.
 func (l *PerfLedger) prune(now time.Time) []byte {
 	l.pruneLive(now)
 	l.pruneHourly(now)
@@ -454,21 +585,54 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 			delete(l.Stores, k)
 		}
 	}
+	// The encoded file is under writeLimit (maxFile minus a margin) whenever it can be, and never at or above maxFile (nil is
+	// returned instead, and the caller keeps the old file), so the loader never refuses what this writes.
+	// Shed order: whole oldest hourly days, the oldest rows and sessions, the hourly rows that are left (a derived view), then
+	// counted requests. Cursors are not shed, see below.
 	for {
 		b, _ := json.Marshal(l)
-		if len(b) < maxFile || (len(l.Rows) == 0 && len(l.Sessions) == 0) {
+		if len(b) < writeLimit {
 			return append(b, '\n')
 		}
-		l.Rows = l.Rows[len(l.Rows)/10:]
-		l.Sessions = l.Sessions[len(l.Sessions)/10:]
-		if len(l.Rows) < 10 && len(l.Sessions) < 10 {
-			l.Rows, l.Sessions = nil, nil
+		if h, ok := dropOldestHourlyDay(l.Hourly, now); ok {
+			l.Hourly = h
+			continue
 		}
+		if len(l.Rows) > 0 || len(l.Sessions) > 0 {
+			l.Rows = l.Rows[len(l.Rows)/10:]
+			l.Sessions = l.Sessions[len(l.Sessions)/10:]
+			if len(l.Rows) < 10 && len(l.Sessions) < 10 {
+				l.Rows, l.Sessions = nil, nil
+			}
+			continue
+		}
+		if len(l.Hourly) > 0 { // hourly is a derived view, so it can go down to none
+			i := 1
+			for i < len(l.Hourly) && l.Hourly[i].Hour == l.Hourly[0].Hour {
+				i++
+			}
+			l.Hourly = l.Hourly[i:]
+			continue
+		}
+		if len(l.Counted) > 0 {
+			l.Counted = l.Counted[len(l.Counted)/10+1:]
+			continue
+		}
+		// Cursors are never shed here: a cursor whose log can still be read again vouches for rows already counted, and losing it
+		// would count that log twice. (The day pruning above already drops cursors older than every retained row.) Over writeLimit
+		// but under maxFile the file is still written; at or over maxFile prune returns nil and the caller keeps the old file.
+		if len(b) >= maxFile {
+			return nil
+		}
+		return append(b, '\n')
 	}
 }
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
-const projectRule = 1
+const projectRule = 2
+
+// CurrentProjectRule is projectRule, for callers outside the package.
+const CurrentProjectRule = projectRule
 
 // CompleteTotal is the day's total: input, cache reads, cache writes and output, each counted once (the ccusage
 // definition; reasoning is part of output). It is unknown unless every part is, and never falls back to output alone.
@@ -491,4 +655,16 @@ func (d SessionDay) CompleteTotal() (int64, bool) {
 		total += *part
 	}
 	return total, true
+}
+
+// maxTitle: the longest session title kept, in characters.
+const maxTitle = 96
+
+// cleanTitle puts an authorized session title on one line and bounds its display length.
+func cleanTitle(t string) string {
+	t = strings.Join(strings.Fields(t), " ")
+	if r := []rune(t); len(r) > maxTitle {
+		t = string(r[:maxTitle-1]) + "…"
+	}
+	return t
 }

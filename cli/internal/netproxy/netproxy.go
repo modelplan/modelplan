@@ -172,6 +172,47 @@ func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
 	return nil, nil
 }
 
+// ChildEnv returns env for a spawned tool probe. When env sets no proxy variable and macOS has a fixed HTTP or HTTPS
+// system proxy, HTTP_PROXY, HTTPS_PROXY and NO_PROXY (the system exceptions, merged with an inherited NO_PROXY, plus
+// loopback) are added, so the child follows the same policy as our own requests. Anything else is returned as is.
+// PAC and SOCKS-only settings cannot be written as variables the tools agree on, so they are left out. The input is
+// never modified.
+func (r *Resolver) ChildEnv(env []string) []string {
+	var noProxy string
+	for _, entry := range env {
+		name, value, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(name) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+			if strings.TrimSpace(value) != "" {
+				return env
+			}
+		case "NO_PROXY":
+			noProxy = strings.TrimSpace(value)
+		}
+	}
+	s := r.system()
+	if s.HTTP == "" && s.HTTPS == "" {
+		return env
+	}
+	out := append([]string(nil), env...)
+	http, https := s.HTTP, s.HTTPS
+	if http == "" {
+		http = https
+	}
+	if https == "" {
+		https = http
+	}
+	no := []string{}
+	if noProxy != "" {
+		no = append(no, noProxy)
+	}
+	no = append(no, "localhost", "127.0.0.1", "::1")
+	for _, e := range s.Exceptions {
+		no = append(no, strings.TrimPrefix(e, "*"))
+	}
+	return append(out, "HTTP_PROXY=http://"+http, "HTTPS_PROXY=http://"+https, "NO_PROXY="+strings.Join(no, ","))
+}
+
 // Status reads the system proxy on macOS when the environment sets none.
 func (r *Resolver) Status() Status {
 	if e := r.environment(); e.set() {

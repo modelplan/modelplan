@@ -49,7 +49,10 @@ private actor V13SyntheticClient: EngineClient {
         let notes = try String(contentsOf: sourceURL, encoding: .utf8)
         XCTAssertTrue(notes.localizedCaseInsensitiveContains("trademark"))
         XCTAssertNil(manifest.files["logo-zai-white"], "Beta-only marks must not enter the community manifest")
-        // Pin the reviewed upstream bytes independently of the mutable resource manifest.
+        // Pin each approved widget mark independently of the mutable resource manifest.
+        let originalOpenCode = try Data(contentsOf: resources.checkedURL("logo-opencode"))
+        let originalHash = SHA256.hash(data: originalOpenCode).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(originalHash, "4e84f87aa7bc2a5f8a72eeb08d3d4f1836b422189256d0bd5e7bfabc830d7ed0")
         let vendors = [
             ("openai", "logo-openai", "01d158767c4eec0e47bd617e67759c33da0accd1438be1a8d29dfdb99ce87285"),
             ("claude", "logo-claude", "6d53db4be375e899c937c26cf16684a80d6e869b1928d72b37748bef2560e219"),
@@ -68,7 +71,7 @@ private actor V13SyntheticClient: EngineClient {
             ("amp", "logo-amp", "3c2a38b678b384d73558330e225498fb987e44895591dae22eac9826cc9b5e55"),
             ("minimax", "logo-minimax", "8574febfdd5ef0d978146670db80ca7ad7f51dc95d6e7b03b754834be6a83eba"),
             ("kimi", "logo-kimi", "3821ae593eebce6940992f56e2fee3f55a08bbbba78713303c23ea714d44c5f9"),
-            ("opencode", "logo-opencode", "4e84f87aa7bc2a5f8a72eeb08d3d4f1836b422189256d0bd5e7bfabc830d7ed0")
+            ("opencode", "logo-opencode-outline", "bbb5a11eba17f4ccd96dd9f11c752548e56f93b257e4a98bef2db85daaf8f267")
         ]
         for (vendor, expectedResource, expectedHash) in vendors {
             let profile = FileManager.default.temporaryDirectory.appendingPathComponent("v13-mark-" + UUID().uuidString)

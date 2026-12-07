@@ -76,6 +76,15 @@ import ModelPlanWire
         current = nil
         XCTAssertThrowsError(try factory.make(intent), "Factory must read the live provider on every invocation")
     }
+    /// macrev2-1462-4: an unset, default-on local-history scope on a healthy row is not a problem; only an explicit refusal is.
+    func testCapabilityFactsReportOnlyAnExplicitRefusal() throws {
+        let unset = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+        unset.acceptedFacts(try ScopeConsentFixtures.facts())
+        XCTAssertTrue(unset.controller.capabilityFacts.isEmpty, "unset + default-on is silent")
+        let denied = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+        denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
+        XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
+    }
     func testEntryConsumesAcceptedFactsAndClearsWithoutAFactory() throws {
         let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
         entry.acceptedFacts(try ScopeConsentFixtures.facts())

@@ -101,12 +101,18 @@ var signalCodes = map[signalKey]Code{
 	{SignalStatus, "error"}:       "",
 	{SignalStatus, "unavailable"}: "",
 
-	{SignalError, "policy_pending"}:                     CodePolicyPending,
-	{SignalStatus, "policy_pending"}:                    CodePolicyPending,
-	{SignalBlocked, "policy_pending"}:                   CodePolicyPending,
-	{SignalError, "runtime_missing"}:                    CodeRuntimeMissing,
-	{SignalError, "http_401"}:                           CodeHTTP401,
-	{SignalError, "unsupported_login"}:                  CodeUnsupportedLogin,
+	{SignalError, "policy_pending"}:    CodePolicyPending,
+	{SignalStatus, "policy_pending"}:   CodePolicyPending,
+	{SignalBlocked, "policy_pending"}:  CodePolicyPending,
+	{SignalError, "runtime_missing"}:   CodeRuntimeMissing,
+	{SignalError, "http_401"}:          CodeHTTP401,
+	{SignalError, "unsupported_login"}: CodeUnsupportedLogin,
+	// D380: ZCode's Keychain-bound sign-in reports its Keychain state through the error channel.
+	{SignalError, "keychain_unset"}:                     CodeKeychainUnset,
+	{SignalError, "keychain_denied"}:                    CodeKeychainDenied,
+	{SignalError, "keychain_canceled"}:                  CodeKeychainCanceled,
+	{SignalError, "keychain_confirmation_needed"}:       CodeKeychainConfirmationNeeded,
+	{SignalError, "keychain_unavailable"}:               CodeKeychainUnavailable,
 	{SignalError, "not_signed_in"}:                      CodeNotSignedIn,
 	{SignalError, "other"}:                              CodeOther,
 	{SignalError, "file_missing"}:                       CodeFileMissing,
@@ -204,6 +210,12 @@ var signalCodes = map[signalKey]Code{
 	{SignalStatus, "privacy_blocked"}:                   CodePrivacyBlocked,
 	{SignalStatus, "consent_required"}:                  CodeNotAdmitted,
 	{SignalStatus, "denied"}:                            CodeHTTP403,
+
+	// D369: ZCode's QR-code sign-in. Its own saved-login scope is off (the tool's local reader is
+	// implicit, so the tool-level consent cannot say so), or the sign-in has ended.
+	{SignalError, "consent_required"}: CodeConsentRequired,
+	{SignalError, "consent_denied"}:   CodeConsentDenied,
+	{SignalError, "login_expired"}:    CodeLoginExpired,
 }
 
 // MapSignal performs exact, contextual lookup. No provider substring is parsed.

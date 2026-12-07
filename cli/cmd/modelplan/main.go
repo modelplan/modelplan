@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detach"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/diagnostics"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
@@ -124,7 +126,9 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        --preview renders a sample without recording it)
   modelplan sync [--force]             refresh the local cache from the verified publication
   modelplan doctor                     show base URL, cache and publication state
+  modelplan doctor shapes [--tool T] [--out DIR] [--yes]  debug: structure-only samples of reader inputs, folder + zip
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
+  modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
   modelplan update                     explicitly update a standalone/Skill copy from the verified publication pin
@@ -151,7 +155,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.json, "json", false, "machine-readable output")
 	fs.BoolVar(&c.offline, "offline", false, "never touch the network")
 	fs.BoolVar(&c.noColor, "no-color", false, "disable ANSI colour")
-	fs.StringVar(&c.lang, "lang", env("MODELPLAN_LANG", "zh"), "zh or en")
+	fs.StringVar(&c.lang, "lang", defaultLang(), "zh or en")
 	fs.StringVar(&c.base, "base", env("MODELPLAN_BASE", publication.DefaultBase), "publication base URL")
 	return fs
 }
@@ -215,6 +219,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
+	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
+	detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -265,6 +271,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	withHistory := fs.Bool("history", false, "desktop: include the 7/30-day performance history and rankings in the snapshot")
 	refreshReaders := fs.Bool("refresh", false, "doctor readers: explicitly refresh admitted readers within request budgets")
 	share := fs.Bool("share", false, "doctor: print a sanitised share report")
+	shapeTool := fs.String("tool", "", "doctor shapes: tool to sample (codex, claude, gemini, grok, antigravity, kiro, opencode, zcode, or all)")
+	shapeYes := fs.Bool("yes", false, "doctor shapes: answer yes to every per-file prompt (scripted runs)")
+	shapeOut := fs.String("out", "", "doctor shapes: empty output directory (default: a new folder on the Desktop)")
 	if err := fs.Parse(reorder(rest)); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, "invalid command flags")
@@ -289,12 +298,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		c.offline = true
 	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "shapes" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor shapes [--tool NAME|all] [--out DIR] [--yes]")
+			return exitUsage
+		}
+		return doctorShapes(stdin, stdout, stderr, *shapeTool, *shapeOut, *shapeYes)
+	}
 	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "readers" {
 		if fs.NArg() != 1 || *share || (c.offline && *refreshReaders) {
 			fmt.Fprintln(stderr, "usage: modelplan doctor readers [--json] [--refresh] [--lang en|zh]; --refresh cannot be offline")
 			return exitUsage
 		}
 		return doctorReaders(stdout, stderr, c, *refreshReaders)
+	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "models" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor models [--json] [--lang en|zh]")
+			return exitUsage
+		}
+		return doctorModels(stdout, stderr, c)
 	}
 	if *refreshReaders {
 		fmt.Fprintln(stderr, "--refresh requires doctor readers")
@@ -424,7 +447,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			refreshed = &quota.AccountRefresh{Source: "codex", Status: "not_allowed"}
 			if consent.Allowed("codex", consent.Runtime) {
 				home, _ := os.UserHomeDir()
-				refreshed = quota.RefreshAccountNow(context.Background(), st.Dir, quota.CodexBin(home), time.Now())
+				refreshed = quota.RefreshAccountNowDiscover(context.Background(), st.Dir, home, time.Now())
 				if *quiet {
 					return 0
 				}
@@ -551,9 +574,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		s.Base = publication.DisplayBase(s.Base)
 		s.LastError = store.CleanLastError(s.LastError)
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": s, "proxy": netproxy.Default.Status()}
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s), "proxy": netproxy.Default.Status()}
 		if s.LastError != "" {
 			out["syncReason"] = publication.Reason(s.LastError, c.lang)
 		}
@@ -757,7 +779,11 @@ func statusline(stdin io.Reader, stdout io.Writer, style render.Style, st *store
 
 func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.Style, st *store.Store, c common, harness, modelID, effort string, preview bool) int {
 	now := time.Now()
+	style.QuotaRed, style.QuotaYellow = statuslineThresholds()
 	var acct *quota.Account
+	if harness == "codex" && !preview {
+		acct = quota.CodexStatusAccount(st.Dir, now)
+	}
 	if harness == "claude-code" && (preview || consent.Allowed("claude", consent.Local)) {
 		// A custom endpoint (GLM through Z.ai) decides which model an id means and which plan pays.
 		in.Endpoint = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL"))
@@ -773,17 +799,16 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		quota.Evaluate(&a, now)
 		acct = &a
 	}
-	s, _ := st.State()
-	if !c.offline && time.Since(s.CheckedAt) > staleAfter && time.Since(s.LastAttemptAt) > backgroundEvery {
+	d, s, err := publication.Load(st)
+	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
 	if in.FastMode != nil && *in.FastMode {
 		tail += " ⚡fast"
 	}
-	d, s, err := publication.Load(st)
 	hint := ""
-	if acct != nil {
+	if acct != nil && harness == "claude-code" {
 		// Explicit status-line flags also identify the current configuration for
 		// personal advice; do not substitute the publication's recommended effort.
 		if modelID != "" {
@@ -942,19 +967,19 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	// Without the status line nothing else keeps the publication fresh for Claude Code. With no
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
-	// brief, and a sync that does not finish in time goes on in the background for the next
-	// prompt; otherwise a stale one is refreshed in the background.
-	d, _, _ := publication.Load(st)
-	if s, _ := st.State(); !c.offline && time.Since(s.LastAttemptAt) > backgroundEvery {
+	// brief. Further checks run in the background when due.
+	d, s, _ := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
 			_, _ = client.Sync(ctx, false)
 			cancel()
-			if d, _, _ = publication.Load(st); d == nil {
+			d, s, _ = publication.Load(st)
+			if d == nil && !time.Now().Before(publication.StateFor(s, c.base).NextCheckAt) {
 				_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 			}
-		} else if time.Since(s.CheckedAt) > staleAfter {
+		} else {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1146,7 +1171,10 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 		model = "" // as on a prompt: the status line's reading for this session
 	} else {
 		// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
-		if quota.CodexBackgroundThread(paths.CodexHome, session) {
+		// Only that log tells a subagent from the user's own thread, so with Codex local history
+		// refused (or readers off), up front or found mid-lookup, the hook says nothing at all
+		// (audit G1.4, macrevb-1408-3).
+		if quota.ClassifyCodexThread(paths.CodexHome, session) != quota.CodexThreadUser {
 			return 0
 		}
 		paths.CodexThread = session
@@ -1234,7 +1262,7 @@ func filterSource(es []advise.Event, source string) []advise.Event {
 
 // desktopCmd prints the personal snapshot (docs/personal-snapshot.md) for the desktop app: one
 // call gives it the sessions, quota, advice and measured speed. Like the hooks it refreshes the
-// Codex account reading, native readers, CodexBar and a stale publication in the background, records the quota
+// Codex account reading, native readers, CodexBar and the publication in the background when due, records the quota
 // history and Codex speed, and arms switch-back; it marks nothing as told, which the app does
 // for its own notifications.
 func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHistory bool) int {
@@ -1243,7 +1271,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if publicationSyncDue(d, ps, now) {
+		if scheduledPublicationSyncDue(st, d, ps, c.base, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1318,16 +1346,26 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 
 // observeLiveSessions never queries accounts; it only reuses local bindings already read above.
 func observeLiveSessions(st *store.Store, paths quota.Paths, report quota.Report, now time.Time) {
-	observeLive(st, paths.CodexHome, quota.UniqueSubscriptionRefs(report.Accounts), report, now)
+	refs := quota.UniqueSubscriptionRefs(report.Accounts)
+	observeLive(st, paths.CodexHome, func() map[string]string { return refs }, report, now, observeIndex{})
 }
 
 // observeLiveLogs is observeLiveSessions for a caller without a report: the current consent fences it.
-func observeLiveLogs(st *store.Store, codexHome string, refs map[string]string, now time.Time) appserver.ObserveOutcome {
+// The app-server's pass hands in its inventory and memo; the zero index discovers afresh.
+func observeLiveLogs(st *store.Store, codexHome string, refs func() map[string]string, now time.Time, x observeIndex) appserver.ObserveOutcome {
 	fence := consent.Capture().Fence()
-	return observeLive(st, codexHome, refs, quota.Report{ConsentStoreEpoch: fence.StoreEpoch, ConsentGeneration: fence.Generation}, now)
+	if x.inventory != nil {
+		fence = x.fence
+	}
+	return observeLive(st, codexHome, refs, quota.Report{ConsentStoreEpoch: fence.StoreEpoch, ConsentGeneration: fence.Generation}, now, x)
 }
 
-func observeLive(st *store.Store, codexHome string, refs map[string]string, report quota.Report, now time.Time) appserver.ObserveOutcome {
+// refs resolves the subscription bindings; it is called again inside the commit, so what is
+// published is bound under the fence that publishes it (macrevb-1222-5).
+func observeLive(st *store.Store, codexHome string, refs func() map[string]string, report quota.Report, now time.Time, x observeIndex) appserver.ObserveOutcome {
+	if refs == nil {
+		refs = func() map[string]string { return nil }
+	}
 	// Each harness's logs are read under its own grant: a Codex-only user still gets live Codex sessions (owner
 	// build 13), and Claude Code's logs stay unread without its grant. An empty home disables that root.
 	claudeAllowed, codexAllowed := consent.Allowed("claude", consent.Local), consent.Allowed("codex", consent.Local)
@@ -1347,9 +1385,37 @@ func observeLive(st *store.Store, codexHome string, refs map[string]string, repo
 	if !codexAllowed {
 		codexHome = ""
 	}
-	return observeOutcome(reportWrite(report, func() error {
-		return speed.ObserveLive(st.Dir, speed.ActiveLogs(claude, codexHome, now), projectLabels(), refs, now)
-	}))
+	logs := x.activeLogs(claude, codexHome, now)
+	logs = append(logs, x.idleLogs(claude, codexHome, now)...)
+	paths := make([]string, len(logs))
+	for i, log := range logs {
+		paths[i] = log.Path
+	}
+	labels := projectLabels()
+	// The live records age by the clock while their logs are recent, so only a pass with no
+	// recent log at all is skipped when nothing changed.
+	return x.memo.skipUnchanged("live", st.Dir, x.fence, labels, subscriptionKey(refs()), paths, speed.LiveWithin, now, func() appserver.ObserveOutcome {
+		beforeObserveCommit("live")
+		return observeOutcome(reportWrite(report, func() error {
+			// Right before the opens: every remembered path is still under its admitted root.
+			confined := speed.ConfinedLogs(logs, claude, codexHome)
+			if len(logs) > 0 && len(confined) == 0 {
+				return errNoConfinedLogs
+			}
+			beforeObserveOpen("live")
+			return speed.ObserveLive(st.Dir, confined, labels, refs(), now)
+		}))
+	})
+}
+
+// subscriptionKey is the memo's view of the cached subscription references.
+func subscriptionKey(refs map[string]string) string {
+	keys := make([]string, 0, len(refs))
+	for k, v := range refs {
+		keys = append(keys, k+"="+v)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
 }
 
 // observeCodexSpeed measures what is new in the most recent Codex threads, skipping the ones Codex
@@ -1359,20 +1425,41 @@ func observeCodexSpeed(st *store.Store, now time.Time) {
 }
 
 func observeCodexHomeSpeed(st *store.Store, home string, now time.Time) appserver.ObserveOutcome {
+	return observeCodexHome(st, home, now, observeIndex{})
+}
+
+func observeCodexHome(st *store.Store, home string, now time.Time, x observeIndex) appserver.ObserveOutcome {
 	if !consent.Allowed("codex", consent.Local) {
 		return appserver.ObserveSkippedConsent
 	}
 	if speed.Off() {
 		return appserver.ObserveSkippedOff
 	}
-	rollouts := quota.RecentRollouts(home, 8)
+	var rollouts []string
+	if x.inventory != nil {
+		rollouts = quota.RecentRolloutsIn(x.inventory, x.fence, x.ticket, home, 8, now)
+	} else {
+		rollouts = quota.RecentRollouts(home, 8)
+	}
 	if len(rollouts) == 0 {
 		return appserver.ObserveSkippedNoLogs
 	}
-	return observeOutcome(consent.LocalWrite("codex", func() error {
-		return speed.ObserveCodex(st.Dir, rollouts, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") },
-			speed.Ingest{Labels: projectLabels(), Subscription: quota.CodexSubscription(st.Dir, now)}, now)
-	}))
+	labels := projectLabels()
+	// The memo keys on the binding seen now; the commit binds again under its own fence, which
+	// must still be the one the rollouts were discovered under (macrevb-1222-5).
+	return x.memo.skipUnchanged("codex", st.Dir, x.fence, labels, quota.CodexSubscription(st.Dir, now), rollouts, observeSettle, now, func() appserver.ObserveOutcome {
+		beforeObserveCommit("codex")
+		return observeOutcome(consent.LocalWriteUnder("codex", x.fence, func() error {
+			// Right before the opens: every remembered path is still under the sessions root.
+			confined := quota.ConfinedRollouts(home, rollouts)
+			if len(confined) == 0 {
+				return errNoConfinedLogs
+			}
+			beforeObserveOpen("codex")
+			in := speed.Ingest{Labels: labels, Subscription: quota.CodexSubscription(st.Dir, now)}
+			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
+		}))
+	})
 }
 
 // projectLabelsCmd shows or sets the project-label switch: on unless the user turned it off (the
@@ -1472,7 +1559,7 @@ func reorder(args []string) []string {
 	return append(fl, pos...)
 }
 
-var takesValue = map[string]bool{"provider": true, "plan": true, "profile": true, "privacy": true, "effort-suggestion": true, "days": true, "export": true, "backend": true, "region": true, "key-env": true, "lang": true, "base": true, "dev": true, "harness": true, "model": true, "effort": true, "source": true, "hook": true, "add-system": true, "add-context": true}
+var takesValue = map[string]bool{"provider": true, "plan": true, "profile": true, "privacy": true, "effort-suggestion": true, "days": true, "export": true, "backend": true, "region": true, "key-env": true, "lang": true, "base": true, "dev": true, "harness": true, "model": true, "effort": true, "source": true, "hook": true, "add-system": true, "add-context": true, "tool": true, "out": true}
 
 func printJSON(w io.Writer, v any) int {
 	e := json.NewEncoder(w)

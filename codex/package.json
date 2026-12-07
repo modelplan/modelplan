@@ -1,6 +1,6 @@
 {
   "name": "@modelplan/codex",
-  "version": "0.15.54",
+  "version": "0.15.66",
   "type": "module",
   "scripts": {
     "start": "node server.mjs --http",

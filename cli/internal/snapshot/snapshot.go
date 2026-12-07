@@ -340,6 +340,7 @@ func revision(in Input) string {
 		Kind, Limit, ResetMode  string
 		Used, UsedUSD, LimitUSD *float64
 		Minutes                 int
+		DurationUnreported      bool `json:"durationUnreported,omitempty"`
 		ResetsAt                *time.Time
 		ObservedAt              time.Time
 	}
@@ -396,7 +397,7 @@ func revision(in Input) string {
 		for _, w := range a.Windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
-				Minutes: w.WindowMinutes, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
+				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
 		}
 		v.Accounts = append(v.Accounts, x)
 	}
@@ -542,8 +543,8 @@ func session(a *quota.Account, d *digest.Digest) (Session, bool) {
 	}
 	if cur != nil && rec != nil && cur != rec {
 		dl := &Delta{}
-		if cur.Ability != nil && rec.Ability != nil {
-			v := round1(*cur.Ability - *rec.Ability)
+		if g := digest.Gain(rec, cur); cur.Ability != nil && rec.Ability != nil && g != nil {
+			v := round1(*g) // the within-model step (client-v1.7: the published chain)
 			dl.AbilityDelta = &v
 		}
 		if cur.Cost != nil && rec.Cost != nil && *rec.Cost > 0 {

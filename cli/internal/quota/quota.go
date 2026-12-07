@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"math"
 	"os"
@@ -30,6 +31,8 @@ type RequestUsage struct {
 	Remaining *int64 `json:"remaining,omitempty"` // independently reported; never inferred as a limit
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.
@@ -56,19 +59,27 @@ type Window struct {
 	Origin string `json:"-"`
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
+	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
+	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
+	ScopeName string `json:"scopeName,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
-	ScopeKnown    bool       `json:"scopeKnown,omitempty"`
-	Kind          string     `json:"kind"` // five_hour | weekly | monthly | spend | unknown
-	Limit         string     `json:"limit,omitempty"`
-	UsedPercent   *float64   `json:"usedPercent"`
-	WindowMinutes int        `json:"windowMinutes,omitempty"`
-	ResetsAt      *time.Time `json:"resetsAt"`
-	ResetMode     string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
-	ObservedAt    time.Time  `json:"observedAt"`
-	UsedUSD       *float64   `json:"usedUsd,omitempty"`
-	LimitUSD      *float64   `json:"limitUsd,omitempty"`
+	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
+	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
+	Limit         string   `json:"limit,omitempty"`
+	UsedPercent   *float64 `json:"usedPercent"`
+	WindowMinutes int      `json:"windowMinutes,omitempty"`
+	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
+	DurationUnreported bool       `json:"durationUnreported,omitempty"`
+	ResetsAt           *time.Time `json:"resetsAt"`
+	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
+	ObservedAt         time.Time  `json:"observedAt"`
+	UsedUSD            *float64   `json:"usedUsd,omitempty"`
+	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
-	Requests         *RequestUsage `json:"requests,omitempty"`
+	Requests *RequestUsage `json:"requests,omitempty"`
+	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
+	// it does not say, and then 100% still reads as spent. When true, 100% is "full", not "exhausted".
+	OverageAllowed   *bool `json:"overageAllowed,omitempty"`
 	observedRequests *RequestUsage
 
 	RemainingPercent *float64 `json:"remainingPercent"`
@@ -85,7 +96,7 @@ type Window struct {
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
 	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
-	Pace             string `json:"pace"`                    // exhausted | tight | on_track | surplus | reset_passed | unknown
+	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
@@ -93,6 +104,19 @@ type Window struct {
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
 	cycleStart time.Time
+	// cycleAfter: the last reading seen before that drop. It bounds the cycle exclusively, so a
+	// later merge can still bring a post-reset reading older than cycleStart (sampling 11-20 S2):
+	// the inferred cycle never depends on the order rollouts are merged in.
+	cycleAfter time.Time
+}
+
+// inCycle: at is not before the window's inferred cycle (no reset time): after the last reading
+// before a drop when one was seen, else not before the cycle start.
+func (w Window) inCycle(at time.Time) bool {
+	if !w.cycleAfter.IsZero() {
+		return at.After(w.cycleAfter)
+	}
+	return !at.Before(w.cycleStart)
 }
 
 // MarshalJSON protects all quota JSON and cache output, including legacy
@@ -168,7 +192,10 @@ func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Cr
 	if !has && !unlimited {
 		return nil
 	}
-	c := &Credits{Unlimited: unlimited, ObservedAt: at.UTC()}
+	// Codex's usage credits are credits (owner bad case 2026-11-28): without the unit the card's
+	// reserve row repeated its own label ("储备 储备 1,865"). CodexBar a26ca57b5
+	// Sources/CodexBarCore/UsageFetcher.swift:1508-1512 shows the balance as credits.
+	c := &Credits{Unlimited: unlimited, Unit: "credits", ObservedAt: at.UTC()}
 	raw := strings.Trim(strings.TrimSpace(string(balance)), `"`)
 	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v < 1e12 {
 		c.Balance = &v
@@ -184,19 +211,19 @@ type Account struct {
 	ResetCards *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
-	ReportedModels []string `json:"-"`
-	Beta       bool             `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source     string           `json:"source"`         // claude-code | codex | user | codexbar:<provider>
-	Plan       string           `json:"plan,omitempty"`
-	Region     string           `json:"region,omitempty"`
-	Generation string           `json:"generation,omitempty"` // user: the plan's metering generation, as declared
-	ObservedAt time.Time        `json:"observedAt"`
-	Stale      bool             `json:"stale"`
+	ReportedModels []string  `json:"-"`
+	Beta           bool      `json:"beta,omitempty"` // reader has not completed real-account verification
+	Source         string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Plan           string    `json:"plan,omitempty"`
+	Region         string    `json:"region,omitempty"`
+	Generation     string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
+	ObservedAt     time.Time `json:"observedAt"`
+	Stale          bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
-	retained   bool
-	Harness    *Harness         `json:"harness,omitempty"`
-	Windows    []Window         `json:"windows"`
-	Cards      []Card           `json:"cards,omitempty"`
+	retained bool
+	Harness  *Harness `json:"harness,omitempty"`
+	Windows  []Window `json:"windows"`
+	Cards    []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -297,6 +324,11 @@ type Report struct {
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
+
+	ZaiSubscriptionEstablished bool `json:"-"` // local presentation evidence, independent of quota values
+	// Established (b8-owner-61): per tool, the identity an established subscription keeps while it has
+	// no reading (rows.Input.Established). Local presentation evidence only.
+	Established map[string]rows.Established `json:"-"`
 }
 
 const note = "Local observations only, read from files on this machine; never sent anywhere. Percentages are the harness's own usage meters, not token or task counts. Pace and headroom are estimates that assume the recent rate of use continues."
@@ -313,6 +345,8 @@ type Paths struct {
 	Admission                   *consent.Admission // immutable command input; live reader/publication fences remain live
 	CLIVersion                  string             // framework admission: minCli for the verified catalogue
 	Cache, CodexHome, LocalFile string
+	CodexIndex                  *CodexRolloutIndex        // optional process-local index shared by the engine and its watcher
+	CodexTicket                 logindex.Ticket           // the index's withdrawal count, taken with Admission (zero: taken at the call)
 	CodexBarFile                string                    // ~/.config/modelplan/codexbar.json: providers read through CodexBar
 	ConnectionsFile             string                    // ~/.config/modelplan/connections.json: which backend reads each provider
 	CodexThread                 string                    // the calling Codex thread, when known (CODEX_THREAD_ID)
@@ -322,6 +356,18 @@ type Paths struct {
 	ClaudeSessionAccess         *localusage.HistoryAccess // explicit consent/profile scope for cache-only session projection
 	ReaderAccess                *ReaderAccess             // explicit shared-consent admission for saved-login readers
 	ZCodeNoProviderFile         bool                      // ZCode is present on the default route but keeps no provider file (G3-21)
+	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
+	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
+	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
+	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
+	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
+	// "selected_unresolved": selected, but the projection could not name the account of the sealed
+	// (Keychain-bound) store, so it waits for a read to settle it.
+	ZCodeLoginRoute string
+	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	ZCodeLoginSkipped string
+	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -395,7 +441,7 @@ func Boundaries(a *Account) []time.Time {
 		if length == 0 {
 			length = defaultMinutes[w.Kind]
 		}
-		if length == 0 || w.ResetMode == "rolling" {
+		if length == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 			continue
 		}
 		used := *w.UsedPercent
@@ -455,9 +501,12 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	if used >= 100 {
 		w.Pace = "exhausted"
+		if w.OverageAllowed != nil && *w.OverageAllowed {
+			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
+		}
 		return
 	}
-	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.ResetMode == "rolling" {
+	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 		if w.ResetsAt == nil {
 			// No reset to beat: the burn rate alone forecasts the run-out (CKP-ENG-26, D277).
 			recentRate(w, now)
@@ -471,7 +520,8 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	if elapsed >= 0.1 {
+	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
@@ -525,7 +575,7 @@ func unknownCycleBase(w *Window) Sample {
 	base := Sample{At: w.ObservedAt, Used: *w.UsedPercent}
 	var in []Sample
 	for _, s := range w.recent {
-		if s.ResetsAt == nil && !s.At.Before(w.cycleStart) && s.At.Before(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook {
+		if s.ResetsAt == nil && w.inCycle(s.At) && s.At.Before(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= recentLook {
 			in = append(in, s)
 		}
 	}
@@ -562,38 +612,60 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
-func withHistory(w, older Window) Window {
+func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
+
+// mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a
+// caller that merges readings out of time order and thins once at the end (sampling 11-21 S7):
+// thinning before every reading is in could drop the peak that marks a later-merged drop.
+func mergeHistory(w, older Window, spaced bool) Window {
 	rec := append(append([]Sample(nil), older.recent...), w.recent...)
 	if s, ok := older.sampleOf(); ok {
 		rec = append(rec, s)
 	}
 	if w.ResetsAt != nil {
-		w.cycleStart = time.Time{}
-	} else if older.ResetsAt == nil && older.cycleStart.After(w.cycleStart) {
-		w.cycleStart = older.cycleStart
+		w.cycleStart, w.cycleAfter = time.Time{}, time.Time{}
+	} else if older.ResetsAt == nil {
+		if older.cycleStart.After(w.cycleStart) {
+			w.cycleStart = older.cycleStart
+		}
+		if older.cycleAfter.After(w.cycleAfter) {
+			w.cycleAfter = older.cycleAfter
+		}
 	}
-	w.recent, w.cycleStart = thin(rec, w)
+	w.recent, w.cycleStart, w.cycleAfter = thinSpaced(rec, w, spaced)
+	return w
+}
+
+// thinHistory applies the deferred spacing to a window merged with spaced false.
+func thinHistory(w Window) Window {
+	w.recent, w.cycleStart, w.cycleAfter = thin(w.recent, w)
 	return w
 }
 
 // thin keeps this cycle's readings, oldest first: ten minutes apart before
 // the recent hour, two minutes apart within it. History off keeps only the hour. It also returns
-// the cycle start, moved forward when a drop in the readings shows an unseen reset.
-func thin(ss []Sample, w Window) ([]Sample, time.Time) {
+// the cycle start and the last reading before it, moved forward when a drop in the readings
+// shows an unseen reset.
+func thin(ss []Sample, w Window) ([]Sample, time.Time, time.Time) { return thinSpaced(ss, w, true) }
+
+func thinSpaced(ss []Sample, w Window, spaced bool) ([]Sample, time.Time, time.Time) {
 	keep := recentKeep
 	if os.Getenv("MODELPLAN_HISTORY") == "off" {
 		keep = time.Hour
 	}
 	var in []Sample
 	for _, s := range ss {
-		if sameOrUnknownCycle(s.ResetsAt, w.ResetsAt) && !s.At.Before(w.cycleStart) && s.At.Before(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= keep {
+		if sameOrUnknownCycle(s.ResetsAt, w.ResetsAt) && w.inCycle(s.At) && s.At.Before(w.ObservedAt) && w.ObservedAt.Sub(s.At) <= keep {
 			in = append(in, s)
 		}
 	}
 	sort.SliceStable(in, func(i, j int) bool { return in[i].At.Before(in[j].At) })
-	start := w.cycleStart
+	start, after := w.cycleStart, w.cycleAfter
 	if w.ResetsAt == nil {
-		in, start = afterLastDrop(in, w)
+		in, start, after = afterLastDrop(in, w)
+	}
+	if !spaced {
+		return in, start, after
 	}
 	var out []Sample
 	for _, s := range in {
@@ -605,15 +677,16 @@ func thin(ss []Sample, w Window) ([]Sample, time.Time) {
 			out = append(out, s)
 		}
 	}
-	return out, start
+	return out, start, after
 }
 
 // afterLastDrop: with no reset time, a drop in the readings (the latest included) stands for an
 // unseen reset. Readings before it are of an earlier cycle; cut them before the sparse sampling
 // can thin the peak that marks the drop and leave a rate spanning two cycles. It returns the
-// readings kept and the cycle start: the first reading after the last drop (w's own when w drops),
-// or w's earlier cycle start when there is no drop.
-func afterLastDrop(in []Sample, w Window) ([]Sample, time.Time) {
+// readings kept, the cycle start: the first reading after the last drop (w's own when w drops),
+// or w's earlier cycle start when there is no drop (moved back to the earliest kept reading,
+// which a later merge can supply), and the last reading before the drop.
+func afterLastDrop(in []Sample, w Window) ([]Sample, time.Time, time.Time) {
 	cut := 0
 	for i := 1; i < len(in); i++ {
 		if in[i].Used < in[i-1].Used {
@@ -625,11 +698,15 @@ func afterLastDrop(in []Sample, w Window) ([]Sample, time.Time) {
 	}
 	switch {
 	case cut == len(in) && cut > 0:
-		return in[cut:], w.ObservedAt
+		return in[cut:], w.ObservedAt, in[cut-1].At
 	case cut > 0:
-		return in[cut:], in[cut].At
+		return in[cut:], in[cut].At, in[cut-1].At
 	}
-	return in, w.cycleStart
+	start := w.cycleStart
+	if !w.cycleAfter.IsZero() && len(in) > 0 && in[0].At.Before(start) {
+		start = in[0].At
+	}
+	return in, start, w.cycleAfter
 }
 
 // addSample appends a reading to a window's history: the readers attach what they kept.

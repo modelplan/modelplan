@@ -10,7 +10,7 @@ import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture,renderVisualDeck} from '../visual-fixture.mjs';
 
 const STATUS={ok:[90,217,186],mid:[234,193,123],low:[239,68,68]};
-const DAY_LOW=[179,51,51];
+const DAY_LOW=[192,38,45];
 const BRAND={night:[223,96,76],day:[187,52,44]};
 const css=([r,g,b])=>`rgb(${r}, ${g}, ${b})`;
 const near=(a,b,tolerance)=>a.slice(0,3).every((v,i)=>Math.abs(v-b[i])<=tolerance);
@@ -18,6 +18,10 @@ const near=(a,b,tolerance)=>a.slice(0,3).every((v,i)=>Math.abs(v-b[i])<=toleranc
 function reading(remaining=[75,40,20]) {
  const fx=visualFixture(),rows=fx.data.projection.rows;
  rows.forEach((row,index)=>{row.vendorKey=['openai','claude','cursor','glm'][index];row.accounts[0].windows[0].remainingPercent=remaining[index%remaining.length];row.accounts[0].windows[1].remainingPercent=remaining[index%remaining.length];});
+ // D474 decision 2 (C9): amber means the estimate runs out before the reset, so the 40 % reading gets a run-out forecast.
+ const at=Date.parse('2026-11-04T12:00:00Z'),iso=m=>new Date(at+m*60000).toISOString(),tight=rows[1]?.accounts[0];
+ if(tight){Object.assign(tight.windows[0],{current:true,validUntil:iso(60),resetsAt:iso(300)});
+  fx.data.details.forecasts=[{source:rows[1].id,subscriptionRef:tight.subscriptionRef,windowId:tight.windows[0].id,runsOutAt:iso(40),pace:'tight',basis:'recent-rate',observedAt:iso(-2)}];}
  for(const [index,group] of fx.data.subscriptions.entries())group.accounts[0].account.windows=structuredClone(rows[index].accounts[0].windows);
  return fx;
 }
@@ -46,7 +50,7 @@ const paints=(page,root='body')=>page.evaluate(root=>{
    if(parseFloat(s.borderTopWidth)>0)channels.borderTopColor=s.borderTopColor;
    for(const [property,value] of Object.entries(channels))for(const found of String(value).match(colour)??[]){const rgb=rgba(found);if(rgb[3]>12)out.push({name:name+(pseudo??''),property,rgb});}}}
  return out;},root);
-const statusBearing=/\b(qcell|qnum|qbar|mb10|eng-led|caution|lv-(ok|mid|low|amber|red)|al-(red|amber))\b/;
+const statusBearing=/\b(qcell|qnum|qbar|mb10|eng-pk|caution|lv-(ok|mid|low|amber|red)|al-(red|amber))\b/;
 
 async function pixel(locator) {
  const box=await locator.boundingBox(),png=await locator.page().screenshot({clip:{x:Math.floor(box.x+box.width/2),y:Math.floor(box.y+box.height/2),width:1,height:1}});

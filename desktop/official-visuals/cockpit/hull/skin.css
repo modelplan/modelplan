@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0 */
+/* Copyright (c) 2026 ModelPlan. Owner window pack (2026-11-26), night only. */
+/* Load after the bundled night cockpit styles. */
+:root[data-theme="night"] #cockpit .mp-title-edge {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 7px;
+  pointer-events: none;
+  background: image-set(url("/assets/hull/title-edge-1x.png") 1x, url("/assets/hull/title-edge-2x.png") 2x) center / 100% 100% no-repeat;
+}
+
+:root[data-theme="night"] #cockpit[data-shell="closed"] .mp-title-edge { display: none; }
+
+/* Keep the slab's measured box and rack inset. */
+:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown {
+  background-position: center -1px;
+  filter: none;
+}
+
+/* Fill the joint behind the last two rows of cap art and the first three rows of wall. */
+:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 -2px;
+  z-index: -1;
+  background: #1b1b1a;
+}

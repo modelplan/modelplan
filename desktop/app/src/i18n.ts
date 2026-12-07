@@ -11,7 +11,7 @@ const zh = {
     spend: '额度富余：重置前用不完，可以升档', normal: '额度正常：按 ★ 推荐档用', conserve: '额度偏紧：保持 ★ 或降一档',
     exhausted: '额度已用完：等重置或换用其他套餐', unknown: '额度未知',
   } as Record<string, string>,
-  pace: { surplus: '富余', on_track: '正常', tight: '偏紧', exhausted: '用完', reset_passed: '已过重置，等待读数', unknown: '—' } as Record<string, string>,
+  pace: { surplus: '富余', on_track: '正常', tight: '偏紧', exhausted: '用完', full: '已满', reset_passed: '已过重置，等待读数', unknown: '—' } as Record<string, string>,
   day: '天', hour: '时', min: '分',
   left: '剩 %s', resetsIn: '%s后重置', runsOut: '按最近的用量约 %s后用完',
   observed: '%s前', justNow: '刚刚', stale: '读数较旧',
@@ -32,7 +32,7 @@ const zh = {
   cliMissing: '找不到 modelplan CLI。', cliFailed: '读取失败：%s',
   notify: {
     title: '通知', tight: '额度偏紧、用完', switchBack: '重置后换回', better: '有更合适的模型', surplus: '重置前用不完（升档、开 Fast）',
-    other: '高峰时段、重置卡、公开重置', test: '发一条测试通知', testBody: '通知可以正常显示。', denied: '系统没有允许通知。',
+    other: '高峰时段、额外重置次数、公开重置', test: '发一条测试通知', testBody: '通知可以正常显示。', denied: '系统没有允许通知。',
   },
   lang: '语言', menuBar: '菜单栏显示', auto: '自动（最近用的）',
 };
@@ -49,7 +49,7 @@ const en: Words = {
     spend: 'Surplus: it resets unused, worth stepping up', normal: 'On track: use the ★ effort', conserve: 'Tight: stay at ★ or step down',
     exhausted: 'Exhausted: wait for the reset or use another plan', unknown: 'Quota unknown',
   },
-  pace: { surplus: 'surplus', on_track: 'on track', tight: 'tight', exhausted: 'exhausted', reset_passed: 'reset passed; awaiting reading', unknown: '—' },
+  pace: { surplus: 'surplus', on_track: 'on track', tight: 'tight', exhausted: 'exhausted', full: 'full', reset_passed: 'reset passed; awaiting reading', unknown: '—' },
   day: 'd', hour: 'h', min: 'm',
   left: '%s left', resetsIn: 'resets in %s', runsOut: 'at the recent rate, used up in %s',
   observed: '%s ago', justNow: 'just now', stale: 'old reading',
@@ -70,7 +70,7 @@ const en: Words = {
   cliMissing: 'The modelplan CLI was not found.', cliFailed: 'Could not read: %s',
   notify: {
     title: 'Notifications', tight: 'Tight or exhausted quota', switchBack: 'Switch back after a reset', better: 'A better model is available',
-    surplus: 'Unused before a reset (step up, Fast on)', other: 'Peak hours, reset cards, public resets', test: 'Send a test notification',
+    surplus: 'Unused before a reset (step up, Fast on)', other: 'Peak hours, banked resets, public resets', test: 'Send a test notification',
     testBody: 'Notifications work.', denied: 'Notifications are not allowed by the system.',
   },
   lang: 'Language', menuBar: 'Menu bar shows', auto: 'Auto (most recent)',

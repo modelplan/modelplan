@@ -40,10 +40,13 @@ func isTimeout(err error) bool {
 // the request went direct because the CLI cannot run the PAC script.
 func Class(err error, proxySource string) string {
 	var fetch *fetchError
+	var status *statusError
 	class := store.LastErrorSync
 	switch {
 	case errors.As(err, &fetch):
 		class = fetch.class
+	case errors.As(err, &status):
+		class = store.LastErrorHTTP
 	case errors.Is(err, context.DeadlineExceeded):
 		class = store.LastErrorTimeout
 	}

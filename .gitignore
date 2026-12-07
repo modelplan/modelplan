@@ -10,5 +10,9 @@ __pycache__/
 # Disposable local run output
 /.tmp/
 
+# PR body drafted for scripts/check-pr-body.mjs (preflight checks it when present)
+/.pr-body.md
+
 # Cockpit manifest pins, generated at build time from desktop/cockpit/.tmp (check-bundle-pins.py --write)
 /desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitBundlePins.generated.swift
+/desktop/tests/cockpit/.tmp/

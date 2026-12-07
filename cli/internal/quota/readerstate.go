@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"strings"
 	"time"
@@ -28,6 +29,8 @@ type ReaderGrant struct {
 	CaptureAllowed     func(*consent.CaptureStamp) bool
 	Generation         string
 	SavedLogin         bool
+	TokenRefresh       bool   // D232: the opt-in Gemini token-refresh scope is also allowed
+	TokenGeneration    string // S2: keys refreshed in-memory tokens to the full consent fence
 	Keychain           bool
 	KeychainConsent    string // preserves unset versus denied for an actionable reader notice
 	KeychainPriorGrant bool
@@ -57,9 +60,10 @@ type readerMetadata struct {
 
 // Stable metadata is projected explicitly, never a persisted raw vendor payload.
 type readerPlanDetails struct {
-	Minutes int        `json:"minutes"`
-	ResetAt *time.Time `json:"resetAt,omitempty"`
-	Unified bool       `json:"unified"`
+	MeasuredMinutes int        `json:"measuredMinutes,omitempty"`
+	Minutes         int        `json:"minutes"`
+	ResetAt         *time.Time `json:"resetAt,omitempty"`
+	Unified         bool       `json:"unified"`
 }
 
 // readerFailure retains only a bounded reader code and the per-profile attempt
@@ -144,6 +148,15 @@ func readerHash(cache, domain, value string) string {
 	if cache == "" || value == "" {
 		return ""
 	}
+	// The installation key never changes once written (identity cleanup keeps it) and
+	// writers replace the map atomically, so an existing key is read without the lock.
+	// Taking the lock for a read created and removed a file in the observed directory,
+	// which woke the app-server's own change watcher into another read (G3-147).
+	if m, ok := readSubscriptionMap(cache); ok {
+		if key := m.installationKey(); key != nil {
+			return keyedReaderHash(key, domain, value)
+		}
+	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
 	if !ok {
 		return ""
@@ -173,6 +186,10 @@ func readerHash(cache, domain, value string) string {
 			return ""
 		}
 	}
+	return keyedReaderHash(key, domain, value)
+}
+
+func keyedReaderHash(key []byte, domain, value string) string {
 	h := hmac.New(sha256.New, key)
 	_, _ = h.Write([]byte("reader:" + domain + "\x00" + value))
 	return hex.EncodeToString(h.Sum(nil))
@@ -456,6 +473,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
+	// Every credentialed dispatch of this read rechecks the live grant (review 11-24 #3).
+	call = readers.WithLiveAdmission(call, g.StillValid)
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	if g.StillValid != nil && !g.StillValid() {
@@ -728,8 +747,8 @@ func readerGatesNext(cache, provider string, next time.Time, attempt bool) (time
 		if status != "" || json.Unmarshal(b, &gate) != nil || gate.SchemaVersion != 1 {
 			return time.Time{}, false
 		}
-		if gate.NextAttemptAt.After(next) {
-			next = gate.NextAttemptAt
+		if at := antigravityClamp(cache, provider, gate.NextAttemptAt); at.After(next) {
+			next = at
 		}
 	}
 	return next, true
@@ -784,8 +803,8 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
-		if w.WindowMinutes > 0 {
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
+		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds
 		}
@@ -884,6 +903,8 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
+			a.retained = e.Status != "ok" && e.Status != "busy"
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve

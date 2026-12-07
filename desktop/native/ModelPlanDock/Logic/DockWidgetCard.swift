@@ -55,14 +55,15 @@ public enum DockWidgetFigures {
     }
 }
 
-/// DOCK-3.8-51: the card's today row. Left half = amount ("≈$10.2 33.9M"), right half = now ("● 1 running · 66 t/s").
+/// DOCK-3.8-51: the card's today row. Left half = amount ("33.9M ≈$10.2"), right half = now ("● 1 running · 66 t/s").
 /// Either half is left out when it has nothing; the row is left out when both are. Always "today" (board-3 item 9).
 public enum DockTodayRow {
     /// - Parameters:
     ///   - cost: the estimated-cost text ("≈$10.2"); nil until WP-06 supplies it (the hook stays empty in v1 final until then).
     ///   - running: the localized running phrase ("1 个在跑"); nil or empty when nothing runs.
     public static func make(label: String, cost: String?, tokens: Int64?, running: String?, tokensPerSecond: Double?) -> DockCardRow? {
-        let left = [cost, tokens.flatMap { $0 > 0 ? DockWidgetFigures.tokens($0) : nil }]
+        // Master spec §2.1 (D464, D474): total tokens first, ≈$ (or "未计价") after it.
+        let left = [tokens.flatMap { $0 > 0 ? DockWidgetFigures.tokens($0) : nil }, cost]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         var now: [String] = []
         if let running, !running.isEmpty { now.append("● " + running) }
@@ -84,18 +85,25 @@ public struct DockCardAlert: Equatable, Sendable {
     public var usedUp: Bool { remaining <= 0 }
 }
 public enum DockCardAlertRule {
-    public static func alert(input: DockInstrumentInput, runOutTimes: [String: Date] = [:], redBelow: Double = 25, now: Date) -> DockCardAlert? {
+    public static func alert(input: DockInstrumentInput, runOutTimes: [String: Date] = [:], fullWindowIDs: Set<String> = [], redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow), now: Date) -> DockCardAlert? {
         guard input.dataState == .fresh, now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite else { return nil }
         var found: [DockCardAlert] = []
         for window in input.windows where window.isGeneral {
+            if case .retained = window.validity { continue }
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { continue }
+            // D507: a window that may run over is full at 100%, never an alert (no used-up red, no run-out).
+            if remaining <= 0, fullWindowIDs.contains(window.id) { continue }
             let reset = window.resetsAt.flatMap { $0 > now ? $0 : nil }
-            let runOut = runOutTimes[window.id].flatMap { at -> Date? in
+            let runOut = (runOutTimes[window.id] ?? window.runOutAt).flatMap { at -> Date? in
                 guard at.timeIntervalSinceReferenceDate.isFinite, at > now, reset.map({ at < $0 }) ?? true else { return nil }
                 return at
             }
-            let severity: DockAlertSeverity = remaining <= redBelow ? .critical : runOut != nil ? .warning : .none
-            guard severity != .none else { continue }
+            let severity: DockAlertSeverity
+            switch QuotaColour.classify(remaining: remaining, fresh: true, forecast: runOut != nil, red: redBelow, yellow: yellowBelow) {
+            case .critical: severity = .critical
+            case .warning: severity = .warning
+            case .none, .normal: continue
+            }
             found.append(.init(windowID: window.id, label: window.label, period: window.period, remaining: remaining,
                                runOutAt: runOut, resetsAt: reset, severity: severity))
         }

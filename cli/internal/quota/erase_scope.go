@@ -15,6 +15,14 @@ import (
 // EraseScope is the engine's cleanup hook. It never reads tool credentials,
 // starts a provider, or erases the independent shared request reservations.
 func EraseScope(p Paths, scope string, forget bool) error {
+	return EraseScopeGuarded(p, scope, forget, nil)
+}
+
+// EraseScopeGuarded is EraseScope for a retried obligation: guard is checked after the reader
+// lock is held and before anything is deleted, so a retry whose authority lapsed (a confirmed
+// reset, or a re-grant after the obligation was met) erases nothing (macrevb-1218-5).
+func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGuard) error {
+	p.eraseGuard = guard
 	tool, path, ok := strings.Cut(scope, ".")
 	if !ok || !consent.ValidScope(scope) {
 		return errors.New("invalid scope")
@@ -25,6 +33,9 @@ func EraseScope(p Paths, scope string, forget bool) error {
 			return err
 		}
 		defer unlock()
+		if err := p.eraseGuard.Check(); err != nil {
+			return err
+		}
 		if tool == "codex" {
 			forgetCodexRollouts() // WP-17: the decoded rollout memo goes with the scope
 		}
@@ -55,10 +66,31 @@ func EraseScope(p Paths, scope string, forget bool) error {
 		return nil
 	}
 	d, known := consent.Definition(scope)
+	if scope == consent.ScopeCodexAccountUsageSavedLogin {
+		// macrev2-1493-6: unlike a refresh extension, Codex's saved sign-in produces a reading of
+		// its own; a revoke withdraws it (codexCaptureAllowed) and Forget erases it.
+		if !forget {
+			return nil
+		}
+		unlock, err := consent.ReaderLockWait()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := p.eraseGuard.Check(); err != nil {
+			return err
+		}
+		return forgetCodexSavedLoginReading(p.Cache)
+	}
+	if known && d.Requires != "" {
+		// An extension scope stores nothing: its refreshed token lives only in memory and is
+		// keyed to the grant generation, which this revoke changes.
+		return nil
+	}
 	if !known {
-		return forgetTool(p, tool, false, forget, "")
+		return forgetTool(p, tool, false, forget, "", scope)
 	} // Erase established cache formats even after a reader retires.
-	return forgetTool(p, tool, false, forget, d.Class)
+	return forgetTool(p, tool, false, forget, d.Class, scope)
 }
 
 // Caller holds ReaderLock. perf.flock also guards the daily-long rollup.

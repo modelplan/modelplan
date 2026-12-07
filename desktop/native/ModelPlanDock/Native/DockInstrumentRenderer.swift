@@ -27,6 +27,15 @@ public enum DockClockDotPlacement {
         return (snapped, max(radius, unit * CGFloat(0.5).squareRoot()))
     }
 }
+/// D535: the time ring keeps lit = remaining; its boundary dot (the last lit one, the current position) is slightly
+/// larger and, drawn twice over the same ink, brighter, like the cockpit bar's current-position dot.
+public enum DockClockBoundaryDot {
+    public static let radiusScale: CGFloat = 1.2
+    public static func isBoundary(index: Int, litCount: Int) -> Bool { litCount > 0 && index == litCount - 1 }
+    public static func radius(_ base: CGFloat, index: Int, litCount: Int) -> CGFloat { isBoundary(index: index, litCount: litCount) ? base * radiusScale : base }
+    /// How many times a dot is painted: the boundary dot twice (80 % white over itself reads about 96 %).
+    public static func passes(index: Int, litCount: Int) -> Int { isBoundary(index: index, litCount: litCount) ? 2 : 1 }
+}
 /// Optional native equivalent of a supplied CSS radial alpha overlay.
 public struct DockRadialOverlayRecipe: Codable, Sendable {public var radius: CGFloat; public var alphas: [CGFloat]}
 public struct DockTextRecipe: Codable, Sendable {public var fontResource:String?;public var systemFontName:String?;public var useSystemUIFont:Bool?;public var language:String?;public var size:CGFloat,weight:Double}
@@ -130,7 +139,7 @@ public struct DockNozzlePose: Equatable, Sendable {
         func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false) throws {
             guard rect.minX.isFinite,rect.minY.isFinite,rect.width>0,rect.height>0,rect.width<=4096,rect.height<=4096 else{throw DockArtworkError.invalidManifest}
             let size=Int(ceil(max(rect.width,rect.height)*CGFloat(scale)))
-            let image: CGImage
+            var image: CGImage
             do { image = try fitVisibleGlyph ? resources.fittedGlyph(resource,targetPixelSize:max(1,size)) : resources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels) }
             catch DockArtworkError.missingResource {
                 guard let supplementalResources else { throw DockArtworkError.missingResource(resource) }
@@ -232,7 +241,7 @@ public struct DockNozzlePose: Equatable, Sendable {
             c.textPosition = .zero;CTLineDraw(line,c);c.restoreGState()
         }
         func usedUp(_ arc:DockQuotaArc?) -> Bool { arc?.remainingFraction == 0 }
-        func ring(_ recipe:DockRingRecipe,_ arc:DockQuotaArc?,_ centre:CGPoint,plugin:DockPluginRing?=nil,faint:Double=0) throws {
+        func ring(_ recipe:DockRingRecipe,_ arc:DockQuotaArc?,_ centre:CGPoint,plugin:DockPluginRing?=nil,faint:Double=0,isInner:Bool=false) throws {
             guard recipe.radius>0,recipe.width>0,recipe.radius.isFinite,recipe.width.isFinite,
                 recipe.opacity.isFinite,(0...1).contains(recipe.opacity),(0...1).contains(recipe.minimumVisibleFraction) else{throw DockArtworkError.invalidManifest}
             c.saveGState();c.setAlpha(recipe.opacity);c.setLineWidth(recipe.width);c.setLineCap(.butt)
@@ -250,8 +259,9 @@ public struct DockNozzlePose: Equatable, Sendable {
             } else { c.setStrokeColor(try ink("track")) }
             c.strokeEllipse(in:rect)
             c.setLineDash(phase:0,lengths:[]);c.setAlpha(recipe.opacity)
-            // D327: a plugin ring is always its own ink; the faint segment (memory cached) follows the solid one.
-            let pluginInk=plugin.map{CGColor(srgbRed:$0.red,green:$0.green,blue:$0.blue,alpha:1)}
+            // D371 B4c: a plugin ring arc takes the skin's status ink for its own tone (normal / warning / critical, as a
+            // quota ring); the faint segment (memory cached) follows the solid one.
+            let pluginInk:CGColor?=try plugin.map{_ in try ink((arc?.status ?? .normal).rawValue)}
             if let pluginInk,faint.isFinite,faint>0 {
                 let start=CGFloat(max(0,min(1,arc?.fraction ?? 0))),end=CGFloat(min(1,Double(start)+faint))
                 if end>start {
@@ -261,6 +271,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                 }
             }
             if let arc,let fraction=arc.fraction,fraction.isFinite,(0...1).contains(fraction),fraction>0 {
+                // D399: an urgent inner (5 h) ring is drawn brighter, in its status colour.
+                if plugin == nil {c.setAlpha(DockRingBrightness.arcOpacity(base:recipe.opacity,status:arc.status,isInner:isInner))}
                 c.setStrokeColor(try pluginInk ?? ink(arc.status.rawValue))
                 let visibleFraction = CGFloat(max(recipe.minimumVisibleFraction, fraction))
                 if visibleFraction >= 1 {
@@ -268,8 +280,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // Pulse UsageRingView (v1.12.4) trims a Circle and strokes with round caps. The rounded ends
-                    // overlap when the remaining arc is shorter than the stroke, so near-full quota rings close.
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
                     c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
@@ -278,9 +290,9 @@ public struct DockNozzlePose: Equatable, Sendable {
             }
             c.restoreGState()
         }
-        /// D327: a plugin ring's centre is the plugin's white line icon (the resource plugin's rounded screen with a
-        /// heartbeat line, desktop/cockpit/src/resource-plugin.ts `icon`), drawn from its 16-unit outline at the vendor
-        /// mark's size and stroke weight.
+        /// D327, D371: a plugin ring's centre is the plugin's white line icon (the resource plugin's heartbeat line without
+        /// a frame, desktop/cockpit/src/resource-plugin.ts `icon`), drawn from its 16-unit outline at the vendor mark's
+        /// size and stroke weight.
         func pluginIcon(_ rect: CGRect) throws {
             let paths = DockPluginIcon.paths(in: rect)
             guard !paths.isEmpty else { throw DockArtworkError.invalidManifest }
@@ -404,12 +416,10 @@ public struct DockNozzlePose: Equatable, Sendable {
                 let rr=(radius+station.diameter/2)/2
                 c.strokeEllipse(in:CGRect(x:station.centre.x-rr,y:station.centre.y-rr,width:2*rr,height:2*rr))
                 try ring(station.outer,reading.outer,station.centre,plugin:reading.pluginRing,faint:reading.pluginRing?.outerFaint ?? 0)
-                if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing)}
-                if station.notchWidth>0 {
-                    c.setLineWidth(station.notchWidth);c.setStrokeColor(try ink("notch"))
-                    c.move(to:CGPoint(x:station.centre.x,y:station.centre.y-station.diameter/2))
-                    c.addLine(to:CGPoint(x:station.centre.x,y:station.centre.y-radius));c.strokePath()
-                }
+                if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing,isInner:true)}
+                // b9-owner-79: the skin's `notchWidth` used to stroke a dark radial line across the ring at twelve o'clock,
+                // which read as a broken notch or tick on every ring, even a 100 % one. Pulse's UsageRingView draws no
+                // such marker, so none is drawn: the arc starts at twelve and the rest is a plain track.
                 if reading.pluginRing != nil {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
@@ -418,8 +428,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
                     c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true)
-                } else if station.fallbackVendorName == true {
-                    try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, try ink("text"), fit: true)
+                } else if station.fallbackVendorName != false {
+                    // b8-owner-11: no checked mark is a white monogram, never a blank (a skin may still opt out explicitly).
+                    try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, DockWhiteMark.ink, fit: true)
                 }
                 // D65 option B (the prototype's used-up nozzle): a window at 0 % tints the face light red and dims
                 // the vendor mark. Skins without these inks (community) draw nothing extra.
@@ -442,8 +453,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     c.setFillColor(try ink("clock"))
                     let toDevice=c.userSpaceToDeviceSpaceTransform
                     for i in 0..<count {let a=Double(i)*2 * .pi/Double(clock.positions)
-                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:clock.dotRadius,snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
-                        c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}
+                        let (p,d)=DockClockDotPlacement.dot(centre:CGPoint(x:station.centre.x+sin(a)*r,y:station.centre.y-cos(a)*r),radius:DockClockBoundaryDot.radius(clock.dotRadius,index:i,litCount:count),snap:clock.pixelSnap==true,scale:scale,toDevice:toDevice)
+                        for _ in 0..<DockClockBoundaryDot.passes(index:i,litCount:count){c.fillEllipse(in:CGRect(x:p.x-d,y:p.y-d,width:2*d,height:2*d))}}
                 }
             }
         }

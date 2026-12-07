@@ -1,0 +1,1 @@
+The cockpit subscription card now lines every row (5 h, weekly, extra, today, reserve) up with its label, also when a cell is empty; its reserve line shows the reset count and credits in value ink. The resource card's CPU, memory and disk values use the height they are given (16 px and up at the default size) instead of staying tiny.

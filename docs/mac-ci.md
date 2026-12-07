@@ -63,7 +63,7 @@ the task from the owner-Mac branch (`inputs.task != 'native-headless'`). The D94
 stays; it is harmless on a hosted runner. Only the GUI legs (`native`, `native-owner-gui`, `gui-probe`) use
 the GUI Mac.
 
-D246 (2026-11-13): in the merge queue only, `native-headless` goes back to the non-GUI Macs
+D246 (2026-11-13, REVERTED 2026-11-21: the merge queue is hosted again, because the single non-GUI Mac queued it ~50 min; a merge-queue-only guard step requires Xcode 26.6 (17F113)): in the merge queue only, `native-headless` went back to the non-GUI Macs
 (`modelplan-mac-nongui`, under the same owner gate and `MAC_CI_RUNNER_V2 == 'self-hosted'`), because hosted
 macOS allows five concurrent jobs and queue groups waited behind PR runs while those Macs sat idle. The
 expression admits it with `(inputs.task != 'native-headless' || github.event_name == 'merge_group')` and the
@@ -75,6 +75,31 @@ hosted `macos-latest`; an offline non-GUI pool makes it wait, not fall back. `ap
 the `System` launchd domain with no window-server session.
 
 ### Lending gui-2 to non-GUI jobs (D94)
+
+## Per-job routing (D512, 2026-11-30)
+
+Jobs proven reliable on GitHub-hosted macOS run there (free, parallel); jobs that need a real window server, or are
+known to fail or time out on hosted, stay on the owner Macs. The caller picks the route through the `os` input of the
+pinned `trusted-mac.yml`: only `os: macos-latest` reaches the owner Macs (for the tasks and owner gate above), every
+other value (`macos-15`, `macos-14`, `ubuntu-latest`) is hosted, so routing needs no edit to the pinned file and no
+runner-group change. Callers never name a self-hosted label. `scripts/mac-ci-routing.json` is the machine-readable form of
+this table; `scripts/tests/mac-ci-routing.test.mjs` fails if a self-hosted-only job is routed to hosted (or the reverse)
+or if a row is missing here. Evidence window 2026-11-16 to 2026-11-30: `transport` queued up to 82 min on the owner Mac
+(21 min median run, 60 max) against 3 to 5 min hosted; `sequences` queued up to 281 min against 1 to 2 min hosted.
+`U6StatusItemFrameTests.testHostedStatusItemTitleChangePublishesLastSettledTopFrame` fails on hosted (environment), and
+the full GUI leg hit its limit on hosted after large merges, so the GUI classes stay on the owner Macs.
+
+| Workflow | Job | Runner | Reason |
+| --- | --- | --- | --- |
+| `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
+| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
+| `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
+| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
+| `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
+| `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
+| `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min |
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -97,7 +122,7 @@ until the PR has merged, and merge it with a merge commit so the pinned commit s
 
 The native suite runs as two parallel legs. `task: native` keeps the GUI
 label and runs everything that may need a window server. `task: native-headless`
-runs on a hosted Mac (D198; non-GUI Macs in the merge queue, D246) and runs the app-integration XCTest classes listed in
+runs on a hosted Mac (D198; also in the merge queue, D246 reverted) and runs the app-integration XCTest classes listed in
 `desktop/native/tools/ci/native-test-partition.json`, plus the pure contract,
 logic and packaging-binary checks. The list is opt-in: a new class runs on the
 GUI leg until it is added. `native_test_partition.py check` (Linux and both Mac
@@ -122,7 +147,30 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, the whole GUI leg runs on the GUI Mac as before.
+answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
+and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
+dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
+slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
+later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
+`MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
+capacity and the existing five-minute hosted overflow. Non-GUI test legs stay on hosted Macs.
+
+"Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
+`ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
+`ownerGui` list: with none selected (a PR GUI dispatch of other classes) `native-owner-gui` is skipped instead of
+queueing for a GUI Mac, and modelplan-gates accepts that for a PR GUI run whose recorded plain class list holds no
+`ownerGui` class (rules.mjs `prGuiState`; a hashed record or an unreadable manifest keeps the pair required). A targeted
+dispatch checks the selected classes against main’s partition. A disagreement requires the whole owner GUI leg. The merge
+queue and the nightly select `full`, so they always run it. With `ownerGui` classes in scope and the GUI Macs down
+the leg keeps waiting while owner admission is enabled. When admission is disabled, a required owner leg produces an explicit failure unless approved deferral applies. Owner decision 2026-12-02: in the merge queue,
+when the GUI Macs have started no GUI job for 30 minutes (`MAC_CI_OWNER_DEFER_MINUTES`) while GUI work waits (a GUI job
+queued that long, with complete recent job evidence), `gui-pool` sets `deferred=true`; `native-owner-gui` is
+not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
+place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
+`rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
+`gui-deferral-alert` names the PRs deferred since the last nightly with a successful owner GUI job (error annotation, summary, an issue). A running or
+recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
+another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
 ## Ordinary owner Macs for headless workflows
 
@@ -142,12 +190,63 @@ The packaged-app walkthrough (`test-build-walkthrough.yml`) stays hosted: it nee
 server, Accessibility and screen capture, and posts real pointer input, which an ordinary owner Mac either
 lacks or shares with the GUI Mac's session.
 
+## Main train (D587 WP2)
+
+`train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
+newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
+evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
+Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
+measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
+`sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
+called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger). The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
+ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
+ref exactly (expressions ignore case) and stops a hosted fallback.
+
+`train-ok.yml` (main only; after each train and after each hosted-leg workflow on main) runs
+`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
+hosted macOS leg in the same run (absent, cancelled, skipped or red holds the train). The last read before any success
+lists the train runs at that commit again: the judged run must still be the newest, completed, at the judged attempt. It publishes the check run `train-ok` (app github-actions;
+`external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
+later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
+commit, written with the modelplan-gates App token (environment merge-gates), and only while green's ruleset is
+publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
+`node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
+its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
+
+Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
+verified commit, and builds use only that commit or hold.
+
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
 pinned reusable workflow or the dedicated group. It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest. See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
+
+## Cockpit perf measurement
+
+The `perf` job of `desktop.yml` (WP-17, CKP-SHELL-19/53/54, G3-123) runs on a hosted `macos-15` when the workflow is dispatched
+with `perf=true` (`gh workflow run desktop.yml -R modelplan/modelplan --ref <branch or main> -f perf=true`); that dispatch skips
+every other job, and a PR or the merge queue never runs it. It builds the official cockpit and the synthetic-test CLI, runs
+`CommunityCockpitEntryTests/testWP17CockpitMeasurement` (skipped unless `MODELPLAN_PERF_OUT` is set) and turns the app's own
+timing lines into `perf-summary.json` and `perf-summary.md` with `desktop/native/tools/perf/perf_report.py` (median, p90 and n
+per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). It reports only
+and fails only when fewer than 10 samples (60 idle seconds) were taken. A run on the GUI Mac needs a new `trusted-mac.yml`
+task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
+
+## Nightly GUI run (D169, D193)
+
+The scheduled GUI run on `main` goes to the GUI Macs (`modelplan-mac-gui`) like the merge queue, not to hosted
+`macos-latest`: on a hosted Mac the full suite hit the 70 minute job limit three nights running, while it takes 13 to
+33 minutes on ours. A scheduled run's actor is whoever last changed the cron (the merge-queue bot), so the owner-actor
+gate of the route cannot hold for it. The route therefore admits, as an alternative to the owner gate, only a
+`schedule` event on `refs/heads/main` whose `github.workflow_ref` is
+`modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main`, whose `github.event.schedule` is the nightly
+cron `23 9 * * *`, for the `native` and `native-owner-gui` tasks. The GUI VMs' local admission check (workflow-source
+and account checks before a job starts, not in this repository) must carry the same exception, validated from the
+workflow ref and schedule field rather than the actor, before the runner group allows the pinned reference. There is no hosted fallback: if no GUI Mac is
+online, the nightly waits in the queue.
 
 ## Merge queue
 
@@ -160,9 +259,109 @@ and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merg
 of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
 pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
-group, and `native-headless` to the non-GUI Macs (D246); every other event runs `native-headless` hosted (D198). The full GUI leg runs in the
+group, and `native-headless` hosted like every other event (D198; D246 reverted). D524 (2026-11-30): in the queue
+`native-headless` runs once per group window, on the head, like the GUI leg: `needs: gui-defer`, and a non-head entry
+that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
+(`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have their own `queue-scope` job and no Mac job.
+
+`u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
+scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
+base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
+pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
+trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
+
+### Every entry's own legs gate the head (gate-hole-1203)
+
+The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
+green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
+below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
+and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
+leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
+visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
+pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+`evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
+under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
+the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
+Invariant: no merge with a failed or cancelled required leg.
+
+### GUI leg for the group tail only (D488)
+
+The queue builds up to four groups at once (HEADGREEN), and each group commit contains every
+group before it. Every group used to start its own GUI leg on the one GUI Mac, so the tail,
+whose result is the one that merges the batch, waited about 20 minutes behind each earlier
+entry. On 2026-11-28 one batch at 09:32Z took five GUI runs when one was needed.
+
+In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job
+(`scripts/merge-gates/gui-defer.mjs`, hosted ubuntu) runs before the GUI jobs and reads the
+merge queue (GraphQL `mergeQueue` entries: position, state, head commit, PR):
+
+- `merge-gates.yml` judges every group with `main`'s evaluator. Before `main`'s
+  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D524-v2";`
+  (for example during this change's own rollout, or after a revert), or when that file cannot
+  be read, the job outputs `own=true` at once and the GUI leg runs as before. It checks the
+  marker again before it uses a cover.
+- If this entry is the tail of the building window (no later entry is awaiting checks,
+  mergeable or locked), it outputs `own=true` after a 90-second settle, and the GUI leg runs
+  in this run as before. Any doubt has the same result: a branch that is not a queue branch,
+  or the queue unreadable three polls in a row.
+- Otherwise it polls every 60 seconds. If a later `merge_group` desktop run whose commit
+  contains this group commit (compare API: ahead, nothing behind) has a green GUI leg, it
+  outputs `own=false`, records `run=<id> sha=<head>` as a `D488 GUI covered by` notice and runs
+  its `GUI covered by a later group` step. If the later entries leave the queue and this
+  entry becomes the tail, it outputs `own=true` and runs its own GUI leg.
+- If there is no cover after 70 minutes and the entry is still not the tail, or the entry
+  leaves the queue without a cover, the job fails. The GUI jobs are then skipped, and the
+  group fails.
+
+`modelplan-gates` (`rules.mjs` `guiLegState` / `guiCoverState`) does not trust the claim. It
+accepts skipped GUI jobs only after it re-reads the recorded run and checks four things: it is
+a `desktop.yml` `merge_group` run of this repository on a queue branch, it is not this group's
+run, its commit contains this group commit (`git merge-base --is-ancestor` in `evaluate.mjs`),
+and its `gui-scope` and GUI leg both succeeded. A "GUI share not needed" declaration never
+covers another group. Invariant: no merge_group entry passes the GUI leg unless a passing GUI
+run exists whose tree contains its head, either its own run or a verified later group head.
+`trusted-mac.yml` and its pin are unchanged. The PR-stage GUI leg (D481) and the nightly and
+dispatch rules (D169) are not affected.
+
+### macOS legs for the last entry that needs them only (D547)
+
+Owner decision 2026-12-03, step 1: in the merge queue only the group tail runs the macOS jobs; an earlier entry skips
+them because a later group's tree contains its own. On 2026-12-03 one group of four queued about 30 macOS jobs on the five
+hosted macOS slots and nothing merged for two and a half hours. D488's rule for the GUI leg now covers the other macOS legs:
+
+- `desktop.yml`: `cockpit-spi-tests` and `app-smoke` follow `gui-defer` exactly like `native-headless` (D524): only a
+  `gui-defer` that succeeded with `own=false` skips them, and `coverGuiState` requires the covering run's `cockpit-spi-tests`
+  and `app-smoke` to be green as well (`GUI_COVER_MARKER` is `D547-v1`).
+- Every other workflow with a macOS job in the queue (`MAC_TAIL_WORKFLOWS` in `rules.mjs`: `ci.yml` claude-code-macos,
+  `repo-checks.yml` notices-macos, dock-host-port, macos-distribution, official-dock, u10-candidate, u11-native,
+  u14-engine-drive, u14-macos, u4-swift-wire, u4b-engine-client, u6-engine-store-core, u7-credential-agent, u7-helper-producer,
+  verification-pointer-helper) calls `.github/workflows/mac-tail.yml` as job `mac-tail` (hosted ubuntu,
+  `scripts/merge-gates/mac-tail.mjs`) and its macOS legs run only when `needs.mac-tail.outputs.mac == 'true'`. In u14-engine-drive
+  and the trusted-mac matrices (u4b, u6) only the macOS matrix entry follows it; the Linux leg still follows `queue-scope`.
+  The decision looks at the group window (merge base with main up to this commit), not only the entry's own diff: a window
+  that touches no watched path runs nothing, as before. The tail runs the legs whenever the window touches one, even when its
+  own PR changes only docs, so an earlier entry that changes watched paths is always covered by the tail's run. An entry with
+  changes of its own runs the legs only when no later active queue entry is left; otherwise it polls (90 s, 70 min deadline)
+  for a later `merge_group` run of the same workflow that contains this group commit, finished green and ran its macOS legs,
+  then records the step `macOS legs covered by a later group`. A later entry that fails or leaves the queue stops being waited
+  for, so the earlier entry runs its own legs. An entry with nothing of its own and a later entry runs nothing. Leaving the
+  queue without a cover fails the job. Push and pull-request runs are unchanged. `desktop.yml`'s `queue-scope` judges
+  `gui`, `hosted` and the new `headless` (native-headless) by the entry's own diff OR the window's, so a docs-only tail, or one
+  that restores the file, still runs the GUI share, `native-headless`, `cockpit-spi-tests` and `app-smoke` that `gui-defer` covered
+  earlier entries with. `run`, which the Linux jobs follow, stays the entry's own diff. If every later entry's desktop run has
+  finished without covering an entry (failed, or ran no GUI leg), `gui-defer` and `mac-tail` let that entry run its own legs.
+  Linux never follows the Mac decision: `engine-drive`, `transport` and `sequences` are split into a `-linux` job (own scope
+  only) and a macOS job (`mac-tail` only). A cover must be a finished, successful workflow run (a failed Linux job in it
+  disqualifies it), and `MAC_LEG_JOBS` lists the macOS jobs it must have run green: the `mac-tail / defer` step is only the
+  selection record, so a skipped or missing leg is no cover
+- `modelplan-gates` (`macCoversState`, read by `evaluate.mjs` `readMacCovers`) never takes the step alone: for each deferred
+  run of the group and of every member it re-finds the covering run and checks the same four things as for the GUI cover. Until
+  main's `rules.mjs` carries `MAC_COVER_MARKER` (`D547-mac-v1`), `mac-tail` answers `mac=true` and nothing defers.
+- Invariant: every merge-queue entry's macOS legs are either run or covered by a successful later run that contains its tree.
 
 ## Affected GUI tests on PRs, full suite in the queue and nightly (D169)
 
@@ -194,8 +393,9 @@ test files the PR touches (at most 8, otherwise build-tests only). The full suit
 headless legs, not of the compile check.
 
 A selection is a speed-up for the PR round, not the merge gate. The merge queue runs the full GUI
-leg on the group commit, and `desktop` must pass there before anything reaches `main`; the
-coordinator's gate still requires a successful GUI leg at the PR head. A `schedule` run at 09:23
+leg on the group commit, and `desktop` must pass there before anything reaches `main`. Before a PR
+may enter the queue, `modelplan-gates` requires a green PR GUI run of the mapped classes at its exact
+head when its paths map to any (D481, below). A `schedule` run at 09:23
 UTC runs the full GUI leg on `main` (and nothing else); it is skipped when a nightly at the same `main`
 commit already passed or is still queued or running. `trusted-mac.yml` admits `merge_group` (queue branches of `main`) and
 `schedule` (`main`) runs to the owner's Macs for the GUI tasks only, under the same owner gate.
@@ -214,6 +414,101 @@ each Mac job on a scope output (`desktop.yml` `pr-scope`, `ci.yml` and `repo-che
 job a PR does not trigger needs no stub: `merge-gates` counts only runs that exist (plus the `ci` anchor) and a skipped
 job is green. `trusted-mac.yml` stays untouched; the filters live in its callers. Concurrency cancels only
 `pull_request` runs of the same PR (`workflow-policy.test.mjs` enforces both rules).
+
+## PR GUI leg before the merge queue (D481)
+
+Owner decision D481 item 2 (2026-11-27). #1208 changed the ring geometry, passed every PR check, and broke
+`D65ZeroQuotaTests` on `main` through the queue's full GUI leg, which then failed every later group. A PR that touches
+code a GUI test class exercises must now pass those classes at its exact head before `modelplan-gates` lets it into the
+queue. The queue's full GUI leg and the nightly stay as they are.
+
+- **Map.** `desktop/native/tools/ci/gui-test-map.json` lists areas: path globs (`**`, `*`, `?`, `{a,b}`) and the GUI test
+  classes that exercise them, per package (`app-integration`, `settings`). It was seeded from the code (for each source
+  file, the GUI classes whose tests name its declarations, unioned per area; the settings area is curated) and covers
+  the ring and Dock presentation, the third-party Dock resources, cards, placement and drag, the widget window, the menu-bar
+  status item and Settings. Each entry-point file (the status-item application `EngineDockMenuApplication.swift`, the
+  normal entry, the rows console, the menu bar, the application factories, the static Dock preview host and the Settings
+  hosts) has its own `entry-*` area with every class whose tests name its declarations. Every source file a non-curated
+  area names must cover at least what `gui_test_selection.py` finds for it; the Settings area is marked `"curated": true`.
+  Conditionally compiled classes are never mapped (R11): a mapped class must be declared outside every `#if` block
+  (any condition, nesting and `#elseif`/`#else` included), the map test fails otherwise, and the seeding rule skips them.
+  Journeys behind a compile flag (for example `DockStripRealServerTests` under `MODELPLAN_DOCK_REAL_STRIP_JOURNEY`) stay
+  covered where their flag is enabled (their own dispatch or the queue leg); the PR-stage gate does not claim them. `scripts/tests/gui-test-map.test.mjs` (repo checks) keeps it valid: every class is declared
+  in its package, `app-integration` classes are on the GUI share (not headless), and every glob, and every brace
+  alternative, matches a tracked file. Add an area, or classes, when a GUI test starts covering new code. A map change
+  is reviewed like the gate itself (`scripts/merge-gates/gui-map.mjs` is the shared selector).
+- **Run.** The coordinator dispatches `desktop.yml` on the PR's own head branch with `pr=<n>` and `sha=<head>`, after
+  `mac-compile` passed at that head, never for a draft:
+
+  ```
+  gh workflow run desktop.yml -R modelplan/modelplan --ref <headRefName> -f pr=<n> -f sha=<headRefOid>
+  ```
+
+  The run is titled `desktop PR GUI #<n> @ <sha>`. `gui-scope` fails unless the branch is exactly at `sha`, the PR is
+  open, ready, from this repository, targets `main` and has that head and branch. It reads the PR's files from the API
+  (renames count with their old path; a list of 3000 files or more selects every mapped class), selects the classes
+  with the head's map and `main`'s map unioned, and passes the `app-integration` ones to the pinned `trusted-mac.yml`
+  as `gui_classes` (`none` when only `settings` classes are mapped: that package runs whole in every GUI leg). No mapped
+  class: `run=false` and nothing runs. A selected class that the head's test sources do not declare (the map on `main`
+  is newer than the branch) is dropped from the run and recorded as absent. `gui-scope` writes two notice annotations
+  (`gui-map.mjs`; GitHub truncates a message at 4096 characters, so each stays within 3500):
+  `D481 PR GUI classes` holds the classes it ran, as `none`, a sorted `<package>:<Class>,...` list, `all@<sha256>` when
+  that is every class of its maps, or `sha256:<hex>:<count>` for any other list longer than 3500 characters (the hash is
+  sha256, in hex, of the sorted names joined by `,`). `D481 PR GUI absent classes` holds the absent ones (`none`, a
+  list, or `many:<count>`). Only `gui-scope` and the GUI legs (`native`, or `native-hosted` +
+  `native-owner-gui` under `MAC_CI_GUI_POOL=hosted`) run; `pr-ref` resolves no merge, so the Linux jobs, `app-smoke` and
+  `native-headless` skip. `trusted-mac.yml` is unchanged: a branch dispatch by the owner account is already admitted to
+  the GUI Macs and is the only run that narrows the share. A PR branch whose `desktop.yml` predates this has no `sha`
+  input (the dispatch is rejected): merge `main` into it first.
+- **Gate (no longer required, D547).** Owner decision D547 (2026-12-03) dropped the PR-stage GUI run: a PR head is never held for a PR GUI run (no `waiting for PR GUI run`), and native GUI test classes run only in the merge queue, where the group tail's GUI leg stays required and the D488 coverage rules are unchanged. The manual `sha=` dispatch above still works (label `needs-pr-gui`); a failed bound run is shown in the status as an info note only. The rest of this item describes the judgement `prGuiState` still makes for that note. Formerly (D481): `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
+  under `main`'s map (plus the head's map when the PR changes it), the newest `desktop` dispatch run titled
+  `desktop PR GUI #<n> @ <head>`, at that head on the PR's branch in this repository and dispatched by the owner account,
+  must have succeeded with `gui-scope` green, a GUI leg that ran green, and records that cover every class required now.
+  The gate selects with the same union as the run (`main`'s map plus the head's). A required class recorded as absent is
+  PENDING `merge main first: class <X> does not exist at this head`. A plain list must contain every required class; an
+  `all@` hash must equal the hash of the gate's full set; a `sha256:` hash and count must equal those of the required set
+  itself. A smaller, missing or different record (for example the map changed on `main` after the run) is PENDING
+  `re-run needed: …`: dispatch again at the same head. The newest bound run decides whatever its state, and
+  `merge-gates.yml` re-evaluates when a PR GUI run is requested as well as when it completes, so a newer queued run turns
+  an earlier green status pending at once. Until one exists the status is
+  `waiting for PR GUI run (classes: …)` (after `mac-compile`); a failed or cancelled newest run, or a green one that ran
+  no GUI leg (its selection disagreed with the gate's), fails it. A PR GUI run never counts as the PR's own `desktop` run
+  in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
+  with no mapped class are unaffected.
+
+## Mac compile: owner pool first, hosted overflow (D486)
+
+`mac-compile.yml` compiles a native PR head (swift build plus the touched packages' test classes) and posts the
+commit status `mac-compile` that the merge gate and `pr-review-sol.yml` read. Its header explains the trust
+boundary; in short, only main's definition runs, the plan job re-reads the PR, only the Mac job runs PR code (read-only
+token, no secrets, no persisted credentials), and a separate hosted job posts the status.
+
+- **Owner pool (default).** The `compile` job runs on the owner's compile Macs (label `modelplan-compile`, runner group
+  admitting only `mac-compile.yml@refs/heads/main`), with the per-runner read-only build seed. Every `workflow_run`
+  (from `mac-compile trigger`) and every dispatch without `pool` uses it. Job cap 70 minutes: above the longest real
+  successful owner compile (#1289, 49 min 31 s on 11-28), so a valid build is never cut off, while a hang (#1220 held
+  the single queue for an hour) still ends.
+- **Hosted pool (`pool=hosted`).** The `compile-hosted` job runs the same steps on GitHub-hosted `macos-15`: a cold
+  build, no seed read or written, cap 75 minutes (a cold `ModelPlanAppIntegration` build alone took 12.7 minutes on the
+  owner Macs; a 3-core hosted VM is about twice as slow, and a hung hosted job blocks no owner runner). Public repository,
+  so free; the account runs about 5 hosted macOS jobs at a time. A seed run is refused on the hosted pool. Hosted runs
+  have their own concurrency group (`mac-compile-<pr>-hosted`), so they never cancel the owner run.
+- **Overflow trigger.** `mac-compile-overflow.yml` follows every requested `mac-compile` run
+  (`scripts/mac-compile/overflow.mjs`). It polls the run's `compile` job every 30 seconds; when the job is still queued on
+  the owner pool more than 5 minutes after it was created, it dispatches `mac-compile.yml` for the same PR and head with
+  `pool=hosted`, using the owner's comment token like the sweep. Once per head: no dispatch when a `compile-hosted`
+  job was ever created for that head (queued, running or finished), when `mac-compile` already passed there, or when
+  the PR moved on. It cancels nothing and gives up after 15 minutes. GUI tests stay on the owner runners.
+- **Which result counts: success wins per head.** Both pools post the same `mac-compile` context, and the run title is
+  the same (`mac-compile PR #N @ <sha>` for a dispatch, `mac-compile <sha>` for a workflow_run), so the gate binds either
+  run to the head. Both pools may compile one head at the same time, so the report job decides at post time:
+  - a success always posts;
+  - a failure posts only when the head has no `mac-compile` success and no other mac-compile run for that head is
+    unfinished (it decides; its report makes the same check) or succeeded (it already posted). A failure therefore never
+    lands after, or races, the other pool's success. If both pools fail at the same moment and each sees the other
+    unfinished, neither posts; the sweep then finds no status and no running run and dispatches a fresh compile;
+  - a cancelled run (a newer head, a manual cancel) posts nothing; a job past its time cap is a failure;
+  - if a read fails, the failure posts (logged), so a real failure is never dropped.
 
 ## Migration
 
@@ -234,3 +529,21 @@ Hosted fallback is selected
 before a job is queued: changing a variable does not retarget an existing queued
 job, and offline self-hosted jobs do not automatically migrate to hosted runners.
 Recover only the affected jobs after confirming ownership and delivery state.
+
+## Merge gate runner (owner, 2026-12-02)
+
+The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
+`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the required `modelplan-gates` status never waits on
+GitHub-hosted capacity. Its org runner group admits only
+`modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
+`workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
+from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
+`actions/setup-node` (Node 24, arm64) only, and it holds no secret beyond the job token in memory.
+
+Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
+runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
+keeps its original route; start a new evaluation after changing the variable.
+A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
+evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
+group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
+(`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.

@@ -28,6 +28,21 @@ type State struct {
 	VerifiedAt    time.Time `json:"verifiedAt,omitempty"`    // last time a publication was verified and switched
 	LastAttemptAt time.Time `json:"lastAttemptAt,omitempty"` // last sync attempt, successful or not
 	LastError     string    `json:"lastError,omitempty"`
+	Failures      int       `json:"failures,omitempty"` // consecutive failed syncs; reset on success (drives the backoff)
+
+	// A failed attempt at a source other than Base must not cost Base's verified publication or its own
+	// schedule, so its timing is kept apart here (one source at a time) and applies only to OtherBase.
+	OtherBase        string    `json:"otherBase,omitempty"`
+	OtherAttemptAt   time.Time `json:"otherAttemptAt,omitempty"`
+	OtherNextCheckAt time.Time `json:"otherNextCheckAt,omitempty"`
+	OtherFailures    int       `json:"otherFailures,omitempty"`
+
+	// Sources keeps every other source's own verified publication and polling state (its pointer ETag,
+	// freshness deadline, attempts and backoff), keyed by normalized base, so two healthy sources that
+	// share this cache (the app on one base, a hook on another) never reset each other's schedule
+	// (AUD-01). An entry never holds Sources or the Other* fields itself. It replaces Other*, which
+	// older clients wrote and which are read once and folded in.
+	Sources map[string]State `json:"sources,omitempty"`
 }
 
 // LastError values: fixed classes, so a saved error can never carry a path, URL or proxy address.
@@ -117,6 +132,25 @@ func (s *Store) PutObject(hash string, b []byte) error {
 	p := s.ObjectPath(hash)
 	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, b) {
 		return nil
+	}
+	return writeAtomic(p, b)
+}
+
+// ManifestCopyPath is one source's verified manifest, kept by its hash beside manifest.json: two sources can
+// publish the same publication ID with different manifest bytes (macrevb-1515-2), and manifest.json holds only
+// the displayed one.
+func (s *Store) ManifestCopyPath(publicationID, manifestHash string) string {
+	return filepath.Join(s.Dir, "releases", publicationID, manifestHash+".json")
+}
+
+// PutManifestCopy stores manifest bytes whose hash the caller has verified. Copies are immutable.
+func (s *Store) PutManifestCopy(publicationID, manifestHash string, b []byte) error {
+	p := s.ManifestCopyPath(publicationID, manifestHash)
+	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, b) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
 	}
 	return writeAtomic(p, b)
 }

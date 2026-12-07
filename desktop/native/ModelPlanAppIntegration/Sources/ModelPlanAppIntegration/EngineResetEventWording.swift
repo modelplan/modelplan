@@ -2,36 +2,35 @@
 import Foundation
 
 /// D166: the words for a public Codex reset event on the Quota Widget card and in its one notification.
-/// Extra resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
+/// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
 /// expected window, a confirmation its time. Personal balance always comes from the local reading.
-/// "重置卡" / "reset card" is never used (LBL-2.2-11): the product word is 额外重置 / extra resets.
+/// "重置卡" / "reset card" is banned (LBL-2.2-11, D428): the product word is 额外重置次数 / banked resets; a direct reset keeps its own wording (D166).
 public struct EngineResetEventWording: Sendable {
     public let english: Bool
     public var calendar: Calendar
     public init(english: Bool, calendar: Calendar = .current) { self.english = english; self.calendar = calendar }
 
     public func label(_ event: EngineResetEvent) -> String {
-        "↺ " + (event.isResetCredit ? (english ? "Extra resets" : "额外重置") : (english ? "Limit reset" : "额度重置"))
+        // D519 §2: the official wording, no glyph; the state (announced / confirmed) sits on the right of the same line.
+        event.isResetCredit ? (english ? "Official extra reset" : "官方额外重置") : (english ? "Official limit reset" : "官方额度重置")
     }
 
     public func title(_ event: EngineResetEvent, now: Date) -> String {
         if event.status == "confirmed" {
+            // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
             let at = event.confirmedAt ?? event.publishedAt
-            if event.confirmedAtBasis == "firstSeen" {
-                return english ? "Confirmed by " + time(at, now: now) : "已确认 · " + time(at, now: now) + " 前"
-            }
-            return (english ? "Confirmed · " : "已确认 · ") + time(at, now: now)
+            return english ? "Confirmation received " + time(at, now: now) : time(at, now: now) + " 收到确认"
         }
         guard let from = event.scheduledFrom, let through = event.scheduledThrough else {
-            return event.isResetCredit ? (english ? "Extra resets announced" : "已公告额外重置")
+            return event.isResetCredit ? (english ? "Banked resets announced" : "已公告额外重置")
                                        : (english ? "Public reset announced" : "已公告公开重置")
         }
         if now >= through { return english ? "Awaiting confirmation" : "等待确认" }
         switch event.schedulePrecision ?? "" {
         case "deadline" where from == through:
-            let at = clock(through)
-            if event.isResetCredit { return english ? "Expected by " + at : "预计 " + at + " 前" }
-            return english ? "Reset " + at + " announced" : "预告 " + at + " 重置"
+            // b8-owner-73 / D519: "明天 16:00 前" in body type; the countdown goes on the next line (detail).
+            let at = dayClock(through, now: now)
+            return english ? "By " + at : at + " 前"
         case "date":
             let first = day(from), last = day(through.addingTimeInterval(-1))
             if first == last { return english ? "Expected " + first : "预计 " + first }
@@ -43,6 +42,36 @@ public struct EngineResetEventWording: Sendable {
         }
     }
 
+    /// D466: the card's second line for a confirmed banked reset: when it was issued and where it went. The reset only
+    /// adds to the Reserve; no window was reset.
+    public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
+        let at = pastTime(event.confirmedAt ?? event.publishedAt, now: now)
+        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 reset, now in Reserve" : at + " 发放，你多了 1 次重置，已在储备里"
+    }
+
+    /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what
+    /// this Mac's own reading shows, because the public message alone does not prove the account changed (a banked reset says
+    /// where it went, see `bankedConfirmedDetail`).
+    public func detail(_ event: EngineResetEvent, rose: Bool, now: Date) -> String {
+        if event.status == "confirmed" {
+            if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
+            if rose { return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期" }
+            return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
+        }
+        guard let through = event.scheduledThrough, through > now else { return "" }
+        let left = countdown(through.timeIntervalSince(now))
+        return english ? left + " to the deadline" : "距截止 " + left
+    }
+
+    /// "19h06", "42m", "2d03h": how far a moment is, in the cockpit's own form.
+    public func countdown(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        if hours < 24 { return String(format: "%dh%02d", hours, minutes % 60) }
+        return String(format: "%dd%02dh", hours / 24, hours % 24)
+    }
+
     /// The local reading is the only personal fact; a rise after the confirmation is an observation.
     public func detail(rose: Bool) -> String {
         if rose { return english ? "Local reading rose · your balance is the local reading" : "本机读数已回升 · 余量以本机读数为准" }
@@ -51,7 +80,7 @@ public struct EngineResetEventWording: Sendable {
 
     /// One notification, on confirmation only.
     public func notification(_ event: EngineResetEvent, rose: Bool) -> (title: String, body: String) {
-        let title = event.isResetCredit ? (english ? "Codex extra resets confirmed" : "Codex 额外重置已确认")
+        let title = event.isResetCredit ? (english ? "Codex banked resets confirmed" : "Codex 额外重置已确认")
                                         : (english ? "Codex limit reset confirmed" : "Codex 额度重置已确认")
         if rose { return (title, english ? "Already in effect: your local reading rose." : "已生效：本机读数已回升。") }
         return (title, english ? "Your balance is the local reading." : "余量以本机读数为准。")
@@ -70,8 +99,20 @@ public struct EngineResetEventWording: Sendable {
         }
         return "\(month)月\(day)日"
     }
-    /// Today: the clock only; another day: the day and the clock.
+    /// Today: "今天 00:29" / "Today 00:29"; another day: the day and the clock. Forecast times in the future on the
+    /// same day keep the plain clock ("预计 13:04–15:00 之间").
     private func time(_ date: Date, now: Date) -> String {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
+    }
+    /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).
+    private func dayClock(_ date: Date, now: Date) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return (english ? "Today " : "今天 ") + clock(date) }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            return (english ? "Tomorrow " : "明天 ") + clock(date)
+        }
+        return day(date) + " " + clock(date)
+    }
+    private func pastTime(_ date: Date, now: Date) -> String {
+        calendar.isDate(date, inSameDayAs: now) ? (english ? "Today " : "今天 ") + clock(date) : day(date) + " " + clock(date)
     }
 }

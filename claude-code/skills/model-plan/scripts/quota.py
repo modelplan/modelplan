@@ -363,7 +363,7 @@ def credits_from(c, ts):
     has, unlimited = c.get("has_credits") is True, c.get("unlimited") is True
     if not has and not unlimited:
         return None
-    out = {"observedAt": ts}
+    out = {"unit": "credits", "observedAt": ts}  # Codex usage credits are credits, as in the Go reader
     if unlimited:
         out["unlimited"] = True
     bal = c.get("balance")
@@ -586,7 +586,7 @@ def eval_window(w, now):
     length = float(w["windowMinutes"])
     elapsed = max(0.0, min(1.0, 1 - left / length))
     w["elapsedPercent"] = round1(elapsed * 100)
-    if elapsed >= 0.1:
+    if elapsed > 0 and (elapsed >= 0.1 or used >= 50):
         w["projectedPercent"] = round1(used / elapsed)
     proj = w["projectedPercent"]
     recent_rate(w, recent, now, used, left)

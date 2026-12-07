@@ -58,7 +58,7 @@ actor RouteClient: EngineClient { // internal: the real-page size test (OwnerTes
     func open(){
         let raw=try! state.load(.init(theme:.day,locale:.en,profile:.full),shell:.init(closed:false,attached:true,forcedClosed:false,tier:.tall))
         var value=try! JSONSerialization.jsonObject(with:Data(raw.utf8)) as! [String:Any]
-        value["appearance"]=nil;value["shell"]=nil;value["redBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil;value["type"]="ready";value["sequence"]="1"
+        value["appearance"]=nil;value["shell"]=nil;value["redBelow"] = nil; value["yellowBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil;value["type"]="ready";value["sequence"]="1"
         value["appearanceVersion"]=2;value["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try! state.accept(String(decoding:try! JSONSerialization.data(withJSONObject:value),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"));onReady?()
     }
@@ -613,12 +613,22 @@ final class CommunityCockpitEntryTests:XCTestCase {
         capture=capture.appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var data=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
         var details=try XCTUnwrap(data["details"] as? [String:Any])
-        // WP-22: the capture's Codex account reports the model "synthetic" (D98), so that one is "mine"; the publication's
-        // lineup model is not, since the tool did not report it.
+        // WP-22: the capture's Codex account reports "synthetic" (D98).
         details["publishedModels"]=[["id":"synthetic-model","name":"Synthetic","developerId":"openai","recommended":"medium",
             "efforts":[["effort":"medium","label":"Med","star":true,"ability":40.0,"cost":0.2,"time":30.0]]],
             ["id":"synthetic","name":"Synthetic reported","developerId":"google","recommended":"medium",
             "efforts":[["effort":"medium","label":"Med","star":true,"ability":42.0,"cost":0.3,"time":30.0]]]]
+        // Two subscriptions report distinct models; hiding the second must update the real field payload.
+        let secondRef="1122334455667788"
+        var detailSubscriptions=try XCTUnwrap(details["subscriptions"] as? [[String:Any]])
+        var secondDetail=detailSubscriptions[0];secondDetail["subscriptionRef"]=secondRef;secondDetail["reportedModels"]=["synthetic-model"]
+        detailSubscriptions.append(secondDetail);details["subscriptions"]=detailSubscriptions
+        var projection=try XCTUnwrap(data["projection"] as? [String:Any]),rows=try XCTUnwrap(projection["rows"] as? [[String:Any]])
+        var accounts=try XCTUnwrap(rows[0]["accounts"] as? [[String:Any]]),secondAccount=accounts[0]
+        secondAccount["subscriptionRef"]=secondRef;secondAccount["accountLocator"]=secondRef;accounts.append(secondAccount)
+        rows[0]["accounts"]=accounts;projection["rows"]=rows;data["projection"]=projection
+        var subscriptions=try XCTUnwrap(data["subscriptions"] as? [[String:Any]])
+        subscriptions.append(["subscriptionRef":secondRef,"accounts":[["tool":"codex","account":secondAccount]]]);data["subscriptions"]=subscriptions
         data["details"]=details
         let wire=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:data))
         let context=EngineDeliveryContext(sessionID:"s-field",floor:.init(storeEpoch:"synthetic",generation:1),revision:1)
@@ -634,10 +644,16 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertFalse(try XCTUnwrap(surface.fieldPayload(focusName:"Not published")).contains("Not published"),"An unknown name focuses nothing")
         // CKP-PORT-11D: the payload is exactly presentation plus published models; no account or local field is in it.
         let object=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any])
-        XCTAssertTrue(Set(object.keys).isSubset(of:["language","reduceMotion","lowPower","models","mine","focus","asOf"]),"only presentation and published models: \(object.keys.sorted())")
-        XCTAssertEqual(object["mine"] as? [String],["synthetic"],"WP-22: mine is what the connected tools can run, not the publication's lineup")
+        XCTAssertTrue(Set(object.keys).isSubset(of:["language","reduceMotion","lowPower","models","mine","onlyMine","focus","asOf"]),"only presentation and published models: \(object.keys.sorted())")
+        XCTAssertEqual(object["mine"] as? [String],["synthetic-model","synthetic"],"both visible subscriptions contribute their reported models")
         XCTAssertEqual(object["asOf"] as? String,"2026-10-29","the publication's date for the menu header")
         for forbidden in ["account","email","subscriptionRef","usedPercent","remaining","projectName","token"] { XCTAssertFalse(payload.contains(forbidden),"no \(forbidden) in the field payload") }
+        let saved=try await settings.update { preferences in _ = preferences.subscriptions.hiddenIDs.insert(secondRef) }
+        owner.adoptAppearance(saved,applied:nil)
+        let hiddenPayload=try XCTUnwrap(surface.fieldPayload())
+        let hiddenObject=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(hiddenPayload.utf8)) as? [String:Any])
+        XCTAssertEqual(hiddenObject["mine"] as? [String],["synthetic"],"the hidden subscription cannot contribute to Mine")
+        XCTAssertEqual(hiddenObject["onlyMine"] as? Bool,true)
         var opened:[URL]=[]
         owner.openWebsite={ opened.append($0) }
         surface.handle(.openField)
@@ -649,6 +665,30 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(opened.map(\.absoluteString),["https://modelplan.ai/models/synthetic-model"],"a bad slug is ignored")
         surface.hide()
         XCTAssertFalse(surface.fieldIsOpen,"Closing the cockpit closes the field")
+        let allHidden=try await settings.update { preferences in _ = preferences.subscriptions.hiddenIDs.insert("0123456789abcdef") }
+        owner.adoptAppearance(allHidden,applied:nil)
+        let allHiddenPayload=try XCTUnwrap(surface.fieldPayload())
+        let allHiddenObject=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(allHiddenPayload.utf8)) as? [String:Any])
+        XCTAssertEqual(allHiddenObject["mine"] as? [String],[])
+        XCTAssertEqual(allHiddenObject["onlyMine"] as? Bool,true)
+        // A formerly unique fallback key must not hide either numbered member after a collision.
+        var unbound=accounts[0];unbound["subscriptionRef"]=NSNull();unbound["route"]="saved_login_api"
+        rows[0]["accounts"]=[unbound];projection["rows"]=rows;data["projection"]=projection
+        let fallbackSaved=try await settings.update { preferences in preferences.subscriptions.hiddenIDs = ["codex#saved_login_api"] }
+        owner.adoptAppearance(fallbackSaved,applied:nil)
+        let single=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:data))
+        await composition.store.consume(.response(requestID:.string("cockpit"),.cockpit(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:1,data:single),delivery:context))))
+        XCTAssertEqual(CockpitFieldFleet.runnable(single,hiddenMembers:["codex#saved_login_api"]),[])
+        rows[0]["accounts"]=[unbound,unbound];projection["rows"]=rows;data["projection"]=projection
+        let pair=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:data))
+        await composition.store.consume(.response(requestID:.string("cockpit"),.cockpit(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:1,data:pair),delivery:context))))
+        let collision=try XCTUnwrap(surface.fieldPayload())
+        let collisionObject=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(collision.utf8)) as? [String:Any])
+        XCTAssertEqual(collisionObject["mine"] as? [String],["synthetic-model"],"both current unbound members remain visible")
+        XCTAssertEqual(collisionObject["onlyMine"] as? Bool,false)
+        surface.wantsVisible=true;surface.handle(.openField)
+        XCTAssertTrue(surface.fieldIsOpen)
+        surface.hide()
         await composition.stop()
     }
 
@@ -748,15 +788,18 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
 
     /// glm-660-3: the cockpit's own close button ends in the page's onClosed, not in `hide()`; the field panel closes with it.
-    /// D49 review (#695): the widget stays at `.floating` under the cockpit, and every window the cockpit
+    /// D49 (b7-owner-18): the widget stays visible ABOVE the cockpit, and every window the cockpit
     /// brings up is not hidden behind it. (The snap guide is gone; the launch rack panel uses the cockpit's level.)
     @MainActor func testD49WindowsAroundTheCockpitStackInOrder() {
         let cockpit = CockpitWindowController.panelLevel.rawValue
-        XCTAssertGreaterThan(cockpit, NSWindow.Level.floating.rawValue, "the cockpit opens above the widget")
-        XCTAssertLessThan(cockpit, NSWindow.Level.statusBar.rawValue, "a widget being dragged still rises above it")
-        XCTAssertGreaterThan(CockpitFieldPanel.level.rawValue, cockpit, "the launch field opens above the cockpit")
-        XCTAssertGreaterThan(DockHelpPresenter.overlayLevel.rawValue, cockpit, "Help draws above the cockpit")
-        XCTAssertEqual(CockpitWindowController.aboveCockpitLevel.rawValue, cockpit + 1, "the launch rack shares the cockpit level and the field and Help stack just above it")
+        let widget = CockpitWindowController.widgetLevel.rawValue
+        XCTAssertGreaterThan(widget, cockpit, "the widget stays above the open cockpit, never covered by it")
+        XCTAssertGreaterThanOrEqual(cockpit, NSWindow.Level.floating.rawValue, "the cockpit still floats")
+        XCTAssertLessThan(widget, NSWindow.Level.statusBar.rawValue, "a widget being dragged still rises above its resting level")
+        XCTAssertGreaterThan(CockpitFieldPanel.level.rawValue, widget, "the launch field opens above the cockpit and the widget")
+        XCTAssertGreaterThan(DockHelpPresenter.overlayLevel.rawValue, widget, "Help draws above the cockpit and the widget")
+        XCTAssertEqual(CockpitWindowController.aboveCockpitLevel.rawValue, widget + 1, "the field and Help stack just above the widget")
+        XCTAssertEqual(CockpitWindowController.panelLevel.rawValue, NSWindow.Level.floating.rawValue + 1, "the launch rack shares the cockpit level")
     }
 
     @MainActor func testTheCockpitsOwnCloseAlsoClosesTheField() async throws {
@@ -1156,6 +1199,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
         let capture=Self.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
+        try Self.namePublishedModelInRoster(&json)
         let details=try XCTUnwrap(json["details"] as? [String:Any])
         let publication=try XCTUnwrap(details["publication"] as? [String:Any])
         let model=try XCTUnwrap((publication["models"] as? [[String:Any]])?.first)
@@ -1202,6 +1246,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(parts.dropFirst().first,"rec","the recommended-effort star marker is on the fader (\(result))")
         XCTAssertEqual(parts.last,"k","and sits at a numeric travel position (\(result))")
     }
+    /// b8-owner-15 (#1352): a subscription's `reportedModels` are published model ids and decide, alone, which faders it
+    /// carries. The capture reports the placeholder "synthetic", which names no published model, so no fader would show.
+    /// The page tests that need a model card give the capture's one subscription the capture's one published model.
+    static func namePublishedModelInRoster(_ json:inout [String:Any]) throws {
+        var details=try XCTUnwrap(json["details"] as? [String:Any])
+        var subscriptions=try XCTUnwrap(details["subscriptions"] as? [[String:Any]])
+        for i in subscriptions.indices { subscriptions[i]["reportedModels"]=["synthetic-model"] }
+        details["subscriptions"]=subscriptions;json["details"]=details
+    }
     /// CKP-FAD-54 step 2 (WP-08): on the real official page opened by the normal factory, a real pointer click on a model
     /// card (a trusted mouse down and up delivered to the web view through its window) selects that model and opens the
     /// effort page. Page JS cannot make a trusted click, so this is the one place the whole path is proved. Needs the
@@ -1220,7 +1273,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let settings=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
         let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
         let capture=Self.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        let wire=try WireDecoder.decode(WireCockpitData.self,from:Data(contentsOf:capture))
+        var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
+        try Self.namePublishedModelInRoster(&json)
+        let wire=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:json))
         let context=try CockpitEngineContext(sessionID:UUID(),storeEpoch:"synthetic-fad54",generation:1)
         let page=try owner.makePage(context:context,executable:app.appendingPathComponent("Contents/Helpers/modelplan"))
         defer{page.discard()}
@@ -1300,7 +1355,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let shell=CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall)
         first.verificationNoWindowShell=shell
         var ready=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(first.bridge.load(owner.appearance,shell:shell).utf8)) as? [String:Any])
-        for key in ["appearance","shell","redBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
+        for key in ["appearance","shell","redBelow","yellowBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
         ready["type"]="ready";ready["sequence"]="1";ready["appearanceVersion"]=2;ready["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try first.bridge.accept(String(decoding:JSONSerialization.data(withJSONObject:ready),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"))
         try first.verificationConfirmVisible()
@@ -1364,7 +1419,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let shell=CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall)
         page.verificationNoWindowShell=shell
         var ready=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(page.bridge.load(owner.appearance,shell:shell).utf8)) as? [String:Any])
-        for key in ["appearance","shell","redBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
+        for key in ["appearance","shell","redBelow","yellowBelow","showUsedPercent","showAllModels","ackedCautions","pinnedModels","memberOrder"] { ready[key]=nil }
         ready["type"]="ready";ready["sequence"]="1";ready["appearanceVersion"]=2;ready["capabilities"]=["appearanceUpdates","shellState","shellActions"]
         _=try page.bridge.accept(String(decoding:JSONSerialization.data(withJSONObject:ready),as:UTF8.self),source:.init(mainFrame:true,origin:"modelplan-cockpit://bundle"))
         try page.verificationConfirmVisible()
