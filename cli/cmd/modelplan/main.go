@@ -785,7 +785,9 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		a := in.Account(now)
 		if !preview && consent.Allowed("claude", consent.Local) {
 			quota.AttachRecent(st.Dir, &a)
-			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
+			// PRIV-09: under the reader lock and the current admission, so a Forget of Claude's local
+			// history that runs between the consent check above and this write is not undone by it.
+			_ = consent.LocalWrite("claude", func() error { return history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now) })
 			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
 		}
 		quota.Evaluate(&a, now)
