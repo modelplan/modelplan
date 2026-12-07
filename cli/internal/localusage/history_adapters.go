@@ -26,7 +26,9 @@ type historyDatum struct {
 	At          time.Time
 	Counts      HistoryCounts
 	Unallocated string
-	KimiCode    bool
+	// CostUSD is a provider-recorded cost (Grok costUsdTicks); nil when the provider recorded none.
+	CostUSD  *float64
+	KimiCode bool
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
@@ -344,6 +346,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			Write      *int64 `json:"cacheCreationTokens"`
 			Reasoning  *int64 `json:"reasoningTokens"`
 			Total      *int64 `json:"totalTokens"`
+			Ticks      *int64 `json:"costUsdTicks"`
 			Incomplete bool   `json:"usageIsIncomplete"`
 		}
 		var r struct {
@@ -351,6 +354,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				Number  int              `json:"turnNumber"`
 				At      string           `json:"endedAt"`
 				Total   *int64           `json:"totalTokens"`
+				Ticks   *int64           `json:"costUsdTicks"`
 				Primary string           `json:"primaryModelId"`
 				Models  map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
@@ -391,18 +395,41 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 					incomplete = incomplete || u.Incomplete
 				}
 				counts := HistoryCounts{Total: turn.Total}
+				ticks := turn.Ticks
 				if only != nil {
+					if ticks == nil {
+						ticks = only.Ticks
+					}
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
 				out = append(out, d)
 				continue
 			}
+			// Model costs are kept only when they add up to the turn cost (or the turn has none);
+			// a lone model with no cost of its own takes the turn cost.
+			ticks := make(map[string]*int64, len(turn.Models))
+			var ticksSum int64
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				ticks[id] = u.Ticks
+				if u.Ticks != nil && *u.Ticks >= 0 {
+					ticksSum += *u.Ticks
+				}
+			}
+			if turn.Ticks != nil && len(turn.Models) == 1 {
+				for id := range turn.Models {
+					if ticks[id] == nil {
+						ticks[id] = turn.Ticks
+					}
+				}
+			} else if turn.Ticks != nil && ticksSum != *turn.Ticks {
+				ticks = map[string]*int64{}
+			}
+			for id, u := range turn.Models {
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -412,6 +439,16 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		return out, nil
 	}
 	return nil, fmt.Errorf("unsupported history")
+}
+
+// grokTicksUSD converts Grok costUsdTicks (ten billion ticks to the dollar; Tokei 915e33b
+// CALCULATION.md, behaviour only). A missing or negative value is no recorded cost, never zero.
+func grokTicksUSD(ticks *int64) *float64 {
+	if ticks == nil || *ticks < 0 {
+		return nil
+	}
+	usd := float64(*ticks) / 1e10
+	return &usd
 }
 
 // Projection discovery visits only projects/<encoded-project>, never other
