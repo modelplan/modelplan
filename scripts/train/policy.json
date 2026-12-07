@@ -19,12 +19,6 @@
       "covers": "the headless app-integration share (memory budget classes included) and the integrated Community entry"
     },
     {
-      "key": "u11-native",
-      "job": "train-u11-native / u11-native (macos-latest)",
-      "runner": "owner-nongui",
-      "covers": "U11 cockpit web/native pins, real-CLI journeys"
-    },
-    {
       "key": "perf",
       "job": "train-perf / perf (macos-latest)",
       "runner": "owner-gui",

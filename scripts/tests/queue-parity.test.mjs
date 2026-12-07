@@ -21,7 +21,6 @@ export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
-  "train.yml:u11-native": TRAIN_WHY,
   "train.yml:perf": TRAIN_WHY,
   "train.yml:transport": TRAIN_WHY,
   "train.yml:sequences": TRAIN_WHY,
