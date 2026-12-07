@@ -1,5 +1,7 @@
 name: ci
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   push:
     branches: [main]
   pull_request:
