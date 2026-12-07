@@ -513,7 +513,7 @@ public enum EngineDeadlineFacts {
         let today = member.account.today
         let language: SettingsLanguage = english ? .english : .chinese
         let running = today?.runningSessions.flatMap { $0 > 0 ? WidgetCardText.running($0).value(language) : nil }
-        // The cost section's total tokens and ≈$ when the reply has them (the cockpit's own sums); "未计价" when the
+        // The cost section's total tokens and ≈$ when the reply has them (the cockpit's own sums); "价格未公布" when the
         // tokens have no public price. Without it, the account's own today tokens as before.
         let figures = member.subscriptionRef.flatMap { ref in member.isStable && member.id == ref ? todayFigures?(ref) : nil }
         var tokens = today?.observedTotalTokens ?? today?.observedOutputTokens

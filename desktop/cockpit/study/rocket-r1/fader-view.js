@@ -150,6 +150,7 @@ export function card(c, f = {}) {
     lines.state = 'unlisted';
     lines.big = t('fad.cardUnlisted');
     lines.bigKind = 'note';
+    lines.use = [t('fad.cardNoPrice')]; // D541: "价格未公布", never a blank or $0
     if (c.cur) lines.eff = {cur: c.cur, rec: ''};
     return lines;
   }
@@ -239,7 +240,7 @@ export function lcdView(c) {
 
 export function stripAria(c) {
   if (c.unlisted) {
-    const label = `${c.name}: ${t('fad.cardUnlisted')}`;
+    const label = `${c.name}: ${t('fad.cardUnlisted')} · ${t('fad.noPriceAria')}`;
     return c.cur ? `${label} · ${c.cur}` : label;
   }
   const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',

@@ -10,6 +10,8 @@ register('fad', {
   // Model card lines (V1-FINAL §7, CKP-FAD-50…52): each line is at most 9 characters in both languages.
   cardUnused: ['lcd', '未使用', 'Unused'],
   cardUnlisted: ['lcd', '未收录', 'Unlisted'],
+  cardNoPrice: ['lcd', '价格未公布', 'No price'], // D541: an unlisted model has no published price (full text: noPriceAria)
+  noPriceAria: ['aria', '价格未公布', 'Price not published'],
   cardNoRecord: ['lcd', '无用量记录', 'No record'],
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],
