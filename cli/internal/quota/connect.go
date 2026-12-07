@@ -256,6 +256,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
+					x.KeySet = openCodeGoStorePresent()
+				}
 			}
 			switch {
 			case nativeOff():
@@ -279,6 +283,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && mode == consent.Automatic && (x.Origin == "connections.json" || x.Origin == "codexbar.json") {
 			allowed = true
+		}
+		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
+			// D529: the OpenCode store scope is its own route to the same request.
+			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
 		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"
@@ -512,6 +520,14 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			}
 			continue
 		}
+		if scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && name == "native.json" {
+			// macrevb-1388-5: a credential-class scope otherwise leaves native.json alone; the readings taken
+			// with OpenCode's stored key are this scope's own data and go with it.
+			if err := forgetScopedNative(p.Cache, tool, scope); err != nil {
+				return err
+			}
+			continue
+		}
 		if scopeClass == consent.Bridge && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
 			continue
 		}
@@ -573,6 +589,45 @@ func forgetZaiAccountNative(cache, scope string) error {
 		return err
 	}
 	return writeAtomic(path, append(b, '\n'))
+}
+
+// forgetScopedNative removes the tool's native readings stamped with exactly this scope (D529: the OpenCode
+// store scope). Readings under the tool's other scopes, other tools and the shared native request deadline stay.
+// Caller holds the reader and native locks.
+func forgetScopedNative(cache, tool, scope string) error {
+	path := nativePath(cache)
+	b, status := readBounded(path, 4<<20)
+	if status == "missing" {
+		return nil
+	}
+	var doc map[string]json.RawMessage
+	if status != "" || json.Unmarshal(b, &doc) != nil {
+		return errors.New("cached readings invalid")
+	}
+	var entries []json.RawMessage
+	if raw := doc["providers"]; len(raw) != 0 && json.Unmarshal(raw, &entries) != nil {
+		return errors.New("cached readings invalid")
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var e codexbarEntry
+		if json.Unmarshal(raw, &e) != nil {
+			return errors.New("cached readings invalid")
+		}
+		if e.Provider == tool && e.Admission != nil && e.Admission.Scope == scope {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) == len(entries) {
+		return nil
+	}
+	doc["providers"], _ = json.Marshal(kept)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(out, '\n'))
 }
 
 // filterCachedSource is shared by disconnect and local-history scope cleanup.
