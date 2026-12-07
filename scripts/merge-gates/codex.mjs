@@ -67,8 +67,10 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
     if (!threadsRead) threads = [];
     // A thread counts as resolved when resolved at all, except that a P0/P1 (or unreadable-severity) finding needs a qualified resolver (H1).
     const resolvedBy = new Map(threads.filter((t) => t?.resolved === true).map((t) => [t.firstCommentId, t.resolvedBy ?? null]));
+    // macrevb-1545-2: a thread that was read and is still open has no qualified resolver either, so an unreadable severity blocks there too.
+    const openThread = new Set(threads.filter((t) => t && t.resolved !== true).map((t) => t.firstCommentId));
     open = findings.filter((c) => {
-      if (!resolvedBy.has(c.id)) { if (!threadsRead && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
+      if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") return false;
       if (isQualifiedResolver(resolvedBy.get(c.id))) return false;

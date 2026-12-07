@@ -2965,6 +2965,17 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     assert.equal(ev(cxFinding("P1"), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
     assert.equal(ev(cxFinding("P2"), author), R.SUCCESS);
   }
+  // macrevb-1545-2 (round 4): a successful thread read where the unreadable-severity finding's thread is still OPEN with no resolver blocks too.
+  {
+    const open = (f) => ({ resolved: false, resolvedBy: null, firstCommentId: f.id });
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }).state, "block", "open thread, null resolver, unreadable severity");
+    const ev2 = R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf,
+      codex: C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }) });
+    assert.equal(ev2.state, R.FAILURE, "through the gate with a counting GLM merge");
+    const gh = { all: async () => [noSev], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
+    assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [open(cxFinding("P2"))] }).state, "pass", "an open P2 still never blocks");
+  }
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: "guanbear" })] }).state, "pass", "P2 may be resolved by anyone");
   assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
   assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
