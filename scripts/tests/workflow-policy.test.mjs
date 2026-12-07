@@ -1005,6 +1005,13 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   assert.match(agg, /needs\.webkit-shard\.result/);
   assert.match(agg, /^    timeout-minutes: \d+$/m);
   assert.doesNotMatch(agg, /playwright/, "the aggregate runs no tests");
+  // macrevc-1548-1: each evidence producer must be verified by a shard, or the aggregate is red (a withheld spec cannot skip silently).
+  for (const ev of ["visual_capture", "callback_counts", "click_walk"]) {
+    assert.match(shard, new RegExp(`^      ev_${ev}: \\$\\{\\{ steps\\.${ev}\\.outputs\\.verified \\}\\}$`, "m"), `shard job output ev_${ev}`);
+    assert.match(shard, new RegExp(`^        id: ${ev}\\n(?:.*\\n)*?.*echo "verified=yes" >> "\\$GITHUB_OUTPUT"`, "m"), `step ${ev} records verified=yes after its checks`);
+    assert.match(agg, new RegExp(`needs\\.webkit-shard\\.outputs\\.ev_${ev}`), `aggregate requires ev_${ev}`);
+  }
+  assert.match(agg, /\[ "\$VISUAL_CAPTURE" = yes \]/);
 });
 
 test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shared-Mac legs call the pinned trusted-mac", () => {

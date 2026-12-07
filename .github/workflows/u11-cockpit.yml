@@ -106,6 +106,12 @@ jobs:
     name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires all
+    # three, so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
+    outputs:
+      ev_visual_capture: ${{ steps.visual_capture.outputs.verified }}
+      ev_callback_counts: ${{ steps.callback_counts.outputs.verified }}
+      ev_click_walk: ${{ steps.click_walk.outputs.verified }}
     strategy:
       fail-fast: false
       matrix:
@@ -152,13 +158,16 @@ jobs:
             if grep -q "› \(browser/\)\?$spec\.spec\.mjs" .tmp/shard-list.txt; then echo "has_${spec//-/_}=true" >> "$GITHUB_OUTPUT"; else echo "has_${spec//-/_}=false" >> "$GITHUB_OUTPUT"; fi
           done
       - name: Verify the visual capture evidence
+        id: visual_capture
         if: ${{ steps.where.outputs.has_visual_capture == 'true' }}
         working-directory: desktop/cockpit
         timeout-minutes: 2
         run: |
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.png
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.json
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
       - name: Verify the callback counts evidence
+        id: callback_counts
         if: ${{ steps.where.outputs.has_cockpit == 'true' }}
         working-directory: desktop/cockpit
         timeout-minutes: 2
@@ -166,7 +175,9 @@ jobs:
           callback=$(find .tmp/test-results -name callback-counts.json -type f -print -quit)
           test -n "$callback"
           test -s "$callback"
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
       - name: Verify walk failure evidence and replay
+        id: click_walk
         if: ${{ steps.where.outputs.has_click_walk == 'true' }}
         working-directory: desktop/cockpit
         timeout-minutes: 10
@@ -182,6 +193,7 @@ jobs:
           test -s ../tests/cockpit/.tmp/walk/empty-failure.json
           COCKPIT_WALK_REPLAY=../tests/cockpit/.tmp/walk/empty-failure.json npx playwright test --config ../tests/cockpit/playwright.config.mjs --output .tmp/walk-probe-results click-walk.spec.mjs
           sha256sum --check .tmp/walk-suite-evidence.sha256
+          echo "verified=yes" >> "$GITHUB_OUTPUT"
       - if: ${{ matrix.shard == 1 }}
         run: node scripts/check-source-policy.mjs
         timeout-minutes: 5
@@ -209,9 +221,15 @@ jobs:
       - name: Every webkit shard passed
         env:
           SHARDS: ${{ needs.webkit-shard.result }}
+          VISUAL_CAPTURE: ${{ needs.webkit-shard.outputs.ev_visual_capture }}
+          CALLBACK_COUNTS: ${{ needs.webkit-shard.outputs.ev_callback_counts }}
+          CLICK_WALK: ${{ needs.webkit-shard.outputs.ev_click_walk }}
         run: |
-          echo "webkit-shard result: $SHARDS"
+          echo "webkit-shard result: $SHARDS; verified: visual capture=$VISUAL_CAPTURE callback counts=$CALLBACK_COUNTS walk replay=$CLICK_WALK"
           [ "$SHARDS" = success ]
+          [ "$VISUAL_CAPTURE" = yes ] || { echo "::error::no shard verified the visual capture evidence"; exit 1; }
+          [ "$CALLBACK_COUNTS" = yes ] || { echo "::error::no shard verified the callback counts evidence"; exit 1; }
+          [ "$CLICK_WALK" = yes ] || { echo "::error::no shard verified the walk replay evidence"; exit 1; }
 
   # D489: full-cockpit visual check without committed baselines. Renders the four full-* scenes for the base and the
   # subject on this one runner with the same Playwright/WebKit and pixel-diffs them (desktop/tests/cockpit/visual-diff.mjs).
