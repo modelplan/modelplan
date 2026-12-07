@@ -4,7 +4,7 @@
   "profile": "synthetic",
   "maximumSeconds": 1200,
   "entryProduct": "ModelPlanCommunityApp",
-  "requiredNativeCLIVersion": "0.5.80",
+  "requiredNativeCLIVersion": "0.5.81",
   "route": [
     "CommunityApp",
     "ProductionDockFactory.community",

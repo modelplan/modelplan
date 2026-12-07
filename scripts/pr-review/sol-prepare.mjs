@@ -29,7 +29,8 @@ const repo = env.GITHUB_REPOSITORY;
 const gh = client({ token: env.GITHUB_TOKEN, repo });
 const pr = await gh.get(`/pulls/${n}`);
 const files = await gh.all(`/pulls/${n}/files`);
-const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
+const comments = await gh.all(`/issues/${n}/comments`);
+const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
 const head = String(pr.head?.sha ?? "");
 
 // Both readiness checks are read fresh for the exact head, whichever event started the run.
@@ -45,7 +46,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
     if (problem) console.log(`pr-review-sol: mac-compile status not trusted: ${problem}`);
   }
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS) });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: env.CODEX_REVIEW_MODE === "on", dispatched: env.EVENT === "workflow_dispatch", comments });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
@@ -117,6 +118,7 @@ writeFileSync(join(dir, "prior-blockers"), (d.replace?.ids ?? []).join("\n"));
 output("review", "true");
 output("head", d.head);
 output("tier", String(d.tier));
+output("cls", d.cls);
 output("mode", mode);
 output("base", base);
 output("providers", d.providers.join(","));
