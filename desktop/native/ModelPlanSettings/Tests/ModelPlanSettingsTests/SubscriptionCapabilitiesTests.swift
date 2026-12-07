@@ -6,11 +6,11 @@ import ModelPlanWire
 
 /// b8-owner-56 (D549): the Subscriptions row names quota, usage history and sessions apart; only a tool with a problem gets a second line.
 final class SubscriptionCapabilitiesTests: XCTestCase {
-    private let name = SettingsText("Tool", "工具")
+    private let toolLabel = SettingsText("Tool", "工具")
     private func status(_ tool: String, scopes: [String], consent: RowsConsent? = .allowed, code: String? = nil, stale: Bool = false,
                         waiting: Bool = false, age: Int? = nil, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
         let fix = code.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: "Tool") }
-        return SubscriptionCapabilities.status(tool: tool, toolName: name, scopes: scopes, consent: consent, quotaCode: code, quotaStale: stale,
+        return SubscriptionCapabilities.status(tool: tool, toolName: toolLabel, scopes: scopes, consent: consent, quotaCode: code, quotaStale: stale,
                                                quotaWaiting: waiting, quotaAgeSeconds: age, existingFix: fix, extra: extra)
     }
     private func words(_ s: CapabilityStatus) -> [String] { s.cells.map { $0.word.chinese } }
@@ -88,7 +88,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     }
 
     func testReaderOffRowKeepsOffStatusAndNeverShowsSynced() {
-        let s = SubscriptionCapabilities.status(tool: "claude", toolName: name, scopes: ["claude.local_history", "claude.sessions"], consent: .allowed,
+        let s = SubscriptionCapabilities.status(tool: "claude", toolName: toolLabel, scopes: ["claude.local_history", "claude.sessions"], consent: .allowed,
                                                 quotaCode: nil, quotaStale: false, quotaWaiting: false, quotaOff: true, existingFix: nil)
         XCTAssertEqual(words(s), ["已关闭", "已关闭", "已关闭"])
         XCTAssertFalse(s.cells.contains { $0.mark == .filled })
