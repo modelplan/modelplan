@@ -1371,7 +1371,7 @@ struct DockHelpInteraction: Equatable {
         // A panel keeps its Spaces behaviour until told otherwise, and the edge may not re-present.
         for window in [panel, cardPanel, overflowPanel] { window?.collectionBehavior = panelCollectionBehavior }
         if value.effective.reduceMotion { locateLayer?.removeAnimation(forKey: "locate-pulse") }
-        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "暂无本地订阅"
+        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "还没有本地订阅"
         applyIgnitionLabel()
         if !preferences.showDock { pendingUserReveal = false; clearLocateHighlight(); closeHeldCardEverywhere() }
         if preferences.revealMilliseconds != oldReveal {

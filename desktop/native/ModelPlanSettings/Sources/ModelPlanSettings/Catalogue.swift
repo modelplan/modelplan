@@ -103,7 +103,7 @@ public struct SettingsAbout: Sendable {
     public var cliStatus: SettingsText {
         switch cliState {
         case .ready: return .init("CLI component verified (" + safeVersion(cliVersion) + "). Usage permission is separate.", "CLI组件已核验（" + safeVersion(cliVersion) + "）；用量授权另行确认。")
-        case .unavailable: return .init("A verified CLI component is not available.", "暂无已核验的CLI组件。")
+        case .unavailable: return .init("A verified CLI component is not available.", "还没有已核验的CLI组件。")
         case .denied: return .init("CLI reading is blocked by current permissions.", "当前权限阻止CLI读取。")
         case .stale: return .init("CLI status needs to be checked again.", "CLI状态需要重新检查。")
         }

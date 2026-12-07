@@ -66,7 +66,7 @@ for(const [locale,cols,l1,est,lasts] of [
   expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…/);
  });
 
-for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','失败·2h','读不到'],['en','used up','Fail·2h','no reading']])
+for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','读数过期·2h','读不到'],['en','used up','Stale·2h','no reading']])
  test(`used up, 失败·2h and the lapse rule (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(3);
   account(0).windows[0].remainingPercent=0;

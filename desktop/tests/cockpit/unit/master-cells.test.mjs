@@ -24,7 +24,7 @@ test('§2.1 countdown: 4d14h / 3h09 / 42m; narrow rounds ten days or more to who
  assert.equal(countdown(119.7),'2h00');assert.equal(countdown(0.2),'1m');assert.equal(countdown(null),'--');
  assert.equal(countdown(14*1440+23*60),'14d23h');assert.equal(countdown(14*1440+23*60,{narrow:true}),'15d');
  assert.equal(countdown(9*1440+23*60,{narrow:true}),'9d23h');
- assert.equal(ago(28),'28m前');assert.equal(ago(100),'1h40前');assert.equal(ago(3060),'2d3h前');assert.equal(ago(28,'en'),'28m ago');
+ assert.equal(ago(28),'28m 前');assert.equal(ago(100),'1h40 前');assert.equal(ago(3060),'2d3h 前');assert.equal(ago(28,'en'),'28m ago');
  const at=Date.UTC(2026,10,27,9,14);assert.match(estimateAt(at),/ 前后$/);assert.match(estimateAt(at,{lang:'en'}),/^around /);
 });
 
@@ -55,11 +55,11 @@ for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重�
   assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…/);
  });
 
-for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','失败·2h'],['en','used up','no reading','Fail·2h']])
+for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','读数过期·2h'],['en','used up','no reading','Stale·2h']])
  test(`used up, kept and lapsed readings (${lang})`,()=>{
   const used=cellsOf(view([account('a',[win('5h',0,198)])],lang))[0];
   assert.equal(used.value,'0');assert.equal(used.l2,usedUp);assert.equal(used.l2cls,'crit');assert.match(used.l1,/3h18/);
-  // §3.4: a kept reading keeps its numbers with 失败·2h; once its reset passes it lapses to -- 读不到, column kept.
+  // §3.4: a kept reading keeps its numbers with 读数过期·2h; once its reset passes it lapses to -- 读不到, column kept.
   const kept=account('k',[win('5h',70,30),win('week',40,3000)],{state:'error-lastgood',ageMin:120});
   const [k5,kw]=cellsOf(view([kept],lang));
   assert.equal(k5.value,'70');assert.equal(k5.l1,fail);assert.equal(kw.value,'40');

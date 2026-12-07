@@ -47,7 +47,7 @@ for(const locale of ['en','zh-CN'])
    const a=await slot(page);got.push(a);
    expect(a.alerts.height).toBeCloseTo(30,0);
    await expect(page.locator('.pg-overview .ov-alerts li')).toHaveCount(n===0?1:Math.min(n,2));
-   if(n===0)await expect(page.locator('.pg-overview .ov-none')).toHaveText(locale==='en'?'No alerts':'没有提醒');
+   if(n===0)await expect(page.locator('.pg-overview .ov-none')).toHaveText(locale==='en'?'No notices':'没有提醒');
    if(n>2){await expect(page.locator('.pg-overview .ov-alerts li').last().locator('.ov-more')).toHaveText('+'+(n-2)+' ▸');await page.locator('.pg-overview .ov-more').click();await expect(page.locator('.mfd-alerts.all li')).toHaveCount(n);}
   }
   for(const k of ['top','chart','foot'])for(const side of ['top','bottom','left','right'])expect(got[1][k][side]).toBeCloseTo(got[0][k][side],1),expect(got[2][k][side]).toBeCloseTo(got[0][k][side],1);
