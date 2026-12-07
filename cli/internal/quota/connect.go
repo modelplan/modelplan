@@ -368,12 +368,7 @@ func ReadPermitted(p Paths, now time.Time) Report {
 	if s.Allows("claude", consent.Local, mode) {
 		add(readClaudeCode(p.Cache, p.ClaudeSession, now))
 	}
-	if s.Allows("codex", consent.Local, mode) && codexHistoryStillAllowed() {
-		add(readCodexFenced(p, codexFence))
-	}
-	if s.Allows("codex", consent.Runtime, mode) && p.CodexHome != "" {
-		applyAccount(&r, p.Cache, now, admission)
-	}
+	readPermittedCodex(&r, p, admission, codexFence, now)
 	add(readLocal(p.LocalFile, now))
 	applyCodexBar(&r, p, now)
 	applyNative(&r, p, now)
@@ -384,6 +379,33 @@ func ReadPermitted(p Paths, now time.Time) Report {
 		return Report{SchemaVersion: 1, EvaluatedAt: now.UTC(), Accounts: []Account{}, Sources: []SourceStatus{{Source: "readers", Status: "off", Reason: "consent-changed"}}}
 	}
 	return r
+}
+
+// CodexStatusAccount projects only the admitted Codex sources for the local status-line command.
+func CodexStatusAccount(cache string, now time.Time) *Account {
+	fence := codexRolloutFence()
+	admission := consent.Capture()
+	p := ProductionWatchPaths(cache)
+	p.Admission = &admission
+	var report Report
+	readPermittedCodex(&report, p, admission, fence, now)
+	if len(report.Accounts) == 0 || !consent.CurrentFence(admission.Fence()) {
+		return nil
+	}
+	a := &report.Accounts[0]
+	Evaluate(a, now)
+	return a
+}
+
+func readPermittedCodex(r *Report, p Paths, admission consent.Admission, fence uint64, now time.Time) {
+	if admission.Allows("codex", consent.Local) && codexHistoryStillAllowed() {
+		accounts, source := readCodexFenced(p, fence)
+		r.Accounts = append(r.Accounts, accounts...)
+		r.Sources = append(r.Sources, source)
+	}
+	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		applyAccount(r, p.Cache, now, admission)
+	}
 }
 
 // codexHistoryStillAllowed re-reads consent after the memo fence was taken (sampling 11-21 S6).

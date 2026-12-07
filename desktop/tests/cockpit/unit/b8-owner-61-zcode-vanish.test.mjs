@@ -7,13 +7,14 @@
 // worst host memory: nothing in the seen set (a fallback key after an app restart, or a forgotten set).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync,symlinkSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {cockpitMembers,seenMember,setSeenSubscriptions} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {capture} from '../fixture.mjs';
 
 // The compiled page code imports the plain-JS study modules next to it; link them into the build output (ignored by git).
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+linkCompiledStudy();
 globalThis.document??={documentElement:{}};
 const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
 

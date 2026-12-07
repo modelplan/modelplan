@@ -46,7 +46,7 @@ public enum Settings65Homes {
     public static let general = SettingsGroupDefinition(id: "general", keys: [.login,.automaticUpdates,.language,.menuDisplay,.openShortcut,.dockShortcut,.resetHints,.loginSystemSettings])
     public static let dock: [SettingsGroupDefinition] = [
         .init(id: "display", title: .init("Display", "显示"), keys: [.showDock,.autoHide,.reveal,.magnification,.size]),
-        .init(id: "numbers", title: .init("Numbers", "数字"), keys: [.showPercentages,.percentageMode,.percentagePin,.redBelow,.sliverAlert]),
+        .init(id: "numbers", title: .init("Numbers", "数字"), keys: [.showPercentages,.percentageMode,.percentagePin,.redBelow,.yellowBelow,.sliverAlert]),
         .init(id: "location", title: .init("Position", "位置"), keys: [.dockDisplay,.dockEdge,.dockPosition,.fullscreen,.captureHiding,.activeDisplay]),
     ]
     public static let cockpit = SettingsGroupDefinition(id: "cockpit", keys: [.cockpitSize,.opening,.countdown,.showAllModels])

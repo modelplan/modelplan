@@ -71,12 +71,12 @@ func (w Window) LastDayRunout(now time.Time) *int {
 // recent rate wins over the cycle average, the same order evalWindow uses for its pace.
 func (w Window) RunOutForecast() *rows.WindowForecast {
 	switch w.Pace {
-	case "tight", "on_track", "surplus", "exhausted":
+	case "tight", "on_track", "surplus", "exhausted", "full":
 	default:
 		return nil
 	}
 	out := &rows.WindowForecast{Pace: w.Pace, Basis: "none"}
-	if w.Pace == "exhausted" || w.UsedPercent == nil || w.ObservedAt.IsZero() {
+	if w.Pace == "exhausted" || w.Pace == "full" || w.UsedPercent == nil || w.ObservedAt.IsZero() {
 		return out
 	}
 	left := 100 - *w.UsedPercent

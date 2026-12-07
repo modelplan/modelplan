@@ -34,7 +34,7 @@ import CoreText
         guard size.width >= minimum.width, size.height >= minimum.height else { throw EngineTableError.invalidRecipe }
         let foreground = EngineInk(NSColor.labelColor), muted = EngineInk(NSColor.secondaryLabelColor)
         let surface = EngineInk(NSColor.controlBackgroundColor), rule = EngineInk(NSColor.separatorColor)
-        let accent = EngineInk(NSColor.controlAccentColor), blue = EngineInk(NSColor.systemBlue), star = EngineInk(NSColor.systemYellow)
+        let accent = EngineInk(NSColor.controlAccentColor), blue = EngineInk(UIToken.info), star = EngineInk(UIToken.star)
         var commands: [EngineDrawingCommand] = [.fill(rect: CGRect(origin: .zero, size: size), radius: 0, ink: EngineInk(NSColor.windowBackgroundColor))]
         var regions: [FaderHitRegion] = [], caps: [FaderCapSurface] = []
         let gap = 12.0, scaleWidth = scaleWidth(p), width = (size.width - scaleWidth - 3 * gap) / 3

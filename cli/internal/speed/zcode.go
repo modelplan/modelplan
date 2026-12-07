@@ -13,7 +13,12 @@ import (
 // working directory. Read as tokei (github.com/cclank/tokei, MIT) and Tokscale
 // (github.com/junhoyeo/tokscale, MIT) read it; no transcript is read.
 
-const ParserZCode = "zcode-db/1"
+// zcode-db/2: input_tokens is split from the cache counters (b10-owner-112). Usage saved as /1 is
+// normalised in place when it is loaded (splitZCodeKinds), never dropped or read again, so a database
+// that was pruned or recreated cannot erase it.
+const ParserZCode = "zcode-db/2"
+
+const parserZCodeV1 = "zcode-db/1"
 
 // ZCodeDB: $MODELPLAN_ZCODE_DB, else ~/.zcode/cli/db/db.sqlite.
 func ZCodeDB(home string) string {
@@ -116,6 +121,78 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
 		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
 	})
+}
+
+// splitZCodeKinds takes the cache out of a stored input that still includes it:
+// input := max(0, input - cache read - cache write), as ccusage does. Every stored zcode-db/1 row came
+// from the reader before the split: no shipped CLI release has it (v0.5.80, 12-01 08:51Z, was cut before
+// ba20ecef9, 12-01 10:09Z; v0.5.81, 12-03, does not contain it either, and desktop/native/consent-cli-pin.json
+// pins 0.5.81), so no stored /1 row is already split and there is no guard to apply
+// (TestZCodeSplitClampsAtZero, TestZCodeSavedHistoryIsNormalisedInPlaceNotReplayed). Reports whether it changed.
+func splitZCodeKinds(k *TokenKinds) bool {
+	if k == nil || k.InputTokens == nil {
+		return false
+	}
+	var cache int64
+	for _, n := range []*int64{k.CacheReadTokens, k.CacheWriteTokens} {
+		if n != nil {
+			cache += *n
+		}
+	}
+	if cache == 0 {
+		return false
+	}
+	rest := max(0, *k.InputTokens-cache)
+	k.InputTokens = &rest
+	return true
+}
+
+// splitZCodeV1 normalises, in place, the live ZCode usage saved as /1: days, sessions' days and hourly
+// sums. Sessions and hourly sums carry no parser, so they follow the rows: they are touched only
+// when a /1 row was found, which is only the first load after the upgrade.
+func (l *PerfLedger) splitZCodeV1() bool {
+	old := false
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser, old = ParserZCode, true
+		}
+	}
+	if !old {
+		return false
+	}
+	for i := range l.Sessions {
+		if l.Sessions[i].Source == "zcode" {
+			for j := range l.Sessions[i].Days {
+				splitZCodeKinds(l.Sessions[i].Days[j].Kinds)
+			}
+		}
+	}
+	for i := range l.Hourly {
+		if l.Hourly[i].Source == "zcode" {
+			splitZCodeKinds(&l.Hourly[i].TokenKinds)
+		}
+	}
+	return true
+}
+
+// splitZCodeImported: the same for imported history saved as /1.
+func (l *ImportLedger) splitZCodeImported() {
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser = ParserZCode
+		}
+	}
+}
+
+// splitZCodeDaily: the long ledger's ZCode days (they carry no parser, so the ledger is stamped once).
+func (l *LongLedger) splitZCodeDaily() {
+	for i := range l.Rows {
+		if l.Rows[i].Source == "zcode" {
+			splitZCodeKinds(&l.Rows[i].TokenKinds)
+		}
+	}
 }
 
 // zcodeSessions: every session's folder, project and title, as readZCode joins them.

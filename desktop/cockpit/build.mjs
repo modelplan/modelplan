@@ -34,14 +34,14 @@ const studyModules=[
   'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
   'mfd-pages/page-range.js',
   'mfd-pages/public-helpers.js','mfd-pages/scope.js','mfd-pages/share.js','mfd-pages/tune.js','mfd-pages/views.js','mfd-pages/where.js',
-  'project-attribution.js','reserve-expiry.js','session-line.js','short-label.js','strings/common.js','strings/engine.js','strings/faders.js',
+  'project-attribution.js','quota-colour.js','reserve-expiry.js','session-line.js','short-label.js','strings/common.js','strings/engine.js','strings/faders.js',
   'strings/mfd.js','strings/review49.js','strings/run-out-words.js','strings/where-usage.js','strings/host.js','strings/plugins.js','strings/calendar.js','window-time.js',
 ];
 for(const name of studyModules){
   const target=resolve(output,'study/rocket-r1',name);await mkdir(dirname(target),{recursive:true});
   await cp(resolve(here,'study/rocket-r1',name),target);
 }
-const sheets=['theme','style','rocket','cockpit-r5','engine','mfd','faders','shell6','hull-r3'];
+const sheets=['tokens','theme','style','rocket','cockpit-r5','engine','mfd','faders','shell6','hull-r3'];
 let css=sheets.map(name=>`@import url('./prototype/prototype-${name}.css');`).join('\n')+'\n'+await readFile(resolve(here,'web/cockpit.css'),'utf8');
 const notices=['MIT: cockpit bridge, schema adapter and community layout.'];
 if (official) {

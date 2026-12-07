@@ -138,6 +138,7 @@ func LoadImported(cache string) (l ImportLedger, ok bool) {
 	if l.Rows == nil {
 		l.Rows = []PerfRow{}
 	}
+	l.splitZCodeImported() // saved before the cache split: normalised on load, kept by the next write
 	return l, true
 }
 

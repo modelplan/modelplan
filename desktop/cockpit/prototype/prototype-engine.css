@@ -3,6 +3,7 @@
 .ck-eng{--eng-row-t:32px;--eng-row-r:26px;--eng-pl:0px;--eng-lab:52px;--eng-gap:0px;--eng-pr:0px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:26px minmax(0,1fr);grid-auto-rows:var(--row-h,18px);row-gap:var(--key-gap,4px);height:var(--eng-h,220px)}
 
 .eng-krow{position:relative;min-width:0}
+.lb-basis{display:block;font-style:normal;font-size:10px;opacity:.7;letter-spacing:0}
 .ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:4px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised)}
 .eng-keys{position:absolute;top:0;bottom:0;left:calc(var(--bz) + var(--eng-pl) + var(--eng-lab) + var(--eng-gap));right:calc(var(--bz) + var(--eng-pr));
   display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap)}
@@ -47,7 +48,7 @@
 .ck-eng .qnum{display:inline-flex;align-items:baseline;flex:none;font:600 20px/22px var(--f-lcd);font-variant-numeric:tabular-nums;color:var(--qn,var(--lcd-ink));white-space:nowrap}
 .ck-eng .qnum small{font:400 10px/1 var(--f-lcd);opacity:.55;margin-left:1px}
 .ck-eng .qtxt{display:block;min-width:0;max-width:100%;font:400 11px/13px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-.ck-eng .qtxt.warn{color:var(--st-mid)}.ck-eng .qtxt.crit{color:var(--st-low)}
+.ck-eng .qtxt.warn,.ck-eng .qtxt.crit{color:var(--hint-alert)}
 .ck-eng .qmeter{display:grid;row-gap:3px;min-width:0}
 .ck-eng .qbar{display:flex;gap:1.5px;height:5px;min-width:0}
 .ck-eng .qbar i{flex:1;min-width:0;border-radius:1px;background:var(--lcd-ghost)}
@@ -75,11 +76,11 @@
 /* D376: the pager under the 全部 key. The key keeps the top 16pt of the band; the pager takes the rest. */
 .ck-eng .eng-krow.paged .ek-all{height:16px}
 .eng-pg{position:absolute;left:0;top:17.5px;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab));height:13px;display:flex;align-items:center;gap:1.25px}
-.ck-eng .eng-pk{flex:none;width:10px;min-width:0;height:13px;padding:0;font-size:10px;line-height:1;color:#87939e;border-radius:2px;position:relative;z-index:1}
+.ck-eng .eng-pk{flex:none;width:10px;min-width:0;height:13px;padding:0;font-size:10px;line-height:1;color:var(--lcd-muted);border-radius:2px;position:relative;z-index:1}
 .ck-eng .eng-pk::after{content:"";position:absolute;left:-1px;right:-1px;top:-1px;bottom:-9px}
-.ck-eng .eng-pk.lv-amber{color:#f2b84b}.ck-eng .eng-pk.lv-red{color:var(--st-low)}
+.ck-eng .eng-pk.lv-amber{color:var(--st-mid)}.ck-eng .eng-pk.lv-red{color:var(--st-low)}
 .ck-eng .eng-pk[aria-disabled=true]{opacity:.35}
-.ck-eng .eng-pgn{flex:1 1 0;min-width:0;height:13px;display:grid;place-items:center;font:700 10px/1 var(--f-lcd);color:#e9edf0;border-radius:2.5px}
+.ck-eng .eng-pgn{flex:1 1 0;min-width:0;height:13px;display:grid;place-items:center;font:700 10px/1 var(--f-lcd);color:var(--lcd-ink);border-radius:2.5px}
 /* b7-sweep-2: the 2px bezel and two 12.75px arrows left 12px for "1/2", which is 17px wide in zh: clip. A 1px bezel and 10px arrows leave 20px. */
 .ck-eng .eng-pgn.bank-lcd{border-width:1px;padding:0;overflow:visible;white-space:nowrap}
 
@@ -92,7 +93,7 @@
 
 .ck-eng .qcell.lv-low .qnum small{opacity:1}
 .ck-eng .ec.dimmed:has(.qcell.lv-low){opacity:1}
-/* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (#ff5f5f, 4.5:1); bars and the lamp keep --st-low. */
+/* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (var(--st-crit-text), 4.5:1); bars and the lamp keep --st-low. */
 .ck-eng .qcell .qlines .ql2.crit{color:var(--st-crit-text)}
 /* D519: the narrow run-out line "{t}用完" is one CJK word longer than the old "{t}完"; it is fitted (10 px floor, tighter tracking) instead of clipped. */
 .cls-narrow .qlines .ql2.crit.crit{font-size:10px;letter-spacing:-.1em}
