@@ -646,11 +646,12 @@ struct DockHelpInteraction: Equatable {
     #endif
     /// The Quota Widget settings this host applies live from the committed preferences:
     /// `apply(_:)` repaints from them and re-binds the panels, so none needs a relaunch.
-    public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow]
+    public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
     private var preferences = SettingsPreferences()
     private var panelCollectionBehavior: NSWindow.CollectionBehavior {
         preferences.showOverFullscreen || spotlightHold ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.canJoinAllSpaces]
     }
+    private var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
     private var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
     private var memberSafePreferences: SettingsPreferences {
         preferences.withoutUnstableMemberChoices(model?.subscriptions ?? [])
@@ -1027,7 +1028,7 @@ struct DockHelpInteraction: Equatable {
         }
         let rows = Dictionary(uniqueKeysWithValues: model.inputs.map { ($0.id, $0) })
         let entries = value.overflowIDs.compactMap { id -> DockOverflowEntry? in
-            guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow) else { return nil }
+            guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
             let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "使用 ⌥ 方向键调整此订阅的顺序。"
             return DockOverflowEntry(id: id, label: reading.alias ?? reading.name, value: reading.readout, dragHelp: help)
         }
@@ -1370,7 +1371,7 @@ struct DockHelpInteraction: Equatable {
         // A panel keeps its Spaces behaviour until told otherwise, and the edge may not re-present.
         for window in [panel, cardPanel, overflowPanel] { window?.collectionBehavior = panelCollectionBehavior }
         if value.effective.reduceMotion { locateLayer?.removeAnimation(forKey: "locate-pulse") }
-        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "暂无本地订阅"
+        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "还没有本地订阅"
         applyIgnitionLabel()
         if !preferences.showDock { pendingUserReveal = false; clearLocateHighlight(); closeHeldCardEverywhere() }
         if preferences.revealMilliseconds != oldReveal {
@@ -1597,7 +1598,7 @@ struct DockHelpInteraction: Equatable {
             var value = passPreferences.applying(to: input)
             value.unavailableReason=next.presentationRows[input.id]?.reason
             if let signal = workingSignals[input.id] { value.working = signal }
-            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow) else { return nil }
+            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
             if !createsNativePanels, let fixtureStatus = comparisonStatuses[input.id] { return reading.comparisonFixture(status: fixtureStatus) }
             return reading
         }
@@ -2553,7 +2554,7 @@ struct DockHelpInteraction: Equatable {
             // D327: a plugin card has its own rows and footer (cadence, pressure); no source age or quota windows.
             let pluginContent = try DockCardProjection.content(input: Self.livePluginInput(input, live: livePluginCard?(id)), revision: application?.snapshot.revision ?? 0,
                 enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
-                dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, at: now)
+                dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
         var projected = memberSafePreferences.applying(to: input)
@@ -2569,9 +2570,9 @@ struct DockHelpInteraction: Equatable {
                 additionalRows: Self.usedUpRows(projected, at: now, language: language),
                 links: currentCardSourceLinks(for: id, at: now), enterLabel: enterLabel, dismissLabel: dismissLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, at: now)
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
-        let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow).selectedWindowID
+        let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language)
@@ -2584,7 +2585,7 @@ struct DockHelpInteraction: Equatable {
             additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
         }
         let footerAlert = loading || unreadable ? nil
-            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, redBelow: effectiveRedBelow, now: now)
+            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
         if footerAlert != nil {
             // DOCK-3.8-52: a reset the user can spend is the one thing to do now, so its reserve line brightens.
             if row.hasResetAvailable(at: now) {
@@ -2616,7 +2617,7 @@ struct DockHelpInteraction: Equatable {
                 links: currentCardSourceLinks(for: id, at: now),
                 enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, at: now)
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)
         guard loading else { return content }
         // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
@@ -2664,7 +2665,7 @@ struct DockHelpInteraction: Equatable {
         var value = passPreferences.applying(to: input)
         value.unavailableReason = model.presentationRows[input.id]?.reason
         if let signal = workingSignals[input.id] { value.working = signal }
-        guard let reading = try? DockInstrumentProjection.evaluate(value, now: currentDate(), redBelow: effectiveRedBelow),
+        guard let reading = try? DockInstrumentProjection.evaluate(value, now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow),
               (try? dockView.replaceReading(reading)) == true else { return false }
         var inputs = model.inputs; inputs[index] = input
         // macrevb-1220-1: the face now shows this ring, so the last pass's key does too; an identical delivery that

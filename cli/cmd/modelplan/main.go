@@ -771,7 +771,11 @@ func statusline(stdin io.Reader, stdout io.Writer, style render.Style, st *store
 
 func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.Style, st *store.Store, c common, harness, modelID, effort string, preview bool) int {
 	now := time.Now()
+	style.QuotaRed, style.QuotaYellow = statuslineThresholds()
 	var acct *quota.Account
+	if harness == "codex" && !preview {
+		acct = quota.CodexStatusAccount(st.Dir, now)
+	}
 	if harness == "claude-code" && (preview || consent.Allowed("claude", consent.Local)) {
 		// A custom endpoint (GLM through Z.ai) decides which model an id means and which plan pays.
 		in.Endpoint = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL"))
@@ -788,7 +792,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		acct = &a
 	}
 	d, s, err := publication.Load(st)
-	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
+	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
@@ -796,7 +800,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		tail += " ⚡fast"
 	}
 	hint := ""
-	if acct != nil {
+	if acct != nil && harness == "claude-code" {
 		// Explicit status-line flags also identify the current configuration for
 		// personal advice; do not substitute the publication's recommended effort.
 		if modelID != "" {

@@ -47,7 +47,7 @@ public enum AlertSentence {
         var reset: SettingsText?, resetShort: SettingsText?
         if let m = resetMinutes, m.isFinite, m > 0 {
             let t = duration(minutes: m)
-            reset = SettingsText("resets in \(t)", "\(t) 后重置"); resetShort = SettingsText("resets \(t)", "\(t)后重置")
+            reset = SettingsText("resets in \(t)", "\(t) 后重置"); resetShort = SettingsText("resets in \(t)", "\(t) 后重置")
         }
         if usedUp { let s = join([head, reset]); return .init(form: .usedUp, text: s, short: s) }
         return .init(form: .quota, text: join([head, out, reset]), short: join([head, outShort, resetShort]))

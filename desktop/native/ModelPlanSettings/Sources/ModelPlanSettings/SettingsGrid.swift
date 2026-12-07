@@ -10,6 +10,8 @@ import AppKit
     static let handle: CGFloat = 22
     static let step: CGFloat = 26
     static let gap: CGFloat = 8
+    /// b8-owner-56: one reading-part column (quota, usage history, sessions) on an added row.
+    static let capability: CGFloat = 92
     static let rowHeight: CGFloat = 44
     static let statusFont: CGFloat = 12
     /// Width of the grip and the two arrows with the gaps between them (the "order" columns).

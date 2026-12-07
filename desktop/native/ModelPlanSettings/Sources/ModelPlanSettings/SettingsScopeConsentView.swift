@@ -47,6 +47,8 @@ import ModelPlanWire
     private var rowsSignature: String?
     private var rowsView: SubscriptionRowsView?
     private var notInstalledExpanded = false
+    /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
+    private var expandedDetails: Set<String> = []
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
     /// The row whose ⌥↑ / ⌥↓ move is in flight: the keyboard selection returns to it after the list is redrawn.
@@ -870,7 +872,7 @@ import ModelPlanWire
         default: break
         }
         if facts.scopes.isEmpty {
-            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "暂无已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
+            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "还没有已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
         }
         if compactTools {
             if !rowsMode {
@@ -905,7 +907,7 @@ import ModelPlanWire
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
             } else if !scope.retired, !scope.detected, facts.scopes.contains(where: { $0.tool == scope.tool && $0.detected && !$0.retired }) {
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
-                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径暂无可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
+                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
             } else if scope.retired || !scope.detected {
                 label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {
@@ -994,16 +996,25 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
-            keyEntryAvailable: readerKeys != nil, name: { Self.toolName($0) })
+            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
         mountedKeyEntries = []
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
         handlers.resetOrder = { [weak self] in self?.rowActions.resetOrder?() }
-        handlers.fix = { [weak self] row in self?.performFix(row) }
+        handlers.fix = { [weak self] row in self?.performFix(row.withCapabilityFix) }
         handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.toggleDetails = { [weak self] id in
+            guard let self else { return }
+            if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
+            self.render()
+        }
+        handlers.reportIssue = { [weak self] tool in
+            if let report = self?.rowActions.reportIssue { report(tool) }
+            else if let url = URL(string: "https://github.com/modelplan/modelplan/issues/new") { NSWorkspace.shared.open(url) }
+        }
         handlers.toggleNotInstalled = { [weak self] in
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
@@ -1011,8 +1022,9 @@ import ModelPlanWire
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
-            fixAvailable: { [weak self] row in self?.canPerformFix(row) ?? false },
+            fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
+            expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) }))
         rowsView = view
@@ -1025,6 +1037,7 @@ import ModelPlanWire
         switch fix.target {
         case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
         case .retry: return rowActions.retry != nil
+        case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
@@ -1046,6 +1059,7 @@ import ModelPlanWire
         switch fix.target {
         case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
+        case .checkUpdate: rowActions.checkUpdate?()
         case .addKey: openKeyEntry(row)
         case .installTool, .installNode, .explain:
             if let url = SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) { NSWorkspace.shared.open(url) }
@@ -1102,6 +1116,10 @@ public struct SubscriptionRowActions {
     /// A subscription id and -1 (up) or +1 (down).
     public var move: (@MainActor (String, Int) -> Void)?
     public var retry: (@MainActor (String) -> Void)?
+    /// b8-owner-56 / D531: check for a newer ModelPlan (the fix for a reading format that changed). Nil: the button is not drawn.
+    public var checkUpdate: (@MainActor () -> Void)?
+    /// D533: open the feedback channel for one tool's reading problem. Nil: "Report issue" is not drawn.
+    public var reportIssue: (@MainActor (String) -> Void)?
     public var resetOrder: (@MainActor () -> Void)?
     /// D371: the editable alias field for a verified subscription's row (the window owns the field).
     public var aliasField: (@MainActor (String) -> NSView?)?

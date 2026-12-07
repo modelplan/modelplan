@@ -345,7 +345,7 @@ public struct PublicationSourceStamp: Equatable, Sendable {
         cockpitComposition?.field?.setPresented(false)
         cockpitComposition?.surface.clearObservation(); cockpitComposition?.rootView.isHidden = true
         mainScreen.closeForCockpit(); mainScreen.isHidden = true; renderFailure = true
-        status.stringValue = instrumentLanguage == .chinese ? "当前数据暂无法在原生视图显示" : "Current data cannot be displayed in the native view"
+        status.stringValue = instrumentLanguage == .chinese ? "当前数据无法在原生视图显示" : "Current data cannot be displayed in the native view"
         status.frame = .init(x: 8, y: 40, width: max(1, preferredContentSize.width - 16), height: 60)
         status.isHidden = false; modelPicker.isEnabled = false; helpBinding?.suspend()
     }
