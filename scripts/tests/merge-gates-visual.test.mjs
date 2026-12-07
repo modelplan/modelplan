@@ -334,6 +334,8 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
 
 test("evaluate.mjs reads every earlier entry's own visual report and base (macrevb-1445-1)", () => {
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
-  assert.match(src, /\.\.\.own, \.\.\.\(await readQueueVisual\(s\.sha, own\.queueRuns\)\)/);
-  assert.match(src, /const \{ visual, visualRequired \} = await readQueueVisual\(groupSha, queueRuns\)/);
+  // One evidence reader per queue commit (group-pass.mjs read sets): its own CI plus its own visual report, for the head and each member.
+  assert.match(src, /return \{ \.\.\.own, \.\.\.\(await readQueueVisual\(sha, own\.queueRuns\)\) \};/);
+  assert.match(src, /visual, visualRequired \} = await queueEvidence\(groupSha, reads\)/);
+  assert.match(src, /\.\.\.\(await queueEvidence\(s\.sha, reads\)\)/);
 });

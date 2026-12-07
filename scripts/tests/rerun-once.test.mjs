@@ -2,7 +2,9 @@
 // WP7 (process review 2026-12-03): one automatic rerun of a failed required workflow, infrastructure errors classified.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { INFRA, classifyJob, countLine, expireWake, main, planRerun } from "../rerun-once.mjs";
 import { RERUN_GRACE_MS, ciState, rerunPending } from "../merge-gates/rules.mjs";
 import { createServer } from "node:http";
@@ -144,23 +146,26 @@ test("main: the planner declines (no failed job records): waits out the window, 
   await main(env, { gh, readLog: async () => "", sleep: async (ms) => { slept.push(ms); }, now: nowAt("2026-12-03T12:01:00Z") });
   assert.deepEqual(gh.posts.filter((p) => p.includes("rerun-failed-jobs")), []);
   assert.equal(slept.length, 1); assert.equal(slept[0], RERUN_GRACE_MS + 5000 - 60000, "waits until the grace deadline");
-  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
 });
 test("expireWake: the dispatch names the group sha (merge_group) or the PR; nothing to name = no dispatch", async () => {
   const bodies = []; const gh = { async post(p, b) { bodies.push([p, b]); return null; } };
   const io = { sleep: async () => {}, now: nowAt("2026-12-03T13:00:00Z") };
   assert.equal(await expireWake(gh, failRun(), io), true);
   assert.deepEqual(bodies[0], ["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { group_sha: "b".repeat(40) } }]);
+  // AUD-03: ci-ok holds the same window (judge.mjs shares ciState), so it gets the same wake
+  assert.deepEqual(bodies[1], ["/actions/workflows/ci-ok.yml/dispatches", { ref: "main", inputs: { group_sha: "b".repeat(40) } }]);
   assert.equal(await expireWake(gh, failRun({ event: "pull_request", pull_requests: [{ number: 12 }] }), io), true);
-  assert.deepEqual(bodies[1][1], { ref: "main", inputs: { pr: "12" } });
+  assert.deepEqual(bodies[2][1], { ref: "main", inputs: { pr: "12" } });
+  assert.deepEqual(bodies[3], ["/actions/workflows/ci-ok.yml/dispatches", { ref: "main", inputs: { pr: "12" } }]);
   assert.equal(await expireWake(gh, failRun({ event: "pull_request", pull_requests: [] }), io), false);
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 4);
 });
 test("main: a failed rerun request also schedules the re-evaluation (and still fails the job); a started retry dispatches nothing", async () => {
   const gh = fakeGh([failRun(), failRun()], fj); const real = gh.post;
   gh.post = async (p) => { gh.posts.push(p); if (p.includes("rerun-failed-jobs")) throw new Error("HTTP 502"); return null; };
   await assert.rejects(main(env, { gh, readLog: async () => "", sleep: async () => {}, now: nowAt("2026-12-03T12:11:00Z") }), /502/);
-  assert.deepEqual(gh.posts, ["/actions/runs/9/rerun-failed-jobs", "/actions/workflows/merge-gates.yml/dispatches"]);
+  assert.deepEqual(gh.posts, ["/actions/runs/9/rerun-failed-jobs", "/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
   const ok = fakeGh([failRun(), failRun()], fj);
   await main(env, { gh: ok, readLog: async () => "", sleep: async () => { throw new Error("must not wait"); } });
   assert.deepEqual(ok.posts, ["/actions/runs/9/rerun-failed-jobs"]);
@@ -172,8 +177,44 @@ test("main: a rejected jobs lookup (HTTP 403) or log read still schedules the ex
   const slept = [];
   await assert.rejects(main(env, { gh, sleep: async (ms) => { slept.push(ms); }, now: nowAt("2026-12-03T12:01:00Z") }), /403/);
   assert.equal(slept.length, 1);
-  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
   const gh2 = fakeGh([failRun()], fj);
   await assert.rejects(main(env, { gh: gh2, readLog: async () => { throw new Error("log 403"); }, sleep: async () => {}, now: nowAt("2026-12-03T12:01:00Z") }), /log 403/);
-  assert.deepEqual(gh2.posts, ["/actions/workflows/merge-gates.yml/dispatches"]);
+  assert.deepEqual(gh2.posts, ["/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
+});
+
+test("AUD-03: a ci-ok that is disabled or rejects the wake never blocks the merge-gates wake", async () => {
+  const posts = [];
+  const gh = { async post(p) { posts.push(p); if (p.includes("ci-ok")) throw new Error("HTTP 422 Workflow is disabled"); return null; } };
+  assert.equal(await expireWake(gh, failRun(), { sleep: async () => {}, now: nowAt("2026-12-03T12:00:00Z") }), true);
+  assert.deepEqual(posts, ["/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
+});
+
+test("AUD-03: the wake reaches the stacked groups: a group_sha dispatch refreshes the groups above it, and ci-ok accepts the dispatch inputs", () => {
+  const evalSrc = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.match(evalSrc, /if \(ev\.inputs\?\.group_sha\) return refreshGroupAndLater\(/);
+  assert.match(evalSrc, /async function refreshGroupAndLater\(groupSha\) \{\n  await evaluateStack\(\[groupSha, \.\.\.\(await laterQueueCommits\(groupSha\)\)\]\);/);
+  const okYml = readFileSync(new URL("../../.github/workflows/ci-ok.yml", import.meta.url), "utf8");
+  assert.match(okYml, /\n  workflow_dispatch:\n    inputs:\n      group_sha:[\s\S]*?\n      pr:/);
+});
+
+// AUD-08: the very first run lookup is also an API call that can exhaust its retries.
+test("AUD-08: a failed first run lookup still schedules the expiry wake from the trusted completion event, then fails the job", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rerun-ev-"));
+  const evPath = join(dir, "event.json");
+  const wr = failRun({ id: 9, name: "ci" });
+  writeFileSync(evPath, JSON.stringify({ workflow_run: wr }));
+  const gh = fakeGh([failRun()], fj); gh.get = async () => { throw new Error("GET /actions/runs: HTTP 403 rate limit"); };
+  const slept = [];
+  await assert.rejects(main({ ...env, GITHUB_EVENT_PATH: evPath }, { gh, sleep: async (ms) => { slept.push(ms); }, now: nowAt("2026-12-03T12:01:00Z") }), /403/);
+  assert.equal(slept.length, 1);
+  assert.deepEqual(gh.posts, ["/actions/workflows/merge-gates.yml/dispatches", "/actions/workflows/ci-ok.yml/dispatches"]);
+  // an event for another run, an unreadable event, or a run that is not a first-attempt required failure schedules nothing
+  for (const payload of [{ workflow_run: { ...wr, id: 10 } }, { workflow_run: { ...wr, run_attempt: 2 } }, { workflow_run: { ...wr, path: ".github/workflows/other.yml" } }, "not json"]) {
+    writeFileSync(evPath, typeof payload === "string" ? payload : JSON.stringify(payload));
+    const g = fakeGh([failRun()], fj); g.get = async () => { throw new Error("HTTP 403"); };
+    await assert.rejects(main({ ...env, GITHUB_EVENT_PATH: evPath }, { gh: g, sleep: async () => {}, now: nowAt("2026-12-03T12:01:00Z") }), /403/);
+    assert.deepEqual(g.posts, [], JSON.stringify(payload).slice(0, 60));
+  }
+  rmSync(dir, { recursive: true, force: true });
 });

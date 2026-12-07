@@ -12,8 +12,8 @@ package quota
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"math"
 	"os"
@@ -61,16 +61,18 @@ type Window struct {
 	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
 	ScopeName string `json:"scopeName,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
-	ScopeKnown    bool       `json:"scopeKnown,omitempty"`
-	Kind          string     `json:"kind"` // five_hour | weekly | monthly | spend | unknown
-	Limit         string     `json:"limit,omitempty"`
-	UsedPercent   *float64   `json:"usedPercent"`
-	WindowMinutes int        `json:"windowMinutes,omitempty"`
-	ResetsAt      *time.Time `json:"resetsAt"`
-	ResetMode     string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
-	ObservedAt    time.Time  `json:"observedAt"`
-	UsedUSD       *float64   `json:"usedUsd,omitempty"`
-	LimitUSD      *float64   `json:"limitUsd,omitempty"`
+	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
+	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
+	Limit         string   `json:"limit,omitempty"`
+	UsedPercent   *float64 `json:"usedPercent"`
+	WindowMinutes int      `json:"windowMinutes,omitempty"`
+	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
+	DurationUnreported bool       `json:"durationUnreported,omitempty"`
+	ResetsAt           *time.Time `json:"resetsAt"`
+	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
+	ObservedAt         time.Time  `json:"observedAt"`
+	UsedUSD            *float64   `json:"usedUsd,omitempty"`
+	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
 	Requests         *RequestUsage `json:"requests,omitempty"`
 	observedRequests *RequestUsage
@@ -423,7 +425,7 @@ func Boundaries(a *Account) []time.Time {
 		if length == 0 {
 			length = defaultMinutes[w.Kind]
 		}
-		if length == 0 || w.ResetMode == "rolling" {
+		if length == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 			continue
 		}
 		used := *w.UsedPercent
@@ -485,7 +487,7 @@ func evalWindow(w *Window, now time.Time) {
 		w.Pace = "exhausted"
 		return
 	}
-	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.ResetMode == "rolling" {
+	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 		if w.ResetsAt == nil {
 			// No reset to beat: the burn rate alone forecasts the run-out (CKP-ENG-26, D277).
 			recentRate(w, now)
