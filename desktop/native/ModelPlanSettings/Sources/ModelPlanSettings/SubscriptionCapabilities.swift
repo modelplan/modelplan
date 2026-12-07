@@ -160,7 +160,7 @@ public enum SubscriptionCapabilities {
                 note(.quota, state: .init("needs permission", "需要授权"), cause: nil, code: canon, button: button)
             case .stale:
                 // An old reading: the cause stays in the line; antigravity just needs the app open.
-                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : cause
+                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
             case .ok, .off, .waiting, .unprovided, .unknown: break

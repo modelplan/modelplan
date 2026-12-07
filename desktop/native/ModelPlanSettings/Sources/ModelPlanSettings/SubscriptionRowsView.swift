@@ -290,6 +290,7 @@ import AppKit
             stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
+            stack.toolTip = text(cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             return stack
         }
     }
