@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -506,6 +507,32 @@ func AntigravityRawResponses(ctx context.Context, p Paths, now time.Time, method
 	return antigravityRaw(ctx, now, methods)
 }
 
+// antigravityRawCapture installs the capture sink. Candidate servers of one kind are probed concurrently and
+// the first reading returns while the others may still be answering, so the sink and the snapshot share a mutex
+// and the snapshot is a copy that later answers cannot touch (Codex review on #1386: "Synchronize shape capture
+// before probing servers concurrently"; cf. antigravityRaw and fetchAntigravityCandidates).
+func antigravityRawCapture(ctx context.Context, allowed map[string]bool) (context.Context, func() map[string][]byte) {
+	var mu sync.Mutex
+	out := map[string][]byte{}
+	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
+	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		if _, seen := out[method]; !seen { // several candidates: keep the first answer per method
+			out[method] = append([]byte(nil), body...)
+		}
+	}))
+	return ctx, func() map[string][]byte {
+		mu.Lock()
+		defer mu.Unlock()
+		cp := make(map[string][]byte, len(out))
+		for k, v := range out {
+			cp[k] = v
+		}
+		return cp
+	}
+}
+
 // antigravityRaw: the admitted part of AntigravityRawResponses. Only the named RPC methods are
 // ever requested (RetrieveUserQuotaSummary, GetUserStatus); none named, nothing runs.
 func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[string][]byte, string) {
@@ -518,14 +545,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	if len(allowed) == 0 {
 		return nil, "not_requested"
 	}
-	out := map[string][]byte{}
-	ctx = context.WithValue(ctx, antigravityRawMethodsKey{}, allowed)
-	ctx = context.WithValue(ctx, antigravityRawKey{}, antigravityRawSink(func(method string, body []byte) {
-		if _, seen := out[method]; !seen { // several candidates: keep the first answer per method
-			out[method] = append([]byte(nil), body...)
-		}
-	}))
+	ctx, snapshot := antigravityRawCapture(ctx, allowed)
 	e := fetchAntigravity(ctx, nil, "", "", now)
+	out := snapshot()
 	if len(out) == 0 {
 		code := e.ErrorCode
 		if code == "" {
