@@ -393,7 +393,6 @@ func CodexStatusAccount(cache string, now time.Time) *Account {
 		return nil
 	}
 	a := &report.Accounts[0]
-	AttachRecent(cache, a)
 	Evaluate(a, now)
 	return a
 }
