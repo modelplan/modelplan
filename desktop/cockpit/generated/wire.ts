@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: d99be5aa0f25fbd74dab5816a8e45250e3c33aadccfbd826778e9cab0164ece1
+// Schema SHA-256: 8c7c178cd9aed2cc51b45ce99d71a4b7f19edca190b71297b34b71e542d5fe64
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -152,7 +152,7 @@ export type WireCockpitEntityWindow = {
 export type WireCockpitForecast = {
   readonly "basis": "recent-rate" | "cycle-average" | "none";
   readonly "observedAt": string;
-  readonly "pace": "tight" | "on_track" | "surplus" | "exhausted";
+  readonly "pace": "tight" | "on_track" | "surplus" | "exhausted" | "full";
   readonly "runsOutAt": string | null;
   readonly "source": string;
   readonly "subscriptionRef": string;
@@ -1394,7 +1394,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "tight",
           "on_track",
           "surplus",
-          "exhausted"
+          "exhausted",
+          "full"
         ],
         "type": "string"
       },

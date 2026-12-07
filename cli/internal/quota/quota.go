@@ -31,6 +31,8 @@ type RequestUsage struct {
 	Remaining *int64 `json:"remaining,omitempty"` // independently reported; never inferred as a limit
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.
@@ -77,7 +79,10 @@ type Window struct {
 	UsedUSD            *float64   `json:"usedUsd,omitempty"`
 	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
-	Requests         *RequestUsage `json:"requests,omitempty"`
+	Requests *RequestUsage `json:"requests,omitempty"`
+	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
+	// it does not say, and then 100% still reads as spent. When true, 100% is "full", not "exhausted".
+	OverageAllowed   *bool `json:"overageAllowed,omitempty"`
 	observedRequests *RequestUsage
 
 	RemainingPercent *float64 `json:"remainingPercent"`
@@ -94,7 +99,7 @@ type Window struct {
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
 	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
-	Pace             string `json:"pace"`                    // exhausted | tight | on_track | surplus | reset_passed | unknown
+	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
@@ -499,6 +504,9 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	if used >= 100 {
 		w.Pace = "exhausted"
+		if w.OverageAllowed != nil && *w.OverageAllowed {
+			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
+		}
 		return
 	}
 	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {

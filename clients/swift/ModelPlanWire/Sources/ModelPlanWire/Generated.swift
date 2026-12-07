@@ -5024,6 +5024,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
     case `onTrack`
     case `surplus`
     case `exhausted`
+    case `full`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -5031,6 +5032,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
         case "on_track": self = .`onTrack`
         case "surplus": self = .`surplus`
         case "exhausted": self = .`exhausted`
+        case "full": self = .`full`
         default: self = .unknown(rawValue)
         }
     }
@@ -5040,6 +5042,7 @@ public enum WireForecastPace: Codable, Sendable, Equatable {
         case .`onTrack`: return "on_track"
         case .`surplus`: return "surplus"
         case .`exhausted`: return "exhausted"
+        case .`full`: return "full"
         case .unknown(let value): return value
         }
     }

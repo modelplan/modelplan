@@ -447,7 +447,8 @@ public struct EngineMenuRefreshResult {
         if provider.dockContent.status == .cleared || provider.dockContent.status == .empty { return .none }
         let now = deadlineWall()
         guard let content = admittedCache.admittedContent(.init(snapshot: nil, diagnostics: .init(), now: now)) else { return .unavailable }
-        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now)
+        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now,
+                                            fullWindowIDs: content.snapshot.presentationRows.mapValues(\.fullWindowIDs))
     }
     public var menuPresentation: CommunityMenuBarPresentation {
         let now = deadlineWall()

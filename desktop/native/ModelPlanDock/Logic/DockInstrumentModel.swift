@@ -57,6 +57,8 @@ public struct DockInstrumentInput: Sendable {
     public var working: DockWorkingSignal?
     /// A plugin ring (D327) instead of quota windows: evaluate draws it in the plugin ink and the card shows its rows.
     public var pluginRing: DockPluginRing?
+    /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
+    public var fullWindowIDs: Set<String> = []
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
@@ -168,8 +170,11 @@ public enum DockInstrumentProjection {
             guard let w, value(w) != nil, case .retained(let observed, _) = w.validity else { return false }
             return DockStaleRule.isDimmed(observedAt: observed, now: now)
         }
+        /// D507: a window that may run over is full at 100%, never red or amber.
+        func isFull(_ r: Double?, _ w: DockQuotaWindowInput?) -> Bool { (r ?? 1) <= 0 && w.map { input.fullWindowIDs.contains($0.id) } == true }
         // D539. Retained readings keep their number but carry no status colour.
         func status(_ remaining: Double?, _ window: DockQuotaWindowInput?) -> DockQuotaStatus {
+            if isFull(remaining, window) { return .normal }
             let fresh = window.map { w in
                 if case .retained = w.validity { return false }
                 return input.dataState == .fresh
@@ -212,7 +217,7 @@ public enum DockInstrumentProjection {
             (signal.observedOutput || (signal.observedInFlight && signal.expiresAt != nil)) &&
             (signal.expiresAt.map { now < $0 } ?? true)
         } == true && input.dataState == .fresh
-        func arc(_ w:DockQuotaWindowInput?) -> DockQuotaArc? {w.map{let r=value($0);return DockQuotaArc(windowID:$0.id,fraction:r.map{(input.showUsedPercent ? 100-$0:$0)/100},status:status(r,$0),remainingFraction:(r.map{$0/100}))}}
+        func arc(_ w:DockQuotaWindowInput?) -> DockQuotaArc? {w.map{let r=value($0),full=isFull(r,$0);return DockQuotaArc(windowID:$0.id,fraction:full ? 1 : r.map{(input.showUsedPercent ? 100-$0:$0)/100},status:status(r,$0),remainingFraction:full ? 1 : (r.map{$0/100}))}}
         return DockInstrumentReading(subscriptionID:input.id,name:input.name,alias:input.alias,vendorResourceKey:input.vendorResourceKey,duplicateAccountTag:input.duplicateAccountTag,
             outer:arc(outer),inner:arc(inner),selectedWindowID:selected?.id,selectedWindowLabel:selected?.label,
             selectedResetAt:selected.flatMap { value($0) == nil ? nil : $0.resetsAt },

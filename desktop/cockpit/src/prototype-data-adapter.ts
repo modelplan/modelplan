@@ -68,6 +68,11 @@ export function runOutMinutes(data:WireCockpitData|null|undefined,rowId:string,a
  const at=Date.parse(f.runsOutAt),reset=window.resetsAt?Date.parse(window.resetsAt):Infinity;
  return at>now&&at<reset?(at-now)/60000:null;
 }
+// D507 step 3 / Pulse b22fcc3: the engine calls a current window "full" when its limit may run over; at 100% it is not used up.
+export function windowIsFull(data:WireCockpitData|null|undefined,rowId:string,account:WireAccount,window:WireWindow,now:number):boolean {
+ const ref=account.subscriptionRef,f=ref?data?.details?.forecasts?.find(x=>x.source===rowId&&x.subscriptionRef===ref&&x.windowId===window.id):undefined;
+ return f?.pace==='full'&&currentWindow(account,window,now);
+}
 /** The prototype's fields: a negative trend marks the window whose run-out the account's forecast names. */
 export const runOutFields=(minutes:number|null)=>({trend:minutes===null?null:-1,runOutMin:minutes});
 export const forecastOf=(windows:readonly {trend:number|null;runOutMin:number|null}[])=>{const w=windows.find(x=>x.trend!==null&&x.trend<0);return w?{runOutMin:w.runOutMin}:null;};
