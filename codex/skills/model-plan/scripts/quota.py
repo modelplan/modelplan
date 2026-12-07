@@ -13,6 +13,10 @@ Sources (read-only; nothing is sent anywhere):
 
 Prints one JSON report, the same shape as `modelplan quota --json`. Never reads credential
 files, never prints raw log lines or unknown fields. Mirrors cli/internal/quota.
+
+The CLI applies the user's reader choices; this fallback cannot, so it reads the Codex and Claude
+Code sources only while no ModelPlan consent store exists and MODELPLAN_READERS / MODELPLAN_HISTORY
+do not turn reading off (consent_gate). Otherwise those sources report consent_required.
 """
 import argparse
 import datetime as dt
@@ -665,9 +669,61 @@ def default_cache():
     return os.path.join(os.environ.get("XDG_CACHE_HOME") or str(home / ".cache"), "modelplan")
 
 
-def report(cache, codex_home, local_file, now, codex_thread="", claude_session=""):
+# ---- consent (PRIV-04)
+#
+# The CLI is the consent authority: it applies the user's reader choices, refusals, Forget and the
+# MODELPLAN_READERS / MODELPLAN_HISTORY switches. This fallback cannot evaluate those decisions, so it
+# reads harness files only when there is nothing to evaluate: no consent store exists (nothing was
+# ever granted or refused) and no switch turns reading off. Otherwise it fails closed and reads only
+# the user's own local.json.
+
+def consent_path(env, home):
+    """ModelPlan's consent store, as the CLI resolves it (profile.ConfigFile); None when unusable."""
+    if "MODELPLAN_PROFILE_ROOT" in env:
+        root = env["MODELPLAN_PROFILE_ROOT"]
+        if not root or not os.path.isabs(root):
+            return None
+        return os.path.join(os.path.normpath(root), "engine", "config", "consent.json")
+    return os.path.join(home, ".config", "modelplan", "consent.json")
+
+
+def consent_gate(env=None, home=None):
+    """"" when this fallback may read harness files, else a fixed reason it must not."""
+    env = os.environ if env is None else env
+    home = str(Path.home()) if home is None else home
+    if env.get("MODELPLAN_READERS", "").strip().lower() not in ("", "automatic", "passive"):
+        return "readers_off"
+    if env.get("MODELPLAN_HISTORY", "") == "off":
+        return "history_off"
+    path = consent_path(env, home)
+    if path is None:
+        return "consent_unavailable"
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "consent_unavailable"
+    return "consent_store_present"
+
+
+GATE_REASONS = {
+    "readers_off": "MODELPLAN_READERS turns local readers off",
+    "history_off": "MODELPLAN_HISTORY turns local history off",
+    "consent_unavailable": "ModelPlan's consent store cannot be checked",
+    "consent_store_present": "ModelPlan reader choices exist; only the modelplan CLI applies them (install or repair it)",
+}
+
+
+def withheld(source, gate):
+    return [], {"source": source, "status": "consent_required", "reason": GATE_REASONS.get(gate, gate)}
+
+
+def report(cache, codex_home, local_file, now, codex_thread="", claude_session="", gate=""):
     accounts, sources = [], []
-    for found, st in (read_claude_code(cache, claude_session, now), read_codex(codex_home, codex_thread), read_local(local_file, now)):
+    readings = (withheld("claude-code", gate), withheld("codex", gate)) if gate else (
+        read_claude_code(cache, claude_session, now), read_codex(codex_home, codex_thread))
+    for found, st in (*readings, read_local(local_file, now)):
         accounts += found
         sources.append(st)
     for a in accounts:
@@ -689,7 +745,7 @@ def main(argv=None):
     # Codex sets CODEX_THREAD_ID and Claude Code CLAUDE_CODE_SESSION_ID for the commands a thread
     # runs: read that thread's own model and effort.
     thread, session = os.environ.get("CODEX_THREAD_ID", ""), os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    json.dump(report(args.cache, args.codex_home, args.local, now, thread, session), sys.stdout, indent=2, ensure_ascii=False)
+    json.dump(report(args.cache, args.codex_home, args.local, now, thread, session, consent_gate()), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
 
 

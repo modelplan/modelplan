@@ -57,6 +57,59 @@ class SharedFixture(unittest.TestCase):
         self.assertEqual("unsafe_path", quota.read_local(str(link), NOW)[1]["status"])
 
 
+class ConsentGate(unittest.TestCase):
+    """PRIV-04: the fallback never reads a harness source the CLI's consent store could have refused."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        shutil.copytree(FIX / "home", self.dir / "home")
+        (self.dir / "cache" / "observed").mkdir(parents=True)
+        shutil.copy(FIX / "claude-code-snapshot.json", self.dir / "cache" / "observed" / "claude-code.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_gate(self):
+        home = str(self.dir / "home")
+        self.assertEqual("", quota.consent_gate({}, home))
+        self.assertEqual("readers_off", quota.consent_gate({"MODELPLAN_READERS": "off"}, home))
+        self.assertEqual("readers_off", quota.consent_gate({"MODELPLAN_READERS": "bogus"}, home))
+        self.assertEqual("", quota.consent_gate({"MODELPLAN_READERS": "passive"}, home))
+        self.assertEqual("history_off", quota.consent_gate({"MODELPLAN_HISTORY": "off"}, home))
+        self.assertEqual("consent_unavailable", quota.consent_gate({"MODELPLAN_PROFILE_ROOT": "relative"}, home))
+        store = self.dir / "home" / ".config" / "modelplan" / "consent.json"
+        store.write_text("{}")
+        self.assertEqual("consent_store_present", quota.consent_gate({}, home))
+        root = self.dir / "profile"
+        self.assertEqual("", quota.consent_gate({"MODELPLAN_PROFILE_ROOT": str(root)}, home))
+        (root / "engine" / "config").mkdir(parents=True)
+        (root / "engine" / "config" / "consent.json").write_text("{}")
+        self.assertEqual("consent_store_present", quota.consent_gate({"MODELPLAN_PROFILE_ROOT": str(root)}, home))
+
+    def test_closed_gate_reads_no_harness_file(self):
+        opened = []
+        real = quota.read_bounded
+
+        def spy(path, limit):
+            opened.append(path)
+            return real(path, limit)
+        def refuse(*_):
+            raise AssertionError("a Codex session log was listed or opened behind a closed gate")
+        saved = quota.newest_rollouts, quota.scan_rollout
+        quota.read_bounded, quota.newest_rollouts, quota.scan_rollout = spy, refuse, refuse
+        try:
+            r = quota.report(str(self.dir / "cache"), str(self.dir / "home" / ".codex"),
+                             str(self.dir / "home" / ".config" / "modelplan" / "local.json"), NOW, gate="consent_store_present")
+        finally:
+            quota.read_bounded = real
+            quota.newest_rollouts, quota.scan_rollout = saved
+        self.assertEqual([str(self.dir / "home" / ".config" / "modelplan" / "local.json")], opened)
+        self.assertEqual({"user"}, {a["source"] for a in r["accounts"]})
+        by = {s["source"]: s["status"] for s in r["sources"]}
+        self.assertEqual("consent_required", by["codex"])
+        self.assertEqual("consent_required", by["claude-code"])
+
+
 class Pace(unittest.TestCase):
     """The pace contract shared with cli/internal/quota TestPaceCasesSharedWithThePythonReader."""
 
