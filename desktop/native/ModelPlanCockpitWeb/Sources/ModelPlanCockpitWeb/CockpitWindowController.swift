@@ -1833,6 +1833,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // Settings "Cockpit size" applies live to an open cockpit; the relayout publishes the appearance.
     if resized, window != nil { applyLayout() } else { publishAppearance() }
   }
+  private var updateAvailable = false
+  /// D532 option B: the update service reports a waiting version; the cockpit lights the gear's blue lamp.
+  public func setUpdateAvailable(_ value: Bool) {
+    guard value != updateAvailable else { return }
+    updateAvailable = value
+    guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
+    do {
+      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+    } catch { degrade("shell", error: error) }
+  }
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
   public private(set) var engineBusy = false
   public func setEngineBusy(_ value: Bool) {
@@ -1856,10 +1866,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var currentShell: CockpitShellState? {
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
     }
     #endif
-    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy)
+    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
