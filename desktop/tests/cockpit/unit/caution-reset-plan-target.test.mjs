@@ -3,12 +3,12 @@
 // alert row's click target (its `member`) is never another plan's subscription of the same tool.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture} from '../fixture.mjs';
 
 // The compiled page code imports the plain-JS study modules next to it; link them into the build output (ignored by git).
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+linkCompiledStudy();
 globalThis.document??={documentElement:{}};
 const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
 
