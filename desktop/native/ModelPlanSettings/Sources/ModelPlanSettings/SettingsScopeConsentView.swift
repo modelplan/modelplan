@@ -577,7 +577,7 @@ import ModelPlanWire
         }
         // b8-owner-30: a row that reads but never decided its local history says so and offers it right here.
         if settings, tool.detected, controller.undecidedHistoryScope(forTool: id) != nil {
-            line(Self.historyOfferLine, id: prefix + "history." + id, color: .systemOrange)
+            line(Self.historyOfferLine, id: prefix + "history." + id, color: UIToken.hintNotice)
             let offer = synchronousButton(Self.historyOfferButton, id: prefix + "history.allow." + id, enabled: controller.canMutate) { [weak self] in
                 self?.controller.requestAllowHistory(forTool: id)
             }
