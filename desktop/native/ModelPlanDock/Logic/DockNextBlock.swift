@@ -2,9 +2,11 @@
 import Foundation
 
 /// A published peak window of one subscription; `to` is nil when the publication shows no end.
+/// AUD-10: `tentative` is a window the producer did not confirm (unverified plan applicability or extra conditions); the card says so.
 public struct DockPeakWindow: Equatable, Sendable {
     public var from: Date, to: Date?
-    public init(from: Date, to: Date?) { self.from = from; self.to = to }
+    public var tentative: Bool
+    public init(from: Date, to: Date?, tentative: Bool = false) { self.from = from; self.to = to; self.tentative = tentative }
 }
 
 /// One timed fact for the card's "接下来" block.
@@ -17,8 +19,10 @@ public struct DockNextFact: Equatable, Sendable {
     public var until: Date?
     /// An official reset announced "before" `at` (a deadline), not at it.
     public var byDeadline: Bool
-    public init(kind: Kind, at: Date, until: Date? = nil, byDeadline: Bool = false) {
-        self.kind = kind; self.at = at; self.until = until; self.byDeadline = byDeadline
+    /// A peak the producer did not confirm (AUD-10): worded "(tentative)", as the cockpit's alert list says it.
+    public var tentative: Bool
+    public init(kind: Kind, at: Date, until: Date? = nil, byDeadline: Bool = false, tentative: Bool = false) {
+        self.kind = kind; self.at = at; self.until = until; self.byDeadline = byDeadline; self.tentative = tentative
     }
 }
 
@@ -50,7 +54,7 @@ public enum DockNextBlock {
         }
         // Every timed item: the user's own facts plus each peak start still ahead.
         var all = facts.filter { $0.at > now && $0.at.timeIntervalSinceReferenceDate.isFinite }
-        for peak in peaks where peak.from > now && peak.from.timeIntervalSinceReferenceDate.isFinite { all.append(DockNextFact(kind: .peak, at: peak.from, until: peak.to)) }
+        for peak in peaks where peak.from > now && peak.from.timeIntervalSinceReferenceDate.isFinite { all.append(DockNextFact(kind: .peak, at: peak.from, until: peak.to, tentative: peak.tentative)) }
         all.sort { $0.at < $1.at }
         func words(_ fact: DockNextFact, later: Bool) -> String {
             let head = stamp(fact.at, later: later)
@@ -65,7 +69,7 @@ public enum DockNextBlock {
                 if english { return (fact.byDeadline ? "By " + head : head) + " official reset · announced" }
                 return head + (fact.byDeadline ? " 前" : "") + " 官方额度重置 · 已公告"
             case .peak:
-                let title = head + (english ? " Peak starts" : " 进入高峰")
+                let title = head + (english ? " Peak starts" : " 进入高峰") + (fact.tentative ? (english ? " (tentative)" : "（暂定）") : "")
                 guard let until = fact.until else { return title }
                 let minutes = (until.timeIntervalSince(fact.at) / 60).rounded()
                 guard minutes.isFinite, minutes >= 1, minutes <= 31 * 24 * 60 else { return title }
@@ -78,6 +82,7 @@ public enum DockNextBlock {
         if hasPeakRules {
             if let current = peaks.first(where: { $0.from <= now && ($0.to.map { $0 > now } ?? true) }) {
                 state = english ? "In peak" : "高峰中"
+                if current.tentative { state += english ? " (tentative)" : "（暂定）" }
                 if let end = current.to { let at = clock(end); state += english ? " · ends \(at)" : " · \(at) 结束" }
             } else { state = english ? "Off-peak" : "闲时" }
         }

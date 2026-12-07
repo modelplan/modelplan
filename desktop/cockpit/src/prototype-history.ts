@@ -4,7 +4,7 @@
 // stays null, never zero, and the page says nothing about days before the recording began.
 import {ht} from './host-text.js';
 import {costView,windowTokens} from './prototype-cost.js';
-import {cardUsage,cardTotal} from './model-card.js';
+import {cardUsage,cardUsageIn,cardTotal,type CardUse} from './model-card.js';
 import type {WireCockpitData,WireCockpitHistory,WireCockpitUsageWindow} from '../generated/wire.js';
 import {overviewCost,type OverviewCost} from './overview-cost.js';
 
@@ -70,6 +70,24 @@ export function usageView(u:WireCockpitHistory['usage']|undefined,ids:ReadonlyMa
  return {today:window(u.today),recent7d:window(u.recent7d),recent30d:window(u.recent30d)};
 }
 
+type HistoryData=NonNullable<WireCockpitData['history']>;
+/** The history with its cost rows (one per source and model) narrowed to one subscription's own sources; null without priced cost rows. */
+function narrowedHistory(h:HistoryData,sub:HistoryData['subscriptions'][number]):HistoryData|null {
+ const hc=h.cost;if(!hc||hc.basis!=='api-list-price'||hc.currency!=='USD')return null;
+ const sources=new Set(sub.sources.map(s=>s.source)),mine=(rows:typeof hc.models.today)=>rows.filter(r=>sources.has(r.source));
+ return {...h,cost:{...hc,models:{today:mine(hc.models.today),recent7d:mine(hc.models.recent7d),recent30d:mine(hc.models.recent30d)}}};
+}
+
+/** AUD-09: one subscription's model use for a range, the Models page's own rows and whole (modelUseBySub), so a fader card inside a subscription
+ *  scope shows the same share and ranks by the same tokens. Null when the subscription has no attributable usage (no priced cost rows): the card
+ *  shows no use there, never device-wide use. */
+export function scopedCardUse(data:WireCockpitData|null|undefined,ref:string,range:'today'|'7d'|'30d',now:number):{use:Map<string,CardUse>;whole:number}|null {
+ const h=data?.history;if(!h||h.coverage!=='local-history')return null;
+ const sub=h.subscriptions.find(s=>s.subscriptionRef===ref),narrowed=sub?narrowedHistory(h,sub):null;if(!narrowed)return null;
+ const history=narrowed as Parameters<typeof cardUsage>[0],whole=windowTokens(costView(data,now),range,ref)||cardTotal(history,range);
+ return {use:cardUsageIn(history,range,whole),whole};
+}
+
 export function historyView(data:WireCockpitData|null|undefined,ids:ReadonlyMap<string,string>,now:number,locale:string):HistoryView {
  const h=data?.history;if(!h||h.coverage!=='local-history')return noHistory;
  const daily:{accountId:string;values:(number|null)[];imported:(number|null)[];coverageStart:number}[]=[],hourly:{accountId:string;instants:number[];values:(number|null)[]}[]=[],hourlyLong:{accountId:string;instants:number[];values:(number|null)[]}[]=[];
@@ -115,8 +133,7 @@ export function historyView(data:WireCockpitData|null|undefined,ids:ReadonlyMap<
  const hc=h.cost,priced=!!hc&&hc.basis==='api-list-price'&&hc.currency==='USD';
  if(hc&&priced)for(const sub of h.subscriptions){
   const accountId=ids.get(sub.subscriptionRef);if(!accountId)continue;
-  const sources=new Set(sub.sources.map(s=>s.source)),mine=(rows:typeof hc.models.today)=>rows.filter(r=>sources.has(r.source));
-  const narrowed={...h,cost:{...hc,models:{today:mine(hc.models.today),recent7d:mine(hc.models.recent7d),recent30d:mine(hc.models.recent30d)}}};
+  const narrowed=narrowedHistory(h,sub);if(!narrowed)continue;
   const use=(range:'today'|'7d'|'30d'):ModelUse=>{const u=[...cardUsage(narrowed as Parameters<typeof cardUsage>[0],range)];const costs=u.flatMap(([n,x])=>x.cost!==undefined?[[n,x.cost] as const]:[]);
    return {top:u.sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,x])=>({name,tokens:x.tokens})),cost:Object.fromEntries(costs),total:costs.length?costs.reduce((n,[,c])=>n+c,0):null,tokens:wholeOf(range,sub.subscriptionRef,cardTotal(narrowed as Parameters<typeof cardTotal>[0],range))};};
   modelUseBySub[accountId]={recentToday:use('today'),recent7d:use('7d'),recent30d:use('30d')};

@@ -428,7 +428,7 @@ public enum EngineDeadlineFacts {
                 guard let from=date(peak.startsAt) else { return nil }
                 let to=date(peak.endsAt)
                 if let to, to <= from { return nil }
-                return DockPeakWindow(from:from,to:to)
+                return DockPeakWindow(from:from,to:to,tentative:peak.status != "confirmed")
             }
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
             // carry a done reset and the next one; the done one never hides the next).
