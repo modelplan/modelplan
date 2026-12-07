@@ -1,10 +1,12 @@
 # ModelPlan desktop (preview)
 
-A menu bar app for ModelPlan: which model and effort fit, your quota and resets, Codex Fast, switching back after a reset, and a better model when the one you use is beaten. Built with [Tauri](https://tauri.app). macOS first; the front end is written so iOS and Android can reuse it later.
+ModelPlan for the Mac: which model and effort fit, your quota and resets, Codex Fast, switching back after a reset, and a better model when the one you use is beaten.
 
-**Status: early preview.** Builds are ad-hoc signed, not notarized. There is no auto-update yet.
+**Status: beta.** The app is a native Swift macOS app (source in [`native/`](native/README.md)) for macOS 15 or later on Apple silicon. Current builds are unsigned (ad-hoc signed) test builds, not notarized, and there is no automatic update yet. Install one by following [the beta install guide](../docs/install-beta.md) or the download page at <https://modelplan.ai/download>. Signed builds with automatic updates are planned for later; no date is promised.
 
-## What it shows
+The rest of this page describes the earlier Tauri menu bar app and its TypeScript front end (`app/`, `src-tauri/`). That code is still in the repository and still built and tested by the `desktop` workflow, but it is a legacy shell, not the app you install from the download page. The native app is the one that ships.
+
+## What the legacy Tauri app shows
 
 - **Menu bar**: what is left in the five-hour and weekly windows of the harness you used last, and the current hint, like the narrow Claude Code status line: `12% · wk70% ↓★Med ×0.73` or `→GPT-6.1 Sol ★Med ×0.55`. The tooltip lists every session.
 - **Now**: the Claude Code and Codex sessions (model and effort against ★, Fast, the quota verdict) and the advice, most urgent first.
@@ -22,9 +24,9 @@ A menu bar app for ModelPlan: which model and effort fit, your quota and resets,
 
 The CLI is found in this order: `MODELPLAN_CLI`, the copy bundled in the app, the newest one the plugins installed (`~/.cache/modelplan-cli/<version>/`), `modelplan` on the login `PATH`.
 
-## Try a build
+## Try a legacy Tauri build
 
-The `desktop` workflow builds an Apple Silicon `.dmg` for each pull request and push to `main`; download it from the run's artifacts. The build is not notarized, so macOS blocks the first launch. Clear the quarantine flag once:
+For the native app, use the install guide above. The `desktop` workflow also still builds the legacy Tauri Apple Silicon `.dmg` for each pull request and push to `main`; download it from the run's artifacts. That build is not notarized, so macOS blocks the first launch. Clear the quarantine flag once:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/ModelPlan.app"
@@ -44,7 +46,7 @@ npm run typecheck
 
 The dev page shows above the UI what the menu bar and notifications would show.
 
-The shell itself needs Rust 1.90+ and, on Linux, WebKitGTK (see the [Tauri prerequisites](https://tauri.app/start/prerequisites/)):
+The legacy Tauri shell itself needs Rust 1.90+ and, on Linux, WebKitGTK (see the [Tauri prerequisites](https://tauri.app/start/prerequisites/)):
 
 ```sh
 npm run tauri dev
