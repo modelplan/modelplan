@@ -727,6 +727,18 @@
       }
     },
     {
+      "id": "opencodego.opencode_store",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.opencode_store",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
+    },
+    {
       "id": "kiro.runtime",
       "reader": "kiro",
       "scope": "kiro.runtime_usage",

@@ -17,7 +17,7 @@ const calendarBudget = 8 << 20
 
 func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 	ref := m.Components[name]
-	if ref.SchemaVersion != 1 || len(b) > calendarBudget || int64(len(b)) != ref.Bytes || sum(b) != ref.Hash {
+	if (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) || len(b) > calendarBudget || int64(len(b)) != ref.Bytes || sum(b) != ref.Hash {
 		return nil, errors.New("calendar: hash or size mismatch")
 	}
 	var envelope struct {
@@ -26,7 +26,7 @@ func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 		Dependencies  map[string]string `json:"dependencies"`
 		Data          json.RawMessage   `json:"data"`
 	}
-	if json.Unmarshal(b, &envelope) != nil || envelope.SchemaVersion != 1 || envelope.Kind != name || len(envelope.Data) == 0 {
+	if json.Unmarshal(b, &envelope) != nil || envelope.SchemaVersion != ref.SchemaVersion || envelope.Kind != name || len(envelope.Data) == 0 {
 		return nil, errors.New("calendar: invalid envelope")
 	}
 	expected := []string{"plans"}
@@ -41,12 +41,15 @@ func supplement(m manifest, name string, b []byte) (json.RawMessage, error) {
 			return nil, errors.New("calendar: dependency mismatch")
 		}
 	}
+	if envelope.SchemaVersion == 2 {
+		return expandCalendarTable(envelope.Data)
+	}
 	return envelope.Data, nil
 }
 
 func readSupplement(s *store.Store, m manifest, name string) ([]byte, error) {
 	ref := m.Components[name]
-	if ref.Bytes <= 2 || ref.Bytes > calendarBudget || ref.SchemaVersion != 1 {
+	if ref.Bytes <= 2 || ref.Bytes > calendarBudget || (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) {
 		return nil, errors.New("calendar: unavailable")
 	}
 	f, err := os.Open(s.ObjectPath(ref.Hash))
@@ -58,8 +61,7 @@ func readSupplement(s *store.Store, m manifest, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = supplement(m, name, b)
-	return b, err
+	return b, nil
 }
 
 // syncCalendar is best effort. An unavailable optional calendar never discards
@@ -69,19 +71,23 @@ func (c *Client) syncCalendar(ctx context.Context, m manifest, keep map[string]b
 	objects := map[string][]byte{}
 	for _, name := range []string{"rules", "calendar"} {
 		ref := m.Components[name]
-		if ref.Bytes <= 2 || ref.Bytes > calendarBudget || ref.SchemaVersion != 1 {
+		if ref.Bytes <= 2 || ref.Bytes > calendarBudget || (ref.SchemaVersion != 1 && ref.SchemaVersion != 2) {
 			return
 		}
 		b, err := readSupplement(c.Store, m, name)
+		var payload json.RawMessage
+		if err == nil {
+			payload, err = supplement(m, name, b)
+		}
 		if err != nil {
 			b, _, _, err = c.getLimit(ctx, "/publications/objects/"+ref.Hash+".json", "", calendarBudget)
 			if err != nil {
 				return
 			}
-		}
-		payload, err := supplement(m, name, b)
-		if err != nil {
-			return
+			payload, err = supplement(m, name, b)
+			if err != nil {
+				return
+			}
 		}
 		data[name], objects[name] = payload, b
 	}
@@ -105,8 +111,14 @@ func attachCalendar(s *store.Store, m manifest, d *digest.Digest) {
 	if err != nil {
 		return
 	}
-	r, _ := supplement(m, "rules", rules)
-	c, _ := supplement(m, "calendar", calendar)
+	r, err := supplement(m, "rules", rules)
+	if err != nil {
+		return
+	}
+	c, err := supplement(m, "calendar", calendar)
+	if err != nil {
+		return
+	}
 	intervals, from, to, err := digest.CalendarIntervals(r, c)
 	if err != nil {
 		return
@@ -140,15 +152,19 @@ func attachCalendar(s *store.Store, m manifest, d *digest.Digest) {
 // Backfill an older cache on an explicit/interval sync even if the pointer did
 // not change. Cache-only Load never fetches or writes a missing supplement.
 func (c *Client) syncCachedCalendar(ctx context.Context, st store.State, displayed bool) {
-	mb, err := readManifest(c.Store, st.PublicationID, st.ManifestHash, displayed)
-	if err != nil {
-		return
+	if m, ok := calendarManifest(c.Store, st, displayed); ok {
+		c.syncCalendar(ctx, m, map[string]bool{})
 	}
+}
+
+func calendarManifest(s *store.Store, st store.State, displayed bool) (manifest, bool) {
 	var m manifest
-	if json.Unmarshal(mb, &m) != nil || m.PublicationID != st.PublicationID {
-		return
+	mb, err := readManifest(s, st.PublicationID, st.ManifestHash, displayed)
+	if err != nil {
+		return m, false
 	}
-	c.syncCalendar(ctx, m, map[string]bool{})
+	ok := json.Unmarshal(mb, &m) == nil && m.PublicationID == st.PublicationID
+	return m, ok
 }
 
 // LoadWindows is the cache-only public calendar view. Ordinary publication,
@@ -158,12 +174,7 @@ func LoadWindows(s *store.Store) (*digest.Digest, store.State, error) {
 	if err != nil {
 		return d, st, err
 	}
-	mb, err := readManifest(s, st.PublicationID, st.ManifestHash, true)
-	if err != nil {
-		return d, st, nil
-	}
-	var m manifest
-	if json.Unmarshal(mb, &m) == nil && m.PublicationID == d.PublicationID {
+	if m, ok := calendarManifest(s, st, true); ok {
 		attachCalendar(s, m, d)
 	}
 	return d, st, nil

@@ -986,6 +986,34 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
 });
 
+test("U11 cockpit webkit: the suite is sharded and one aggregate job named webkit keeps the gate's single result", () => {
+  const text = fs.readFileSync(new URL("u11-cockpit.yml", WF_DIR), "utf8");
+  const jobs = text.slice(text.indexOf("\njobs:\n"));
+  const block = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)?.[1] ?? "";
+  const shard = block("webkit-shard"), agg = block("webkit");
+  assert.ok(shard, "a webkit-shard job runs the Playwright shards");
+  const list = /^\s+shard: \[([\d, ]+)\]$/m.exec(shard)?.[1].split(",").map((n) => Number(n.trim()));
+  assert.ok(list && list.length >= 4 && list.every((n, i) => n === i + 1), "matrix shard: [1..N] with N >= 4");
+  assert.match(shard, /fail-fast: false/);
+  assert.ok(shard.includes(`--shard=${"$"}{{ matrix.shard }}/${list.length}`), "every shard passes --shard=<i>/<N> with the matrix size");
+  assert.match(shard, /^    name: webkit-shard \/ \$\{\{ matrix\.shard \}\}$/m, "shard jobs are named so the gate table matches them");
+  assert.match(shard, /^    timeout-minutes: \d+$/m);
+  assert.match(shard, /needs\.queue-scope\.outputs\.run == 'true'/);
+  assert.ok(agg, "the aggregate keeps the job name webkit");
+  assert.match(agg, /needs: \[queue-scope, webkit-shard\]/);
+  assert.match(agg, /needs\.queue-scope\.outputs\.run == 'true'/);
+  assert.match(agg, /needs\.webkit-shard\.result/);
+  assert.match(agg, /^    timeout-minutes: \d+$/m);
+  assert.doesNotMatch(agg, /playwright/, "the aggregate runs no tests");
+  // macrevc-1548-1: each evidence producer must be verified by a shard, or the aggregate is red (a withheld spec cannot skip silently).
+  for (const ev of ["visual_capture", "callback_counts", "click_walk"]) {
+    assert.match(shard, new RegExp(`^      ev_${ev}: \\$\\{\\{ steps\\.${ev}\\.outputs\\.verified \\}\\}$`, "m"), `shard job output ev_${ev}`);
+    assert.match(shard, new RegExp(`^        id: ${ev}\\n(?:.*\\n)*?.*echo "verified=yes" >> "\\$GITHUB_OUTPUT"`, "m"), `step ${ev} records verified=yes after its checks`);
+    assert.match(agg, new RegExp(`needs\\.webkit-shard\\.outputs\\.ev_${ev}`), `aggregate requires ev_${ev}`);
+  }
+  assert.match(agg, /\[ "\$VISUAL_CAPTURE" = yes \]/);
+});
+
 test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shared-Mac legs call the pinned trusted-mac", () => {
   for (const f of ["desktop.yml", "u6-engine-store-core.yml", "u11-cockpit.yml", "official-visuals.yml", "transport-fuzz.yml", "u11a-aggregate.yml", "u14-harness.yml"]) {
     const text = fs.readFileSync(new URL(f, WF_DIR), "utf8");

@@ -162,9 +162,11 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  // D63: a declared plan's published peak-rate window (cockpitPeaksV1), from the same time-of-day windows the CLI's
  // advice reads. Blue and list-only; a peak already over is not listed. Unlike the reset-card loop above, unstable members
  // are not skipped: a peak window is publication data, not a personal reading that may be wrong.
+ const peakRows=new Set<string>();
  for(const peak of data.details?.peaks??[]){
   const m=members.find(x=>x.row.id===peak.rowId),start=Date.parse(peak.startsAt),end=peak.endsAt?Date.parse(peak.endsAt):NaN;
-  if(!m||!Number.isFinite(start)||(Number.isFinite(end)&&end<=now))continue;
+  if(!m||!Number.isFinite(start)||(Number.isFinite(end)&&end<=now)||start>now+24*60*60_000||peakRows.has(peak.rowId))continue;
+  peakRows.add(peak.rowId);
   const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['peak',peak.rowId,peak.startsAt]),stable=JSON.stringify(['peak',peak.rowId]);
   // A peak the producer did not confirm (a tool-read ZCode subscription, or a tentative window) says so, in the sentence and the tooltip.
   const tentative=peak.status!=='confirmed',tip=tentative?both('host.alPeakTip',()=>({})):undefined;

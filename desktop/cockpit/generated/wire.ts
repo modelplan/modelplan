@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 10e4ad0b35ac5cb591faa0949fbd551caf4d3f71759a9288c74cf36ca9815de3
+// Schema SHA-256: 56f29416f6f195ac50de88936f381847e2a32ab7ef21c5c5bd29936f6804218d
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -1250,7 +1250,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "items": {
           "$ref": "#/$defs/CockpitPeak"
         },
-        "maxItems": 32,
+        "maxItems": 256,
         "type": "array"
       },
       "planModels": {

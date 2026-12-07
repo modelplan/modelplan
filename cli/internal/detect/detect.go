@@ -40,6 +40,8 @@ type Tool struct {
 	Subscription string `json:"subscription,omitempty"`
 	// zcodeLogin: ZCode's sign-in files are there (D369); presence only, never exported.
 	zcodeLogin bool
+	// openCodeGoStore: OpenCode's own store has an opencode-go entry (D529); presence only, never exported.
+	openCodeGoStore bool
 }
 type Report struct {
 	SchemaVersion     int    `json:"schemaVersion"`
@@ -87,7 +89,11 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 			t.zcodeLogin = ZCodeLoginPresent(e.Home)
 		}
 		if t.Detected && entry.ProviderID == "opencodego" {
-			t.Subscription = e.openCodeGoSubscription()
+			t.openCodeGoStore = e.OpenCodeGoStorePresent()
+			t.Subscription = SubscriptionNotFound
+			if e.OpenCodeKeySet || t.openCodeGoStore {
+				t.Subscription = SubscriptionFound
+			}
 		}
 		if entry.DetectionStatus == "no-safe-signal" {
 			t.Status = "no-safe-signal"

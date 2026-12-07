@@ -23,6 +23,8 @@ public struct DockCardRow:Equatable,Sendable {
     public var secondLineTone:DockQuotaStatus = .unknown
     /// D504: the second line is the "resets soon, plenty left" hint, drawn in the cockpit teal (never red, amber or blue).
     public var secondLinePlenty:Bool=false
+    /// A time-bound event displayed with the notice ink in the Next block.
+    public var showsNoticeInk = false
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
