@@ -501,6 +501,13 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			c, j.reread = Span{}, true
 		}
+		if j.source == "zcode" && !c.From.IsZero() && importedBy(led, "zcode", parserZCodeV1) {
+			// Imported before ZCode's cache was split out of input_tokens: read the whole span again.
+			if c.From.Before(jfrom) {
+				jfrom = c.From
+			}
+			c, j.reread = Span{}, true
+		}
 		j.cleared = clr.tool(j.source)
 		if j.cleared.After(jfrom) {
 			jfrom = j.cleared // a cleared history is not imported again

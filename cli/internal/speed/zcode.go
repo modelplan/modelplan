@@ -13,7 +13,11 @@ import (
 // working directory. Read as tokei (github.com/cclank/tokei, MIT) and Tokscale
 // (github.com/junhoyeo/tokscale, MIT) read it; no transcript is read.
 
-const ParserZCode = "zcode-db/1"
+// zcode-db/2: input_tokens is split from the cache counters (b10-owner-112). Rows recorded as /1
+// kept the raw input and showed the cache twice; they are dropped and read again (resetZCodeV1).
+const ParserZCode = "zcode-db/2"
+
+const parserZCodeV1 = "zcode-db/1"
 
 // ZCodeDB: $MODELPLAN_ZCODE_DB, else ~/.zcode/cli/db/db.sqlite.
 func ZCodeDB(home string) string {
@@ -113,9 +117,62 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
+		migrated := l.resetZCodeV1(path)
+		migrated = l.reattributeDB(path, "zcode", zcodeSessions) || migrated
 		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
 	})
+}
+
+// resetZCodeV1 drops what an earlier build recorded from the database with the cache counted twice
+// (live rows, sessions, hourly sums, live records) and the read position, so the next scan reads the
+// database again from the start, as the first read did: only requests since the ledger began count.
+func (l *PerfLedger) resetZCodeV1(path string) bool {
+	old := false
+	rows := l.Rows[:0]
+	for _, r := range l.Rows {
+		if r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
+			old = true
+			continue
+		}
+		rows = append(rows, r)
+	}
+	if !old {
+		return false
+	}
+	l.Rows = rows
+	sessions := l.Sessions[:0]
+	for _, s := range l.Sessions {
+		if s.Source != "zcode" {
+			sessions = append(sessions, s)
+		}
+	}
+	l.Sessions = sessions
+	hourly := l.Hourly[:0]
+	for _, h := range l.Hourly {
+		if h.Source != "zcode" {
+			hourly = append(hourly, h)
+		}
+	}
+	l.Hourly = hourly
+	live := l.Live[:0]
+	for _, r := range l.Live {
+		if r.Source != "zcode" {
+			live = append(live, r)
+		}
+	}
+	l.Live = live
+	delete(l.Stores, "zcode:"+fileKey(path))
+	return true
+}
+
+// importedBy: the imported ledger holds rows of this source from this parser.
+func importedBy(led ImportLedger, source, parser string) bool {
+	for _, r := range led.Rows {
+		if r.Source == source && r.Parser == parser {
+			return true
+		}
+	}
+	return false
 }
 
 // zcodeSessions: every session's folder, project and title, as readZCode joins them.
