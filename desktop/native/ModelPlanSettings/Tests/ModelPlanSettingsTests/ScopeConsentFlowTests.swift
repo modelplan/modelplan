@@ -85,7 +85,7 @@ import ModelPlanWire
         denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
         XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
     }
- throws {
+    func testEntryConsumesAcceptedFactsAndClearsWithoutAFactory() throws {
         let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
         entry.acceptedFacts(try ScopeConsentFixtures.facts())
         XCTAssertNotNil(entry.controller.facts)
