@@ -1,0 +1,1 @@
+The cockpit Plans page for one subscription is redesigned: the limiting window leads with its state said once (used up, run-out, plenty), every window has one reset phrase and time-progress dots under its bar segments, reserve and credits are chips, and the usage block shows the total with its estimated cost, a split bar and a daily cost chart.

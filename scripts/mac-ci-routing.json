@@ -65,7 +65,7 @@
       "job": "transport",
       "route": "hosted",
       "via": "trusted-mac",
-      "os": "matrix-macos-15",
+      "os": "macos-15",
       "reason": "D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min"
     },
     {
@@ -73,7 +73,7 @@
       "job": "sequences",
       "route": "hosted",
       "via": "trusted-mac",
-      "os": "matrix-macos-15",
+      "os": "macos-15",
       "reason": "D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min"
     }
   ]

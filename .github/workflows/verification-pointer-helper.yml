@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 name: Verification pointer helper
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
@@ -61,9 +63,23 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  pointer-helper:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/verification-pointer-helper.yml
+      paths: ^(desktop/native/verification/bin/pointer_drive[^/]*$|desktop/native/verification/bin/status_menu_drive\.swift$|desktop/native/verification/StatusMenu/.*$|\.github/workflows/verification-pointer-helper\.yml$)
+
+  pointer-helper:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:

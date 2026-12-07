@@ -284,8 +284,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // Pulse UsageRingView (v1.12.4) trims a Circle and strokes with round caps. The rounded ends
-                    // overlap when the remaining arc is shorter than the stroke, so near-full quota rings close.
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
                     c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
@@ -421,11 +421,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                 c.strokeEllipse(in:CGRect(x:station.centre.x-rr,y:station.centre.y-rr,width:2*rr,height:2*rr))
                 try ring(station.outer,reading.outer,station.centre,plugin:reading.pluginRing,faint:reading.pluginRing?.outerFaint ?? 0)
                 if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing,isInner:true)}
-                if station.notchWidth>0 {
-                    c.setLineWidth(station.notchWidth);c.setStrokeColor(try ink("notch"))
-                    c.move(to:CGPoint(x:station.centre.x,y:station.centre.y-station.diameter/2))
-                    c.addLine(to:CGPoint(x:station.centre.x,y:station.centre.y-radius));c.strokePath()
-                }
+                // b9-owner-79: the skin's `notchWidth` used to stroke a dark radial line across the ring at twelve o'clock,
+                // which read as a broken notch or tick on every ring, even a 100 % one. Pulse's UsageRingView draws no
+                // such marker, so none is drawn: the arc starts at twelve and the rest is a plain track.
                 if reading.pluginRing != nil {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
