@@ -35,8 +35,10 @@ test('CKP-MFD-10 scoped extra windows list under their subscription and never be
  const extra=page.locator('.sa-list .sa-x');await expect(extra).toHaveCount(1);
  await expect(extra.locator('b')).toHaveText('Opus weekly');await expect(extra.locator('.v')).toHaveText('10%');
  await item.click();
- await expect(page.locator('.sp-w.x')).toHaveCount(1);
- await expect(page.locator('.sp-w:not(.x) .lbl')).toHaveText(['5h']);
+ // b8-owner-45: the limiting window (Opus weekly, 10%) is the hero row; the plan-wide 5h window follows as a plain row.
+ await expect(page.locator('.sp-w')).toHaveCount(2);
+ await expect(page.locator('.sp-w.hero .lbl')).toHaveText('Opus weekly');
+ await expect(page.locator('.sp-w:not(.hero) .lbl')).toHaveText(['5h']);
 });
 
 // Prototype: mfd-pages/where.js:25-39 (时间 list, running first); public v1 shows the bounded last-seen part only.
@@ -52,7 +54,7 @@ test('CKP-MFD-23 the time list shows admitted last-seen sessions without claimin
  await page.getByRole('button',{name:'Breakdown',exact:true}).click();
  await page.locator('.mfd-ok [data-opt="where"] [data-choice="time"]').click();
  const rows=page.locator('.ws-list .ws');await expect(rows).toHaveCount(2);
- await expect(page.locator('.ws-list .ws-h')).toHaveText(['Running 1','Last seen 1']);
+ await expect(page.locator('.ws-list .ws-h')).toHaveText(['Running 1','Last session 1']);
  // glm-608-2: the rows have no action, so they do not offer one to the keyboard.
  await expect(page.locator('.ws-list .ws').first()).toHaveAttribute('aria-disabled','true');await expect(page.locator('.ws-list .ws').first()).toHaveAttribute('tabindex','-1');
  await expect(page.locator('.ws-list')).not.toContainText('Ended');
@@ -65,5 +67,5 @@ test('CKP-MFD-23 the time list shows admitted last-seen sessions without claimin
  // Recording off: the list is unavailable, not an empty period.
  data.details.sessionCoverage='recording-off';data.details.sessions=[];
  expect(await receive(send('display',{data}))).toBe(true);
- await expect(page.locator('.mfd-page .mp-empty')).toHaveText('Data unavailable');
+ await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No data');
 });

@@ -56,13 +56,21 @@ import ModelPlanWire
   /// D474 decision 3 (C45): the member keys that had a good reading on this Mac (sent on load, with each display, and
   /// on change); the page draws a column only for these or a good reading now.
   func setSeen(_ ids: [String])
+  /// b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts (sent on load and on change), so the
+  /// empty cockpit can name a detected tool and open its Settings row.
+  func setDetected(_ tools: [CockpitDetectedTool])
+  /// macrevb-1463-1: true while no reading path is allowed (the engine refuses the cockpit query); sent with the detection list.
+  func setDetectedIdle(_ idle: Bool)
   /// macrevb-1104-8: a screen request the page holds and has not delivered yet.
   var heldPluginScreen: String? { get }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
+  /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
+  func setEngineBusy(_ busy: Bool)
 }
 public extension CockpitPageSurface {
+  func setEngineBusy(_ busy: Bool) {}
   var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
   var onDataRendered: (() -> Void)? { get { nil } set {} }
@@ -88,6 +96,8 @@ public extension CockpitPageSurface {
   func openPluginScreen(_ id: String) {}
   func setNews(_ items: [CockpitNewsItem]) {}
   func setSeen(_ ids: [String]) {}
+  func setDetected(_ tools: [CockpitDetectedTool]) {}
+  func setDetectedIdle(_ idle: Bool) {}
   var heldPluginScreen: String? { nil }
 }
 extension CockpitWindowController: CockpitPageSurface {}
@@ -155,6 +165,15 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Nil (an app without the store) sends nothing, so the page keeps every member.
   public var seenIDs: [String]? {
     didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs) } }
+  }
+  /// b8-owner-55 (D549): the engine's detection list for the empty state; handed to every page and re-sent when it changes.
+  /// Nil (no consent facts yet) sends nothing.
+  public var detectedTools: [CockpitDetectedTool]? {
+    didSet { if detectedTools != oldValue, let detectedTools { page?.setDetected(detectedTools) } }
+  }
+  /// macrevb-1463-1: no reading path is allowed on this Mac, so the cockpit query is refused and no display will come.
+  public var detectedIdle = false {
+    didSet { if detectedIdle != oldValue { page?.setDetectedIdle(detectedIdle) } }
   }
   /// D466: announcements the open cockpit drew for the first time; the app records them (`recordNewsLook`).
   public var onNewsLook: (([CockpitNewsLookEvent]) -> Void)?
@@ -233,8 +252,28 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// at the next open before the fresh query returns, and dropped with every private-view clear,
   /// delivery change, feature failure and shutdown. The page applies the same freshness rules to it as
   /// to any data, against the clock at display time.
+  ///
+  /// b9-owner-97 (owner 12-04): this is the reading cache across a close. It is one snapshot (each accepted reply
+  /// replaces it), in memory only (never written to disk, gone when the app quits), tagged by the exact delivery
+  /// (session, store epoch, consent generation, delivery revision; any scope consent change advances the generation),
+  /// and kept across a close only while its JSON form fits `replyCacheLimit`.
   private var lastReply: (delivery: EngineDeliveryContext, data: WireCockpitData)? {
-    didSet { if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
+    didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
+  }
+  /// b9-owner-97: the most a reply kept across a close (or for a hidden page) may weigh as JSON; a larger one is dropped
+  /// and the next open waits for its fresh reply.
+  public var replyCacheLimit = 1 << 20
+  /// b9-owner-97: the JSON size of the kept reply when it was last measured; nil when none is kept or not yet measured.
+  public private(set) var cachedReplyBytes: Int?
+  /// The delivery whose hidden reply was too large to keep: a hidden page does not ask again for it on every row change.
+  private var uncachedDelivery: EngineDeliveryContext?
+  /// b9-owner-97: measure the kept reply and drop it when it is over the cap. Sizes only reach the timing log.
+  private func capCachedReply() {
+    guard let last = lastReply else { return }
+    let bytes = (try? JSONEncoder().encode(last.data).count) ?? Int.max
+    CockpitTimingLog.record("prewarm cache bytes=\(bytes) limit=\(replyCacheLimit)")
+    guard bytes <= replyCacheLimit else { uncachedDelivery = last.delivery; lastReply = nil; return }
+    cachedReplyBytes = bytes
   }
   // A warm open holds the reply present at the click until onShown; a faster fresh query waits behind it.
   private var openingReply: (delivery: EngineDeliveryContext, data: WireCockpitData)?
@@ -309,6 +348,30 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var readRetry: (() -> Void)?
   private var readRetryAttempt = 0
   private func cancelReadRetry() { readRetry?(); readRetry = nil }
+  /// b8-owner-63 (Pulse UsageStore: a slow pass keeps what is shown and the window opens at once): a read on the
+  /// presented page that has not answered after this long marks the page busy ("reading; your Mac is busy"); the
+  /// answer, a close or a clear ends it. Never an alert by itself.
+  public var busyAfter: Duration = .seconds(3)
+  private var busyTimer: Task<Void, Never>?
+  private func armBusy() {
+    busyTimer?.cancel()
+    guard presented else { return }
+    let wait = busyAfter
+    busyTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: wait)
+      guard !Task.isCancelled, let self, self.presented, self.request != nil || self.readRetry != nil else { return }
+      self.page?.setEngineBusy(true)
+    }
+  }
+  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(false) }
+  /// b8-owner-63: a read that timed out or lost its engine connection says the engine is slow or restarting, not that
+  /// the cockpit is broken. The page keeps waiting (busy) and the read is retried; the console waits its long deadline.
+  static func isTransient(_ error: Error) -> Bool {
+    switch error as? EngineClientError {
+    case .deadlineExceeded?, .interrupted?, .notReady?, .localBusy?: return true
+    default: return false
+    }
+  }
   private func scheduleReadRetry(_ cause: String) {
     guard presented, readRetry == nil else { return }
     let delay = UInt64(min(30_000, 1_000 << min(readRetryAttempt, 5)))
@@ -416,6 +479,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
     if let seenIDs { newPage.setSeen(seenIDs) }
+    if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
@@ -468,6 +532,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.scopeMembers.removeAll()
       self.presented = false; self.presentedPageRendered = false
       self.openingReply = nil; self.openingFreshPending = false; self.openingShown = false
+      self.capCachedReply()
       self.reportPluginsRunning([])
       self.onClosed?()
     }
@@ -482,7 +547,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.page = nil
       self.presented = false; self.presentedPageRendered = false
       self.openingReply = nil; self.openingFreshPending = false; self.openingShown = false
-      if wasPresented { self.onClosed?() }
+      if wasPresented { self.capCachedReply(); self.onClosed?() }
       else if !self.releasingWarmPage {
         self.warmFailures += 1
         CockpitTimingLog.record("prewarm ended failures=\(self.warmFailures)")
@@ -648,12 +713,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let previous = page, wasPresented = presented
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
     openingReply = nil; openingFreshPending = false; openingShown = false
+    if wasPresented { capCachedReply() }
     previous?.discard()
     if previous != nil, wasPresented { onClosed?() }
   }
   private func cancelQuery() {
     lastRenderHold?.task.cancel(); lastRenderHold = nil
-    cancelReadRetry()
+    cancelReadRetry(); endBusy()
     request?.cancel()
     request = nil
     requestToken = nil
@@ -663,7 +729,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func refresh() {
     guard let client, let ticket = page?.queryTicket, let delivery else { return }
     // A hidden page asks only to fill an empty last reply; while it stays hidden, row changes wait for the open.
-    guard presented || lastReply?.delivery != delivery else { return }
+    guard presented || (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
     guard request == nil else {
       refreshAgain = true
       return
@@ -674,6 +740,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestToken = token
     requestTicket = ticket
     trace("query.start")
+    if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
       do { _ = try await client.cockpit(timeout: .seconds(10)) }
       catch EngineClientError.featureDecode(.cockpit) {
@@ -685,6 +752,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           // Recovery step 4: a page with verified data keeps it; the read is retried. Only a page with nothing to show
           // reports the failure (the console's notice grace decides from there).
           if self.presentedPageRendered { self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error)) }
+          else if Self.isTransient(error) {
+            // b8-owner-63: nothing shown yet and the engine is only slow: keep the page open, busy, and ask again.
+            self.page?.setEngineBusy(true)
+            self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error))
+            self.onUnavailable?(.query(CockpitFailureLog.errorName(error)))
+          }
           else { self.onUnavailable?(.query(CockpitFailureLog.errorName(error))) }
         }
       }
@@ -752,9 +825,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.consentGeneration == delivery.floor.generation
       {
         lastReply = (delivery, reply.envelope.data); readRetryAttempt = 0
+        if presented { endBusy() }
         LaunchTimingLog.shared.mark("first-cockpit-reply", detail: "presented=\(presented)")
         trace(presented ? "query.reply" : "warm.reply")
-        if !presented { CockpitTimingLog.record("prewarm last-reply buildMs=\(warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)") }
+        if !presented { CockpitTimingLog.record("prewarm last-reply buildMs=\(warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)"); capCachedReply() }
         else if !freshLogged { freshLogged = true; CockpitTimingLog.record("open display=fresh clickMs=\(CockpitTimingLog.sinceClick())") }
         if presented, openingReply != nil {
           openingFreshPending = true

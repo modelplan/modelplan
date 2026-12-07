@@ -190,6 +190,33 @@ The packaged-app walkthrough (`test-build-walkthrough.yml`) stays hosted: it nee
 server, Accessibility and screen capture, and posts real pointer input, which an ordinary owner Mac either
 lacks or shares with the GUI Mac's session.
 
+## Main train (D587 WP2)
+
+`train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
+newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
+evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
+Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
+measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
+`sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
+called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger). The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
+ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
+ref exactly (expressions ignore case) and stops a hosted fallback.
+
+`train-ok.yml` (main only; after each train and after each hosted-leg workflow on main) runs
+`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
+hosted macOS leg in the same run (absent, cancelled, skipped or red holds the train). The last read before any success
+lists the train runs at that commit again: the judged run must still be the newest, completed, at the judged attempt. It publishes the check run `train-ok` (app github-actions;
+`external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
+later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
+commit, written with the modelplan-gates App token (environment merge-gates), and only while green's ruleset is
+publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
+`node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
+its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
+
+Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
+verified commit, and builds use only that commit or hold.
+
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
@@ -245,6 +272,22 @@ base is the merge ref's first parent, in the queue `merge_group.base_sha`. `mode
 pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
 trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
 
+### Every entry's own legs gate the head (gate-hole-1203)
+
+The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
+green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
+below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
+and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
+leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
+visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
+pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+`evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
+under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
+the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
+Invariant: no merge with a failed or cancelled required leg.
+
 ### GUI leg for the group tail only (D488)
 
 The queue builds up to four groups at once (HEADGREEN), and each group commit contains every
@@ -257,7 +300,7 @@ In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job
 merge queue (GraphQL `mergeQueue` entries: position, state, head commit, PR):
 
 - `merge-gates.yml` judges every group with `main`'s evaluator. Before `main`'s
-  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D488-v1";`
+  `scripts/merge-gates/rules.mjs` carries the line `export const GUI_COVER_MARKER = "D524-v2";`
   (for example during this change's own rollout, or after a revert), or when that file cannot
   be read, the job outputs `own=true` at once and the GUI leg runs as before. It checks the
   marker again before it uses a cover.
@@ -283,6 +326,42 @@ covers another group. Invariant: no merge_group entry passes the GUI leg unless 
 run exists whose tree contains its head, either its own run or a verified later group head.
 `trusted-mac.yml` and its pin are unchanged. The PR-stage GUI leg (D481) and the nightly and
 dispatch rules (D169) are not affected.
+
+### macOS legs for the last entry that needs them only (D547)
+
+Owner decision 2026-12-03, step 1: in the merge queue only the group tail runs the macOS jobs; an earlier entry skips
+them because a later group's tree contains its own. On 2026-12-03 one group of four queued about 30 macOS jobs on the five
+hosted macOS slots and nothing merged for two and a half hours. D488's rule for the GUI leg now covers the other macOS legs:
+
+- `desktop.yml`: `cockpit-spi-tests` and `app-smoke` follow `gui-defer` exactly like `native-headless` (D524): only a
+  `gui-defer` that succeeded with `own=false` skips them, and `coverGuiState` requires the covering run's `cockpit-spi-tests`
+  and `app-smoke` to be green as well (`GUI_COVER_MARKER` is `D547-v1`).
+- Every other workflow with a macOS job in the queue (`MAC_TAIL_WORKFLOWS` in `rules.mjs`: `ci.yml` claude-code-macos,
+  `repo-checks.yml` notices-macos, dock-host-port, macos-distribution, official-dock, u10-candidate, u11-native,
+  u14-engine-drive, u14-macos, u4-swift-wire, u4b-engine-client, u6-engine-store-core, u7-credential-agent, u7-helper-producer,
+  verification-pointer-helper) calls `.github/workflows/mac-tail.yml` as job `mac-tail` (hosted ubuntu,
+  `scripts/merge-gates/mac-tail.mjs`) and its macOS legs run only when `needs.mac-tail.outputs.mac == 'true'`. In u14-engine-drive
+  and the trusted-mac matrices (u4b, u6) only the macOS matrix entry follows it; the Linux leg still follows `queue-scope`.
+  The decision looks at the group window (merge base with main up to this commit), not only the entry's own diff: a window
+  that touches no watched path runs nothing, as before. The tail runs the legs whenever the window touches one, even when its
+  own PR changes only docs, so an earlier entry that changes watched paths is always covered by the tail's run. An entry with
+  changes of its own runs the legs only when no later active queue entry is left; otherwise it polls (90 s, 70 min deadline)
+  for a later `merge_group` run of the same workflow that contains this group commit, finished green and ran its macOS legs,
+  then records the step `macOS legs covered by a later group`. A later entry that fails or leaves the queue stops being waited
+  for, so the earlier entry runs its own legs. An entry with nothing of its own and a later entry runs nothing. Leaving the
+  queue without a cover fails the job. Push and pull-request runs are unchanged. `desktop.yml`'s `queue-scope` judges
+  `gui`, `hosted` and the new `headless` (native-headless) by the entry's own diff OR the window's, so a docs-only tail, or one
+  that restores the file, still runs the GUI share, `native-headless`, `cockpit-spi-tests` and `app-smoke` that `gui-defer` covered
+  earlier entries with. `run`, which the Linux jobs follow, stays the entry's own diff. If every later entry's desktop run has
+  finished without covering an entry (failed, or ran no GUI leg), `gui-defer` and `mac-tail` let that entry run its own legs.
+  Linux never follows the Mac decision: `engine-drive`, `transport` and `sequences` are split into a `-linux` job (own scope
+  only) and a macOS job (`mac-tail` only). A cover must be a finished, successful workflow run (a failed Linux job in it
+  disqualifies it), and `MAC_LEG_JOBS` lists the macOS jobs it must have run green: the `mac-tail / defer` step is only the
+  selection record, so a skipped or missing leg is no cover
+- `modelplan-gates` (`macCoversState`, read by `evaluate.mjs` `readMacCovers`) never takes the step alone: for each deferred
+  run of the group and of every member it re-finds the covering run and checks the same four things as for the GUI cover. Until
+  main's `rules.mjs` carries `MAC_COVER_MARKER` (`D547-mac-v1`), `mac-tail` answers `mac=true` and nothing defers.
+- Invariant: every merge-queue entry's macOS legs are either run or covered by a successful later run that contains its tree.
 
 ## Affected GUI tests on PRs, full suite in the queue and nightly (D169)
 
@@ -381,7 +460,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   `native-headless` skip. `trusted-mac.yml` is unchanged: a branch dispatch by the owner account is already admitted to
   the GUI Macs and is the only run that narrows the share. A PR branch whose `desktop.yml` predates this has no `sha`
   input (the dispatch is rejected): merge `main` into it first.
-- **Gate.** `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
+- **Gate (no longer required, D547).** Owner decision D547 (2026-12-03) dropped the PR-stage GUI run: a PR head is never held for a PR GUI run (no `waiting for PR GUI run`), and native GUI test classes run only in the merge queue, where the group tail's GUI leg stays required and the D488 coverage rules are unchanged. The manual `sha=` dispatch above still works (label `needs-pr-gui`); a failed bound run is shown in the status as an info note only. The rest of this item describes the judgement `prGuiState` still makes for that note. Formerly (D481): `scripts/merge-gates/rules.mjs` `prGuiState`: for a ready PR whose changed paths map to at least one class
   under `main`'s map (plus the head's map when the PR changes it), the newest `desktop` dispatch run titled
   `desktop PR GUI #<n> @ <head>`, at that head on the PR's branch in this repository and dispatched by the owner account,
   must have succeeded with `gui-scope` green, a GUI leg that ran green, and records that cover every class required now.
@@ -463,5 +542,8 @@ from another ref stays on `ubuntu-latest`. The evaluator checkout always uses th
 
 Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
 runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable. `scripts/workflow-policy.mjs`
+keeps its original route; start a new evaluation after changing the variable.
+A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
+evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
+group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.

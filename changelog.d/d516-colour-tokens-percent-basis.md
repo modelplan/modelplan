@@ -1,0 +1,1 @@
+One colour token table (desktop/shared/ui-tokens.json) now feeds the cockpit CSS and TypeScript and the native apps. Status, notice and star colours no longer use macOS system colours, the three hint levels each take one token, and the subscription pages follow the Settings percent basis (left or used).

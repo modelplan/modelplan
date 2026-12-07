@@ -41,12 +41,15 @@ test(`the small card fits its slot in every state (${locale}, 1x)`,async({page})
  expect(await c.locator('.cd-try').evaluate(e=>[getComputedStyle(e).fontSize,getComputedStyle(e).letterSpacing])).toEqual(['11px','-0.55px']);
 });
 
-// Owner report 11-29: on the effort big screen in English the bar label "Ability" ran into the bar. A label's text box must stay clear of its bar track.
+// Owner report 11-29 (effort screen v2): on the effort big screen a caption must stay clear of the figure or gauge beside it, in both languages.
 for(const locale of ['en','zh-CN'])
-test(`the bar labels do not touch the bar tracks on the effort page (${locale})`,async({page})=>{
+test(`the captions and figures of the effort screen do not touch each other (${locale})`,async({page})=>{
  await open(page,locale);
  await page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();
+ await page.locator('.cmp-lad [data-mfd="try:Med"]').click();
  await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
- const gaps=await page.locator('svg.cmp-bars').evaluate(svg=>[...svg.querySelectorAll('.pc-bar')].map(g=>{const l=g.querySelector('.pc-label').getBBox(),t=g.querySelector('.pc-track').getBBox();return {label:g.querySelector('.pc-label').textContent,gap:+(t.x-(l.x+l.width)).toFixed(2)};}));
- for(const g of gaps)expect(g.gap,`${g.label}: space between the label and the track`).toBeGreaterThanOrEqual(8); // zh keeps 10 px; the old English column left 4 px with the test fonts and none with a wider system font
+ const gaps=await page.locator('.mfd-page .er-c').evaluateAll(cols=>cols.flatMap(col=>{const row=sel=>[...col.querySelectorAll(sel)].map(e=>e.getBoundingClientRect());
+  const name=row('.er-name')[0],d=row('.er-d')[0],of=row('.eg-of')[0],nums=row('.ev'),c=col.getBoundingClientRect();
+  return [{what:'caption to change',gap:d.left-name.right},{what:'of Max to first number',gap:nums[0].left-of.right},{what:'numbers inside the column',gap:c.right-nums.at(-1).right}];}));
+ for(const g of gaps)expect(g.gap,g.what).toBeGreaterThanOrEqual(3);
 });

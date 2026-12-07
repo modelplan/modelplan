@@ -307,7 +307,7 @@ test('redBelow is optional, validated and logged on load and appearance without 
    assert.deepEqual(seen,[expected,expected]);assert.equal(logs.length-before,warn?2:0);
    assert.equal(b.receive(send('appearance',{...appearance,...extra,unknown:true}),source),false);
   }
-  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using default 25.'));
+  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using the default.'));
  }finally{console.warn=original;}
 });
 
@@ -544,4 +544,14 @@ test('macrevb-1290-1 late negotiation: looks before the first news message are r
   // Replayed once only: a later news message posts nothing more.
   assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until}]}),source),true);
   assert.equal(looks().length,1);
+});
+test('b8-owner-63: the shell carries an optional boolean busy to the view; anything else is refused',()=>{
+  const seen=[];const f=fixture();f.bridge.view.shell=v=>seen.push(v);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:true}),source),true);
+  assert.equal(seen.at(-1)?.busy,true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:false}),source),true);
+  assert.equal(seen.at(-1)?.busy,false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
+  assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
 });

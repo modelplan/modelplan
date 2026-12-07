@@ -44,16 +44,15 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// so every fit is computed on the root plus this reserve, never on the root alone.
     /// D454 (owner, 2026-11-26): the reserve holds the WHOLE flame, attached, detached and flying, and the fit to the
     /// screen counts it, so the cockpit shrinks rather than cut the flame; only a cockpit the user drags to the screen's
-    /// bottom edge may hang its flame off the screen (`hullBottomInset`). 112 px: the tallest flame box is the
-    /// full-thrust sprite under the widest bell (bells.css: bell 101 px, flame 0.95 x the bell, aspect 160:176, its root
-    /// on the lower lip 4.5 px down), 4.5 + 95.95 x 1.1 = 110.1 px, plus 2 px for the sprite's faint tip.
-    /// Pinned on the page by d454-flame-reserve.spec.mjs, which reads this value.
-    public static let baseReserve: CGFloat = 112
+    /// bottom edge may hang its flame off the screen (`hullBottomInset`). At full thrust the widest bell's flame starts
+    /// 4.5 px below the hull, breathes to 1.12 times its 105.5 px height and sways by up to 1.9 degrees.
+    /// Reserve 128 px for that animated box and rounding. d454-flame-reserve.spec.mjs measures it on the page.
+    public static let baseReserve: CGFloat = 128
     /// The bell row at the top of the reserve (G3-47: the bells and their hover boxes, page px). Below it the reserve
     /// is only flame, which the page never hit-tests, so the window passes clicks there through (`passThroughHeight`).
     public static let bellRow: CGFloat = 46
     /// D500 (owner, 2026-11-30; relaxes D454 for the SCALE): the room the fit must hold is the body, the root plus the bell row
-    /// (951 page px), not the whole 1017 px canvas. Below the bells the reserve is only flame, so the window may run that
+    /// (951 page px), independent of the full canvas height. Below the bells the reserve is only flame, so the window may run that
     /// far past the bottom edge of the visible frame (a flame is drawn off screen during a burn); the hull and the bells
     /// stay inside it. Sizing by the 905 px root alone would cut the bells (D51: always shown) by 46 pt.
     public static let fitBody: CGFloat = openRoot + bellRow
@@ -308,9 +307,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: canvasHeight - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, updateAvailable: Bool = false) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false) -> CockpitShellState {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing, updateAvailable: updateAvailable)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable)
     }
     /// G3-159 (owner, build 2) and b8-owner-44: the transparent reserve under the hull (the bell row and the flame), in window
     /// points. A drag, a replayed origin and the panel's own constraint let the window hang this far below the visible

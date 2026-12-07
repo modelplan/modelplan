@@ -49,6 +49,8 @@ struct StatusNoticePresentation {
         return item
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
+    private let applicationMinimizeItem = NSMenuItem(title: "Close cockpit", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
@@ -57,6 +59,7 @@ struct StatusNoticePresentation {
         submenu.autoenablesItems = false
         submenu.addItem(applicationSettingsItem)
         submenu.addItem(applicationCloseItem)
+        submenu.addItem(applicationMinimizeItem)
         submenu.addItem(.separator())
         submenu.addItem(applicationQuitItem)
         application.submenu = submenu
@@ -67,6 +70,8 @@ struct StatusNoticePresentation {
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
     public let cockpitEntryEnabled: Bool
     private var terminating = false
+    /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
+    private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleController: EngineLifecycleController?
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool { lifecycleController?.engineStopped ?? false }
@@ -167,6 +172,8 @@ struct StatusNoticePresentation {
     var resourcePlugin: ResourcePluginHost?
     var cockpitPluginModel: CockpitPluginSettingsModel?
     var cockpitNews: CockpitNewsBridge?
+    /// b8-owner-55: feeds the cockpit the engine's detection list.
+    var cockpitDetection: CockpitDetectionBridge?
     private var prewarmReleased = false
     private var setupScanObserver: UUID?
     /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Widget runs once.
@@ -449,6 +456,12 @@ struct StatusNoticePresentation {
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
+    /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
+    /// (`supported`, `detected` or a detected tool's id), highlighted.
+    public func presentSettingsRow(_ key: String) async {
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
+        scopeConsentEntry.view.revealConnectTarget(key)
+    }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
     /// Build 5 (owner 11-25): resolved by `StatusItemAnchor` from the button window's rect, accepted only once the menu
@@ -982,7 +995,7 @@ struct StatusNoticePresentation {
                     self.settings.update(context: context)
                 }
             }
-        case .openPublicLink(let link): openPublicURL(link.url)
+        case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache): clearAppCache()
         case .exportDiagnostics:
@@ -1130,6 +1143,7 @@ struct StatusNoticePresentation {
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = applicationMenu
+        startCrashFeedbackCheck()
         if accessibilityObserver == nil {
             accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -1496,6 +1510,7 @@ struct StatusNoticePresentation {
         applicationSettingsItem.keyEquivalent = applicationSettingsItem.isEnabled ? "," : ""
         applicationQuitItem.title = quitTitle
         applicationCloseItem.title = EngineRowsText.closeWindow.value(language)
+        applicationMinimizeItem.title = EngineRowsText.closeCockpit.value(language)
         let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
             loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
         // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark
@@ -1520,6 +1535,7 @@ struct StatusNoticePresentation {
         let presented = composition.presentedContent
         if !lifecyclePaused, content.status == .ready,
            let alert = MenuAlertLine.text(presented, redBelow: Double(composition.latestSettings?.effective.redBelow ?? SettingsPreferences().redBelow),
+                                      yellowBelow: Double(composition.latestSettings?.effective.yellowBelow ?? SettingsPreferences().yellowBelow),
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
@@ -1591,6 +1607,8 @@ struct StatusNoticePresentation {
             .init(title: settingsTitle, keyEquivalent: settingsAvailable ? "," : "", action: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil),
             .init(title: label("Help…", "说明…"), accessibilityID: "status.help",
                   action: available ? { [weak self] in self?.showHelp(fromStatusMenu: true) } : nil),
+            .init(title: FeedbackCopy.menuItem.value(language), accessibilityID: "status.sendFeedback",
+                  action: { [weak self] in self?.openFeedback() }),
             .init(title: nil),
             .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
         ]
@@ -1911,7 +1929,53 @@ struct StatusNoticePresentation {
     @objc private func showConsoleMenu() { showConsole() }
     @objc private func openPublicLink(_ sender:NSMenuItem) {
         guard !terminating,let raw=sender.representedObject as? String,let link=SettingsPublicLink(rawValue:raw) else { return }
-        openPublicURL(link.url)
+        if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
+    }
+    /// D534 option A: the browser opens a new public issue with the Copy diagnostics fields filled in. The confirm dialog
+    /// shows the exact text the link carries, in the app language; nothing reaches GitHub before Open Form.
+    public var confirmFeedback: @MainActor (SettingsFeedbackIssue.Confirmation) -> Bool = { confirmation in
+        NSApplication.shared.activate()
+        let alert = NSAlert()
+        alert.messageText = confirmation.message
+        alert.informativeText = confirmation.detail + "\n\n" + confirmation.shownText
+        for title in confirmation.buttons { alert.addButton(withTitle: title) }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    func openFeedback(afterUnexpectedQuit: Bool = false) {
+        let language = settings.editor.snapshot?.preferences.language ?? .english
+        let draft = SettingsFeedbackIssue.draft(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit)
+        guard confirmFeedback(SettingsFeedbackIssue.confirmation(draft, language: language)) else { return }
+        openPublicURL(draft.url)
+    }
+    /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
+    public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
+    /// What one launch's restart check reads. The shipped value needs a packaged app outside XCTest; startup tests
+    /// supply a synthetic marker, boot time and delay and still go through applicationDidFinishLaunching.
+    struct CrashCheckLaunch { var marker: UncleanQuitMarker; var bootTime: Date?; var delay: Duration }
+    var crashCheckLaunch: @MainActor () -> CrashCheckLaunch? = {
+        guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return nil }
+        return EngineDockMenuApplication.CrashCheckLaunch(marker: UncleanQuitMarker(directory: ProfileRoot.current.modelPlanSupport),
+                                bootTime: UncleanQuitMarker.systemBootTime(), delay: .seconds(8))
+    }
+    func startCrashFeedbackCheck() {
+        guard let launch = crashCheckLaunch() else { return }
+        let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
+        uncleanQuitMarker = marker
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: bootTime, delay: delay) }
+    }
+    /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
+    func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
+        guard marker.beginRun(bootTime: bootTime) else { return }
+        DiagnosticsLog.shared.notice("lifecycle", "previous run ended unexpectedly")
+        try? await Task.sleep(for: delay)
+        guard !terminating else { return }
+        let language = settings.editor.snapshot?.preferences.language ?? .english
+        switch crashPrompt(language) {
+        case .send: openFeedback(afterUnexpectedQuit: true)
+        case .exportDiagnostics:
+            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about) }
+        case .dismiss: break
+        }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     @objc private func refreshRows() {
@@ -1991,6 +2055,7 @@ struct StatusNoticePresentation {
     #endif
 
     public func applicationWillTerminate(_ notification: Notification) {
+        uncleanQuitMarker?.endRun()
         #if MODELPLAN_U6_DRIVE
         driveGuard?.recordTerminateCompleted()
         #endif

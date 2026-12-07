@@ -7,11 +7,13 @@
 // clock (src/news-clock.ts); a timed one stays on the strip and calendar until its time passes, and after its news clock a
 // past chip turns muted but stays on its date. Multi-day facts are one item on the day that matters, never a span.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
 
 export const DAY=86_400_000;
 export interface CalSub {readonly key:string;readonly name:{readonly en:string;readonly zh:string};readonly colour:string;readonly rules:boolean}
@@ -45,7 +47,7 @@ const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:n
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
- const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??'#c6ccd4',rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
+ const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));
  for(const r of shaped.resets){
@@ -68,7 +70,8 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // Announcements for the user's own plans (macrev2-1291-5). An official limit window sits on the day it STARTS (a
  // multi-day window names its range in the words; never its midpoint). A banked reset is a reserve event, not a clock
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
- for(const e of data.details?.resetEvents??[]){
+ // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const sub=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;

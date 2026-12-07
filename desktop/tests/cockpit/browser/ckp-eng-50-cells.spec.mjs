@@ -35,7 +35,7 @@ function fixture(n) {
 }
 const cell=(page,i,row='first')=>page.locator(`.eng-cols > .ec[data-col]`).nth(i).locator(`.qcell[data-row="${row}"]`);
 
-for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h前']])
+for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h 前']])
  test(`CKP-ENG-50 the six cell states on the page (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(6);
   // 0 normal · 1 loading · 2 unreadable · 3 stale · 4 used up · 5 no usage record
@@ -65,9 +65,9 @@ test('CKP-ENG-50 hovering a reading with an unknown reset shows it (macrevb-1020
  const {data,account,sync}=fixture(2);account(0).windows[0].resetsAt=null;sync();
  await open(page,data);
  await cell(page,0).hover();
- await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});await expect(page.locator('.hc-card')).toContainText('reset ?');
+ await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});await expect(page.locator('.hc-card')).toContainText('reset time unknown');
  await cell(page,0,'second').hover();
- await expect(page.locator('.hc-card')).not.toContainText('reset ?',{timeout:2000});
+ await expect(page.locator('.hc-card')).not.toContainText('reset time unknown',{timeout:2000});
 });
 
 test('CKP-ENG-54 an alert washes its column; a stale or unreadable one does not',async({page})=>{
@@ -103,7 +103,7 @@ test('C27 failing reads put no dot on the 全部 key; the column says 失败 and
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-120),lastFailure:{at:iso(-1),code:'network'}});sync();
  await open(page,data);
  await expect(page.locator('.ek-all .ek-stale')).toHaveCount(0);
- await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Fail·2h');
+ await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Stale·2h');
 });
 test('D376 one page: no pager, no strip, the keys keep full height',async({page})=>{
  const {data}=fixture(3);await open(page,data);
@@ -185,15 +185,16 @@ test('CKP-ENG-56 three or more subscriptions show no add affordance',async({page
  await expect(page.locator('.ec-add')).toHaveCount(0);
 });
 
-for(const [locale,text,button] of [['en','No quota read yet. Sign in to a coding tool and it appears here.','Open Settings › Subscriptions'],['zh-CN','还没读到订阅额度。登录一个编程工具后，这里会自动显示。','打开 设置 › 订阅']])
- test(`CKP-ENG-57 no subscriptions: one line, one way in, and the rest stays dark (${locale})`,async({page})=>{
+for(const [locale,text,key] of [['en','No subscriptions yet','Connect your first tool ›'],['zh-CN','还没有订阅','连接第一个工具 ›']])
+ test(`CKP-ENG-57 / b8-owner-55 no subscriptions: one line, one way in (the Overview key), faders and strip stay dark (${locale})`,async({page})=>{
   const {data}=fixture(1);for(const r of data.projection.rows)r.surfaces=r.surfaces.filter(s=>s!=='dock');
   await open(page,data,locale);
   await expect(page.locator('.ck-eng .ec-empty')).toHaveText(text);
-  await page.locator('.ck-eng .ec-empty-open').click();
+  // Accounts are read but none is shown here: the text link opens Settings › Subscriptions as before.
+  await page.locator('.ck-eng .ec-empty-link').click();
   expect(await page.evaluate(()=>window.sent.filter(m=>m.type==='action').at(-1)?.action)).toBe('openSettingsSubscriptions');
   await expect(page.locator('#cockpit')).toHaveAttribute('data-engine-empty','true');
-  expect(await page.locator('.ck-deck').evaluate(e=>getComputedStyle(e).filter)).toContain('brightness');
+  expect(await page.locator('.dk-fad').evaluate(e=>getComputedStyle(e).filter)).toContain('brightness');
  });
 
 // G3-156 / CKP-ENG-53: the range row follows the header range (label, ≈cost, tokens, speed) in all three ranges, and a

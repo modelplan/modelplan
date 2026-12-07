@@ -40,7 +40,7 @@ test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- a
  await expect(key.locator('b.on')).toHaveText('30d');
  // A press on the key itself steps on: 30d → Today, which has no statistics yet and says so (never another range's numbers).
  await key.click({position:{x:2,y:2}});await expect(stats).toHaveAttribute('data-days','today');
- await expect(stats).toContainText('No statistics for today yet');
+ await expect(stats).toContainText('No usage statistics for today yet');
 });
 
 test('D59 the cycle key switches the history between the 5h and weekly windows',async({page})=>{

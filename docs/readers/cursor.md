@@ -26,6 +26,8 @@ monthly additional spend and prepaid balance are separate capabilities.
 
 ### Response fields retained by ModelPlan
 
+Monthly quota timing uses the reported billing-cycle start and end when they bound the included-usage reset. An end alone supplies the reset and keeps the 30-day sort order. See [Pulse's cycle-length parser](https://github.com/qunqin24/Pulse/commit/d92b381732b6e81b9d45449dbec52f6e35cdf7a1).
+
 | Response field | Use and retained form |
 | --- | --- |
 | Plan `isMerged` | Only an explicit true together with a weekly included period establishes unified membership. Missing/null/invalid/contradictory flags do not establish it. |
