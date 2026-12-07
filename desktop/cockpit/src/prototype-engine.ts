@@ -14,7 +14,7 @@ import {bandUsage} from './prototype-cost.js';
 import {NEUTRAL} from './livery.js';
 import {cautionItems,cautionLevel,lights} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runOutFields,windowIsFull,forecastOf,moneyText} from './prototype-data-adapter.js';
-import {engineModel,statusBySub,widthClass} from '../study/rocket-r1/engine-model.js';
+import {engineModel,statusBySub,tightest,widthClass} from '../study/rocket-r1/engine-model.js';
 import {pluginHostOf} from './plugin-host.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {shownEvent} from './reset-events.js';
@@ -71,12 +71,23 @@ function cellState(account:WireAccount,rowState?:Parameters<typeof accountState>
  return failed!==null&&(!Number.isFinite(observed)||failed>observed)?'error-lastgood':state;
 }
 const updatedText=(at:number,now:number,locale:Appearance['locale'])=>{const c=updatedCopy(at,now);return ht(locale,c.key,{n:c.n});};
-export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE,yellowBelow:()=>number=()=>effectiveYellowBelow(undefined,redBelow())):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
+// D612: the one-time nudge. The first time the strip has more than one page, the keys slide 28 pt left and back 1.2 s after they are
+// drawn (a CSS animation delay: the bundle runs no timers; reduced motion lights the page key's number twice instead), then never
+// again on this machine: the flag is written when the animation starts. It is skipped under automation unless a test turns it on
+// (window.__cockpitNudge), so scripted clicks never meet a moving strip.
+const NUDGE_KEY='modelplan.cockpit.pagerNudged';
+let nudged=false;
+function wantNudge(pages:number){
+ if(pages<2||nudged)return false;
+ try{if(localStorage.getItem(NUDGE_KEY)==='1'){nudged=true;return false;}}catch{return false;}
+ return !navigator.webdriver||!!(window as unknown as {__cockpitNudge?:boolean}).__cockpitNudge;
+}
+export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE,yellowBelow:()=>number=()=>effectiveYellowBelow(undefined,redBelow())):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;memberAt:(n:number)=>string|null;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
  const members=cockpitMembers(data);if(!members.length)return null;
  const seen=new Map(members.map(x=>[x.key,x]));// D474 §3.1: a page holds as many columns as the language's labels allow (zh 6, en 5; the pseudo-long test locale 4), a
  // string-table number so a language owns its own capacity.
  const perPage=()=>{setLanguage(locale);const n=Number(t('eng.perPage'));return Number.isInteger(n)&&n>=3&&n<=6?n:6;};
- let scope=seen.has(priorScope)?priorScope:'',page=Number.isSafeInteger(priorPage)?Math.max(0,Math.min(priorPage,Math.ceil(members.length/perPage())-1)):0;
+ let scope=seen.has(priorScope)?priorScope:'',page=Number.isSafeInteger(priorPage)?Math.max(0,Math.min(priorPage,Math.ceil(members.length/perPage())-1)):0;let lastModel:any=null,shownPage:number|null=null;
  const host=document.createElement('div');host.className='u11-engine-table s6-page';const focusIdentities=new WeakMap<HTMLElement,string>();
  // Producer ordinals can change when a sibling appears; only unique structural meaning proves identity.
  const base=(w:WireWindow)=>`${w.role}:${w.durationSeconds??'unknown'}:${w.limitKey}:${w.poolKey}`;
@@ -130,10 +141,12 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const model=engineModel({...source,accounts:source.accounts.slice(shown.from,shown.to)},{...ui,page:0,few:'c3'});
   const status=statusBySub(source.alerts),grey=new Set(['stale','error','error-lastgood']),rank=(l:string|null)=>l==='red'?2:l==='amber'?1:0;
   model.leds=layout.pages.map((x,i)=>{const list=source.accounts.slice(x.from,x.to),levels=list.map(a=>grey.has(a.state)?null:status.get(a.id)??null);
-   return {page:i,current:i===p,accounts:list.map((a,j)=>({name:a.name,status:levels[j]})),level:levels.reduce<string|null>((l,v)=>rank(v)>rank(l)?v:l,null)};});
-  Object.assign(model,{pages:layout.pages.length,page:p,slots:shown.slots,cls:widthClass(shown.slots,ui.colWidth)});
+   return {page:i,current:i===p,from:x.from,accounts:list.map((a,j)=>({id:a.id,name:a.name,remaining:tightest(a),status:levels[j]})),level:levels.reduce<string|null>((l,v)=>rank(v)>rank(l)?v:l,null)};});
+  Object.assign(model,{pages:layout.pages.length,page:p,slots:shown.slots,cls:widthClass(shown.slots,ui.colWidth)});for(const col of model.cols)col.key+=shown.from;// D612: a key's corner number is its place in the whole order, so page 2 reads 7, 8, 9
   return {model,plugins:shown};
  };
+ // D612: a fresh open (no earlier table to take the page from) shows page 1, unless the selected subscription is on another page.
+ if(!Number.isSafeInteger(priorPage)&&scope){const at=members.findIndex(m=>m.key===scope);if(at>=0)page=pageOf(at);}
  let renderedNow=initialNow;
  const firstShown=()=>plugins?plugins.layout(members.length,perPage()).pages[Math.min(page,pageCount()-1)]?.from??0:page*perPage();
  // D474 §6.1, one threshold: the width class follows the measured column width ((band − label column) / slots), so a
@@ -143,7 +156,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  let calendar:CalModel|null=null;
  const paint=(time?:number)=>{
   if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:true,pctMode:showUsed()?'used':'left',redAt:redBelow(),yellowAt:yellowBelow(),ack:null,lang:locale,now,colWidth};
-  const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
+  const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;lastModel=model;const turn=shownPage!==null&&model.page!==shownPage?(model.page>shownPage?'next':'prev'):'';shownPage=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
   hideCard();
   plugins?.hold();// D323: a focused drawn plugin control is taken back by its new column
   host.innerHTML=engineView(model,{changed:new Set(),lang:locale,now}).replace(/ style="/g,' data-study-style="').replaceAll('<img class="lamp" src="assets/brands/../../neutral.png" alt="">','<span class="lamp mono" aria-hidden="true"></span>');
@@ -187,6 +200,8 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
    b.setAttribute('aria-description',[b.dataset.hcFacts?.split('\n').join(' · '),b.dataset.hcBasis].filter(Boolean).join(' · '));b.setAttribute('aria-label',`${name} · ${shortcut}`);b.dataset.hcFacts=[b.dataset.hcFacts,shortcut].filter(Boolean).join('\n');const label=b.querySelector<HTMLElement>('.ek-name');label?.removeAttribute('title');/* the shared hover card replaces the native tooltip */}}
   const all=host.querySelector<HTMLButtonElement>('.ek[data-all]');if(all){all.dataset.scope='';const shortcut=ht(locale,'host.shortcutKey',{digit:0});all.setAttribute('aria-label',`${ht(locale,'host.allScope')} · ${shortcut}`);all.title=shortcut;}
   root.dataset.scope=scope?'subscription':'all';
+  const krow=host.querySelector<HTMLElement>('.eng-krow');if(krow&&turn)krow.dataset.turn=turn;
+  if(krow&&wantNudge(model.pages))krow.dataset.nudge='1';
   // C27 (D474): the 全部 key carries no stale dot; failing reads say so in their own column (失败·2h) and the grey line.
   fit();
   hover.refresh();
@@ -291,10 +306,46 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const covered=(b.hasAttribute('data-all')||b.hasAttribute('data-sub'))&&(plugins?.dismissScreen()??false);
   if(b.hasAttribute('data-all')){if(covered&&scope===''){paint();return;}if(onSelect('all')){scope='';paint();}return;}
   if(b.hasAttribute('data-sub')){const key=b.dataset.sub??'';if(!seen.has(key))return;if(key===scope){if(covered){paint();return;}if(onSelect('all')){scope='';paint();}return;}if(onSelect(key)){scope=key;paint();}return;}
-  if(b.hasAttribute('data-bpage')){const step=b.dataset.bpage==='1'?1:b.dataset.bpage==='-1'?-1:0;page=Math.max(0,Math.min(pageCount()-1,page+step));paint();}
+  if(b.hasAttribute('data-bpage')){if(pressHeld){pressHeld=false;return;}closeMenu();goPage(b.dataset.bpage==='1'?1:b.dataset.bpage==='-1'?-1:0,b);}
  };
  const applyScope=(next:string)=>{scope=next!=='all'&&seen.has(next)?next:'';if(scope){const index=members.findIndex(m=>m.key===scope);page=pageOf(index);}paint();};
- plugins?.bindEngine(()=>paint());paint();const pageBy=(step:number)=>{const next=Math.max(0,Math.min(pageCount()-1,page+step));if(next===page)return false;page=next;paint();return true;};
- return {table:host,applyScope,pageBy,detachHover:hover.detach,setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
+ // D612: paging. A click, the keyboard and a swipe all end here; focus on a page key goes to the same key, or to the one left.
+ const goPage=(step:number,from:HTMLElement|null=null)=>{const next=Math.max(0,Math.min(pageCount()-1,page+step));if(next===page)return false;
+  const had=!!from&&document.activeElement===from;closeMenu();page=next;paint();
+  if(had)(host.querySelector<HTMLElement>(`.eng-pk[data-bpage="${step}"]`)??host.querySelector<HTMLElement>('.eng-pk'))?.focus();return true;};
+ // D612: the hidden side's subscriptions (right-click, or press and hold 0.5 s on a page key): one row each, number, name and the
+ // tightest remaining share (red when it alerts); a row selects that subscription and turns to its page.
+ let menu:HTMLElement|null=null,pressHeld=false;
+ const closeMenu=()=>{menu?.remove();menu=null;};
+ const hidden=(side:number)=>{const m=lastModel;if(!m?.leds)return [];return m.leds.filter((l:any)=>side<0?l.page<m.page:l.page>m.page).flatMap((l:any)=>l.accounts.map((a:any,j:number)=>({...a,k:(l.from??0)+j+1})));};
+ const openMenu=(button:HTMLElement)=>{closeMenu();const side=button.dataset.bpage==='-1'?-1:1,items=hidden(side);if(!items.length)return;
+  const box=document.createElement('div');box.className='eng-pgmenu';box.setAttribute('role','menu');box.setAttribute('aria-label',button.getAttribute('aria-label')??'');
+  for(const item of items){const row=document.createElement('button');row.type='button';row.setAttribute('role','menuitem');row.dataset.jump=item.id;
+   const k=document.createElement('span'),n=document.createElement('span'),p=document.createElement('span');k.className='k';k.textContent=String(item.k);n.className='n';n.textContent=item.name;p.className='p'+(item.status?' al':'');p.textContent=item.remaining==null?'':Math.round(item.remaining)+'%';
+   row.append(k,n,p);box.append(row);}
+  const base=cockpit(),bb=base.getBoundingClientRect(),kb=button.getBoundingClientRect();base.append(box);
+  const w=box.offsetWidth;box.style.left=Math.max(4,Math.min(bb.width-w-4,side>0?kb.right-bb.left-w:kb.left-bb.left))+'px';box.style.top=(kb.bottom-bb.top+6)+'px';
+  menu=box;box.querySelector<HTMLElement>('button')?.focus();};
+ const jumpTo=(id:string)=>{const hit=lastModel?.leds?.flatMap((l:any)=>l.accounts.map((a:any,j:number)=>({id:a.id,at:(l.from??0)+j})))?.find((x:any)=>x.id===id);closeMenu();if(!hit||!seen.has(id))return;
+  if(plugins?.dismissScreen())paint();if(!onSelect(id))return;scope=id;page=pageOf(hit.at);paint();host.querySelector<HTMLElement>(`.ek[data-sub="${CSS.escape(id)}"]`)?.focus();};
+ const docAbort=new AbortController();
+ document.addEventListener('pointerdown',e=>{if(menu&&!(e.target instanceof Node&&menu.contains(e.target)))closeMenu();},{capture:true,signal:docAbort.signal});
+ document.addEventListener('keydown',e=>{if(menu&&e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMenu();}},{capture:true,signal:docAbort.signal});
+ host.addEventListener('contextmenu',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(!b||!host.contains(b))return;e.preventDefault();e.stopPropagation();openMenu(b);});
+ // The 0.5 s hold is a CSS animation on the pressed key (the bundle runs no timers): its end opens the menu, a release before that cancels it.
+ host.addEventListener('pointerdown',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&e.button===0){pressHeld=false;b.classList.add('holding');}});
+ for(const type of ['pointerup','pointercancel','pointerleave'])host.addEventListener(type,()=>{for(const b of host.querySelectorAll('.eng-pk.holding'))b.classList.remove('holding');});
+ host.addEventListener('animationend',e=>{if(e.animationName==='eng-hold'){const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&b.classList.contains('holding')){b.classList.remove('holding');pressHeld=true;openMenu(b);}}
+  else if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){host.querySelector('.eng-krow')?.removeAttribute('data-nudge');}});
+ host.addEventListener('animationstart',e=>{if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){nudged=true;try{localStorage.setItem(NUDGE_KEY,'1');}catch{/* private mode: it may nudge again next time */}}});
+ host.addEventListener('keydown',e=>{if(!e.isTrusted||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10'))return;const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b){e.preventDefault();openMenu(b);}});
+ document.addEventListener('click',e=>{const row=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pgmenu [data-jump]'):null;if(row&&menu?.contains(row)&&e.isTrusted)jumpTo(row.dataset.jump??'');},{signal:docAbort.signal});
+ // D612: a two-finger sideways swipe (or a horizontal wheel, or Shift+wheel) turns one page and ignores the rest of that gesture for 0.5 s; no wrap.
+ let swipe=0,swipeLock=0;
+ host.addEventListener('wheel',e=>{const dx=e.deltaX||(e.shiftKey?e.deltaY:0);if(!dx||(!e.shiftKey&&Math.abs(e.deltaX)<=Math.abs(e.deltaY)))return;e.preventDefault();
+  const now=performance.now();if(now<swipeLock){swipeLock=Math.max(swipeLock,now+120);return;}swipe+=dx;if(Math.abs(swipe)<30)return;
+  const step=swipe>0?1:-1;swipe=0;if(goPage(step))swipeLock=now+500;},{passive:false});
+ plugins?.bindEngine(()=>paint());paint();const pageBy=(step:number)=>goPage(step);
+ return {table:host,applyScope,pageBy,memberAt:(n:number)=>members[n-1]?.key??null,detachHover(){hover.detach();closeMenu();docAbort.abort();},setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
   if(perPage()!==before){const at=scope?members.findIndex(m=>m.key===scope):-1,shown=at>=first&&at<first+before;page=pageOf(Math.max(0,shown?at:first));}paint(now);},focusIdentity(element){return focusIdentities.get(element)??null;},fit};
 }

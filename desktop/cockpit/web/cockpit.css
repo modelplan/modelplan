@@ -23,7 +23,7 @@
 @media(prefers-reduced-motion:reduce){#cockpit .activity.state-pulse{animation:none!important}}
 
 /* Adapt the existing MIT renderer port to the native window and its live controls. */
-#cockpit .ck-eng{display:block;overflow:hidden;pointer-events:auto}
+#cockpit .ck-eng{display:block;overflow:hidden;pointer-events:auto;position:relative;margin-inline:calc(-1 * var(--pad-x));padding-inline:var(--pad-x)}/* D612: the box reaches the hull faces so the page keys beside the strip are inside it */
 #cockpit .ck-deck{pointer-events:auto;padding-left:var(--bz);display:grid;grid-template-columns:var(--fad-w) minmax(0,1fr);column-gap:var(--gutter);align-items:stretch}
 #cockpit .dk-fad{display:grid!important;flex-direction:initial}
 /* D485 (owner 2026-11-28): the card bay is as tall as the big screen's top half. The lamp row is the tab row (same top, same --row-h);

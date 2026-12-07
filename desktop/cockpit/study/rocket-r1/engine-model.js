@@ -139,17 +139,19 @@ function columnOf(a, i, ui, status, now) {
 // {empty, pages, page, cls, rows, reserve, cols, leds, caution, used, scoped}. Rows: fixed 5h, Weekly, Other,
 // then the combined today row, then reserve when a column on the page has banked resets
 // or credits (spec 4). Columns keep the user's order (never by activity); 6 to a page.
+// D612: the tightest remaining share of a subscription (the number the hull page key's card shows), null when nothing is read.
+export const tightest = a => { const v = (a.windows || []).map(w => w.remaining).filter(Number.isFinite); return a.state === 'loading' || a.state === 'error' || !v.length ? null : Math.min(...v); };
 export function engineModel(d, ui) {
   const per = Number.isInteger(ui.per) && ui.per >= 3 && ui.per <= PER ? ui.per : PER;
   const list = d.accounts || [], pages = pageCount(list.length, per), page = clamp(ui.page | 0, 0, pages - 1);
   const shown = list.slice(page * per, page * per + per), status = statusBySub(d.alerts);
-  const cols = shown.map((a, i) => columnOf(a, i, ui, status, d.now));
+  const cols = shown.map((a, i) => columnOf(a, page * per + i, ui, status, d.now));
   // Task 35 prototype: compare six fixed bays with richer columns only for 1–3 total subscriptions.
   const rich = ui.few === 'b' && list.length > 0 && list.length <= 3;
   const slots = rich ? cols.length : ['c', 'c3', 'c4'].includes(ui.few) && list.length <= per ? Math.max(list.length, ui.few === 'c3' ? 3 : 4) : per;
   const rows = cols.length ? [...ROWS] : [];
   // A page LED lights in the colour of the worst subscription on its page; the current page's LED is the long one.
-  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, accounts:list.slice(p*per,p*per+per).map(a=>({name:a.name,status:GREY.has(a.state)?null:status.get(a.id)||null})),
+  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, from: p * per, accounts:list.slice(p*per,p*per+per).map(a=>({id:a.id,name:a.name,remaining:tightest(a),status:GREY.has(a.state)?null:status.get(a.id)||null})),
     level: list.slice(p * per, p * per + per).reduce((l, a) => GREY.has(a.state) ? l : worse(l, status.get(a.id) || null), null)}));
   const c = d.caution || {level: null, key: ''};
   return {empty: !list.length, pages, page, slots, rich, cls: widthClass(slots, ui.colWidth), rows, reserve: cols.some(x => x.reserve),

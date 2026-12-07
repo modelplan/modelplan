@@ -56,7 +56,7 @@ test('document hidden blocks ticks and show resumes only on native event',async(
 });
 test('engine page and focus remain on the selected page through a native tick',async({page})=>{
  const data=dataFor(),base=data.projection.rows[0];for(let i=1;i<7;i++){const row=structuredClone(base);row.id='tool'+i;row.name={en:'Tool '+i,zh:'工具 '+i};row.accounts[0].subscriptionRef=null;data.projection.rows.push(row);}
- const {tick}=await open(page,data);const pageTwo=page.getByRole('button',{name:'Next subscriptions'});await pageTwo.click();await pageTwo.focus();expect(await tick(at)).toBe(true);await expect(page.locator('.eng-pgn[data-page="1"]')).toHaveCount(1);await expect(page.getByRole('button',{name:'Next subscriptions'})).toBeFocused();
+ const {tick}=await open(page,data);await page.getByRole('button',{name:'Next subscriptions'}).click();const pageOne=page.getByRole('button',{name:'Previous subscriptions'});await pageOne.focus();expect(await tick(at)).toBe(true);await expect(page.locator('.eng-pgn[data-page="1"]')).toHaveCount(1);await expect(page.getByRole('button',{name:'Previous subscriptions'})).toBeFocused();
 });
 test('unknown, absent and retained stay distinct from a current zero',async({page})=>{
  const data=dataFor(),a=data.projection.rows[0].accounts[0],first=a.windows[0];first.remainingPercent=null;first.current=false;data.projection.rows[0].expiresAt=week;
@@ -86,9 +86,9 @@ test('appearance at reset expiry reports the next authoritative deadline',async(
 test('appearance at expiry preserves engine page, scope and focused control',async({page})=>{
  const data=dataFor(),base=data.projection.rows[0];for(let i=1;i<7;i++){const row=structuredClone(base);row.id='tool'+i;row.name={en:'Tool '+i,zh:'工具 '+i};row.accounts[0].subscriptionRef=null;data.projection.rows.push(row);}
  const {send,receive}=await open(page,data);expect(await receive(send('shell',{...shell,scope:base.accounts[0].subscriptionRef}))).toBe(true);
- const control=page.getByRole('button',{name:'Next subscriptions'});await control.click();await control.focus();await page.clock.setSystemTime(new Date(at));
+ await page.getByRole('button',{name:'Next subscriptions'}).click();const control=page.getByRole('button',{name:'Previous subscriptions'});await control.focus();await page.clock.setSystemTime(new Date(at));
  expect(await receive(send('appearance',{theme:'night',locale:'en',reduceMotion:true,reduceTransparency:false,showProjectNames:true}))).toBe(true);
- await expect(page.locator('.eng-pgn[data-page="1"]')).toHaveCount(1);await expect(page.getByRole('button',{name:'Next subscriptions'})).toBeFocused();await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','subscription');
+ await expect(page.locator('.eng-pgn[data-page="1"]')).toHaveCount(1);await expect(page.getByRole('button',{name:'Previous subscriptions'})).toBeFocused();await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','subscription');
 });
 test('appearance repaint preserves an active shutter press (WP-10: the switch has no drag)',async({page})=>{
  const {send,receive}=await open(page,dataFor()),shutter=page.locator('[data-shutter]'),box=await shutter.boundingBox();expect(box).not.toBeNull();

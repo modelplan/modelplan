@@ -133,7 +133,7 @@ function seventh(){
 const looks=page=>page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='newsLook').map(m=>m.events));
 for(const via of ['page','alerts'])test(`macrevb-1290-1 news off the shown page and outside the alert budget gets no look until it is drawn (${via})`,async({page})=>{
  await open(page,seventh(),'zh-CN',{news:[]});
- await expect(page.locator('.eng-pgn')).toHaveText('1/2');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
  await expect(page.locator('.ek-news,.qrv-plus,[data-news]')).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts .ov-more')).toHaveCount(1);
  expect(await looks(page)).toEqual([]);
