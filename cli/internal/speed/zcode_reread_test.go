@@ -228,3 +228,101 @@ func TestZCodeImportedHistorySurvivesAMissingDatabase(t *testing.T) {
 		t.Fatalf("after the retry: %+v", led.Rows)
 	}
 }
+
+// macrevb-1561-1: the long daily ledger and the exported long view stop showing the doubled input.
+func TestZCodeLongDailyRollupIsReplaced(t *testing.T) {
+	utc(t)
+	cache, home := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	db := sqliteDB(t, ZCodeDB(home), `CREATE TABLE model_usage (id TEXT,session_id TEXT,model_id TEXT,started_at INTEGER,completed_at INTEGER,output_tokens INTEGER,input_tokens INTEGER,cache_read_input_tokens INTEGER,cache_creation_input_tokens INTEGER);`)
+	exec(t, db, `INSERT INTO model_usage VALUES ('a','s','glm-5.4',?,?,?,?,?,?)`, ms(t0), ms(t0.Add(time.Second)), 50, 1000, 990, 0)
+	now := t0.Add(10 * time.Second)
+	if err := ObserveZCode(cache, home, Ingest{}, now); err != nil {
+		t.Fatal(err)
+	}
+	raw := int64(1000)
+	l, _ := LoadPerf(cache)
+	l.Rows[0].Parser, l.Rows[0].InputTokens = parserZCodeV1, &raw
+	b, _ := json.Marshal(l)
+	os.WriteFile(PerfPath(cache), b, 0o600)
+	long, ok := LoadLong(cache)
+	if !ok || len(long.Rows) == 0 {
+		t.Fatalf("no long ledger: %+v", long)
+	}
+	for i := range long.Rows {
+		long.Rows[i].InputTokens = &raw
+	}
+	lb, _ := json.Marshal(long)
+	os.WriteFile(LongPath(cache), lb, 0o600)
+	check := func(label string, at time.Time) {
+		t.Helper()
+		long, _ := LoadLong(cache)
+		v := view(t, cache, at)
+		v.Long = long
+		for name, rows := range map[string][]Daily{"long ledger": long.Rows, "exported daily": v.DailyLong()} {
+			if len(rows) != 1 || *rows[0].InputTokens != 10 || zcodeTotal(rows[0].TokenKinds, rows[0].ObservedOutputTokens) != 1050 {
+				t.Fatalf("%s: %s: %+v", label, name, rows)
+			}
+		}
+	}
+	ObserveZCode(cache, home, Ingest{}, now.Add(time.Hour))
+	check("replay", now.Add(time.Hour))
+	ObserveZCode(cache, home, Ingest{}, now.Add(2*time.Hour))
+	check("repeat", now.Add(2*time.Hour))
+}
+
+// macrevb-1561-2: a completed import recorded as /1 is owed once on launch, not when the grant was
+// withdrawn or the history removed, and not after its replacement.
+func TestZCodeImportRecordedBeforeTheSplitIsOwedOnLaunch(t *testing.T) {
+	f := newFixture(t)
+	home := t.TempDir()
+	db := sqliteDB(t, ZCodeDB(home), zcodeSchema)
+	exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+		VALUES ('a', 's', 't', 'glm-5.4', ?, ?, 1000, 50, 990)`, ms(t0.Add(-48*time.Hour)), ms(t0.Add(-48*time.Hour+time.Second)))
+	seedPerf(t, f.cache, t0)
+	adm := admitted(consent.ScopeZaiLocalHistory)
+	if err := MarkAutoRequested(f.cache, f.now); err != nil {
+		t.Fatal(err)
+	}
+	imp := func() {
+		t.Helper()
+		if _, err := Import(context.Background(), f.cache, ImportOptions{Days: 30, ZCode: &ImportRoot{Dir: ZCodeDB(home)}, Now: f.now, Admission: adm}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imp()
+	if got := OwedSources(f.cache, *adm); len(got) != 0 {
+		t.Fatalf("current import owed: %v", got)
+	}
+	led, _ := LoadImported(f.cache)
+	raw := int64(1000)
+	for i := range led.Rows {
+		led.Rows[i].Parser, led.Rows[i].InputTokens = parserZCodeV1, &raw
+	}
+	writeImported(f.cache, led)
+	if got := OwedSources(f.cache, *adm); len(got) != 1 || got[0] != "zcode" {
+		t.Fatalf("pre-split import not owed: %v", got)
+	}
+	if got := OwedSources(f.cache, *admitted()); len(got) != 0 {
+		t.Fatalf("owed without a grant: %v", got)
+	}
+	imp()
+	if got := OwedSources(f.cache, *adm); len(got) != 0 {
+		t.Fatalf("still owed after the replacement: %v", got)
+	}
+	led, _ = LoadImported(f.cache)
+	if len(led.Rows) != 1 || led.Rows[0].Parser != ParserZCode || *led.Rows[0].InputTokens != 10 {
+		t.Fatalf("%+v", led.Rows)
+	}
+	// Removed history stays removed.
+	for i := range led.Rows {
+		led.Rows[i].Parser = parserZCodeV1
+	}
+	writeImported(f.cache, led)
+	if err := RemoveImportedUnder(f.cache, *adm); err != nil {
+		t.Fatal(err)
+	}
+	if got := OwedSources(f.cache, *adm); len(got) != 0 {
+		t.Fatalf("owed after removal: %v", got)
+	}
+}

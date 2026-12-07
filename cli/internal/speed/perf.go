@@ -53,6 +53,7 @@ type PerfLedger struct {
 	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
+	replaced     map[string]bool                                        // while observing: sources whose saved rows were replaced by a re-read (the long ledger follows)
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
 }
 
@@ -232,7 +233,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
 	}
-	return observeLong(cache, now, l.Since, roll)
+	return observeLong(cache, now, l.Since, roll, l.replaced)
 }
 
 func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) bool {

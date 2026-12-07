@@ -7,6 +7,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localday"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"time"
 )
@@ -60,7 +61,7 @@ func LoadLong(cache string) (l LongLedger, ok bool) {
 
 // observeLong rolls perf.json's rows (roll, taken before perf.json pruned them) into the ledger.
 // The caller holds perf.flock and has just written perf.json, whose since is perfSince.
-func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
+func observeLong(cache string, now, perfSince time.Time, roll []Daily, replaced ...map[string]bool) error {
 	l, ok := LoadLong(cache)
 	if !ok {
 		return nil // not ours to overwrite
@@ -73,7 +74,11 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 			l.Since = start
 		}
 	}
-	changed := l.merge(roll)
+	changed := false
+	for _, m := range replaced {
+		changed = l.replace(roll, m) || changed
+	}
+	changed = l.merge(roll) || changed
 	b, dropped := l.prune(now)
 	if !created && !changed && !dropped {
 		return nil
@@ -84,6 +89,26 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 // from: the first local day the ledger covers, before the LongDays window is applied.
 func (l *LongLedger) from() string {
 	return max(day(l.Since), l.TrimmedFrom)
+}
+
+// replace: the days a re-read of these sources rebuilt take the re-read figures, not the larger of the
+// old and the new (the old ones counted too much).
+func (l *LongLedger) replace(roll []Daily, sources map[string]bool) bool {
+	changed := false
+	for _, r := range roll {
+		if !sources[r.Source] || r.Day < l.from() {
+			continue
+		}
+		for i := range l.Rows {
+			if x := l.Rows[i]; x.Day == r.Day && x.Source == r.Source && x.Model == r.Model {
+				if !reflect.DeepEqual(x, r) {
+					l.Rows[i], changed = r, true
+				}
+				break
+			}
+		}
+	}
+	return changed
 }
 
 func (l *LongLedger) merge(roll []Daily) bool {

@@ -194,6 +194,10 @@ func (l *PerfLedger) replaceZCodeV1(path string, now time.Time, read func(now ti
 		}
 		return false
 	}
+	if l.replaced == nil {
+		l.replaced = map[string]bool{}
+	}
+	l.replaced["zcode"] = true
 	return true
 }
 
