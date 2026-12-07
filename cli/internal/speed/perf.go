@@ -228,7 +228,12 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
-		return nil // nothing fits under the load limit: keep the old file rather than write one the loader would refuse
+		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
+		// A re-read that replaced saved rows still reaches the long ledger, which is not bound by that limit.
+		if len(l.replaced) > 0 {
+			return observeLong(cache, now, l.Since, roll, l.replaced)
+		}
+		return nil
 	}
 	if err := write(PerfPath(cache), b); err != nil {
 		return err

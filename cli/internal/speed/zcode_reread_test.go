@@ -4,6 +4,7 @@ package speed
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -324,5 +325,42 @@ func TestZCodeImportRecordedBeforeTheSplitIsOwedOnLaunch(t *testing.T) {
 	}
 	if got := OwedSources(f.cache, *adm); len(got) != 0 {
 		t.Fatalf("owed after removal: %v", got)
+	}
+}
+
+// The replacement reaches the long ledger even when perf.json cannot be rewritten (its cursors alone
+// are over the file limit, so prune gives up and the old file stays): the long ledger is not left
+// with the doubled input.
+func TestZCodeLongDailyIsReplacedWhenPerfCannotBeWritten(t *testing.T) {
+	utc(t)
+	cache, home := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	db := sqliteDB(t, ZCodeDB(home), `CREATE TABLE model_usage (id TEXT,session_id TEXT,model_id TEXT,started_at INTEGER,completed_at INTEGER,output_tokens INTEGER,input_tokens INTEGER,cache_read_input_tokens INTEGER,cache_creation_input_tokens INTEGER);`)
+	exec(t, db, `INSERT INTO model_usage VALUES ('a','s','glm-5.4',?,?,?,?,?,?)`, ms(t0), ms(t0.Add(time.Second)), 50, 1000, 990, 0)
+	now := t0.Add(10 * time.Second)
+	if err := ObserveZCode(cache, home, Ingest{}, now); err != nil {
+		t.Fatal(err)
+	}
+	raw := int64(1000)
+	l, _ := LoadPerf(cache)
+	l.Rows[0].Parser, l.Rows[0].InputTokens = parserZCodeV1, &raw
+	l.Files = map[string]Cursor{}
+	for i := 0; i < 40000; i++ {
+		l.Files[fmt.Sprintf("%064d", i)] = Cursor{Seen: "2999-01-01"}
+	}
+	b, _ := json.Marshal(l)
+	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long, _ := LoadLong(cache)
+	for i := range long.Rows {
+		long.Rows[i].InputTokens = &raw
+	}
+	lb, _ := json.Marshal(long)
+	os.WriteFile(LongPath(cache), lb, 0o600)
+	ObserveZCode(cache, home, Ingest{}, now.Add(time.Hour))
+	long, _ = LoadLong(cache)
+	if len(long.Rows) != 1 || *long.Rows[0].InputTokens != 10 {
+		t.Fatalf("long ledger: %+v", long.Rows)
 	}
 }
