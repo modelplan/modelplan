@@ -141,3 +141,90 @@ func TestZCodeImportedHistoryFromBeforeTheSplitIsImportedAgain(t *testing.T) {
 		t.Fatalf("%+v", led.Rows)
 	}
 }
+
+// b10-owner-112 round 1: saved /1 usage is dropped only once the replacement was read. An unreadable
+// or missing database keeps it, and a later healthy scan replaces it once.
+func TestZCodeSavedHistorySurvivesAnUnreadableDatabase(t *testing.T) {
+	utc(t)
+	cache, home := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	db := sqliteDB(t, ZCodeDB(home), `CREATE TABLE model_usage (id TEXT,session_id TEXT,model_id TEXT,started_at INTEGER,completed_at INTEGER,output_tokens INTEGER,input_tokens INTEGER,cache_read_input_tokens INTEGER,cache_creation_input_tokens INTEGER);`)
+	exec(t, db, `INSERT INTO model_usage VALUES ('a','s','glm-5.4',?,?,?,?,?,?)`, ms(t0), ms(t0.Add(time.Second)), 50, 1000, 990, 0)
+	now := t0.Add(10 * time.Second)
+	if err := ObserveZCode(cache, home, Ingest{}, now); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	l, _ := LoadPerf(cache)
+	raw := int64(1000)
+	l.Rows[0].Parser, l.Rows[0].InputTokens = parserZCodeV1, &raw
+	b, _ := json.Marshal(l)
+	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(ZCodeDB(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := func(label string) {
+		t.Helper()
+		rows := view(t, cache, now).Ledger.Rows
+		if len(rows) != 1 || rows[0].Parser != parserZCodeV1 || rows[0].ObservedRequests != 1 {
+			t.Fatalf("%s: saved usage lost: %+v", label, rows)
+		}
+	}
+	if err := os.WriteFile(ZCodeDB(home), []byte("this is not a database, padded to look like one......................................................"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ObserveZCode(cache, home, Ingest{}, now.Add(time.Hour))
+	kept("unreadable")
+	os.Remove(ZCodeDB(home))
+	ObserveZCode(cache, home, Ingest{}, now.Add(2*time.Hour))
+	kept("missing")
+	if err := os.WriteFile(ZCodeDB(home), good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ObserveZCode(cache, home, Ingest{}, now.Add(3*time.Hour))
+	ObserveZCode(cache, home, Ingest{}, now.Add(4*time.Hour))
+	rows := view(t, cache, now).Ledger.Rows
+	if len(rows) != 1 || rows[0].Parser != ParserZCode || *rows[0].InputTokens != 10 || rows[0].ObservedRequests != 1 {
+		t.Fatalf("after the retry: %+v", rows)
+	}
+}
+
+func TestZCodeImportedHistorySurvivesAMissingDatabase(t *testing.T) {
+	f := newFixture(t)
+	home := t.TempDir()
+	db := sqliteDB(t, ZCodeDB(home), zcodeSchema)
+	exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+		VALUES ('a', 's', 't', 'glm-5.4', ?, ?, 1000, 50, 990)`, ms(t0.Add(-48*time.Hour)), ms(t0.Add(-48*time.Hour+time.Second)))
+	db.Close()
+	seedPerf(t, f.cache, t0)
+	adm := admitted(consent.ScopeZaiLocalHistory)
+	imp := func() {
+		t.Helper()
+		if _, err := Import(context.Background(), f.cache, ImportOptions{Days: 30, ZCode: &ImportRoot{Dir: ZCodeDB(home)}, Now: f.now, Admission: adm}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imp()
+	led, _ := LoadImported(f.cache)
+	raw := int64(1000)
+	for i := range led.Rows {
+		led.Rows[i].Parser, led.Rows[i].InputTokens = parserZCodeV1, &raw
+	}
+	if err := writeImported(f.cache, led); err != nil {
+		t.Fatal(err)
+	}
+	good, _ := os.ReadFile(ZCodeDB(home))
+	os.Remove(ZCodeDB(home))
+	imp()
+	if led, _ = LoadImported(f.cache); len(led.Rows) != 1 || led.Rows[0].Parser != parserZCodeV1 {
+		t.Fatalf("saved import lost: %+v", led.Rows)
+	}
+	os.WriteFile(ZCodeDB(home), good, 0o600)
+	imp()
+	if led, _ = LoadImported(f.cache); len(led.Rows) != 1 || led.Rows[0].Parser != ParserZCode || *led.Rows[0].InputTokens != 10 {
+		t.Fatalf("after the retry: %+v", led.Rows)
+	}
+}

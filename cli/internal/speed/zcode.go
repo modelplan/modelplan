@@ -117,51 +117,83 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.resetZCodeV1(path)
+		scan := func(at time.Time) bool {
+			return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, at, readZCode)
+		}
+		migrated := l.replaceZCodeV1(path, now, scan)
 		migrated = l.reattributeDB(path, "zcode", zcodeSessions) || migrated
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
+		return scan(now) || migrated
 	})
 }
 
-// resetZCodeV1 drops what an earlier build recorded from the database with the cache counted twice
-// (live rows, sessions, hourly sums, live records) and the read position, so the next scan reads the
-// database again from the start, as the first read did: only requests since the ledger began count.
-func (l *PerfLedger) resetZCodeV1(path string) bool {
+// replaceZCodeV1 reads the database again for what an earlier build recorded with the cache counted
+// twice (live rows, sessions, hourly sums, live records, the read position). The saved /1 data is set
+// aside and the database read from the start, as the first read did (only requests since the ledger
+// began count). Only when every batch was read does the replacement stand; a missing, unreadable or
+// locked database, or a failed batch, puts the saved data back untouched, to be tried again later.
+func (l *PerfLedger) replaceZCodeV1(path string, now time.Time, read func(now time.Time) bool) bool {
 	old := false
-	rows := l.Rows[:0]
 	for _, r := range l.Rows {
 		if r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
 			old = true
-			continue
+			break
 		}
-		rows = append(rows, r)
 	}
 	if !old {
 		return false
 	}
-	l.Rows = rows
-	sessions := l.Sessions[:0]
-	for _, s := range l.Sessions {
+	rows, sessions, hourly, live, stores := l.Rows, l.Sessions, l.Hourly, l.Live, l.Stores
+	key := "zcode:" + fileKey(path)
+	saved, had := stores[key]
+	// Fresh slices and map: the saved ones are never written to while the replacement is built.
+	l.Rows, l.Sessions, l.Hourly, l.Live = nil, nil, nil, nil
+	for _, r := range rows {
+		if !(r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1) {
+			l.Rows = append(l.Rows, r)
+		}
+	}
+	for _, s := range sessions {
 		if s.Source != "zcode" {
-			sessions = append(sessions, s)
+			l.Sessions = append(l.Sessions, s)
 		}
 	}
-	l.Sessions = sessions
-	hourly := l.Hourly[:0]
-	for _, h := range l.Hourly {
+	for _, h := range hourly {
 		if h.Source != "zcode" {
-			hourly = append(hourly, h)
+			l.Hourly = append(l.Hourly, h)
 		}
 	}
-	l.Hourly = hourly
-	live := l.Live[:0]
-	for _, r := range l.Live {
+	for _, r := range live {
 		if r.Source != "zcode" {
-			live = append(live, r)
+			l.Live = append(l.Live, r)
 		}
 	}
-	l.Live = live
-	delete(l.Stores, "zcode:"+fileKey(path))
+	l.Stores = map[string]DBCursor{}
+	for k, v := range stores {
+		if k != key {
+			l.Stores[k] = v
+		}
+	}
+	ok := true
+	for i := 0; ok; i++ {
+		if i > 10000 {
+			ok = false
+			break
+		}
+		// Each batch is a scan a gate apart, as separate runs would be.
+		ok = read(now.Add(time.Duration(i) * dbEvery))
+		if c, found := l.Stores[key]; !found || !ok {
+			ok = false
+		} else if !c.More {
+			break
+		}
+	}
+	if !ok {
+		l.Rows, l.Sessions, l.Hourly, l.Live, l.Stores = rows, sessions, hourly, live, stores
+		if had {
+			l.Stores[key] = saved
+		}
+		return false
+	}
 	return true
 }
 
