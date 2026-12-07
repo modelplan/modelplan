@@ -44,6 +44,9 @@ type Cycle struct {
 	HitLimit bool      `json:"hitLimit,omitempty"`
 	// Spent: the points of each rise, attributed to the configuration of the reading that saw it.
 	Spent []Share `json:"spent,omitempty"`
+	// Feeds: the provenance of the readings written into this cycle (quota.Window.Provenance), so a
+	// scoped Forget finds what that scope produced (AUD-01). Empty: written before it was kept.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 // Share is the points one configuration spent in a cycle.
@@ -128,13 +131,15 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, Cycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
-			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100})
+			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	// An older reading (another thread's) or a meter that did not move adds nothing.
 	if !w.ObservedAt.After(c.LastAt) || used <= c.LastUsed {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	c.spend(config(a), used-c.LastUsed)
 	c.LastAt, c.LastUsed = w.ObservedAt.UTC().Truncate(time.Second), used
 	c.HitLimit = c.HitLimit || used >= 100
@@ -151,6 +156,20 @@ func (l *Ledger) find(a *quota.Account, w quota.Window) *Cycle {
 		}
 	}
 	return nil
+}
+
+// addFeed records one more reading's provenance. A cycle begun before provenance was kept stays
+// marked unknown, since its earlier readings cannot be told apart.
+func addFeed(feeds []string, feed string) []string {
+	if len(feeds) == 0 {
+		feeds = []string{quota.ProvenanceUnknown}
+	}
+	for _, f := range feeds {
+		if f == feed {
+			return feeds
+		}
+	}
+	return append(feeds, feed)
 }
 
 func config(a *quota.Account) Share {
