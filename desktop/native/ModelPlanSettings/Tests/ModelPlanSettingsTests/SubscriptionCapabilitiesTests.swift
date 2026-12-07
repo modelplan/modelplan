@@ -131,6 +131,17 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重试额度")
     }
 
+    /// Main train red after #1462: an old reading whose cause only the row table knows (http_401) kept no cause in its line.
+    func testOldReadingKeepsACauseThatOnlyTheRowTableKnows() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .stale, causeCode: "http_401")
+        let tool = FirstRunTool(tool: "codex", scopes: [], routes: [], block: nil, promptsKeychain: false)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let line = model.added[0].capability?.line?.english ?? ""
+        XCTAssertTrue(line.hasPrefix("Quota: reading is old"), line)
+        XCTAssertTrue(line.contains("The sign-in was rejected"), line)
+    }
+
     func testCalmRowKeepsItsOwnFixAndNoSecondLine() {
         let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [], facts: [:],
