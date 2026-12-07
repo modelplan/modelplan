@@ -129,7 +129,7 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 			}
 			projected := ProjectResetEventLinks(base, len(sourceEnabled) > 2 && sourceEnabled[2])
 			if !(len(sourceEnabled) > 5 && sourceEnabled[5]) {
-				projected = withoutFallbackEvents(projected)
+				projected = WithoutFallbackEvents(projected)
 			}
 			result.ResetEvents = &projected
 		}
@@ -137,9 +137,9 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	return result
 }
 
-// withoutFallbackEvents drops AIhot-reported events for a client that did not declare
+// WithoutFallbackEvents drops AIhot-reported events for a client that did not declare
 // resetEventFallbackV1; they are never sent as publication events.
-func withoutFallbackEvents(events []rows.ResetEvent) []rows.ResetEvent {
+func WithoutFallbackEvents(events []rows.ResetEvent) []rows.ResetEvent {
 	out := make([]rows.ResetEvent, 0, len(events))
 	for _, e := range events {
 		if e.Source.Kind != "aihot-fallback" {
