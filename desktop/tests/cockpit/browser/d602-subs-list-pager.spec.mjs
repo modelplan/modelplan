@@ -80,3 +80,38 @@ test('D602 Chinese label',async({page})=>{
  await open(page,fixture(12),'zh-CN');
  await expect(key(page)).toHaveAttribute('aria-label','订阅页：1–8 | 9–12：1–8');
 });
+
+// D606: 8 rows a page in both languages; more subscriptions add pages. Up to three segments fit the key; four or more pages use the compact "‹ 2/4 ›" form.
+const fits=page=>key(page).evaluate(k=>{const l=k.querySelector('.ok-l'),kb=k.getBoundingClientRect(),lb=l.getBoundingClientRect();return {fit:l.scrollWidth<=l.clientWidth+1&&lb.left>=kb.left-1&&lb.right<=kb.right+1&&k.scrollWidth<=k.clientWidth+1,w:kb.width};});
+for(const locale of ['en','zh-CN'])for(const zoom of [1,1.5])test(`D606 20 subscriptions (${locale}, zoom ${zoom}): three segments 1–8 | 9–16 | 17–20 fit the key, pages switch, alert colour on page 3`,async({page})=>{
+ await open(page,fixture(20,19),locale);
+ if(zoom!==1){await page.setViewportSize({width:Math.ceil(636*zoom),height:Math.ceil(890*zoom)});await page.evaluate(z=>{document.documentElement.style.zoom=String(z);},zoom);}
+ const k=key(page);await expect(k.locator('[data-choice]')).toHaveText(['1–8','9–16','17–20']);
+ expect((await fits(page)).fit).toBe(true);
+ await expect(rows(page)).toHaveCount(8);
+ await k.locator('[data-choice="1"]').click();await expect(rows(page)).toHaveCount(8);await expect(k.locator('b.on')).toHaveText('9–16');
+ await k.locator('[data-choice="2"]').click();await expect(rows(page)).toHaveCount(4);await expect(k.locator('b.on')).toHaveText('17–20');
+ await expect(k.locator('[data-choice="2"]')).toHaveClass(/\balert\b/);
+ await expect(k.locator('.alert')).toHaveCount(1);
+ const red=await k.locator('[data-choice="2"]').evaluate(e=>getComputedStyle(e).color.match(/\d+/g).map(Number));expect(red[0]).toBeGreaterThan(180);expect(red[1]).toBeLessThan(120);
+ await expect(k).toHaveAttribute('aria-label',/17–20 \(.+\)/);
+});
+for(const locale of ['en','zh-CN'])for(const zoom of [1,1.5])test(`D606 33 subscriptions (${locale}, zoom ${zoom}): the compact form "‹ 2/5 ›" fits, halves and Enter page, the label lists every range`,async({page})=>{
+ await open(page,fixture(33,33),locale);
+ if(zoom!==1){await page.setViewportSize({width:Math.ceil(636*zoom),height:Math.ceil(890*zoom)});await page.evaluate(z=>{document.documentElement.style.zoom=String(z);},zoom);}
+ const k=key(page);await expect(k.locator('.ok-l b')).toHaveText(['‹','1/5','›']);
+ expect((await fits(page)).fit).toBe(true);await expect(rows(page)).toHaveCount(8);
+ const ranges=locale==='en'?'1–8 | 9–16 | 17–24 | 25–32 | 33 (alert)':'1–8 | 9–16 | 17–24 | 25–32 | 33 (有提醒)';
+ await expect(k).toHaveAttribute('aria-label',locale==='en'?`Subscription pages: ${ranges}: 1–8`:`订阅页：${ranges}：1–8`);
+ const box=await k.boundingBox();
+ await page.mouse.click(box.x+box.width*0.9,box.y+box.height/2);await expect(k.locator('b.on')).toHaveText('2/5');
+ await page.mouse.click(box.x+box.width*0.1,box.y+box.height/2);await expect(k.locator('b.on')).toHaveText('1/5');
+ await page.mouse.click(box.x+box.width*0.1,box.y+box.height/2);await expect(k.locator('b.on')).toHaveText('5/5');
+ await expect(rows(page)).toHaveCount(1);await expect(k.locator('b.on')).toHaveClass(/\balert\b/);
+ await k.focus();await page.keyboard.press('Enter');await expect(k.locator('b.on')).toHaveText('1/5');
+ await page.keyboard.press('Enter');await expect(k.locator('b.on')).toHaveText('2/5');
+});
+test('D606 24 subscriptions is still three segments; 25 switch to the compact form',async({page})=>{
+ await open(page,fixture(24));await expect(key(page).locator('[data-choice]')).toHaveText(['1–8','9–16','17–24']);
+ await open(page,fixture(25));await expect(key(page).locator('.ok-l b')).toHaveText(['‹','1/4','›']);
+});

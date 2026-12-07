@@ -243,6 +243,7 @@ export const subjectOf = (d, ui) => (ui.scope && accountOf(d, ui.scope)) || (d.a
 // numbers are the subscriptions' key numbers (the engine strip badges), and a page holding a subscription with a caution alert shows its numbers red.
 // Everything fitting leaves the key empty (D536). The page is clamped here so a shrinking list never leaves a blank page.
 export const SUB_PAGE = 8;
+export const SUB_SEGMENTS = 3; // D606: the key fits three range segments at 8 per page; more pages use the compact form
 const QUIET = new Set(['stale', 'error', 'error-lastgood']); // readings without a status colour, as in the engine table
 export function subPages(d, ui) {
   const list = d.accounts, count = Math.max(1, Math.ceil(list.length / SUB_PAGE)), page = Math.min(Math.max(ui.subPage | 0, 0), count - 1);
@@ -255,7 +256,14 @@ export function subPages(d, ui) {
 function subPageKey(d, ui) {
   if (d.accounts.length <= SUB_PAGE) return null;
   const {page, pages} = subPages(d, ui);
-  return {id: 'subpage', aria: t('mfd.subPagesAria', {pages: pages.map(p => p.label + (p.alert ? ` (${t('mfd.subPageAlert')})` : '')).join(' | '), cur: pages[page].label}),
+  const aria = t('mfd.subPagesAria', {pages: pages.map(p => p.label + (p.alert ? ` (${t('mfd.subPageAlert')})` : '')).join(' | '), cur: pages[page].label});
+  // D606: up to three segments fit the key; four or more pages use "‹ 2/4 ›" inside the same key (a half click or Enter turns the page). The
+  // current number and the arrows go red when that page, or the page the arrow leads to, holds an alert.
+  if (pages.length > SUB_SEGMENTS) {
+    const n = pages.length, prev = (page + n - 1) % n, next = (page + 1) % n;
+    return {id: 'subpage', aria, enter: next, items: [{value: prev, text: '‹', on: false, alert: pages[prev].alert}, {value: page, text: `${page + 1}/${n}`, on: true, alert: pages[page].alert}, {value: next, text: '›', on: false, alert: pages[next].alert}]};
+  }
+  return {id: 'subpage', aria,
     items: pages.map(p => ({value: p.page, text: p.label, on: p.page === page, alert: p.alert}))};
 }
 

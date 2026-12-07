@@ -32,6 +32,9 @@
 .ok-l b{position:relative;font-weight:500;color:var(--ink-key);white-space:nowrap}
 .ok-l b.on{color:var(--silk-hi)}
 .ok-l b.alert,.ok-l b.on.alert{color:var(--st-crit-text)}
+/* D606: the compact page key "‹ 2/4 ›": the arrows each take half the key, so a half click needs no coordinates; the middle (no choice of its own) and Enter go to the next page */
+.ok.compact{padding-left:0;padding-right:0}.ok.compact .ok-l{width:100%;height:100%;align-self:stretch}
+.ok.compact .ok-l b{display:flex;align-items:center;justify-content:center;align-self:stretch;flex:1 1 0}.ok.compact .ok-l b.on{flex:0 0 auto;padding:0 4px}
 .ok-l b.on::after{content:"";position:absolute;left:20%;right:20%;bottom:-4px;height:2px;border-radius:1px;background:var(--key-led-on);box-shadow:var(--key-led-glow)}
 .ok-sep{flex:none;width:1px;height:9px;margin:0 7px;background:var(--silk-dim);opacity:.55}
 .ok:hover,.ok:focus-visible{box-shadow:var(--raised),0 0 0 1px color-mix(in srgb,var(--silk-hi) 45%,transparent)}
