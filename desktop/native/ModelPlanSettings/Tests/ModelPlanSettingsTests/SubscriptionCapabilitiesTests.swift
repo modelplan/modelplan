@@ -40,7 +40,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(s.cells[0].word.chinese, "需要授权")
         XCTAssertEqual(s.line?.chinese, "额度需要授权")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.allowReading)
-        XCTAssertEqual(s.fix?.target, .openSettings)
+        XCTAssertEqual(s.fix?.target, .allowKeychain, "a GLM row grants the saved-login scope on click (b8-owner-36), not a trip to Settings")
         let keychain = status("claude", scopes: [], code: "keychain_unset")
         XCTAssertEqual(keychain.fix?.action, SubscriptionCapabilities.allowKeychain)
         XCTAssertEqual(keychain.fix?.target, .allowKeychain)
