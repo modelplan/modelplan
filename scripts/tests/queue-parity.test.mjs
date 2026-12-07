@@ -16,7 +16,29 @@ import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // "workflow-file:job" -> why it may run on a push to main and not in the queue. Keep this list short.
+const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
+  "train.yml:plan": TRAIN_WHY,
+  "train.yml:native": TRAIN_WHY,
+  "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:u11-native": TRAIN_WHY,
+  "train.yml:perf": TRAIN_WHY,
+  "train.yml:transport": TRAIN_WHY,
+  "train.yml:sequences": TRAIN_WHY,
+  "train.yml:hosted-ci": TRAIN_WHY,
+  "train.yml:hosted-desktop": TRAIN_WHY,
+  "train.yml:hosted-dock-host-port": TRAIN_WHY,
+  "train.yml:hosted-macos-distribution": TRAIN_WHY,
+  "train.yml:hosted-official-dock": TRAIN_WHY,
+  "train.yml:hosted-repo-checks": TRAIN_WHY,
+  "train.yml:hosted-u10-candidate": TRAIN_WHY,
+  "train.yml:hosted-u11-native": TRAIN_WHY,
+  "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
+  "train.yml:hosted-u14-macos": TRAIN_WHY,
+  "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
+  "train.yml:hosted-u7-credential-agent": TRAIN_WHY,
+  "train.yml:hosted-u7-helper-producer": TRAIN_WHY,
+  "train.yml:hosted-verification-pointer-helper": TRAIN_WHY,
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
