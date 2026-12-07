@@ -9,8 +9,8 @@ import ModelPlanWire
 /// Owner reports on internal build 2 (G3-153..155), through the first-run page and its Done grant.
 ///  - A tool is ticked by default only if it can be read: a definitive "nothing to read" answer is unticked,
 ///    a transient failure stays ticked with its retry, and a choice the user made always stands.
-///  - ZCode's QR-code sign-in (D369) is a choosable opt-in, off by default, never allowed by the tool's own tick,
-///    and never described as unsupported.
+///  - ZCode's QR-code sign-in (D369) is a choosable opt-in, off by default, never allowed by the tool's own tick
+///    (b8-owner-37: unless the engine says the sign-in is the route it waits on), and never described as unsupported.
 @MainActor final class G3153FirstRunDefaultsTests: XCTestCase {
     private typealias Path = (scope: String, tool: String, route: String, state: String, detected: Bool, defaultCheck: Bool)
     private let zcodeLogin = "zai.account_usage.saved_login"
@@ -154,8 +154,11 @@ import ModelPlanWire
         entry.controller.setRowForTesting("zai", state: .needsConsent, code: "consent_required")
         let root = try XCTUnwrap(page.window?.contentView)
         let optIn = try XCTUnwrap(findButton(root, "scope.firstRun.optin.zai"))
-        XCTAssertEqual(optIn.state, .off)
+        // b8-owner-37: the engine says the sign-in is the route it waits on, so the box follows the tool's tick.
+        XCTAssertEqual(optIn.state, .on)
         XCTAssertTrue([SettingsScopeConsentView.zcodeOptInTitle.english, SettingsScopeConsentView.zcodeOptInTitle.chinese].contains(optIn.title))
+        entry.controller.chooseFirstRunOptIn(zcodeLogin, chosen: false)
+        XCTAssertEqual(try XCTUnwrap(findButton(try XCTUnwrap(page.window?.contentView), "scope.firstRun.optin.zai")).state, .off, "the user can still untick it")
         XCTAssertTrue(SettingsScopeConsentView.zcodeOptInTitle.chinese.contains("检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）"))
         entry.controller.chooseFirstRunOptIn(zcodeLogin, chosen: true)
         let ticked = try XCTUnwrap(findButton(try XCTUnwrap(page.window?.contentView), "scope.firstRun.optin.zai"))
