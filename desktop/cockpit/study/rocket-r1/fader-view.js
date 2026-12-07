@@ -8,6 +8,7 @@ import {shortLabel} from './short-label.js';
 import {t} from './i18n.js';
 import {tokShort, approxCost} from './mfd-pages/fmt.js';
 import {configShare} from './mfd-pages/views.js';
+import {shareLabel} from './mfd-pages/share.js';
 import './strings/faders.js';
 
 export const LADDER = ['Low', 'Med', 'High', 'XHigh', 'Max'];
@@ -138,7 +139,6 @@ export function effortLine(cur, rec) {
 // G3-145: the large slot is 52 px wide, so a small cost has a short form: "<$0.01" under a cent, two decimals under a dollar
 // ("≈$0.004" and "≈$0.012" are seven characters and clipped). The accessible text keeps the full estimate (bigFull).
 const cardCost = v => v < 0.01 ? '<$0.01' : v < 1 ? `≈$${v.toFixed(2)}` : approxCost(v);
-const pctOf = share => Math.max(share > 0 ? 1 : 0, Math.round(share * 100));
 /** The card's lines as plain text (V1-FINAL §7 table), the source for both the view and the 9-character check.
  * state: normal | unused | norecord | try. big: the large slot. bar: share 0..1 or null. use: [tokens, share %] or null.
  * eff: {cur, rec, note}: the small last line (note replaces it: 档位未报告 / 试算中). */
@@ -180,13 +180,15 @@ export function card(c, f = {}) {
     const priced = typeof use.cost === 'number' && Number.isFinite(use.cost) && use.cost > 0;
     // D464 (owner 11-26, as the band's range row): tokens are the big figure; ≈cost moves to the small line with the share.
     lines.bigFull = tokShort(use.tokens); lines.big = clip(lines.bigFull); lines.bigKind = 'tokens';
-    const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = pctOf(use.share) + '%';
+    const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = shareLabel(use.share);
     // D405: the first part is set larger than the share, so the share stays on the line only while both fit the 52 px slot
     // (seven characters together); otherwise the bar alone shows it, and the accessible name keeps it.
     // Without a public price the small line keeps the tokens with the share, as before.
     const first = priced ? cost : tok;
     lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [priced ? approxCost(use.cost) : tok, pct];
-    lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [clip(first)];
+    // b8-owner-78: the share is never dropped for the cost: a cost that is too long loses its "≈" first ("$185 45%"), then is clipped.
+    const short = first.replace(/^≈/, '');
+    lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [...short].length + [...pct].length <= USE_FIT ? [short, pct] : [clip(first)];
   } else if (f.live || f.recorded) {
     lines.state = 'norecord'; lines.big = t('fad.cardNoRecord'); lines.bigKind = 'note';
   } else {
