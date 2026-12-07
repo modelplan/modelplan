@@ -467,6 +467,21 @@ public struct FirstRunReading: Sendable, Equatable {
         for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue) }
         return result
     }
+    /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
+    /// refused (or never answered) is reported as its own part so Settings never calls it "Synced". Allowed scopes add nothing.
+    public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
+        var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
+        for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
+            guard let capability = SubscriptionCapabilities.capability(forScope: scope.scope) else { continue }
+            let tool = scope.tool.lowercased()
+            switch scope.state {
+            case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
+            case .unset: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_required")
+            default: break
+            }
+        }
+        return result
+    }
     /// Not committed: refused before dispatch, not sent, or answered by the engine with an error.
     private static func attempt(after error: Error) -> ScopeConsentAttempt {
         if let error = error as? EngineClientError {

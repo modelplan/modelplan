@@ -977,7 +977,7 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
-            keyEntryAvailable: readerKeys != nil, name: { Self.toolName($0) })
+            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
         mountedKeyEntries = []
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }

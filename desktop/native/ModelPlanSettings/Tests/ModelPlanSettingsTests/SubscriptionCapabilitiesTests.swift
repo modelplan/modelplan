@@ -87,6 +87,39 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.allowReading)
     }
 
+    func testReaderOffRowKeepsOffStatusAndNeverShowsSynced() {
+        let s = SubscriptionCapabilities.status(tool: "claude", toolName: name, scopes: ["claude.local_history", "claude.sessions"], consent: .allowed,
+                                                quotaCode: nil, quotaStale: false, quotaWaiting: false, quotaOff: true, existingFix: nil)
+        XCTAssertEqual(words(s), ["已关闭", "已关闭", "已关闭"])
+        XCTAssertFalse(s.cells.contains { $0.mark == .filled })
+        XCTAssertEqual(s.line?.chinese, "额度读取已关闭")
+        XCTAssertNil(s.fix)
+    }
+
+    func testRetainedRowWithReaderOffThroughTheRowModel() {
+        let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .readerDisabled)
+        let tool = FirstRunTool(tool: "claude", scopes: ["claude.local_history"], routes: [], block: nil, promptsKeychain: false)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["claude"], hiddenIDs: [], tools: [tool], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let capability = model.added[0].capability
+        XCTAssertEqual(capability?.cells[0].word.chinese, "已关闭")
+        XCTAssertEqual(capability?.line?.chinese, "额度读取已关闭")
+        XCTAssertFalse(capability?.cells.contains { $0.mark == .filled } ?? true)
+    }
+
+    func testQuotaAllowedHistoryDeniedShowsHistoryPermissionNotSynced() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+        let tool = FirstRunTool(tool: "codex", scopes: ["codex.runtime_usage", "codex.local_history"], routes: [], block: nil, promptsKeychain: false)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool],
+                                               facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)],
+                                               isReading: { _ in true },
+                                               capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
+        let capability = model.added[0].capability
+        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "— 不提供"])
+        XCTAssertEqual(capability?.cells[1].mark, .hollow)
+        XCTAssertEqual(capability?.line?.chinese, "用量记录需要授权")
+    }
+
     func testRowModelCarriesTheStatusAndTheCapabilityFixReachesTheHost() {
         let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .unavailable, causeCode: "http_5xx")
         let tool = FirstRunTool(tool: "claude", scopes: ["claude.local_history"], routes: [], block: nil, promptsKeychain: false)

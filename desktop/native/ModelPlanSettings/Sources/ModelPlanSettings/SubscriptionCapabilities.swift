@@ -73,11 +73,12 @@ public enum SubscriptionCapabilities {
         return .init("\(minutes / 1440)d ago", "\(minutes / 1440)d 前")
     }
 
-    private enum Kind { case ok(SettingsText), waiting, transient, cannotRead, permission, stale, unprovided, unknown }
+    private enum Kind { case ok(SettingsText), off, waiting, transient, cannotRead, permission, stale, unprovided, unknown }
 
     private static func cell(_ capability: ReaderCapability, _ kind: Kind) -> CapabilityCell {
         switch kind {
         case .ok(let word): return .init(capability: capability, mark: .filled, word: word, isProblem: false)
+        case .off: return .init(capability: capability, mark: .hollow, word: .init("Off", "已关闭"), isProblem: true)
         case .waiting: return .init(capability: capability, mark: .hollow, word: .init("Waiting", "等待读取"), isProblem: false)
         case .transient: return .init(capability: capability, mark: .hollow, word: .init("Unavailable for now", "暂时读不到"), isProblem: true)
         case .cannotRead: return .init(capability: capability, mark: .hollow, word: .init("Can't read", "读不到"), isProblem: true)
@@ -107,13 +108,21 @@ public enum SubscriptionCapabilities {
         }
     }
 
+    /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); nil for other scopes.
+    public static func capability(forScope scope: String) -> ReaderCapability? {
+        if scope.hasSuffix("local_history") { return .history }
+        if scope.contains("session") && !scope.contains("browser") { return .session }
+        return nil
+    }
+
     /// The three cells and the problem line for one added row.
+    /// - quotaOff: the user turned this subscription's reader off; every part says so instead of "Synced".
     /// - quotaCode / quotaStale: the subscription's own cause and its stale flag (the same ones the old status line used);
     /// - existingFix: the shared table's row fix for that cause, kept when the spec does not name a better button;
     /// - extra: facts for usage history or sessions when the host has them (a reader's own state and reading age).
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
-                              existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
+                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -128,7 +137,11 @@ public enum SubscriptionCapabilities {
 
         // Quota
         let canon = quotaCode.map { ReaderCauseTable.canonical($0) }
-        let quotaKind: Kind = quotaCode == nil && !quotaStale
+        let off = quotaOff && quotaCode == nil && !quotaStale
+        if off {
+            note(.quota, state: .init("reading is off", "读取已关闭"), cause: nil, code: "reader_disabled", button: nil)
+        }
+        let quotaKind: Kind = off ? .off : quotaCode == nil && !quotaStale
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
@@ -150,7 +163,7 @@ public enum SubscriptionCapabilities {
                 let hint: SettingsText? = id == "antigravity" ? opensAutomatically : cause
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
-            case .ok, .waiting, .unprovided, .unknown: break
+            case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
@@ -168,6 +181,8 @@ public enum SubscriptionCapabilities {
         // Usage history and sessions
         for capability in [ReaderCapability.history, .session] {
             guard provides(capability, scopes: scopes) else { cells.append(cell(capability, .unprovided)); continue }
+            // A reader that is off reads nothing: no part may claim "Synced" (b8-owner-56 blocker 1).
+            if off { cells.append(cell(capability, .off)); continue }
             if let facts = extra[capability] {
                 let k = kind(code: facts.code, stale: facts.state == .stale)
                 if case .ok = k { cells.append(cell(capability, .ok(facts.ageSeconds.map(age) ?? .init("Synced", "已同步")))) }
