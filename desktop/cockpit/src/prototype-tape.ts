@@ -5,6 +5,7 @@
 // end, where the right end is "● 58 t/s" with the cursor while running and "6m ago" when idle. The strip is "now": it
 // follows the render clock and the minute ticks, never the global time range.
 import {ht} from './host-text.js';
+import {tapeLabel} from './a11y-labels.js';
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
 import {sessionMember,memberColours,NEUTRAL} from './session-binding.js';
@@ -23,10 +24,8 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink){
  function paint(){
   const detail=data?.details,coverage=detail?.sessionCoverage??'unavailable';
   host.dataset.sessionsAvailable=String(!!detail&&coverage==='local-last-seen');
-  const title=ht(locale,'host.lastSeenSessions');
-  const unavailable=coverage==='recording-off'?(ht(locale,'host.sessionRecordingOff')):(ht(locale,'host.sessionDataUnavailable'));
-  host.setAttribute('aria-label',coverage==='local-last-seen'?title:unavailable);
   const sessions=coverage==='local-last-seen'?(detail?.sessions??[]).filter(s=>s.state==='running'||s.state==='idle').slice().sort((a,b)=>Number(b.state==='running')-Number(a.state==='running')):[];
+  host.setAttribute('aria-label',tapeLabel(k=>ht(locale,k),coverage,sessions.length));
   // D467 / master §6.1: with nothing running the last-seen sessions sit under one header, in ink-3.
   const idleOnly=sessions.length>0&&!sessions.some(s=>s.state==='running'),cap=idleOnly?count-1:count;
   const shown=sessions.length>cap?sessions.slice(0,cap-1):sessions.slice(0,cap),members=data?cockpitMembers(data):[];

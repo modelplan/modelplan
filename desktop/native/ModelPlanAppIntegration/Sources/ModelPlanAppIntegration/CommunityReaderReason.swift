@@ -74,7 +74,7 @@ public struct CommunityReaderDiagnostic: Sendable, Equatable {
         case .unbound: return "订阅归属尚未验证。"
         case .unavailable: return "读数不可用。"
         case .notLoaded: return "个人数据尚未加载。"
-        case .noSubscriptions: return "暂无可确认的订阅读数。"
+        case .noSubscriptions: return "还没有可确认的订阅读数。"
         }
     }
 }

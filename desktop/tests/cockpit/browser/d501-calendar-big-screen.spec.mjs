@@ -82,7 +82,7 @@ test('D501 今天 is the Apple day view with the next 24 hours on its right, fil
  expect(await cal.locator('.ag-now-pill,.ag-w .aw-w,.cal-later span,.ag-w .aw-t').evaluateAll(es=>es.filter(e=>e.scrollWidth>e.clientWidth+1).length)).toBe(0);
  // Pointing at a chip opens its popover, leaving it closes it.
  await cal.locator('.ag-rc').first().hover();
- const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5-hour reset':'5 小时额度重置');
+ const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5h reset':'5小时额度重置');
  expect(inside(await pop.boundingBox(),await cal.boundingBox(),1)).toBe(true);
  await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
 });
@@ -127,8 +127,10 @@ test('D501 30天 is the Apple month view, Sunday first, filling the screen; a cl
  expect(wk).toHaveLength(5);expect(Math.min(...wk)).toBeGreaterThan(24);expect(Math.max(...wk)-Math.min(...wk)).toBeLessThan(1);// the rows share the screen's height
  await expect(cal.locator('.mo-wd').first()).toHaveText(locale==='en'?'Sun':'周日');
  await expect(cal.locator('.mo-day[data-day]')).toHaveCount(30);await expect(cal.locator('.mo-day.today')).toHaveCount(1);
- // The legend of a month has no peak; its marks are dots, dashes and chips.
- await expect(cal.locator('.cal-head .cal-legend i')).toHaveCount(4);
+ // Both sides of a midnight-crossing peak are visible as marks; the legend lists peak, reset, run, official and confirmed.
+ await expect(cal.locator('.cal-head .cal-legend i')).toHaveCount(5);
+ await expect(cal.locator('.mo-day[data-day="0"] .mo-m.peak').first()).toBeVisible();
+ await expect(cal.locator('.mo-day[data-day="24"] .mo-m.peak').first()).toBeVisible();
  await expect(cal.locator('.mo-day[data-day="1"] .mo-m.runout')).toHaveCount(1);await expect(cal.locator('.mo-day[data-day="4"] .mo-m.reserve')).toHaveCount(1);
  await expect(cal.locator('.mo-day[data-day="2"] .mo-m.resetWeek')).toHaveCount(1);
  // Every mark fits its cell, whole.
@@ -174,12 +176,12 @@ test('D501 every visible mark of the 30天 month view opens its own popover on h
  const marks=cal.locator('.mo-m');const n=await marks.count();expect(n).toBeGreaterThan(5);
  const kinds=new Set();
  for(let i=0;i<n;i++){
-  const m=marks.nth(i);kinds.add(await m.evaluate(e=>[...e.classList].find(c=>['resetWeek','resetMonth','runout','reserve','official','credit'].includes(c))));
+  const m=marks.nth(i);kinds.add(await m.evaluate(e=>[...e.classList].find(c=>['peak','resetWeek','resetMonth','runout','reserve','official','credit'].includes(c))));
   await m.hover();const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop.locator('.cp-h')).not.toHaveText('');
   expect(await pop.evaluate(e=>{const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1;})).toBe(true);
   await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
  }
- expect([...kinds].sort()).toEqual(['reserve','resetWeek','runout']);
+ expect([...kinds].sort()).toEqual(['peak','reserve','resetWeek','runout']);
 });
 
 // macrevc-1354-2: the day popover lists a peak that started the evening before, in the week and the month.

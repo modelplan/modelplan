@@ -11,7 +11,7 @@ final class QuotaTests: XCTestCase {
         XCTAssertEqual(rows.tightestOther?.period, .monthly)
         for language in [InstrumentLanguage.chinese, .english] {
             let format = InstrumentFormat(language)
-            XCTAssertEqual(format.rowName(.other), language == .chinese ? "其他" : "Other")
+            XCTAssertEqual(format.rowName(.other), language == .chinese ? "额外" : "Extra")
             XCTAssertEqual(format.period(rows.tightestOther!.period), language == .chinese ? "月" : "mo")
         }
     }
