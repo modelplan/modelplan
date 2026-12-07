@@ -427,7 +427,11 @@ import CryptoKit
             usedRows.insert(rowID)
             let rowView=rowViews[rowID] ?? DockCardRowView();rowViews[rowID]=rowView;place(rowView,in:self)
             rowView.setAccessibilityElement(true);rowView.setAccessibilityRole(.staticText);rowView.setAccessibilityLabel(row.value)
-            let colour=row.tone == .warning || row.tone == .critical ? (style.quota[row.tone] ?? style.ink) : style.ink
+            let colour: NSColor
+            if row.showsNoticeInk { colour = style.notice }
+            else if row.tone == .critical { colour = style.criticalText }
+            else if row.tone == .warning { colour = style.quota[.warning] ?? style.ink }
+            else { colour = style.ink }
             let line=label(rowID+".value",row.value,font:readoutSmall,color:colour,wraps:true);place(line,in:rowView)
             let h=wrapped(line,width:inner);line.frame=CGRect(x:-2,y:0,width:inner+4,height:h)
             for child in rowView.subviews where child !== line{child.removeFromSuperview()}
