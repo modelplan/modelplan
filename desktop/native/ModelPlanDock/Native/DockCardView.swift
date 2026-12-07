@@ -66,9 +66,9 @@ import CryptoKit
     public var readoutFont:NSFont?=nil,readoutSmallFont:NSFont?=nil,readoutSize:CGFloat=11.5,labelLift:CGFloat=0
     /// D519: red text under 18 px (the run-out and used-up second lines) takes `RunOutWording.textRGB`; bars and rings keep `quota[.critical]`.
     public var criticalText:NSColor=NSColor(srgbRed:RunOutWording.textRGB.red,green:RunOutWording.textRGB.green,blue:RunOutWording.textRGB.blue,alpha:1)
-    public var quota:[DockQuotaStatus:NSColor]=[.normal:.controlAccentColor,.warning:.systemOrange,.critical:.systemRed,.unknown:.secondaryLabelColor]
+    public var quota:[DockQuotaStatus:NSColor]=[.normal:UIToken.ok,.warning:UIToken.warn,.critical:UIToken.crit,.unknown:.secondaryLabelColor]
     /// Announced-reset ink (the card's ↺ section title).
-    public var notice:NSColor = .systemBlue
+    public var notice:NSColor = UIToken.info
     /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public init(){}

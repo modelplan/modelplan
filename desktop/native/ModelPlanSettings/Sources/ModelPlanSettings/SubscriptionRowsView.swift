@@ -201,7 +201,7 @@ import AppKit
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
         if let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
-            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention || capability?.hasProblem == true ? .labelColor : .secondaryLabelColor
+            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -231,7 +231,7 @@ import AppKit
         if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
-            field.font = .systemFont(ofSize: 11); field.textColor = .labelColor; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
+            field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -281,7 +281,7 @@ import AppKit
             switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
             if !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
-                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? .systemGreen : (cell.isProblem ? .labelColor : .secondaryLabelColor)
+                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
