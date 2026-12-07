@@ -81,6 +81,9 @@ import ModelPlanDock
     private var value: DockContent?
     private var evaluatedAt: Date?
     var isCurrent: (@MainActor () -> Bool)?
+    /// b8-owner-63: true while the engine reconnects under the same consent (`EngineDockMenuProvider.holdsLastReading`).
+    /// The admitted content then stays as it is, without the currency check that would drop it and blank the widget.
+    var isHeld: (@MainActor () -> Bool)?
     var onStale: (@MainActor () -> Void)?
     var fallbackText: (@MainActor () -> String?)?
     func install(_ value: DockContent, evaluatedAt: Date) {
@@ -103,6 +106,7 @@ import ModelPlanDock
     /// bar title tells this gap apart from an admitted content that has no number.
     func admittedContent(_ context: DockContentContext) -> DockContent? {
         guard let value, let evaluatedAt else { return nil }
+        if isHeld?() == true { return value }
         guard valid(value, evaluatedAt: evaluatedAt, now: context.now) else {
             clear(); onStale?()
             if let replacement = self.value, let at = self.evaluatedAt,
