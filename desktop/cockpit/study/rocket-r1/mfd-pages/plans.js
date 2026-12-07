@@ -7,7 +7,7 @@ import {secondaryLink} from './public-helpers.js';
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
 import {esc, tok, dhm, hm, when, md, bar10, level, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
-import {levelOf, plentyHint} from '../engine-model.js';
+import {levelOf, plentyHint, statusBySub} from '../engine-model.js';
 import {timeLeft} from '../window-time.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
 import {fillColour} from '../colour-mode.js';
@@ -179,8 +179,9 @@ const VG = '<i class="vg" aria-hidden="true"></i>';
 // 专项 under its subscription in the list: the name with its period, the bar, the percentage and the time to the reset.
 const extraRow = (x, ui, colour) => { const lv = lvOf(x.remaining, ui); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour)}<span class="v lv-${lv}">${x.remaining == null ? '--' : x.remaining + '%'}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
 function list(d, ui) {
-  const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 12, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
-  return `<div class="sa-list ${two ? 'two' : ''}">${d.accounts.map(a => {
+  const {page} = subPages(d, ui), shown = d.accounts.slice(page * SUB_PAGE, (page + 1) * SUB_PAGE);
+  const n = shown.length, nx = shown.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 12, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
+  return `<div class="sa-list ${two ? 'two' : ''}">${shown.map(a => {
     const w = tightest(a), r = w?.remaining, lv = lvOf(r, ui), near = a.cards.some(c => (c.expiresAt - ui.now) / 3600e3 <= 48);
     const reserve = [a.cards.length ? `<i class="${near ? 'amber' : ''}">↺${a.cards.length}</i>` : '', a.credits ? `<i class="${a.credits.drawing ? 'lv-low' : ''}">${esc(formatCredits(a.credits.balance,ui.lang))}</i>` : ''].join('');
     const abs = w ? resetMoment(w,ui) : '';
@@ -238,11 +239,31 @@ export function usageBlock(a, ui, d) {
 export const AUTO_EXPAND_BELOW = 3;
 export const subjectOf = (d, ui) => (ui.scope && accountOf(d, ui.scope)) || (d.accounts.length && d.accounts.length < AUTO_EXPAND_BELOW ? d.accounts[0] : null);
 
+// D602 (b8-owner-29, mock B2): the list shows `SUB_PAGE` subscriptions a page. More than that, and the bottom-left key pages them as "1–8 | 9–12": the
+// numbers are the subscriptions' key numbers (the engine strip badges), and a page holding a subscription with a caution alert shows its numbers red.
+// Everything fitting leaves the key empty (D536). The page is clamped here so a shrinking list never leaves a blank page.
+export const SUB_PAGE = 8;
+const QUIET = new Set(['stale', 'error', 'error-lastgood']); // readings without a status colour, as in the engine table
+export function subPages(d, ui) {
+  const list = d.accounts, count = Math.max(1, Math.ceil(list.length / SUB_PAGE)), page = Math.min(Math.max(ui.subPage | 0, 0), count - 1);
+  // The deck's scope-filtered d.alerts carry no subscription id; its unfiltered allAlerts do, as member keys.
+  const status = statusBySub(d.allAlerts && d.ids ? d.allAlerts.map(x => ({level: x.level, sub: d.ids.get(x.member)})) : d.alerts);
+  const pages = Array.from({length: count}, (_, p) => { const from = p * SUB_PAGE, to = Math.min(list.length, from + SUB_PAGE);
+    return {page: p, from, to, label: to - from > 1 ? `${from + 1}–${to}` : String(from + 1), alert: list.slice(from, to).some(a => !QUIET.has(a.state) && status.has(a.id))}; });
+  return {count, page, pages};
+}
+function subPageKey(d, ui) {
+  if (d.accounts.length <= SUB_PAGE) return null;
+  const {page, pages} = subPages(d, ui);
+  return {id: 'subpage', aria: t('mfd.subPagesAria', {pages: pages.map(p => p.label + (p.alert ? ` (${t('mfd.subPageAlert')})` : '')).join(' | '), cur: pages[page].label}),
+    items: pages.map(p => ({value: p.page, text: p.label, on: p.page === page, alert: p.alert}))};
+}
+
 export const plans = {
   id: 'sub', title: 'mfd.pSub',
   optionKeys(ui, d) {
     const a = subjectOf(d, ui);
-    if (!a) return [null, null, null, null];
+    if (!a) return [subPageKey(d, ui), null, null, null];
     const hist = ui.subTab === 'hist', ws = a.windows, k = cycleKind(a, ui);
     return [{id: 'tab', a: {value:'now', text: t('mfd.oNow'), on: !hist}, b: {value:'hist', text: t('mfd.oHist'), on: hist}},
       hist && ws.length > 1 ? {id: 'cycle', a: {value:ws[0].kind, text: ws[0].label, on: k === ws[0].kind}, b: {value:ws[1].kind, text: ws[1].label, on: k === ws[1].kind}} : !hist ? rangeKey(ui) : null, null, null];

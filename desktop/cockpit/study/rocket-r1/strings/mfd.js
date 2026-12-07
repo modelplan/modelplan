@@ -14,6 +14,9 @@ register('mfd', {
   optAria: ['aria', '{a} 或 {b}，现在是 {on}', '{a} or {b}, now {on}'],
   // option keys (right bezel): both states printed
   oBars: ['silk', '柱', 'Bars'],
+  // D602 (b8-owner-29, B2): the plans list's page key, bottom left. The key number ranges are the subscriptions' key numbers.
+  subPagesAria: ['aria', '订阅页：{pages}：{cur}', 'Subscription pages: {pages}: {cur}'],
+  subPageAlert: ['aria', '有提醒', 'alert'],
   hourChartAria: ['aria', '今天 24 小时本机记录输出 token', 'Output tokens seen here over today’s 24 hours'],
   statsTitle: ['line', '{d}天用量', '{d}d usage'],
   statsMissing: ['text', '这段时间没有用量', 'No usage in this range'],
