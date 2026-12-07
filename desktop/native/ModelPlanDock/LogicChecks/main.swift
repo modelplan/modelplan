@@ -736,6 +736,17 @@ do {
         try expect(DockCardAlertRule.alert(input:input,redBelow:25,now:now)==nil,"a healthy card has no footer")
         input.dataState = .stale
         try expect(DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(2400)],redBelow:25,now:now)==nil,"stale never alerts")
+        // D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, never an alert; the same window without the flag is used up.
+        five.remainingPercent=0;input.windows=[five];input.dataState = .fresh
+        let spent=DockCardAlertRule.alert(input:input,redBelow:25,now:now)
+        try expect(spent?.usedUp == true && spent?.severity == .critical,"a spent window is a used-up red alert")
+        try expect(DockCardAlertRule.alert(input:input,fullWindowIDs:["five"],redBelow:25,now:now)==nil,"a full window (may run over) raises no used-up alert")
+        // The ring draws red only when the arc is used up; a full window projects a 100 % normal arc, a spent one a 0 % critical arc.
+        let spentRing=try DockInstrumentProjection.evaluate(input,now:now).outer
+        try expect(spentRing?.remainingFraction == 0 && spentRing?.status == .critical,"a spent window ring is used up (red)")
+        input.fullWindowIDs=["five"]
+        let fullRing=try DockInstrumentProjection.evaluate(input,now:now).outer
+        try expect(fullRing?.fraction == 1 && fullRing?.remainingFraction == 1 && fullRing?.status == .normal,"a full window ring is 100 % in the normal ink, not red")
     }
     try test("P04 cyclic interpolation keeps exact poses and bounded adjacent weights"){
         for index in 0..<9 {

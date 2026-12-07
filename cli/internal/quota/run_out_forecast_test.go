@@ -274,6 +274,18 @@ func TestBoundariesOfAWindowWithoutAResetTime(t *testing.T) {
 
 func ptrTime(t time.Time) *time.Time { return &t }
 
+func TestRunOutForecastFullPaceHasNoRunOut(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	w := forecastWindow(100, 100*time.Hour, 68*time.Hour, 0, now)
+	yes := true
+	w.OverageAllowed = &yes
+	evalWindow(&w, now)
+	f := w.RunOutForecast()
+	if f == nil || f.Pace != "full" || f.RunsOutAt != nil || f.Basis != "none" {
+		t.Fatalf("forecast = %+v", f)
+	}
+}
+
 func TestD539EarlyWeeklyRunOut(t *testing.T) {
 	now := time.Date(2026, 12, 2, 20, 38, 0, 0, time.UTC)
 	w := forecastWindow(74, 8*time.Hour, 160*time.Hour, 0, now)

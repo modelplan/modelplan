@@ -239,7 +239,8 @@ public enum EngineDeadlineFacts {
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
-            let input = makeInput(member, now: context.now)
+            var input = makeInput(member, now: context.now)
+            input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
             let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
@@ -420,7 +421,8 @@ public enum EngineDeadlineFacts {
                 sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
                 additionalRows: reserve, resetCountExpiry: resetCount?.expiry, links: linkList,
                 windowObservations: observations, cardReadingState: cardState,
-                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now))
+                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
+                fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             let memberPeaks=wirePeaks.filter { $0.rowId == member.rowID }
             presentation.peaks=memberPeaks.compactMap { peak in
                 guard let from=date(peak.startsAt) else { return nil }
@@ -524,6 +526,16 @@ public enum EngineDeadlineFacts {
         }
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
+    }
+    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
+        var result = Set<String>()
+        for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
+            if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
+        }
+        return result
     }
     /// WP-15: the producer's run-out forecast (WP-03) for a current window of this same verified subscription, when it
     /// falls before the window's reset; the card writes "约40m用完" in place of the reset time and the footer can alert.
