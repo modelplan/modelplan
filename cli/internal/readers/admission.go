@@ -28,6 +28,7 @@ func CheckAdmission(scope string) error {
 		consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeClaudeAccountUsageSavedLogin,
 		consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey,
+		consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, // D529: same single GET as the key scope
 		consent.ScopeGrokAccountUsageSavedLogin, consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeGeminiAccountUsageTokenRefresh,
 		// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in, one GET to
