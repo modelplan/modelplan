@@ -1,4 +1,4 @@
-import { guiGuardProblems, isWorkflowFile, workflowProblems } from "./workflow-policy.mjs";
+import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
@@ -179,10 +179,17 @@ if (dataManifest.license.id === "CC-BY-SA-4.0") {
 }
 for (const p of ["AGENTS.md", "CLAUDE.md"])
   assert.match((await read(p)).toString(), /AGENTS\.md|source-policy/);
+const stepTimeoutBaseline = JSON.parse((await read("scripts/step-timeout-baseline.json")).toString());
 for (const p of tracked.filter(isWorkflowFile)) {
   const s = (await read(p)).toString();
   const problems = workflowProblems(s, p);
   assert.deepEqual(problems, [], "public workflow runner/trigger policy: " + p + " " + problems.join(", "));
+  const parsed = parseWorkflowYaml(s);
+  assert.ok(!parsed.error, "workflow does not parse: " + p + " " + parsed.error);
+  if (parsed.doc) {
+    const timeoutProblems = stepTimeoutProblems(parsed.doc, p, stepTimeoutBaseline);
+    assert.deepEqual(timeoutProblems, [], "workflow step timeouts (CI hang review 2026-12-04): " + timeoutProblems.join("; "));
+  }
 }
 {
   const problems = guiGuardProblems((await read(".github/workflows/trusted-mac.yml")).toString());

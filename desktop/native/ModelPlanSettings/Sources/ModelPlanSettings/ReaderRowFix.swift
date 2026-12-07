@@ -17,9 +17,14 @@ public struct RowFixEntry: Equatable, Sendable {
     public let target: RowFixTarget
     /// A plain fact with nothing to fix (the card says "No action needed"): no attention flag and no button.
     public let isInformational: Bool
-    public init(reason: SettingsText, action: SettingsText, target: RowFixTarget, isInformational: Bool = false) {
+    /// b8-owner-38: the row also offers the manual key entry (D90) as a second, smaller choice after its own action.
+    public let alternateKey: Bool
+    public init(reason: SettingsText, action: SettingsText, target: RowFixTarget, isInformational: Bool = false, alternateKey: Bool = false) {
         self.reason = reason; self.action = action; self.target = target; self.isInformational = isInformational
+        self.alternateKey = alternateKey
     }
+    /// The secondary choice's words.
+    public static let alternateKeyAction = SettingsText("or add a key", "或添加密钥")
 }
 
 extension ReaderCauseTable {
@@ -38,7 +43,7 @@ extension ReaderCauseTable {
         }
         // WP-16 / SET-9-51: the cause sentence is the card's (`entry`); only the action and target are the row's own.
         guard let card else { return fix }
-        return .init(reason: card.reason, action: fix.action, target: fix.target)
+        return .init(reason: card.reason, action: fix.action, target: fix.target, alternateKey: fix.alternateKey)
     }
 
     private static func rowFix(code rawCode: String, tool: String?, toolName: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
@@ -71,7 +76,16 @@ extension ReaderCauseTable {
         if rowIsGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
             // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).
             return .init(reason: .init("ZCode may keep its sign-in key in the Keychain", "ZCode 的登录密钥可能保存在钥匙串中"),
-                         action: .init("Allow reading", "允许读取"), target: .allowKeychain)
+                         action: .init("Allow reading", "允许读取"), target: .allowKeychain, alternateKey: keyEntryAvailable)
+        }
+        if rowIsGLM(tool), canon == "consent_required" || canon == "consent_denied" {
+            // b8-owner-36: ZCode's QR-code sign-in was found. The button is the permission itself (the saved-login scope with
+            // its Keychain choice, `allowKeychain(tool:)`), granted on click; "Allow in Settings" only unfolded the path list
+            // at the bottom of the pane, so nothing seemed to happen. The key entry stays as the second choice.
+            return .init(reason: canon == "consent_denied"
+                            ? .init("ZCode sign-in found; reading it was not allowed", "已找到 ZCode 登录，但未允许读取")
+                            : .init("ZCode sign-in found; reading it needs your permission", "已找到 ZCode 登录，读取需要你的授权"),
+                         action: .init("Allow reading", "允许读取"), target: .allowKeychain, alternateKey: keyEntryAvailable)
         }
         if canon == "region_refused", keyEntryAvailable, rowIsKeyProvider(tool) {
             // SET-9-41: a third-party relay address cannot be read, but the user can still enter a key of their own, which goes
@@ -170,19 +184,11 @@ extension ReaderCauseTable {
             return .init(reason: .init("This address is a third-party relay, so its quota can't be read", "这个地址是第三方转发服务，查不到额度"),
                          action: .init("Why?", "了解原因"), target: .explain)
         case "consent_required":
-            if rowIsGLM(tool) {
-                // D369: ZCode's QR-code sign-in was found; its own permission is off by default.
-                return .init(reason: .init("ZCode sign-in found; reading it needs your permission", "已找到 ZCode 登录，读取需要你的授权"),
-                             action: .init("Allow in Settings", "在设置中允许"), target: .openSettings)
-            }
+            // A GLM row (ZCode's sign-in) is answered above with its own Allow button.
             return .init(reason: .init("Reading permission needed", "需要读取授权"),
                          action: .init("Review permission in Settings", "在设置检查授权"), target: .openSettings)
         case "consent_denied":
-            // b7-owner-11g: a refused scope offers the way back, never a bare explanation.
-            if rowIsGLM(tool) {
-                return .init(reason: .init("ZCode sign-in found; reading it was not allowed", "已找到 ZCode 登录，但未允许读取"),
-                             action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
-            }
+            // b7-owner-11g: a refused scope offers the way back, never a bare explanation (GLM: above).
             return .init(reason: .init("Reading was not allowed", "未允许读取"),
                          action: .init("Allow it again in Settings", "在设置重新允许"), target: .openSettings)
         default:

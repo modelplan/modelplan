@@ -7,23 +7,22 @@ import (
 	"time"
 )
 
-// OpenCode V2 accounting matches ccusage@58866ba6 (rust/adapters/opencode): a completed
+// OpenCode V2 accounting matches ccusage@941de4c1 (rust/adapters/opencode): a completed
 // compaction counts, a running one does not; rows a fork copied from its parent (seq at or
 // below the boundary) do not count again although their JSON ids are new; a reported total
-// the buckets leave unexplained is output. Redacted, real-shaped rows.
+// the buckets leave unexplained keeps its place in the total. Redacted, real-shaped rows.
 //
-// Hand check against ccusage's message_value_to_entry_inner + apply_total_token_fallback:
+// Hand check against ccusage's message_value_to_entry_inner:
 //
 //	p1 assistant   in 100  out 200 + reasoning 50  read 1000 write 10   -> total 1360
-//	p2 assistant   all parts 0, total 500 -> output 500                  -> total  500
+//	p2 assistant   all parts 0, total 500 -> unclassified 500                  -> total  500
 //	p3 compaction  completed, in 3000 out 400                           -> total 3400
 //	p4 compaction  running                                              -> not counted
 //	f1, f2         fork copies of p1, p2 (seq <= seq of p2, "through")  -> not counted
 //	f3 assistant   fork's own step, in 7 out 3                          -> total   10
 //
-// ccusage total 5270 = input 3107 + cache read 1000 + cache write 10 + output 1103 + reasoning 50.
-// The ledger keeps output with reasoning: 1153. The earlier reader gave 503 (no p2 fallback, no
-// p3, f1 counted again).
+// ccusage total 5270 = input 3107 + cache read 1000 + cache write 10 + output 603 + reasoning 50 + unclassified 500.
+// The ledger keeps the recorded output with reasoning: 653.
 func TestOpenCodeMatchesCcusageAccounting(t *testing.T) {
 	utc(t)
 	cache, home := t.TempDir(), t.TempDir()
@@ -60,14 +59,14 @@ func TestOpenCodeMatchesCcusageAccounting(t *testing.T) {
 		t.Fatalf("daily = %+v", d)
 	}
 	got := d[0]
-	if got.ObservedOutputTokens != 1153 || got.ObservedRequests != 4 {
-		t.Fatalf("output %d requests %d, want ccusage's 1153 (output+reasoning) over 4 records", got.ObservedOutputTokens, got.ObservedRequests)
+	if got.ObservedOutputTokens != 653 || got.ObservedRequests != 4 {
+		t.Fatalf("output %d requests %d, want ccusage's 653 (output+reasoning) over 4 records", got.ObservedOutputTokens, got.ObservedRequests)
 	}
 	if got.InputTokens == nil || *got.InputTokens != 3107 || got.CacheReadTokens == nil || *got.CacheReadTokens != 1000 || got.CacheWriteTokens == nil || *got.CacheWriteTokens != 10 {
 		t.Fatalf("token kinds = %+v", got.TokenKinds)
 	}
-	if total := *got.InputTokens + *got.CacheReadTokens + *got.CacheWriteTokens + got.ObservedOutputTokens; total != 5270 {
-		t.Fatalf("total %d, want ccusage's 5270", total)
+	if got.TotalTokens == nil || *got.TotalTokens != 5270 {
+		t.Fatalf("recorded total was lost: %+v", got.TokenKinds)
 	}
 }
 

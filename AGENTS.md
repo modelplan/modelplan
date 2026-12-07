@@ -25,3 +25,13 @@ Before every push, commit your work and run `node scripts/preflight.mjs` (D481).
 Keep the community build complete without private files, credentials or a sibling private checkout. Run the applicable checks documented in CONTRIBUTING.md, plus `npm ci --prefix reader && npm test --prefix reader` for reader changes. Preserve generated plugin runtime bundles and dependency locks. Hosted runners are the default; owner-only Mac checks may use the pinned reusable workflow under [the Mac CI admission contract](docs/mac-ci.md). Public PR code never uses private publishing runners.
 
 Read the task's current issue/comments before editing and report concrete checks. Preserve existing MIT/CC grants and contributor/third-party notices when changing future licensing. Official visuals live in `desktop/official-visuals/` under their reserved license (`LicenseRef-ModelPlan-Visuals-1.0`, not MIT); put new official visual creations there and nowhere else, with the SPDX header or a listed hash. Unreleased designs (studies and prototypes) stay out of this repository until the owner releases them. Scoring, calibration and operations stay private.
+
+## Review guidelines
+
+Report only high-impact defects introduced by the diff. Give one finding per defect with [P0] for immediate critical harm or [P1] for a material regression. Cite a changed line, a reachable input or state, and the wrong outcome. Omit findings without that evidence. Leave style to lint.
+
+- Check live scoped consent at dispatch, including before listing protected data. Revocation stops reads. Switching accounts or keys must isolate cached values. Forget must erase derived history.
+- Flag undocumented credential sources, secret exposure in output, captures or artifacts, credential forwarding to unintended hosts, rewriting another tool’s tokens, and paid calls from readers.
+- Trace duplicates, migrations, cached tokens, units and reset windows through displayed totals. Flag materially wrong quota, cost or model/provider/plan attribution, unsupported shapes producing plausible numbers, and stale readings presented as current.
+- Flag queue admission when required work failed, was cancelled, is missing or unexpectedly skipped on the combined SHA, or approval belongs to an older head. Flag untrusted code gaining secrets or owner-runner access.
+- Identify the supported consumer or stored record broken by a CLI, wire or on-disk format change.

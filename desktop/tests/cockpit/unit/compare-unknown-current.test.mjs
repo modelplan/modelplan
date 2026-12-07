@@ -14,25 +14,26 @@ const terra={id:'model0',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',pool:
 globalThis.document??={documentElement:{}}; // setLanguage sets the page language
 const view={models:[terra],speedTiers:{},sessionRanking:[],accounts:[],now:0};
 const ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
-const nums=html=>[...html.matchAll(/<text class="pc-num pc-(\w+)"[^>]*>(\d+)</g)].map(m=>[m[1],m[2]+'%']);
+const nums=html=>[...html.matchAll(/<b class="ev ev-(cur|try)" data-role="(\w+)">(\d+)%</g)].map(m=>[m[2],m[3]+'%']);
+const dataV=(html,cls)=>[...html.matchAll(new RegExp('class="'+cls+'" data-v="([\\d.]+)"','g'))].map(m=>Number(m[1]));
 
 test('CKP-MFD-19: with current unknown nothing stands in for it; the trial and ★ are still drawn',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:null,trial:'XHigh',currentFast:false});
- assert.match(html,/<em>unreported · vs ★<\/em>/); // b7-owner-11e: the bare "current unknown" is now "unreported · vs ★"
- assert.doesNotMatch(html,/data-role="current"/);assert.doesNotMatch(html,/pc-band-current/);
- // XHigh: 61.1 / 70.3 and 0.6 / 1.1 of the top effort (Max).
- assert.deepEqual(nums(html),[['trial','87%'],['trial','55%']]);
- assert.match(html,/<svg class="cmp-chart" data-scale="share"/);
- assert.equal((html.match(/<polyline points=/g)??[]).length,3);
+ assert.match(html,/<span class="er-now ref">Ref ★High<\/span>/); // b7-owner-11e: compared with ★, and it says so
+ assert.doesNotMatch(html,/data-role="current"/);assert.doesNotMatch(html,/pc-band-current|eg-cur|pc-cur-line/);
+ // XHigh: 61.1 / 70.3 and 0.6 / 1.1 of the top effort (Max): the trial lane only, cost then ability
+ assert.deepEqual(nums(html),[['trial','55%'],['trial','87%']]);
+ assert.match(html,/<svg class="cmp-chart" data-scale="absolute"/);
+ assert.equal((html.match(/<polyline points=/g)??[]).length,2); // ability and cost per task; no time line any more
  assert.match(html,/class="pc-band pc-band-trial"[^>]*data-effort="XHigh"/);
  assert.match(html,/class="pc-star"[^>]*data-role="rec"/);
 });
-test('a reported current is the white tick, number and column',()=>{
+test('a reported current is the white lane, number and dotted column line',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:'Med',trial:'XHigh',currentFast:false});
- assert.deepEqual(nums(html),[['current','75%'],['trial','87%'],['current','18%'],['trial','55%']]);
- assert.match(html,/class="pc-band pc-band-current"[^>]*data-effort="Med"/);
+ assert.deepEqual(nums(html),[['current','18%'],['trial','55%'],['current','75%'],['trial','87%']]);
+ assert.match(html,/class="pc-cur-line" data-effort="Med"/);
  assert.doesNotMatch(html,/current unknown/);
 });
 test('configShare: shares of the top effort, for a standard or a fast configuration',()=>{
@@ -71,30 +72,54 @@ test('WP-05 the ability share is scale-free: the same model on another ability s
  for(const [i,l] of ['Low','Med','High','XHigh','Max'].entries())assert.ok(Math.abs(configShare(rescaled,null,l).abl-(34.185+8.150*q[i])/(34.185+8.150*q[4]))<1e-12,l);
  setLanguage('en');
  const html=comparison({...view,models:[rescaled]},ui,{modelId:'model0',current:'High'});
- assert.match(html,/<b class="lad-a">\d+%<\/b>/);assert.doesNotMatch(html,/average|平均|50 =/i);
- // a scale centred elsewhere moves only the numbers, never the axis: still 0 / 50% / 100% of the top effort
- assert.match(html,/>100%<\/text>/);assert.match(html,/>0<\/text>/);
+ assert.ok(Math.abs(dataV(html,'eg-cur')[1]-(34.185+8.150*q[2])/(34.185+8.150*q[4]))<1e-9); // the ability gauge (the second one)
+ assert.doesNotMatch(html,/average|平均|50 =/i);
+ // the absolute chart's ability axis starts at 0 and its top is a round number at or above the best score, whatever the scale
+ const top=Number(html.match(/data-a-top="([\d.]+)"/)[1]);assert.ok(top>=34.185+8.150*q[4]&&top<=2*(34.185+8.150*q[4]),'axis top '+top);
+ assert.match(html,/<text class="pc-tick-l" x="22"[^>]*>0<\/text>/);
 });
 
-// macrevb-885-2: with fast on, the band between the Standard and fast line covers only runs of consecutive efforts that
-// have both values; an interior effort with no cost (or no time) is a gap in the band, as it is in the lines.
-test('CKP-MFD-33 fast band: an interior missing cost or time splits the band; it never bridges the missing effort',()=>{
+// effort screen v2: fast mode changes the cost line (and the readings), never the axes; an interior effort without a value is a gap in its line.
+test('fast mode: the cost per task of every effort is drawn with the tier applied, the axes do not move, the ★ and ability stay standard',()=>{
  setLanguage('en');
- const tiers={'Codex|model0':{speed:1.5,cost:2.5}};
- const pieces=(html,k)=>{const d=html.match(new RegExp(`<path class="pc-fastband pc-${k}"[^>]*d="([^"]+)"`))?.[1];assert.ok(d,`${k}: a band is drawn`);
-  return d.split('Z').map(p=>p.trim()).filter(Boolean).map(p=>[...p.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map(m=>Number(m[1])));};
- // the x of every effort column, from the full model's band (one piece over all five efforts: 5 top + 5 bottom points)
- const full=pieces(comparison({...view,models:[{...terra,pool:'codex'}],speedTiers:tiers},ui,{modelId:'model0',current:'High',currentFast:true}),'cost');
- assert.equal(full.length,1);const X=full[0].slice(0,5);
- for(const [k,col] of [['cost',2],['time',3]]){
-  // High missing: Low+Med and XHigh+Max are two pieces; no piece has a point at High's x or spans it
-  const gap={...terra,pool:'codex',e:terra.e.map(r=>r[0]==='High'?Object.assign([...r],{[col]:null}):r)};
-  const ps=pieces(comparison({...view,models:[gap],speedTiers:tiers},ui,{modelId:'model0',current:'Low',currentFast:true}),k);
-  assert.equal(ps.length,2,`${k}: two runs`);
-  for(const p of ps)assert.ok(Math.max(...p)<X[2]||Math.min(...p)>X[2],`${k}: a piece spans the missing High column`);
-  // Med missing: Low stands alone (no piece), High..Max is one piece
-  const lone={...terra,pool:'codex',e:terra.e.map(r=>r[0]==='Med'?Object.assign([...r],{[col]:null}):r)};
-  const ql=pieces(comparison({...view,models:[lone],speedTiers:tiers},ui,{modelId:'model0',current:'High',currentFast:true}),k);
-  assert.equal(ql.length,1,`${k}: one run`);assert.ok(Math.min(...ql[0])>X[1],`${k}: the band starts after the missing Med column`);
- }
+ const tiers={'Codex|model0':{speed:1.5,cost:2.5}},m={...terra,pool:'codex'};
+ const std=comparison({...view,models:[m],speedTiers:tiers},ui,{modelId:'model0',current:'High',currentFast:false});
+ const fast=comparison({...view,models:[m],speedTiers:tiers},ui,{modelId:'model0',current:'High',currentFast:true});
+ const tops=h=>h.match(/data-a-top="([\d.]+)" data-c-top="([\d.]+)"/).slice(1);
+ assert.deepEqual(tops(fast),tops(std)); // the range covers the standard and the fast data of the model
+ assert.ok(Number(tops(std)[1])>=1.1*2.5,'the cost axis reaches the fast Max cost ($2.75)');
+ const reading=h=>h.match(/<span class="er-r base[^"]*"[^>]*>.*?<b class="er-a">([^<]*)<\/b>.*?<b class="er-p">([^<]*)<\/b>/)?.slice(1);
+ assert.deepEqual(reading(std),['57.6','$0.350']);assert.deepEqual(reading(fast),['57.6','$0.875']);
+ assert.match(fast,/class="er-bolt"/);assert.doesNotMatch(std,/class="er-bolt"/);
+ // gauges: shares of the top effort at standard speed, so a fast configuration may pass the end stop (cost .35 x 2.5 / 1.1 = 80 %, an XHigh trial 1.5 / 1.1)
+ const both=comparison({...view,models:[m],speedTiers:tiers},ui,{modelId:'model0',current:'High',currentFast:true,trial:'XHigh',fast:true});
+ assert.match(both,/class="eg-over try"/);
+});
+test('a missing value is an em dash and a gap in its line, never a bridged or invented one',()=>{
+ setLanguage('en');
+ const gap={...terra,e:terra.e.map(r=>r[0]==='High'?[r[0],r[1],null,r[3]]:r)};
+ const html=comparison({...view,models:[gap]},ui,{modelId:'model0',current:'Low',trial:'Max'});
+ const cost=html.match(/<g class="pc-line pc-cost"[^>]*>(.*?)<\/g>/)[1];
+ const runs=[...cost.matchAll(/<polyline points="([^"]+)"/g)].map(m=>m[1].split(' ').map(p=>Number(p.split(',')[0])));
+ assert.equal(runs.length,2,'Low-Med and XHigh-Max are two runs; High is a gap');
+ for(const xs of runs)assert.ok(Math.max(...xs)<150||Math.min(...xs)>150,'no run spans the High column');
+ const h2=comparison({...view,models:[gap]},ui,{modelId:'model0',current:'High'});
+ assert.match(h2,/<b class="er-p">—<\/b>/);assert.match(h2,/<b class="ev ev-none">—<\/b>|<b class="ev ev-cur"/);
+ // an effort without any ability score: the status line says so, the ability readings are dashes
+ const none={...terra,e:terra.e.map(r=>[r[0],null,r[2],r[3]])};
+ const h3=comparison({...view,models:[none]},ui,{modelId:'model0',current:'High',trial:'Max'});
+ assert.match(h3,/<span class="cmp-status trying">no ability scores<\/span>/);assert.match(h3,/<b class="er-a">—<\/b>/);assert.deepEqual(changes3(h3),['+214%','—']);
+});
+const changes3=html=>[...html.matchAll(/<b class="er-d"[^>]*>(.*?)<\/b>/g)].map(m=>m[1].replace(/<[^>]*>/g,''));
+test('a model with a single effort has nothing to chart; its keys and readings stay',()=>{
+ setLanguage('en');
+ const one={...terra,e:[['High',57.6,.35,.3]],rec:'High'};
+ const html=comparison({...view,models:[one]},ui,{modelId:'model0',current:'High'});
+ assert.match(html,/<p class="cmp-single">Only one effort<\/p>/);assert.doesNotMatch(html,/<svg class="cmp-chart"/);
+ assert.equal((html.match(/<button type="button" class="lad/g)??[]).length,1);
+});
+test('an unknown current tier (not on the ladder) is treated as unreported, and the chart still draws',()=>{
+ setLanguage('en');
+ const html=comparison(view,ui,{modelId:'model0',current:'Ultra',trial:'Max'});
+ assert.match(html,/<span class="er-now ref">Ref ★High<\/span>/);assert.match(html,/<svg class="cmp-chart"/);
 });
