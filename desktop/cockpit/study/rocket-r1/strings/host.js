@@ -61,6 +61,7 @@ register('host', {
   pageBreakdown: ['aria', '去向', 'Breakdown'],
   settingsAria: ['aria', '设置', 'Settings'],
   waiting: ['line', '等待读数', 'Waiting for readings'],
+  waitingBusy: ['line', '正在读取，电脑较忙', 'Reading; your Mac is busy'],
   cleared: ['line', '读数已清除', 'Readings cleared'],
   empty: ['text', '还没读到订阅额度。登录一个编程工具后，这里会自动显示。', 'No quota read yet. Sign in to a coding tool and it appears here.'],
   emptyOpen: ['text', '去设置 › 订阅', 'Open Settings › Subscriptions'],

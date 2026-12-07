@@ -1,0 +1,1 @@
+After the ALERT lamp is pressed, the alert list marks the pressed row in its own colour (red for a red alert, amber only for an amber one) instead of an amber box, and a pointer press leaves no focus ring on the lamp.

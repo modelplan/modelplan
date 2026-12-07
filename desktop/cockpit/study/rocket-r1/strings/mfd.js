@@ -224,7 +224,6 @@ register('mfd', {
   mdHCost: ['lcd', '成本/任务', '$/task'],
   mdHUse: ['lcd', '用量', 'Use'],
   mdTitleUsed: ['line', '{r} · 用到 {n} 个', {one: '{r} · {n} in use', other: '{r} · {n} in use'}],
-  mdTodayNone: ['line', '今天 · 还没有按模型的用量', 'Today · no per-model use yet'],
   mdTipNow: ['aria', '现在 {e}', 'now {e}'],
   mdTipAbility: ['aria', '能力 {a}', 'ability {a}'],
   mdTipCost: ['aria', '{c}/任务', '{c}/task'],

@@ -137,8 +137,9 @@ test('G3-145 D464 the card cost is a short form on the small line: under $0.01 "
  setLanguage('en');
  const card=cost=>channel(fader({use:{tokens:432,share:.01,cost}})).card;
  assert.equal(card(0.004).use[0],'<$0.01');assert.equal(card(0.004).useFull[0],'≈$0.004');
- assert.equal(card(0.012).use[0],'≈$0.01');assert.equal(card(0.42).use[0],'≈$0.42');
- assert.equal(card(9.1).use[0],'≈$9.1');assert.equal(card(1234).use[0],'≈$1.2k');
+ // b8-owner-78: the share stays on the line; a cost too long for it loses its "≈" first (the accessible text keeps it)
+ assert.deepEqual(card(0.012).use,['$0.01','1%']);assert.deepEqual(card(0.42).use,['$0.42','1%']);
+ assert.deepEqual(card(9.1).use,['≈$9.1','1%']);assert.deepEqual(card(1234).use,['$1.2k','1%']);assert.equal(card(1234).useFull[0],'≈$1.2k');
  assert.equal(card(9.1).big,'432');
  for(const v of [0.0004,0.004,0.012,0.09,0.42,0.999,1,9.1,64,310,1234,12345])assert.ok(chars(card(v).use.join(' '))<=9,`${v} -> ${card(v).use}`);
 });

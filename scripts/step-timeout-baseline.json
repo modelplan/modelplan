@@ -1,5 +1,4 @@
 {
-  ".github/workflows/desktop.yml::cockpit-spi-tests::SPI-gated cockpit tests": "20a2cde504467561",
   ".github/workflows/desktop.yml::perf::Measure the cockpit (cold start, attached and detached open/close, idle CPU)": "e463b96695608571",
   ".github/workflows/dock-host-port.yml::contracts::Host port lifecycle, identity and factory regressions (no GUI)": "63515920f8842b8b",
   ".github/workflows/e2e-journey.yml::e2e-journey::Test journey runtime gates and actual card routing": "5b146cd24f94f9a5",

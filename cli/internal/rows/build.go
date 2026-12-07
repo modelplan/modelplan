@@ -315,8 +315,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
 	if keepUnavailable && unreadable(row) {
-		// A tool-level ring has no account identity or measurements to borrow.
-		row.Accounts = []Account{{Route: RouteUnknown, Plan: planValue(c.id, "", ""), ValueState: ValueStateNone, Windows: []Window{}}}
+		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
 	}
 	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
@@ -361,6 +360,28 @@ func buildCandidate(in Input, c *candidate) Row {
 		row.Surfaces = surfaces
 	}
 	return row
+}
+
+// establishedPlaceholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as
+// .unavailable(reason)): the ring of an established subscription that has no reading now. It has no
+// measurements to borrow. It keeps the last verified subscription reference when one is known and
+// not proven to be another account's, so the cockpit and the widget keep the member they showed,
+// and it always carries a failure code, so the alert list gives it a grey line with the cause.
+func establishedPlaceholder(in Input, tool string, reason Code) Account {
+	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}}
+	if e, ok := in.Established[tool]; ok {
+		a.SubscriptionRef = safeRef(e.SubscriptionRef, in.IdentityOff)
+	}
+	code := reason
+	switch reason {
+	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
+		// Read before, nothing to show now and no cause reported: say "no reading", never nothing.
+		code = CodeOther
+	}
+	if validTime(&in.Now) {
+		a.LastFailure = &Failure{Code: code, At: in.Now}
+	}
+	return a
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from
