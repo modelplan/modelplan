@@ -31,6 +31,8 @@ type RequestUsage struct {
 	Remaining *int64 `json:"remaining,omitempty"` // independently reported; never inferred as a limit
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.
@@ -74,7 +76,10 @@ type Window struct {
 	UsedUSD            *float64   `json:"usedUsd,omitempty"`
 	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
-	Requests         *RequestUsage `json:"requests,omitempty"`
+	Requests *RequestUsage `json:"requests,omitempty"`
+	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
+	// it does not say, and then 100% still reads as spent. When true, 100% is "full", not "exhausted".
+	OverageAllowed   *bool `json:"overageAllowed,omitempty"`
 	observedRequests *RequestUsage
 
 	RemainingPercent *float64 `json:"remainingPercent"`
@@ -91,7 +96,7 @@ type Window struct {
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
 	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
-	Pace             string `json:"pace"`                    // exhausted | tight | on_track | surplus | reset_passed | unknown
+	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
@@ -321,6 +326,9 @@ type Report struct {
 	Note    string          `json:"note"`
 
 	ZaiSubscriptionEstablished bool `json:"-"` // local presentation evidence, independent of quota values
+	// Established (b8-owner-61): per tool, the identity an established subscription keeps while it has
+	// no reading (rows.Input.Established). Local presentation evidence only.
+	Established map[string]rows.Established `json:"-"`
 }
 
 const note = "Local observations only, read from files on this machine; never sent anywhere. Percentages are the harness's own usage meters, not token or task counts. Pace and headroom are estimates that assume the recent rate of use continues."
@@ -351,7 +359,15 @@ type Paths struct {
 	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
 	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
 	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
-	eraseGuard                  consent.EraseGuard        // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
+	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
+	// "selected_unresolved": selected, but the projection could not name the account of the sealed
+	// (Keychain-bound) store, so it waits for a read to settle it.
+	ZCodeLoginRoute string
+	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	ZCodeLoginSkipped string
+	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -485,6 +501,9 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	if used >= 100 {
 		w.Pace = "exhausted"
+		if w.OverageAllowed != nil && *w.OverageAllowed {
+			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
+		}
 		return
 	}
 	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
@@ -501,7 +520,8 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	if elapsed >= 0.1 {
+	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)

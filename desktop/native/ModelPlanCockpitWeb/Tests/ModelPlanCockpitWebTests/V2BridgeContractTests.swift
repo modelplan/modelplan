@@ -13,7 +13,7 @@ final class V2BridgeContractTests: XCTestCase {
     }
     func receipt(_ load: String, version: Int? = 2, capabilities: [String]? = ["appearanceUpdates", "shellState", "shellActions"]) throws -> [String: Any] {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
-        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["type"] = "ready"; object["sequence"] = "1"
+        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["yellowBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["type"] = "ready"; object["sequence"] = "1"
         object["appearanceVersion"] = version; object["capabilities"] = capabilities
         return object
     }
@@ -25,7 +25,7 @@ final class V2BridgeContractTests: XCTestCase {
         let appearance = try XCTUnwrap(load["appearance"] as? [String: Any])
         XCTAssertEqual(Set(appearance.keys), ["theme","locale","reduceMotion","reduceTransparency","showProjectNames"])
         let shell = try XCTUnwrap(load["shell"] as? [String: Any])
-        XCTAssertEqual(Set(shell.keys), ["profile", "attached", "forcedClosed", "tier", "scope", "range", "refreshing"])
+        XCTAssertEqual(Set(shell.keys), ["profile", "attached", "forcedClosed", "tier", "scope", "range", "refreshing", "busy"])
         XCTAssertEqual(shell["range"] as? String, "7d", "CKP-SHELL-50: the load carries the app's range (a fresh profile is at 7d)")
         XCTAssertEqual(shell["profile"] as? String, "closed")
         XCTAssertEqual(shell["tier"] as? String, "tall", "D444: one layout")
@@ -122,13 +122,13 @@ final class V2BridgeContractTests: XCTestCase {
         let header: Set<String> = ["version","pageId","requestId","sessionId","storeEpoch","generation","viewRevision","sequence","type"]
         let appearanceRaw = try value.setAppearance(.init(theme: .night, locale: .zhCN, profile: .full, reduceMotion: true, reduceTransparency: true, showProjectNames: false))
         let appearance = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(appearanceRaw.utf8)) as? [String: Any])
-        XCTAssertEqual(Set(appearance.keys), header.union(["theme","locale","reduceMotion","reduceTransparency","showProjectNames","redBelow","showUsedPercent","showAllModels"]))
+        XCTAssertEqual(Set(appearance.keys), header.union(["theme","locale","reduceMotion","reduceTransparency","showProjectNames","redBelow","yellowBelow","showUsedPercent","showAllModels"]))
         XCTAssertEqual(appearance["type"] as? String, "appearance")
         XCTAssertEqual(appearance["reduceTransparency"] as? Bool, true)
         XCTAssertEqual(appearance["showProjectNames"] as? Bool, false)
         let shellRaw = try value.setShell(.init(closed: false, attached: true, forcedClosed: true, tier: .tall))
         let shell = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(shellRaw.utf8)) as? [String: Any])
-        XCTAssertEqual(Set(shell.keys), header.union(["profile","attached","forcedClosed","tier","scope","range","refreshing"]))
+        XCTAssertEqual(Set(shell.keys), header.union(["profile","attached","forcedClosed","tier","scope","range","refreshing","busy"]))
         XCTAssertEqual(shell["profile"] as? String, "closed")
         XCTAssertEqual(shell["tier"] as? String, "tall", "D444: one layout")
         XCTAssertEqual(shell["version"] as? Int, 2)

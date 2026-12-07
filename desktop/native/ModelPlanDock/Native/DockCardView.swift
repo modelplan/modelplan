@@ -66,9 +66,9 @@ import CryptoKit
     public var readoutFont:NSFont?=nil,readoutSmallFont:NSFont?=nil,readoutSize:CGFloat=11.5,labelLift:CGFloat=0
     /// D519: red text under 18 px (the run-out and used-up second lines) takes `RunOutWording.textRGB`; bars and rings keep `quota[.critical]`.
     public var criticalText:NSColor=NSColor(srgbRed:RunOutWording.textRGB.red,green:RunOutWording.textRGB.green,blue:RunOutWording.textRGB.blue,alpha:1)
-    public var quota:[DockQuotaStatus:NSColor]=[.normal:.controlAccentColor,.warning:.systemOrange,.critical:.systemRed,.unknown:.secondaryLabelColor]
+    public var quota:[DockQuotaStatus:NSColor]=[.normal:UIToken.ok,.warning:UIToken.warn,.critical:UIToken.crit,.unknown:.secondaryLabelColor]
     /// Announced-reset ink (the card's ↺ section title).
-    public var notice:NSColor = .systemBlue
+    public var notice:NSColor = UIToken.info
     /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public init(){}
@@ -427,7 +427,11 @@ import CryptoKit
             usedRows.insert(rowID)
             let rowView=rowViews[rowID] ?? DockCardRowView();rowViews[rowID]=rowView;place(rowView,in:self)
             rowView.setAccessibilityElement(true);rowView.setAccessibilityRole(.staticText);rowView.setAccessibilityLabel(row.value)
-            let colour=row.tone == .warning || row.tone == .critical ? (style.quota[row.tone] ?? style.ink) : style.ink
+            let colour: NSColor
+            if row.showsNoticeInk { colour = style.notice }
+            else if row.tone == .critical { colour = style.criticalText }
+            else if row.tone == .warning { colour = style.quota[.warning] ?? style.ink }
+            else { colour = style.ink }
             let line=label(rowID+".value",row.value,font:readoutSmall,color:colour,wraps:true);place(line,in:rowView)
             let h=wrapped(line,width:inner);line.frame=CGRect(x:-2,y:0,width:inner+4,height:h)
             for child in rowView.subviews where child !== line{child.removeFromSuperview()}

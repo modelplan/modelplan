@@ -35,7 +35,7 @@ function fixture(n) {
 }
 const cell=(page,i,row='first')=>page.locator(`.eng-cols > .ec[data-col]`).nth(i).locator(`.qcell[data-row="${row}"]`);
 
-for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h前']])
+for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h 前']])
  test(`CKP-ENG-50 the six cell states on the page (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(6);
   // 0 normal · 1 loading · 2 unreadable · 3 stale · 4 used up · 5 no usage record
@@ -65,9 +65,9 @@ test('CKP-ENG-50 hovering a reading with an unknown reset shows it (macrevb-1020
  const {data,account,sync}=fixture(2);account(0).windows[0].resetsAt=null;sync();
  await open(page,data);
  await cell(page,0).hover();
- await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});await expect(page.locator('.hc-card')).toContainText('reset ?');
+ await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});await expect(page.locator('.hc-card')).toContainText('reset time unknown');
  await cell(page,0,'second').hover();
- await expect(page.locator('.hc-card')).not.toContainText('reset ?',{timeout:2000});
+ await expect(page.locator('.hc-card')).not.toContainText('reset time unknown',{timeout:2000});
 });
 
 test('CKP-ENG-54 an alert washes its column; a stale or unreadable one does not',async({page})=>{
@@ -103,7 +103,7 @@ test('C27 failing reads put no dot on the 全部 key; the column says 失败 and
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-120),lastFailure:{at:iso(-1),code:'network'}});sync();
  await open(page,data);
  await expect(page.locator('.ek-all .ek-stale')).toHaveCount(0);
- await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Fail·2h');
+ await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Stale·2h');
 });
 test('D376 one page: no pager, no strip, the keys keep full height',async({page})=>{
  const {data}=fixture(3);await open(page,data);

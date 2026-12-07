@@ -1,6 +1,7 @@
 {
   "note": "Shared by cli/internal/quota (Go) and skills/model-plan/scripts/quota.py (Python): both must give these paces (and recent rates: recent is [minutes before the reading, used, reset shift in minutes]). The Codex review case is 72% of a week used with 15.8% of it gone.",
   "cases": [
+    {"name": "D539 first eight hours and 26% left", "kind": "weekly", "used": 74, "resetsInMinutes": 9600, "pace": "tight"},
     {"name": "early and half used: tight", "kind": "weekly", "used": 72, "resetsInMinutes": 8487, "pace": "tight"},
     {"name": "early and light: waits for a fifth", "kind": "weekly", "used": 30, "resetsInMinutes": 8487, "pace": "on_track"},
     {"name": "early, under half: waits", "kind": "weekly", "used": 48, "resetsInMinutes": 8669, "pace": "on_track"},

@@ -94,7 +94,7 @@ final class T2ResourceTests: XCTestCase {
             let mark = try saturations(ofMark: key)
             XCTAssertGreaterThan(mark.colours.max() ?? 0, 0.25, "\(key) carries a brand colour")
         }
-        for key in ["logo-cursor", "logo-copilot", "logo-opencode"] {
+        for key in ["logo-cursor", "logo-copilot", "logo-opencode-outline"] {
             let mark = try saturations(ofMark: key)
             XCTAssertLessThan(mark.colours.max() ?? 0, 0.1, "\(key) stays monochrome")
         }

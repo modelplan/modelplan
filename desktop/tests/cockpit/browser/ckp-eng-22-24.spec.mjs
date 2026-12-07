@@ -36,11 +36,11 @@ function fixture(n) {
 }
 
 const stale=(page,i)=>page.locator('.eng-cols > .ec[data-col]').nth(i).innerText();
-for(const [locale,age] of [['en','2h ago'],['zh-CN','2h前']])
+for(const [locale,age] of [['en','2h ago'],['zh-CN','2h 前']])
  test(`CKP-ENG-22 a stale column shows its reading age once (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(2);Object.assign(account(1),{valueState:'retained',observedAt:iso(-125)});sync();
   await open(page,data,locale);
-  const text=await stale(page,1);expect(text.split(age).length-1).toBe(1);expect(text).not.toMatch(/\b0h\b|0h前/);
+  const text=await stale(page,1);expect(text.split(age).length-1).toBe(1);expect(text).not.toMatch(/\b0h\b|0h 前/);
   expect(await stale(page,0)).not.toContain(age);
  });
 test('CKP-ENG-22 a stale column with no reading time shows no age, never 0h',async({page})=>{

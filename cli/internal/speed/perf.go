@@ -54,6 +54,7 @@ type PerfLedger struct {
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
+	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -177,6 +178,7 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
 		return PerfLedger{}, false
 	}
+	l.zsplit = l.splitZCodeV1() // readers see it at once; the next write keeps it
 	return l, true
 }
 
@@ -221,13 +223,18 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 			l.Live[i].ProjectLabel, changed = "", true
 		}
 	}
-	if !f(&l) && !created && !changed && !oversize {
+	if !f(&l) && !created && !changed && !oversize && !l.zsplit {
 		return nil
 	}
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
-		return nil // nothing fits under the load limit: keep the old file rather than write one the loader would refuse
+		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
+		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
+		if l.zsplit {
+			return observeLong(cache, now, l.Since, roll)
+		}
+		return nil
 	}
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
