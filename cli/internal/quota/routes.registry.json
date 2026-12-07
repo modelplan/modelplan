@@ -732,6 +732,18 @@
       }
     },
     {
+      "id": "opencodego.opencode_store",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.opencode_store",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
+    },
+    {
       "id": "kiro.runtime",
       "reader": "kiro",
       "scope": "kiro.runtime_usage",
@@ -766,6 +778,122 @@
         "Token Monitor"
       ],
       "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+    },
+    {
+      "id": "antigravity.local_history",
+      "reader": "antigravity",
+      "scope": "antigravity.local_history",
+      "status": "local",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations and ~/.config/antigravity/conversations, protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "ours": [
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "62-110",
+          "covers": "AntigravityDatabases: newest-first discovery, bounded, no symlinks"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "160-480",
+          "covers": "protobuf decode of generation, step and trajectory blobs, retry mirror drop"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "496-640",
+          "covers": "model id table, display-name table, provider-name form"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "682-870",
+          "covers": "usage events, identity and step-index de-duplication"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "875-1290",
+          "covers": "read-only database read and per-day, per-model aggregation"
+        },
+        {
+          "path": "cli/internal/localusage/production.go",
+          "lines": "1-260",
+          "covers": "consent gate before any listing, production refresh and snapshot rows"
+        }
+      ],
+      "authority": {
+        "app": "ccusage",
+        "repo": "ccusage/ccusage",
+        "commit": "fa4fdc2262cafe07cc3db64857d7f885977f2d5e",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "rust/adapters/antigravity/src/parser/sqlite.rs",
+            "lines": "28-220",
+            "covers": "parse_sqlite_file: tables, timestamp map, event order"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/proto.rs",
+            "lines": "21-306",
+            "covers": "generation and step metadata, usage, retry mirror drop, varint decode"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser.rs",
+            "lines": "98-300",
+            "covers": "identity keys, mirror test, append_usage_event, merge_usage_event"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/loader.rs",
+            "lines": "46-94",
+            "covers": "deduplicate_events across databases"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/model.rs",
+            "lines": "17-147",
+            "covers": "model id table and display-name normalization"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/paths.rs",
+            "lines": "12-48",
+            "covers": "default conversation roots"
+          }
+        ]
+      },
+      "custom": [
+        {
+          "behaviour": "a model label is an id-table or display-name match or a provider-name form; free text and the word unknown become Antigravity",
+          "gap": "privacy",
+          "reason": "ccusage passes unmapped display text through; model text is free vendor text (D541)",
+          "ours": "cli/internal/localusage/antigravity_usage.go:592"
+        },
+        {
+          "behaviour": "the conversation store is not listed or opened before antigravity.local_history is recorded",
+          "gap": "privacy",
+          "reason": "ccusage reads without consent; consent boundary of this reader (D542)",
+          "ours": "cli/internal/localusage/production.go:167"
+        },
+        {
+          "behaviour": "records with no timestamp at all are dropped and the result is partial; ccusage falls back to file modification time",
+          "gap": "no_coverage",
+          "reason": "a file time is not an observation time and would put usage on the wrong day",
+          "ours": "cli/internal/localusage/antigravity_usage.go:682"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/localusage -run 'TestAntigravity' -count=1",
+        "cases": [
+          "TestAntigravityLoadsBucketsAndCarriesModelForward",
+          "TestAntigravityStepIndexDedupesUnkeyedMirrorUsage",
+          "TestAntigravityRetryMirrorDroppedDistinctRetryKept",
+          "TestAntigravityDedupesAcrossRootsAndKeepsBetterModel",
+          "TestAntigravityTimestampFallbackAndDroppedRecords",
+          "TestAntigravityNothingListedBeforeScopeGranted",
+          "TestAntigravityModelLabelsAreProviderNamesOnly",
+          "TestAntigravityDiscoveryKeepsNewestAndReportsLimit"
+        ]
+      },
+      "reuse": {
+        "verdict": "port",
+        "runtime": "none",
+        "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
+        "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
+      }
     }
   ]
 }

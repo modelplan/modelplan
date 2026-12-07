@@ -29,15 +29,31 @@ export const NEWS_STEP_MAX_MS=15*60_000;
 const presentGap=(from:number|null,to:number)=>from!==null&&to>from&&to-from<=NEWS_STEP_MAX_MS?to-from:0;
 const MAX_ENTRIES=64;
 
-export type NewsEvent=Pick<WireResetEvent,'id'|'status'|'publishedAt'|'expiresAt'>&{readonly confirmedAt?:string};
+export type NewsEvent=Pick<WireResetEvent,'id'|'status'|'publishedAt'|'expiresAt'>&{readonly confirmedAt?:string;readonly schedule?:{readonly through:string}|null};
+/** b8-owner-65: an announced reset with a scheduled time is news a second time once that time is within this lead. The
+ *  first clock (from publication) is often spent long before the reset itself (a look in the cockpit, 3 present hours), so
+ *  an upcoming reset the user saw yesterday would never get a dot when it matters. The due phase is a separate clock
+ *  entry (`<id>~due`, the same id the app's `DockNewsClock.identity` uses) that starts 24 h before the scheduled time and
+ *  ends at it, under the same look and presence rules. An announcement published inside that lead has no second phase. */
+export const NEWS_DUE_LEAD_MS=24*3_600_000;
+export const NEWS_DUE_SUFFIX='~due';
 interface Entry {firstLooked:number|null;present:number;last:number|null;end:number}
 const ms=(v:string|undefined|null)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
-export const newsKey=(e:NewsEvent)=>`${e.id}\u0000${e.status}`;
-/** When the event's clock starts: its confirmation (or publication when no confirmation time is known), or its publication. */
-export function newsStart(e:NewsEvent):number|null {return e.status==='confirmed'?ms(e.confirmedAt)??ms(e.publishedAt):ms(e.publishedAt);}
+/** The clock entry an event uses at `now` (its id, or `<id>~due` in the due phase) and when that entry starts: the
+ *  confirmation (or publication when no confirmation time is known), the publication, or 24 h before the scheduled time. */
+export function newsIdentity(e:NewsEvent,now:number):{id:string;start:number|null} {
+ if(e.status==='confirmed')return {id:e.id,start:ms(e.confirmedAt)??ms(e.publishedAt)};
+ const published=ms(e.publishedAt),through=ms(e.schedule?.through);
+ if(published!==null&&through!==null){const due=through-NEWS_DUE_LEAD_MS;if(due>published&&now>=due)return {id:e.id+NEWS_DUE_SUFFIX,start:due};}
+ return {id:e.id,start:published};
+}
+const clockKey=(id:string,status:string)=>`${id}\u0000${status}`;
+export const newsKey=(e:NewsEvent,now:number)=>clockKey(newsIdentity(e,now).id,e.status);
+/** When the event's clock starts at `now` (see `newsIdentity`). */
+export function newsStart(e:NewsEvent,now:number):number|null {return newsIdentity(e,now).start;}
 /** The hard end of the clock: 24 h after its start, never past the event's own expiry. */
-export function newsCap(e:NewsEvent):number|null {
- const start=newsStart(e),expires=ms(e.expiresAt);if(start===null)return null;
+export function newsCap(e:NewsEvent,now:number):number|null {
+ const start=newsStart(e,now),expires=ms(e.expiresAt);if(start===null)return null;
  return Math.min(start+NEWS_CAP_MS,expires??Infinity);
 }
 
@@ -54,7 +70,8 @@ export interface NewsClock {
  nextChange(events:readonly NewsEvent[],now:number):number|null;
  /** D466 shared clock: the host's answer per event and status (`until` null = not news). Replaces earlier answers. */
  host(items:readonly {readonly id:string;readonly status:NewsEvent['status'];readonly until:number|null}[]):void;
- /** Called with the events first looked at in this page (the host records them in the shared clock). */
+ /** Called with the events first looked at in this page (the host records them in the shared clock). Each id is the
+  *  clock id (`newsIdentity`): `<id>~due` for an announcement in its due phase. */
  onLook(report:((events:{id:string;status:NewsEvent['status']}[],at:number)=>void)|null):void;
  /** Forget everything (a cleared view or a new store). */
  reset():void;
@@ -62,8 +79,8 @@ export interface NewsClock {
 
 export function createNewsClock():NewsClock {
  const entries=new Map<string,Entry>(),answers=new Map<string,number|null>();let shown=false,reporter:((events:{id:string;status:NewsEvent['status']}[],at:number)=>void)|null=null;
- const hostUntil=(e:NewsEvent):number|null|undefined=>answers.has(newsKey(e))?answers.get(newsKey(e)):undefined;
- const capped=(e:NewsEvent,now:number)=>{const start=newsStart(e),cap=newsCap(e);return start!==null&&cap!==null&&now<cap?cap:null;};
+ const hostUntil=(e:NewsEvent,now:number):number|null|undefined=>{const key=newsKey(e,now);return answers.has(key)?answers.get(key):undefined;};
+ const capped=(e:NewsEvent,now:number)=>{const start=newsStart(e,now),cap=newsCap(e,now);return start!==null&&cap!==null&&now<cap?cap:null;};
  const endOf=(x:Entry,cap:number,now:number,present:boolean)=>Math.min(cap,x.firstLooked===null?Infinity:x.firstLooked+NEWS_LOOK_MS,present?now+Math.max(0,NEWS_PRESENT_MS-x.present):Infinity);
  const clock:NewsClock={
   observe(events,now,present,looked=present){
@@ -71,12 +88,12 @@ export function createNewsClock():NewsClock {
    shown=present;
    const live=new Set<string>(),looks:{id:string;status:NewsEvent['status']}[]=[];
    for(const e of events){
-    const cap=capped(e,now),key=newsKey(e);if(cap===null)continue;live.add(key);
+    const cap=capped(e,now),key=newsKey(e,now);if(cap===null)continue;live.add(key);
     let x=entries.get(key);
     // The clock starts when the item is first drawn while the user is present; until then only the 24 h cap applies.
     if(!x){if(!present)continue;x={firstLooked:null,present:0,last:null,end:cap};entries.set(key,x);}
     if(present){
-     if(looked&&x.firstLooked===null){x.firstLooked=now;looks.push({id:e.id,status:e.status});}// the cockpit open with the item drawn is a look
+     if(looked&&x.firstLooked===null){x.firstLooked=now;looks.push({id:newsIdentity(e,now).id,status:e.status});}// the cockpit open with the item drawn is a look
      x.present+=presentGap(x.last,now);
      x.last=now;
     }else x.last=null;
@@ -97,8 +114,8 @@ export function createNewsClock():NewsClock {
   },
   isNews(e,now){
    const cap=capped(e,now);if(cap===null)return false;
-   const until=hostUntil(e);if(until!==undefined)return until!==null&&now<until;
-   const x=entries.get(newsKey(e));if(!x)return true;
+   const until=hostUntil(e,now);if(until!==undefined)return until!==null&&now<until;
+   const x=entries.get(newsKey(e,now));if(!x)return true;
    if(x.firstLooked!==null&&now>=x.firstLooked+NEWS_LOOK_MS)return false;
    const running=shown?presentGap(x.last,now):0;
    return x.present+running<NEWS_PRESENT_MS;
@@ -107,12 +124,12 @@ export function createNewsClock():NewsClock {
    let next=Infinity;
    for(const e of events){
     if(!clock.isNews(e,now))continue;
-    const cap=capped(e,now)!,x=entries.get(newsKey(e)),until=hostUntil(e);
+    const cap=capped(e,now)!,x=entries.get(newsKey(e,now)),until=hostUntil(e,now);
     next=Math.min(next,until!==undefined?until??cap:x?endOf(x,cap,now,shown):cap);
    }
    return Number.isFinite(next)&&next>now?next:null;
   },
-  host(items){answers.clear();for(const x of items.slice(0,MAX_ENTRIES))answers.set(newsKey({id:x.id,status:x.status,publishedAt:'',expiresAt:''}),x.until);},
+  host(items){answers.clear();for(const x of items.slice(0,MAX_ENTRIES))answers.set(clockKey(x.id,x.status),x.until);},
   onLook(report){reporter=report;},
   reset(){entries.clear();answers.clear();},
  };
