@@ -148,9 +148,7 @@ func forgetCodexSavedLoginReading(cache string) error {
 	if s == nil {
 		return nil
 	}
-	own := func(x *accountSnap) bool {
-		return x != nil && (x.Route == "oauth" || x.Admission != nil && x.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin)
-	}
+	own := codexSavedLoginSnap
 	switch {
 	case own(s):
 		if err := os.Remove(accountPath(cache)); err != nil && !os.IsNotExist(err) {
@@ -161,6 +159,11 @@ func forgetCodexSavedLoginReading(cache string) error {
 		return save(cache, s)
 	}
 	return nil
+}
+
+// codexSavedLoginSnap: the reading came by the saved sign-in, under its scope.
+func codexSavedLoginSnap(x *accountSnap) bool {
+	return x != nil && (x.Route == "oauth" || x.Admission != nil && x.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin)
 }
 
 // codexModelsSource: the snapshot that holds the last model list, the failed snapshot itself
@@ -1355,7 +1358,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		if olderPlan {
 			break
 		}
-		w.Origin = "runtime"
+		w.Origin, w.savedLogin = "runtime", codexSavedLoginSnap(s)
 		found := false
 		for i := range a.Windows {
 			x := &a.Windows[i]

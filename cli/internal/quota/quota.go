@@ -57,6 +57,9 @@ func (w *Window) evalRequests(now time.Time) {
 
 type Window struct {
 	Origin string `json:"-"`
+	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
+	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	savedLogin bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -612,6 +615,25 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
+// Provenance names the reading behind a window for the derived quota-history ledgers, which keep
+// it per cycle so a scoped Forget can find what that scope produced (AUD-01).
+func (w Window) Provenance() string {
+	switch {
+	case w.savedLogin:
+		return ProvenanceSavedLogin
+	case w.Origin == "runtime" || w.Origin == "local_history":
+		return w.Origin
+	}
+	return ProvenanceOther
+}
+
+const (
+	ProvenanceSavedLogin = "saved_login"
+	ProvenanceOther      = "other"
+	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
+	ProvenanceUnknown = "unknown"
+)
+
 func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
 
 // mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a
