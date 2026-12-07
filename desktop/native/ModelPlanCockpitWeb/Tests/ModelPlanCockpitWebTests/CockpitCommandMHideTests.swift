@@ -74,11 +74,14 @@ import XCTest
     let session = CockpitShellSession()
     let page = try make(detached: true, session: session)
     guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
-    let origin = CGPoint(x: 120, y: 140)
-    session.remember(origin, arrangement: page.arrangement)
+    session.remember(CGPoint(x: 120, y: 140), arrangement: page.arrangement)
     let window = try open(page)
+    // Opening replays the remembered origin clamped into the display's visible frame, and a short display (hosted
+    // runners) can clamp it: the cockpit's fitted size may be taller than the room. What hiding must keep is the
+    // origin the window actually had just before the hide, whatever this display made of the request.
+    let before = window.frame.origin
     window.performMiniaturize(nil)
-    XCTAssertEqual(session.origin(for: page.arrangement), origin, "hiding forgets nothing (D204)")
+    XCTAssertEqual(session.origin(for: page.arrangement), before, "hiding forgets nothing (D204)")
   }
 }
 #endif
