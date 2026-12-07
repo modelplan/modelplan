@@ -10,7 +10,7 @@
 // logs are read through the API as data. Pure decisions live in classifyJob and planRerun; main() does the API calls.
 import { client } from "./merge-gates/github.mjs";
 import { QUEUE_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 // Only the tail of a job log is read (the failure is at the end).
 export const LOG_TAIL = 200_000;
@@ -59,6 +59,14 @@ async function logTail(gh, id) {
   } catch { return ""; }
 }
 
+// The triggering workflow_run payload (GITHUB_EVENT_PATH), only when it is the run being processed. Null when unreadable.
+export function eventRun(env, runId) {
+  try {
+    const wr = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).workflow_run;
+    return wr && String(wr.id) === String(runId) ? wr : null;
+  } catch { return null; }
+}
+
 const defaultSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // macrev2-1480-5: while the retry window is open the gate publishes pending (rules.mjs rerunPending), and only a completing retry wakes it. When no
@@ -70,8 +78,13 @@ export async function expireWake(gh, run, io = {}) {
   const pr = run.pull_requests?.[0]?.number;
   const inputs = run.event === "merge_group" ? { group_sha: run.head_sha } : pr ? { pr: String(pr) } : null;
   if (!inputs) { console.log(`rerun-once: run ${run.id}: no merge group or PR to re-evaluate`); return false; }
+  // AUD-03: both evaluators hold a first-attempt failure pending for the window (rules.mjs ciState, which ci-ok's judge shares), so both get the
+  // wake. merge-gates (the required status) re-evaluates this group and every queue group stacked on it (evaluate.mjs); ci-ok (shadow, may be
+  // disabled) is best effort and never blocks the merge-gates wake.
   await gh.post("/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs });
   console.log(`rerun-once: run ${run.id}: no retry started; one gate re-evaluation dispatched after the retry window`);
+  try { await gh.post("/actions/workflows/ci-ok.yml/dispatches", { ref: "main", inputs }); console.log(`rerun-once: run ${run.id}: ci-ok re-evaluation dispatched too`); }
+  catch (e) { console.log(`::warning title=rerun-once::ci-ok wake not dispatched: ${String(e?.message ?? e).slice(0, 120)}`); }
   return true;
 }
 
@@ -79,7 +92,16 @@ export async function main(env, io = {}) {
   const repo = env.GITHUB_REPOSITORY, runId = env.RUN_ID;
   if (!/^\d+$/.test(runId ?? "")) { console.log(`::error::rerun-once: bad run id '${runId}'`); process.exit(1); }
   const gh = io.gh ?? client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
-  const run = await gh.get(`/actions/runs/${runId}`);
+  // AUD-08: the first lookup is also an API call that can run out of retries. The workflow_run event this job was triggered by is trusted
+  // data from GitHub (main's definition, same run id) and carries what the expiry wake needs, so a failed lookup still schedules it.
+  let run;
+  try { run = await gh.get(`/actions/runs/${runId}`); }
+  catch (e) {
+    console.log(`::warning title=rerun-once::run lookup failed: ${e.message}; re-evaluating the gate after the retry window`);
+    const wr = io.event ?? eventRun(env, runId);
+    if (wr && QUEUE_WORKFLOWS.includes(wr.path) && wr.run_attempt === 1 && wr.conclusion === "failure") await expireWake(gh, wr, io);
+    throw e;
+  }
   if (!QUEUE_WORKFLOWS.includes(run.path) || run.run_attempt !== 1 || run.conclusion !== "failure") {
     console.log(`rerun-once: run ${runId}: ${run.path} ${run.status}/${run.conclusion} attempt ${run.run_attempt}: nothing to do`);
     return;
