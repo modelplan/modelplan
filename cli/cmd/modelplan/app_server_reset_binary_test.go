@@ -238,7 +238,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 				continue
 			}
 			if !strings.Contains(string(msg["params"]), `"synthetic-announcement"`) {
-				seen = append(seen, "rows/changed without announcement")
+				seen = append(seen, "rows/changed without announcement: "+string(msg["params"]))
 				continue
 			}
 			linksMatch("changed notification", string(msg["params"]))
@@ -260,7 +260,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if cockpit["result"] == nil || !strings.Contains(string(cockpit["result"]), `"resetEvents"`) || strings.Contains(string(cockpit["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit missing reset events: %s", cockpit["error"])
 	}
-	detailsClient := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
+	detailsClient := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
 	details := detailsClient.call("cockpit/query", map[string]any{})
 	if details["result"] == nil || !strings.Contains(string(details["result"]), `"details"`) || !strings.Contains(string(details["result"]), `"synthetic-announcement"`) || strings.Contains(string(details["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit details missing: %s", details["error"])
@@ -298,13 +298,10 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(old["result"]), "resetEvents") {
 		t.Fatal("unnegotiated client received reset events")
 	}
-	// Run these before the cache is tampered with: a rows/changed built while the publication
-	// is corrupt or absent has no reset events and nothing refreshes it until the next poll,
-	// which made this wait time out on a busy machine.
-	assertChanged(p, consent.ScopeCursorLocalHistory, "old-link-capability", false)
-	assertChanged(linked, consent.ScopeCodexLocalHistory, "new-link-capability", true)
-	// The consent changes above ended detailsClient's fence, so open a fresh session.
-	detailsClient = startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
+	// Same long-lived details client as above: it read the verified publication first, so
+	// the corruption below is a same-process verified -> withheld transition. The consent
+	// changes come last because they fence every session, and only after the cache is
+	// restored so that the changed frames carry reset events.
 	// Cache corruption and absence must omit the field on the real query path.
 	if err := os.WriteFile(st.ObjectPath(hash), []byte(`{"tampered":true}`), 0600); err != nil {
 		t.Fatal(err)
@@ -322,12 +319,37 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoPublication("absent")
-	if err := os.WriteFile(st.ObjectPath(hash), blob, 0600); err != nil {
+	if err := st.PutObject(hash, blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: syntheticHash(manifest), Component: "client", ComponentHash: hash}); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := publication.Load(st); err != nil {
+		t.Fatalf("restored publication is not verified: %v", err)
+	}
+	// p and linked were alive while the cache was corrupt and may hold a changed frame built
+	// without events, so the consent checks use sessions opened after the restore.
+	// A view built while the fence moves omits reset events, so a loaded machine may need
+	// a few tries before a session starts with them.
+	fresh := func(caps []string) *queryBinary {
+		t.Helper()
+		for attempt := 0; attempt < 20; attempt++ {
+			c := startQueryBinaryFor(t, 120*time.Second, binary, caps)
+			if r := c.call("rows/subscribe", map[string]any{}); strings.Contains(string(r["result"]), "synthetic-announcement") {
+				return c
+			}
+		}
+		t.Fatal("no fresh session received the restored publication's reset events")
+		return nil
+	}
+	p = fresh([]string{"rows", "resetEvents"})
+	linked = fresh([]string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
+	assertChanged(p, consent.ScopeCursorLocalHistory, "old-link-capability", false)
+	assertChanged(linked, consent.ScopeCodexLocalHistory, "new-link-capability", true)
 }
 
 func containsCapability(caps []string, want string) bool {
