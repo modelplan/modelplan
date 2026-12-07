@@ -239,9 +239,13 @@ import ModelPlanWire
         let value = ConnectionButton(title: text.value(language), identifier: id, invoke: action)
         value.isEnabled = enabled; buttons.append(value); return value
     }
+    static func scopeTitleName(forTool tool: String) -> String? {
+        ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
+         "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+    }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
-        let name = ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
-                    "zai": "Z.ai", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][scope.tool]
+        // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
+        let name = Self.scopeTitleName(forTool: scope.tool)
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
         if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }
         if scope.scope == OpenCodeStoredKey.scope { return Self.openCodeStoreTitle }
@@ -571,6 +575,14 @@ import ModelPlanWire
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
             line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
         }
+        // b8-owner-30: a row that reads but never decided its local history says so and offers it right here.
+        if settings, tool.detected, controller.undecidedHistoryScope(forTool: id) != nil {
+            line(Self.historyOfferLine, id: prefix + "history." + id, color: .systemOrange)
+            let offer = synchronousButton(Self.historyOfferButton, id: prefix + "history.allow." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestAllowHistory(forTool: id)
+            }
+            column.addArrangedSubview(offer)
+        }
         let row = NSStackView(views: [box, mark, column]); row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
         row.setAccessibilityIdentifier(prefix + "row." + id)
         addArrangedSubview(row)
@@ -642,6 +654,9 @@ import ModelPlanWire
                                                     "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
     static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
                                                           "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
+    static let historyOfferLine = SettingsText("Local history is not being read, so this tool's usage tab and 7/30-day views stay empty.",
+                                               "本机历史记录尚未读取，所以这个工具的用量页和 7/30 天视图是空的。")
+    static let historyOfferButton = SettingsText("Also read its local history…", "同时读取它的本机历史记录…")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
@@ -851,7 +866,7 @@ import ModelPlanWire
         default: break
         }
         if facts.scopes.isEmpty {
-            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "暂无已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
+            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "还没有已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
         }
         if compactTools {
             if !rowsMode {
@@ -886,7 +901,7 @@ import ModelPlanWire
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
             } else if !scope.retired, !scope.detected, facts.scopes.contains(where: { $0.tool == scope.tool && $0.detected && !$0.retired }) {
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
-                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径暂无可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
+                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
             } else if scope.retired || !scope.detected {
                 label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {

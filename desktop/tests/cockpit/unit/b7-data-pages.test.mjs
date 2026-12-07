@@ -101,7 +101,7 @@ test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and 
  assert.doesNotMatch(html,/<em>30 d/,'no bare "30 d N"');
  assert.match(html,/Credits used in 30 d 60/);
  setLanguage('zh-CN');
- assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗积分 60/);
+ assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗点数 60/);
  setLanguage('en');
 });
 
