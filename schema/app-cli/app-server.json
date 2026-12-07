@@ -670,7 +670,7 @@
           "items": {
             "$ref": "#/$defs/CockpitPeak"
           },
-          "maxItems": 32,
+          "maxItems": 256,
           "type": "array"
         },
         "planModels": {

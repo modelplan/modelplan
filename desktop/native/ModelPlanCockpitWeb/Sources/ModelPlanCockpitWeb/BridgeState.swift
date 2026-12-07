@@ -106,14 +106,16 @@ public struct CockpitShellState: Equatable, Sendable {
   public let range: CockpitRange
   /// A native member read is in flight; the Overview refresh waits for it.
   public let refreshing: Bool
+  /// b8-owner-63: the engine is slow to answer the open page's read; the page's waiting line says so (no alert).
+  public let busy: Bool
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false) {
-    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false) {
+    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
   var fields: [String: Any] {
-    ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing]
+    ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
   }
 }
 public struct CockpitVisibility: Equatable, Sendable {

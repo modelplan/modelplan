@@ -62,3 +62,39 @@ func TestCockpitPeaksReachAZCodeToolRowWithoutADeclaredPlan(t *testing.T) {
 		t.Fatalf("zai row peak: %+v", got)
 	}
 }
+
+func TestCockpitPeakCalendarCarriesPublishedZCodeAndDeepSeekIntervals(t *testing.T) {
+	at := time.Date(2026, 12, 1, 5, 34, 0, 0, time.UTC)
+	rate := 1.0
+	makePeak := func(provider, plan string, day int, offset, duration time.Duration) digest.MultiplierWindow {
+		start := time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC).Add(offset)
+		return digest.MultiplierWindow{
+			Provider: provider, PlanIDs: []string{plan}, Kind: "peak", Region: "global",
+			StartsAt: start.Format(time.RFC3339), EndsAt: start.Add(duration).Format(time.RFC3339),
+			Status: "CONFIRMED", Conditions: []string{"calendarEligibility:conditional"}, Multiplier: &rate,
+		}
+	}
+	publication := &digest.Digest{Source: digest.ComponentClient}
+	for _, day := range []int{1, 2, 9, 25} {
+		publication.CalendarIntervals = append(publication.CalendarIntervals,
+			makePeak("zai", "zhipu-global-max", day, 6*time.Hour, 4*time.Hour),
+			makePeak("deepseek", "deepseek-api", day, 1*time.Hour, 3*time.Hour),
+			makePeak("deepseek", "deepseek-api", day, 6*time.Hour, 4*time.Hour))
+	}
+	view := appserver.View{
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "zai"}, {ID: "declared:deepseek-api"}, {ID: "codex"}}},
+		QuotaReport: quota.Report{Accounts: []quota.Account{
+			{Source: "native:zcode", Plan: "Max"}, {Source: "user", Plan: "deepseek-api"},
+			{Source: "codex", Plan: "pro"},
+		}},
+	}
+	got := cockpitPeakCalendar(publication, view, at)
+	if len(got) != 12 {
+		t.Fatalf("every published interval for admitted plans, including today's earlier interval: %+v", got)
+	}
+	if got[0].RowID != "declared:deepseek-api" || !got[0].StartsAt.Equal(at.Truncate(24*time.Hour).Add(time.Hour)) ||
+		got[2].RowID != "zai" || got[2].Status != "tentative" || got[2].EndsAt.Sub(got[2].StartsAt) != 4*time.Hour ||
+		got[11].StartsAt.Day() != 25 {
+		t.Fatalf("published interval details: %+v", got)
+	}
+}
