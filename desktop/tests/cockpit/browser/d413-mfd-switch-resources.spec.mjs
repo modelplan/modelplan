@@ -140,7 +140,7 @@ test(`D413 the network card without readings shows an explicit empty state, not 
  expect(await push([noNet(0),noNet(5000)])).toBe(true);
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
  const net=page.locator('.mfd-screen .pl-grid [data-card="network"]');
- await expect(net.locator('[data-empty]')).toHaveText(locale==='en'?'No network data yet':'暂无网络数据');
+ await expect(net.locator('[data-empty]')).toHaveText(locale==='en'?'No network data yet':'还没有网络数据');
  await expect(net.locator('[data-line]')).toHaveCount(0);
  await expect(page.locator('.mfd-screen .pl-grid [data-card="cpu"] [data-empty]')).toHaveCount(0);
 });

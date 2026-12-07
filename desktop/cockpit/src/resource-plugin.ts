@@ -160,6 +160,11 @@ export function radarLayout(width:number,height:number):RadarLayout {
 }
 const polar=(cx:number,cy:number,r:number,v:number)=>{const a=Math.PI-Math.min(100,Math.max(0,v))/100*Math.PI;return [cx+r*Math.cos(a),cy-r*Math.sin(a)] as const;};
 const arcPath=(cx:number,cy:number,r:number,v:number)=>{const [x,y]=polar(cx,cy,r,v);return `M${(cx-r).toFixed(2)},${cy.toFixed(2)}A${r.toFixed(2)},${r.toFixed(2)} 0 0 1 ${x.toFixed(2)},${y.toFixed(2)}`;};
+/** One piece of an arc between two values (0 to 100) on the half circle. */
+const arcSpan=(cx:number,cy:number,r:number,a:number,b:number)=>{const [x0,y0]=polar(cx,cy,r,a),[x1,y1]=polar(cx,cy,r,b);return `M${x0.toFixed(2)},${y0.toFixed(2)}A${r.toFixed(2)},${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;};
+/** D548: segments of a full arc, and the afterglow's opacity at the start (the head is 1). */
+const ARC_SEGMENTS=60,ARC_TAIL=0.15;
+let radarSerial=0;
 /** Paints the R1 radar into the host's clipped area with cockpit tokens (column and big screen). */
 function drawRadar(c:PluginDrawContext,state:unknown):void {
   const samples=statesOf(state),last=samples[samples.length-1];if(!last||c.width<=0||c.height<=0)return;
@@ -173,20 +178,31 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
   const svg=node('svg',{class:'pl-draw-chart pl-radar',width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:'group',
     'aria-label':[...ARCS.map(a=>`${tags[a].full} ${pct(value[a])}%`),...(net?[`${netName} ${net}`]:[]),`${w('plugin.resourcesPressure').full} ${pressureWords(c,last).full}`].join(' · ')});
   const {cx,cy,scale,r,bw,fs,vfs,pad}=L,f=(n:number)=>n.toFixed(2);
+  // D548: the disc carries a slightly brighter tint, strongest at the centre (the C2b-F2 mock).
+  const gid=`pl-radar-disc-${++radarSerial}`;
+  {const defs=node('defs',{},svg),g=node('radialGradient',{id:gid,gradientUnits:'userSpaceOnUse',cx:f(cx),cy:f(cy),r:f(scale)},defs);
+   for(const [o,op] of [[0,0.17],[0.7,0.08],[1,0.04]] as const)node('stop',{offset:o,'stop-color':T.ok,'stop-opacity':op},g);
+   node('path',{'data-disc':'',d:`M${f(cx)},${f(cy)}L${f(cx-scale)},${f(cy)}A${f(scale)},${f(scale)} 0 0 1 ${f(cx+scale)},${f(cy)}Z`,fill:`url(#${gid})`},svg);}
   // Range rings and bearing spokes inside the innermost arc, faint.
   const inner=r[2]-bw/2-2;
   for(const k of [0.36,0.7])if(inner*k>4)node('path',{'data-ring':'',d:arcPath(cx,cy,inner*k,100),fill:'none',stroke:T.muted,'stroke-opacity':0.35,'stroke-width':0.7,'stroke-dasharray':'2 3'},svg);
   for(const b of [25,50,75]){const [x0,y0]=polar(cx,cy,inner*0.2,b),[x1,y1]=polar(cx,cy,scale,b);
     node('line',{'data-bearing':b,x1:f(x0),y1:f(y0),x2:f(x1),y2:f(y1),stroke:T.muted,'stroke-opacity':0.22,'stroke-width':0.7},svg);}
-  // The static sweep glow: a faint wedge trailing a faint line (never animated, D397).
-  const sweep=node('g',{'data-sweep':''},svg);
-  for(const [from,op] of [[46,0.03],[52,0.05],[57,0.08]] as const){const [ax,ay]=polar(cx,cy,scale,from),[bx,by]=polar(cx,cy,scale,62);
-    node('path',{d:`M${f(cx)},${f(cy)}L${f(ax)},${f(ay)}A${f(scale)},${f(scale)} 0 0 1 ${f(bx)},${f(by)}Z`,fill:T.ok,'fill-opacity':op},sweep);}
-  {const [x,y]=polar(cx,cy,scale,62);node('line',{x1:f(cx),y1:f(cy),x2:f(x),y2:f(y),stroke:T.ok,'stroke-opacity':0.35,'stroke-width':0.8},sweep);}
+  // D548: one still sweep line at the overall load (the higher of CPU and memory) in that metric's own colour, with a
+  // faint wedge trailing it (never animated, D397).
+  const sweepArc:Arc=value.memory>value.cpu?'memory':'cpu',load=Math.min(100,Math.max(0,value[sweepArc]));
+  const sweep=node('g',{'data-sweep':sweepArc,'data-load':pct(load)},svg);
+  if(load>0)for(const [back,op] of [[14,0.04],[9,0.06],[5,0.09],[2,0.12]] as const){const from=Math.max(0,load-back);if(from>=load)continue;
+    const [ax,ay]=polar(cx,cy,scale,from),[bx,by]=polar(cx,cy,scale,load);
+    node('path',{d:`M${f(cx)},${f(cy)}L${f(ax)},${f(ay)}A${f(scale)},${f(scale)} 0 0 1 ${f(bx)},${f(by)}Z`,fill:tone(lv[sweepArc]),'fill-opacity':op},sweep);}
+  {const [x,y]=polar(cx,cy,scale,load);node('line',{x1:f(cx),y1:f(cy),x2:f(x),y2:f(y),stroke:tone(lv[sweepArc]),'stroke-opacity':0.85,'stroke-width':1},sweep);}
   // The arcs: a ghost track and the value in its status colour.
   ARCS.forEach((a,i)=>{
     node('path',{'data-track':a,d:arcPath(cx,cy,r[i]!,100),fill:'none',stroke:T.rule,'stroke-width':f(bw)},svg);
-    node('path',{'data-arc':a,'data-value':pct(value[a]),d:arcPath(cx,cy,r[i]!,Math.max(0.5,value[a])),fill:'none',stroke:tone(lv[a]),'stroke-width':f(bw),'stroke-opacity':value[a]>0?1:0},svg);
+    // D548: the reading is a bright head with an afterglow fading linearly along the arc, 100 % at the head to 15 % at the start.
+    const g=node('g',{'data-arc':a,'data-value':pct(value[a]),fill:'none',stroke:tone(lv[a]),'stroke-width':f(bw)},svg);
+    if(value[a]>0){const top=Math.max(0.5,value[a]),n=Math.max(1,Math.round(top*ARC_SEGMENTS/100));
+      for(let k=0;k<n;k++)node('path',{'data-seg':k,d:arcSpan(cx,cy,r[i]!,top*k/n,top*(k+1)/n),'stroke-opacity':f(n>1?ARC_TAIL+(1-ARC_TAIL)*k/(n-1):1)},g);}
   });
   // The scale: thin outer arc, a tick every 10 % (longer at 0 / 50 / 100), amber and red ticks at 80 and 90 %.
   node('path',{d:arcPath(cx,cy,scale,100),fill:'none',stroke:T.muted,'stroke-opacity':0.6,'stroke-width':0.7},svg);

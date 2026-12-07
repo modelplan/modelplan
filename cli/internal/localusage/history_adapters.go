@@ -101,6 +101,19 @@ func historyModel(s string) string {
 	s = cleanModel(s)
 	return s
 }
+
+// ccusage@56b9a7b6 (Grok parser) recognizes the xAI routing prefixes. The
+// remaining reported ID still identifies the exact model variant.
+func historyGrokModel(s string) string {
+	if prefix, tail, ok := strings.Cut(s, "/"); ok {
+		switch strings.ToLower(prefix) {
+		case "xai", "x-ai":
+			s = tail
+		}
+	}
+	return historyModel(s)
+}
+
 func historyAllowed(tool, rel string) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
@@ -128,7 +141,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -197,33 +210,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		return out, nil
 	case "amp":
-		var r struct {
-			Messages []struct {
-				Role  string          `json:"role"`
-				ID    json.RawMessage `json:"messageId"`
-				Usage *struct {
-					Model      string `json:"model"`
-					At         string `json:"timestamp"`
-					Input      *int64 `json:"inputTokens"`
-					Output     *int64 `json:"outputTokens"`
-					CacheRead  *int64 `json:"cacheReadInputTokens"`
-					CacheWrite *int64 `json:"cacheCreationInputTokens"`
-				} `json:"usage"`
-			} `json:"messages"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Messages) > 50000 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for _, m := range r.Messages {
-			if m.Role != "assistant" || m.Usage == nil || len(m.ID) == 0 {
-				continue
-			}
-			u := m.Usage
-			at, _ := time.Parse(time.RFC3339Nano, u.At)
-			out = append(out, historyDatum{ID: string(m.ID), Model: historyModel(u.Model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}})
-		}
-		return out, nil
+		return decodeAmpHistory(b)
 	case "droid":
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
@@ -446,7 +433,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				if only != nil {
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -454,7 +441,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				continue
 			}
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}

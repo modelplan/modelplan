@@ -30,7 +30,7 @@ function stripData(){
  return data;
 }
 
-for(const [locale,head] of [['en','Nothing running · recent'],['zh-CN','现在没有会话在跑 · 最近']])
+for(const [locale,head] of [['en','Nothing running · recent'],['zh-CN','现在没有运行中的会话 · 最近']])
 test(`D467 tape: idle header over last-seen sessions in ink-3, running sessions first (${locale})`,async({page})=>{
  await page.setViewportSize({width:636,height:890});
  const data=stripData();data.details.sessions.forEach(s=>{s.state='idle';});

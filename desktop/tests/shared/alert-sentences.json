@@ -46,11 +46,11 @@
    },
    "en": {
     "text": "Codex Weekly 53% · est. out in 2d16h · resets in 4d14h",
-    "short": "Codex Weekly 53% · est. out in 2d16h · resets 4d14h"
+    "short": "Codex Weekly 53% · est. out in 2d16h · resets in 4d14h"
    },
    "zh": {
     "text": "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h 后重置",
-    "short": "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h后重置"
+    "short": "Codex 每周 53% · 预计 2d16h 后用完 · 4d14h 后重置"
    }
   },
   {
@@ -72,11 +72,11 @@
    },
    "en": {
     "text": "Claude Weekly 42% · est. out in 1d20h · resets in 2d10h",
-    "short": "Claude Weekly 42% · est. out in 1d20h · resets 2d10h"
+    "short": "Claude Weekly 42% · est. out in 1d20h · resets in 2d10h"
    },
    "zh": {
     "text": "Claude 每周 42% · 预计 1d20h 后用完 · 2d10h 后重置",
-    "short": "Claude 每周 42% · 预计 1d20h 后用完 · 2d10h后重置"
+    "short": "Claude 每周 42% · 预计 1d20h 后用完 · 2d10h 后重置"
    }
   },
   {
@@ -124,11 +124,11 @@
    },
    "en": {
     "text": "Codex 5h 20% · resets in 3h30",
-    "short": "Codex 5h 20% · resets 3h30"
+    "short": "Codex 5h 20% · resets in 3h30"
    },
    "zh": {
     "text": "Codex 5小时 20% · 3h30 后重置",
-    "short": "Codex 5小时 20% · 3h30后重置"
+    "short": "Codex 5小时 20% · 3h30 后重置"
    }
   },
   {
@@ -150,11 +150,11 @@
    },
    "en": {
     "text": "Codex 5h 18% · est. out in 40m · resets in 3h18",
-    "short": "Codex 5h 18% · est. out in 40m · resets 3h18"
+    "short": "Codex 5h 18% · est. out in 40m · resets in 3h18"
    },
    "zh": {
     "text": "Codex 5小时 18% · 预计 40m 后用完 · 3h18 后重置",
-    "short": "Codex 5小时 18% · 预计 40m 后用完 · 3h18后重置"
+    "short": "Codex 5小时 18% · 预计 40m 后用完 · 3h18 后重置"
    }
   },
   {
@@ -228,11 +228,11 @@
    },
    "en": {
     "text": "Codex 5h 42% · est. out in 1m · resets in 2h00",
-    "short": "Codex 5h 42% · est. out in 1m · resets 2h00"
+    "short": "Codex 5h 42% · est. out in 1m · resets in 2h00"
    },
    "zh": {
     "text": "Codex 5小时 42% · 预计 1m 后用完 · 2h00 后重置",
-    "short": "Codex 5小时 42% · 预计 1m 后用完 · 2h00后重置"
+    "short": "Codex 5小时 42% · 预计 1m 后用完 · 2h00 后重置"
    }
   },
   {
@@ -254,11 +254,11 @@
    },
    "en": {
     "text": "GLM Monthly 12% · resets in 5d3h",
-    "short": "GLM Monthly 12% · resets 5d3h"
+    "short": "GLM Monthly 12% · resets in 5d3h"
    },
    "zh": {
     "text": "GLM 每月 12% · 5d3h 后重置",
-    "short": "GLM 每月 12% · 5d3h后重置"
+    "short": "GLM 每月 12% · 5d3h 后重置"
    }
   },
   {

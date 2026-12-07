@@ -4,7 +4,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
@@ -986,6 +986,34 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
 });
 
+test("U11 cockpit webkit: the suite is sharded and one aggregate job named webkit keeps the gate's single result", () => {
+  const text = fs.readFileSync(new URL("u11-cockpit.yml", WF_DIR), "utf8");
+  const jobs = text.slice(text.indexOf("\njobs:\n"));
+  const block = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(jobs)?.[1] ?? "";
+  const shard = block("webkit-shard"), agg = block("webkit");
+  assert.ok(shard, "a webkit-shard job runs the Playwright shards");
+  const list = /^\s+shard: \[([\d, ]+)\]$/m.exec(shard)?.[1].split(",").map((n) => Number(n.trim()));
+  assert.ok(list && list.length >= 4 && list.every((n, i) => n === i + 1), "matrix shard: [1..N] with N >= 4");
+  assert.match(shard, /fail-fast: false/);
+  assert.ok(shard.includes(`--shard=${"$"}{{ matrix.shard }}/${list.length}`), "every shard passes --shard=<i>/<N> with the matrix size");
+  assert.match(shard, /^    name: webkit-shard \/ \$\{\{ matrix\.shard \}\}$/m, "shard jobs are named so the gate table matches them");
+  assert.match(shard, /^    timeout-minutes: \d+$/m);
+  assert.match(shard, /needs\.queue-scope\.outputs\.run == 'true'/);
+  assert.ok(agg, "the aggregate keeps the job name webkit");
+  assert.match(agg, /needs: \[queue-scope, webkit-shard\]/);
+  assert.match(agg, /needs\.queue-scope\.outputs\.run == 'true'/);
+  assert.match(agg, /needs\.webkit-shard\.result/);
+  assert.match(agg, /^    timeout-minutes: \d+$/m);
+  assert.doesNotMatch(agg, /playwright/, "the aggregate runs no tests");
+  // macrevc-1548-1: each evidence producer must be verified by a shard, or the aggregate is red (a withheld spec cannot skip silently).
+  for (const ev of ["visual_capture", "callback_counts", "click_walk"]) {
+    assert.match(shard, new RegExp(`^      ev_${ev}: \\$\\{\\{ steps\\.${ev}\\.outputs\\.verified \\}\\}$`, "m"), `shard job output ev_${ev}`);
+    assert.match(shard, new RegExp(`^        id: ${ev}\\n(?:.*\\n)*?.*echo "verified=yes" >> "\\$GITHUB_OUTPUT"`, "m"), `step ${ev} records verified=yes after its checks`);
+    assert.match(agg, new RegExp(`needs\\.webkit-shard\\.outputs\\.ev_${ev}`), `aggregate requires ev_${ev}`);
+  }
+  assert.match(agg, /\[ "\$VISUAL_CAPTURE" = yes \]/);
+});
+
 test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shared-Mac legs call the pinned trusted-mac", () => {
   for (const f of ["desktop.yml", "u6-engine-store-core.yml", "u11-cockpit.yml", "official-visuals.yml", "transport-fuzz.yml", "u11a-aggregate.yml", "u14-harness.yml"]) {
     const text = fs.readFileSync(new URL(f, WF_DIR), "utf8");
@@ -1144,7 +1172,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["96331b9190f4231af21cba59f2af53087fdd494b"]);
+  assert.deepEqual([...pins], ["b8843dd6641819d3f38ade2e193cc1d7d74f8414"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1397,7 +1425,7 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.ok(route.startsWith("runs-on: ${{ " + TRAIN_MAC_CLAUSE + " || (inputs.task == 'u11-native'"), "the train clause comes first and leaves the rest unchanged");
   assert.equal(route.split("train.yml").length, 2, "train.yml is named once");
   for (const gate of ["github.repository == 'modelplan/modelplan'", "github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'",
-    "github.ref == 'refs/heads/main'", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
+    "github.ref == 'refs/heads/main' && github.ref_protected", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "vars.MAC_CI_RUNNER_V2 == 'self-hosted'",
     "inputs.os == 'macos-latest'", "((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled')"])
     assert.ok(TRAIN_MAC_CLAUSE.includes(gate), gate);
   assert.doesNotMatch(TRAIN_MAC_CLAUSE, /pull_request|merge_group|schedule/, "no PR, queue or schedule event reaches the train clause");
@@ -1407,13 +1435,24 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.ok(JSON.parse(labels[1]).includes("modelplan-mac-gui"));
   assert.deepEqual(JSON.parse(labels[2]), ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
+  const guardStep = reusable.slice(reusable.indexOf("    - name: Train legs run on the owner Macs only, for main's train.yml only (D587)"), reusable.indexOf("        fi\n", reusable.indexOf("RUNNER_ENVIRONMENT\" = github-hosted")) + 11).replace(/^    /, "");
   for (const job of ["native", "native-headless", "u11-native", "perf"]) {
     const body = reusable.split(`\n  ${job}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-    const guard = body.indexOf("- name: Train legs run on the owner Macs only (D587)");
+    const guard = body.indexOf("- name: Train legs run on the owner Macs only, for main's train.yml only (D587)");
     assert.ok(guard > 0, job);
-    assert.ok(guard < body.indexOf("- uses: actions/checkout@v4"), `${job}: the hosted refusal precedes the checkout`);
-    assert.match(body.slice(guard), /if: \$\{\{ github\.workflow_ref == 'modelplan\/modelplan\/\.github\/workflows\/train\.yml@refs\/heads\/main' && runner\.environment == 'github-hosted' \}\}\n(?:.*\n){2,3}\s+run: \|\n.*\n\s+exit 1\n/);
+    assert.ok(guard < body.indexOf("- uses: actions/checkout@v4"), `${job}: the exact caller check precedes the checkout`);
+    assert.ok(body.slice(guard).startsWith(guardStep), `${job}: the same guard step everywhere`);
   }
+  // macrevc-1543-2: expression == ignores case, the guard compares exactly. Run its script for each identity.
+  const script = guardStep.split("run: |\n")[1].split("\n").map((l) => l.replace(/^ {8}/, "")).join("\n");
+  const exact = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_REF: "refs/heads/main", RUNNER_ENVIRONMENT: "self-hosted", TASK: "native", OS: "macos-latest" };
+  const runGuard = (over) => spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
+  assert.equal(runGuard({}), 0, "main's own train on an owner Mac");
+  assert.equal(runGuard({ RUNNER_ENVIRONMENT: "github-hosted", OS: "macos-15", TASK: "u11-native" }), 0, "a called hosted workflow's macos-15 leg stays hosted");
+  for (const over of [{ GITHUB_REF: "refs/heads/MAIN" }, { GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/Train.yml@refs/heads/main" },
+    { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
+    { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
+    assert.equal(runGuard(over), 1, JSON.stringify(over));
   // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
   const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
   assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);
@@ -1433,4 +1472,23 @@ test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing mai
   assert.ok(macConcurrencyProblems(wf(TRAIN_ON, "concurrency:\n  group: main-train-${{ github.ref }}\n  cancel-in-progress: false")).length);
   const train = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   assert.ok(train.includes("\n" + TRAIN_ON + "\n") && train.includes("\n" + TRAIN_CONCURRENCY + "\n"));
+});
+
+test("train-ok.yml may mint only the pinned gates App token (merge-gates environment); reviewer App credentials stay barred", () => {
+  const path = ".github/workflows/train-ok.yml";
+  const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.deepEqual(reviewerCredentialProblems(text, path), []);
+  assert.ok(workflowProblems(text, path).every((p) => !/reviewer App/.test(p)));
+  const bad = [
+    ["the reviewer App key", text.replace("private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}", "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}")],
+    ["the reviewer App id", text.replace("app-id: ${{ secrets.GATES_APP_ID }}", "app-id: ${{ secrets.REVIEWER_APP_ID }}")],
+    ["an unpinned mint action", text.replace(/create-github-app-token@[0-9a-f]{40}/, "create-github-app-token@v3")],
+    ["another secret", text.replace("GITHUB_TOKEN: ${{ github.token }}", "GITHUB_TOKEN: ${{ secrets.OTHER }}")],
+    ["outside the merge-gates environment", text.replace("    environment: merge-gates\n", "")],
+    ["the gates key in the revert job", text.replace("GH_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}", "GH_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}\n          K: ${{ secrets.GATES_APP_PRIVATE_KEY }}")],
+    ["the revert token dropped from the policy's list", text.replace("secrets.TRAIN_REVERT_TOKEN", "secrets.GATES_APP_ID")],
+  ];
+  for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(reviewerCredentialProblems(b, path).length > 0, why); }
+  // Any other workflow still may not mint an App token at all.
+  assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });

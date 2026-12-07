@@ -22,7 +22,13 @@ var opencodegoHosts = map[string]string{"global": "https://opencode.ai"}
 var opencodegoReader = &nativeReader{Regions: []string{"global"}, KeyEnv: "OPENCODE_API_KEY", Fetch: fetchOpenCodeGo}
 
 func fetchOpenCodeGo(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
-	c = accountReadClient(consent.ScopeOpenCodeGoAccountUsageAPIKey, c)
+	return fetchOpenCodeGoScoped(ctx, consent.ScopeOpenCodeGoAccountUsageAPIKey, c, region, key, now)
+}
+
+// fetchOpenCodeGoScoped sends the key under the given scope's request pin: the key scope, or (D529) the
+// OpenCode store scope for a key read from OpenCode's own store.
+func fetchOpenCodeGoScoped(ctx context.Context, scope string, c *http.Client, region, key string, now time.Time) codexbarEntry {
+	c = accountReadClient(scope, c)
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	host := opencodegoHosts[region]
 	if host == "" {

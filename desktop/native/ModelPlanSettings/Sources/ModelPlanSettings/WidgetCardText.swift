@@ -9,7 +9,7 @@ public enum WidgetCardText {
     public static let today = SettingsText("Today", "今天")
     /// DOCK-3.8-51: "1 running" / "1 个在跑".
     public static func running(_ count: Int) -> SettingsText {
-        SettingsText("\(count) running", "\(count) 个在跑")
+        SettingsText("\(count) running", "\(count) 个运行中")
     }
     /// DOCK-3.8-50: the header's right side, "Updated 3 min ago" / "3 分钟前更新".
     public enum Age: Equatable, Sendable { case unknown, justNow, minutes(Int), hours(Int), days(Int), older }

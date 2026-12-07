@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: MIT
-// D587 WP2 (merge-pipeline-v3.md "Main train and build proof"). train.yml runs the Mac legs of policy.json on one main
-// commit at a time (pushes coalesce: the running train finishes, the newest pending push replaces older pending ones).
-// train-ok.yml runs this file from main after every train and after every hosted-leg workflow on main, and:
+// D587 WP2 (merge-pipeline-v3.md "Main train and build proof"). train.yml runs every Mac leg of policy.json on one main
+// commit at a time (pushes coalesce: the running train finishes, the newest pending push replaces older pending ones):
+// the owner-Mac legs through the pinned trusted-mac.yml and every GitHub-hosted macOS leg of hosted.mjs by calling its
+// own workflow (job "hosted-<workflow file stem>"), all at the train commit in one run.
+// train-ok.yml runs this file from main after every train, and:
 //   - judges each recent train run from GitHub's own job records (never from a status anyone could post);
-//   - publishes the check run "train-ok" on the train commit (success / failure / in progress / neutral = missing
-//     evidence) through the workflow token of train-ok.yml on main (app github-actions). external_id names the
-//     publishing train-ok run and the judged train run and attempt; a guard re-reads that run to bind the check to
-//     .github/workflows/train-ok.yml on main. The newest train-ok check run on a commit wins: a later failed attempt
-//     on a commit that passed before gets a new failure check run, which supersedes the earlier success;
-//   - moves the protected branch "green" forward, fast-forward only, to the newest passing train commit.
+//   - publishes the check run "train-ok" on the train commit (success / failure / in progress / neutral) with the
+//     workflow token of train-ok.yml on main (app github-actions). external_id names the publishing train-ok run and the
+//     judged train run and attempt. The newest train-ok check run on a commit wins: a later failed attempt or a newer run
+//     on a commit that passed gets a new check that supersedes the earlier success;
+//   - moves "green" forward, fast-forward only, with the modelplan-gates App token, to the newest passing commit, only
+//     while green's creation, update, deletion and non_fast_forward rules are readable and active (the coordinator
+//     verifies with admin credentials that the App is their only bypass actor).
+// Every success (check, green move, build authorization) is decided by a last read: the train runs at that exact commit
+// are listed again and the newest one must still be the judged run, completed, at the judged attempt.
 // A coalesced-away commit (its pending run was replaced before any leg started) has no leg jobs and gets nothing.
 //
-//   node scripts/train/train.mjs publish [--dry-run]
+//   node scripts/train/train.mjs publish [--dry-run]     GITHUB_TOKEN; GREEN_TOKEN (gates App) for green
 //   node scripts/train/train.mjs verify --sha <sha>                    exit 0 only for a passing train at exactly <sha>
 //   node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>
 //        a test build of <sha> is allowed only with a passing train at exactly <sha>, <sha> at or behind green, and a
 //        green "Test build walkthrough <sha>" run (D553). Prints the evidence; exit 1 otherwise.
-// Needs GITHUB_TOKEN and GITHUB_REPOSITORY, and main's git history in the working directory.
+// Needs GITHUB_REPOSITORY and main's git history in the working directory.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -32,7 +37,7 @@ const file = (p) => String(p ?? "").split("@")[0];
 
 // --- where a job ran -------------------------------------------------------------------------------------------------
 // owner-gui / owner-nongui: GitHub's job record must show an owner Mac: a self-hosted label, the matching pool label, an
-// assigned runner and a runner group that is not GitHub's hosted one. any: wherever trusted-mac.yml routed it.
+// assigned runner and a runner group that is not GitHub's hosted one. any: wherever the called workflow routed it.
 export function runnerOk(job, kind) {
   if (kind === "any") return true;
   const labels = (job?.labels ?? []).map(String);
@@ -44,10 +49,27 @@ export function runnerOk(job, kind) {
 }
 const where = (j) => (j?.runner_name ? j.runner_name + (j.runner_group_name ? " [" + j.runner_group_name + "]" : "") : "no runner");
 
+// The hosted macOS legs (hosted.mjs) as train legs: train.yml calls each workflow in job "hosted-<stem>", so the leg's job
+// is "hosted-<stem> / <its own name>". Every one is required in every train (macrevb-1543-2): absent, cancelled or
+// skipped holds the train.
+export const stem = (workflow) => workflow.split("/").pop().replace(/\.ya?ml$/, "");
+// Hosted legs the train does not run: the legacy beta07 app journey is frozen and manual-only (its consent contract no
+// longer matches the CLI), so for the train it is not applicable rather than missing. Revive it here and in train.yml together.
+export const TRAIN_NOT_APPLICABLE = Object.freeze(["e2e-journey"]);
+export function hostedLegs() {
+  return HOSTED_MAC_LEGS.filter((l) => !TRAIN_NOT_APPLICABLE.includes(stem(l.workflow))).map((l) => ({ key: stem(l.workflow) + ":" + l.key, caller: "hosted-" + stem(l.workflow), name: l.name, runner: "any" }));
+}
+export function allLegs(policy = POLICY) {
+  const owner = policy.legs.map((l) => ({ ...l, match: (j) => j.name === l.job }));
+  const hosted = policy.hostedMain ? hostedLegs().map((l) => ({ ...l, job: l.caller + " / " + l.name.source,
+    match: (j) => String(j.name ?? "").startsWith(l.caller + " / ") && l.name.test(String(j.name).slice(l.caller.length + 3)) })) : [];
+  return [...owner, ...hosted];
+}
+
 // --- one train run ---------------------------------------------------------------------------------------------------
 // state: pass | fail | pending | void (coalesced away, or not a main train run at all: never evidence for anything).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
-// cancelled, timed out, wrong runner or commit) or missing (the policy's leg has no job in this attempt).
+// cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
 export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [] };
   if (!run || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
@@ -55,33 +77,37 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
     return v;
   }
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
+  const legs = allLegs(policy);
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = (jobs ?? []).filter(attempt);
-  const legJobs = current.filter((j) => policy.legs.some((l) => l.job === j.name));
-  if (run.conclusion === "cancelled" && !legJobs.some((j) => j.started_at || j.runner_name)) {
+  const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
+  // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
+  const started = legJobs.some((j) => !!j.runner_name);
+  if (run.conclusion === "cancelled" && !started) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
   }
   // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
   const plan = current.find((j) => j.name === policy.planJob);
   if (!plan || plan.conclusion !== "success") {
-    if (!legJobs.some((j) => j.started_at || j.runner_name)) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
+    if (!started) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
-  for (const leg of policy.legs) {
-    const found = (jobs ?? []).filter((j) => j.name === leg.job);
+  for (const leg of legs) {
+    const found = (jobs ?? []).filter(leg.match);
     const mine = found.filter(attempt);
     const row = { key: leg.key, job: leg.job, runner: null, conclusion: null, attempt: run.run_attempt, id: null };
     v.legs.push(row);
     if (mine.length !== 1) {
-      v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job named " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
+      v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
     const j = mine[0];
     Object.assign(row, { runner: where(j), conclusion: j.conclusion, id: j.id, url: j.html_url ?? null });
     if (j.head_sha && j.head_sha !== sha) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "ran at " + j.head_sha }); continue; }
     if (j.status !== "completed") { v.failed.push({ key: leg.key, cls: "infrastructure", why: "job " + j.status + " in a completed run" }); continue; }
+    if (j.conclusion === "skipped") { v.failed.push({ key: leg.key, cls: "missing", why: "skipped" }); continue; }
     const admitted = runnerOk(j, leg.runner);
     if (j.conclusion === "success") {
       if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + leg.runner });
@@ -94,104 +120,15 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
   return v;
 }
 
-// --- hosted macOS legs on main (hosted.mjs) --------------------------------------------------------------------------
-// GitHub path filters: ** any characters, * any but "/", a leading ! excludes; the last matching pattern decides. A
-// pattern with any other special character (?, +, [ ]) is not modelled and matches everything (fail closed).
-export function globRe(p) {
-  if (/[?+[\]]/.test(p)) return /^/;
-  let re = "";
-  for (let i = 0; i < p.length; i++) {
-    const c = p[i];
-    if (c === "*" && p[i + 1] === "*") {
-      if (p[i + 2] === "/") { re += "(?:.*/)?"; i += 2; } else { re += ".*"; i += 1; }
-    } else if (c === "*") re += "[^/]*";
-    else re += c.replace(/[.^$|(){}\\]/g, "\\$&");
-  }
-  return new RegExp("^" + re + "$");
-}
-export function pathMatches(path, patterns) {
-  let hit = false;
-  for (const raw of patterns) {
-    const neg = raw.startsWith("!");
-    if (globRe(neg ? raw.slice(1) : raw).test(path)) hit = !neg;
-  }
-  return hit;
-}
-// The push trigger of a parsed workflow for main: null when a push to main does not start it, else {paths, ignore}
-// (null = no filter of that kind). PyYAML reads the bare key on as true.
-export function pushFilter(doc) {
-  const on = doc?.on ?? doc?.true ?? doc?.["True"];
-  if (on === "push" || (Array.isArray(on) && on.includes("push"))) return { paths: null, ignore: null };
-  if (!on || typeof on !== "object" || Array.isArray(on) || !("push" in on)) return null;
-  const push = on.push ?? {};
-  if (push.branches && !pathMatches("main", push.branches)) return null;
-  if (push["branches-ignore"] && pathMatches("main", push["branches-ignore"])) return null;
-  if (push.tags && !push.branches) return null;
-  return { paths: push.paths ?? null, ignore: push["paths-ignore"] ?? null };
-}
-// Would a push with these changed files start the workflow?
-export function triggers(filter, names) {
-  if (!names.length) return false;
-  if (filter.paths && filter.ignore) return true; // GitHub forbids both; fail closed
-  if (filter.paths) return names.some((n) => pathMatches(n, filter.paths));
-  if (filter.ignore) return names.some((n) => !pathMatches(n, filter.ignore));
-  return true;
-}
-
-// One hosted-leg workflow for the train commit. runs: its push runs on main (any status). git: {isAncestor, distance,
-// diff -> [paths] | null}. jobsOf(run) -> that run's latest-attempt jobs. The evidence is the nearest run at sha or at an
-// ancestor E whose difference to sha touches neither the workflow file nor any of its push paths (so the inputs the
-// workflow declares are the same at E and sha). Cancelled or skipped runs say nothing.
-export async function hostedWorkflowVerdict({ workflow, legs, filter, runs, sha, git, jobsOf }) {
-  const out = { workflow, state: "pass", evidence: null, failed: [], why: null };
-  if (!filter) { out.state = "missing"; out.why = "no push trigger on main at the train commit"; return out; }
-  const near = [];
-  for (const r of runs) {
-    if (r.event !== "push" || r.head_branch !== "main" || !SHA_RE.test(r.head_sha ?? "")) continue;
-    if (r.head_sha !== sha && !git.isAncestor(r.head_sha, sha)) continue;
-    near.push({ r, d: r.head_sha === sha ? 0 : git.distance(r.head_sha, sha) });
-  }
-  near.sort((a, b) => a.d - b.d || b.r.id - a.r.id);
-  for (const { r } of near) {
-    if (r.head_sha !== sha) {
-      const names = git.diff(r.head_sha, sha);
-      if (names === null || names.includes(workflow) || triggers(filter, names)) continue;
-    }
-    if (r.status !== "completed") { out.state = "pending"; out.why = "run " + r.id + " is " + r.status; out.evidence = { run: r.id, sha: r.head_sha }; return out; }
-    if (r.conclusion === "cancelled" || r.conclusion === "skipped") continue;
-    const jobs = await jobsOf(r);
-    out.evidence = { run: r.id, sha: r.head_sha, attempt: r.run_attempt ?? null };
-    for (const leg of legs) {
-      const j = jobs.find((x) => leg.name.test(String(x.name ?? "")));
-      if (!j) { out.failed.push({ key: leg.key, cls: "missing", why: "run " + r.id + " has no " + leg.key + " job" }); continue; }
-      if (j.status !== "completed") out.failed.push({ key: leg.key, cls: "infrastructure", why: j.status });
-      else if (j.conclusion !== "success")
-        out.failed.push({ key: leg.key, cls: j.conclusion === "failure" ? "product" : j.conclusion === "skipped" ? "missing" : "infrastructure", why: j.conclusion + " at " + r.head_sha.slice(0, 12) });
-    }
-    if (out.failed.length) out.state = out.failed.every((f) => f.cls === "missing") ? "missing" : "fail";
-    return out;
-  }
-  out.state = "missing";
-  out.why = "no push run at the train commit or at an ancestor with the same inputs";
-  return out;
-}
-
-export function combine(train, hosted) {
-  if (train.state !== "pass") return train.state;
-  const s = hosted.map((h) => h.state);
-  if (s.includes("fail")) return "fail";
-  if (s.includes("pending")) return "pending";
-  if (s.includes("missing")) return "missing";
-  return "pass";
-}
 // The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
-// Only "success" allows anything; pending is in_progress, missing evidence is neutral.
+// Only "success" allows anything; pending is in_progress.
 export function statusFor(state, detail) {
-  const map = { pass: "success", fail: "failure", pending: null, missing: "neutral" };
+  const map = { pass: "success", fail: "failure", pending: null };
   if (!(state in map)) return null;
   return { state: state === "pending" ? "in_progress" : map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
 }
 export const GITHUB_ACTIONS_APP_ID = 15368;
+export const GATES_APP_ID = 6060975;
 // The newest train-ok check run on a commit from the github-actions app (publisher identity), or null.
 export function latestCheck(runs, policy = POLICY) {
   return (runs ?? []).filter((c) => c.name === policy.context && c.app?.id === GITHUB_ACTIONS_APP_ID).sort((a, b) => b.id - a.id)[0] ?? null;
@@ -214,49 +151,23 @@ export function gitTools(cwd = process.cwd()) {
   const g = (...a) => spawnSync("git", a, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
   return {
     isAncestor: (a, b) => g("merge-base", "--is-ancestor", a, b).status === 0,
-    distance: (a, b) => Number(g("rev-list", "--count", a + ".." + b).stdout.trim() || 1e9),
-    diff: (a, b) => { const r = g("diff", "--no-renames", "--name-only", "-z", a, b); return r.status === 0 ? r.stdout.split("\0").filter(Boolean) : null; },
-    show: (sha, path) => { const r = g("show", sha + ":" + path); return r.status === 0 ? r.stdout : null; },
     tree: (sha) => g("rev-parse", sha + "^{tree}").stdout.trim() || null,
     firstParent: (ref, n) => g("rev-list", "--first-parent", "-n", String(n), ref).stdout.split("\n").filter(Boolean),
   };
 }
-export function yamlDoc(text) {
-  const r = spawnSync("python3", ["-I", "-c", "import sys, json, yaml\nprint(json.dumps(yaml.safe_load(sys.stdin.read()), default=str))"], { input: text, encoding: "utf8" });
-  if (r.status !== 0) return null;
-  try { return JSON.parse(r.stdout); } catch { return null; }
-}
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
 export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = new Map() }) {
-  const jobsOf = async (r) => {
-    const key = r.id + "#" + (r.status === "completed" ? r.run_attempt : "live");
-    if (!cache.has(key)) cache.set(key, r.status === "completed" && r.run_attempt
-      ? await gh.all("/actions/runs/" + r.id + "/attempts/" + r.run_attempt + "/jobs", "jobs", 500)
-      : await gh.all("/actions/runs/" + r.id + "/jobs?filter=latest", "jobs", 500));
-    return cache.get(key);
-  };
-  const train = trainVerdict({ run, jobs: run ? await jobsOf(run) : [], sha, policy });
-  const hosted = [];
-  if (train.state === "pass" && policy.hostedMain) {
-    const byWorkflow = new Map();
-    for (const l of HOSTED_MAC_LEGS) byWorkflow.set(l.workflow, [...(byWorkflow.get(l.workflow) ?? []), l]);
-    for (const [workflow, legs] of byWorkflow) {
-      const rk = "runs:" + workflow;
-      if (!cache.has(rk)) cache.set(rk, await gh.all("/actions/workflows/" + workflow.split("/").pop() + "/runs?branch=main&event=push", "workflow_runs", 100));
-      const text = git.show(sha, workflow);
-      const doc = text === null ? null : yamlDoc(text);
-      hosted.push(await hostedWorkflowVerdict({ workflow, legs, filter: doc ? pushFilter(doc) : null, runs: cache.get(rk), sha, git, jobsOf }));
-    }
+  let jobs = [];
+  if (run) {
+    const key = run.id + "#" + (run.status === "completed" ? run.run_attempt : "live");
+    if (!cache.has(key)) cache.set(key, run.status === "completed" && run.run_attempt
+      ? await gh.all("/actions/runs/" + run.id + "/attempts/" + run.run_attempt + "/jobs", "jobs", 1000)
+      : await gh.all("/actions/runs/" + run.id + "/jobs?filter=latest", "jobs", 1000));
+    jobs = cache.get(key);
   }
-  return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: combine(train, hosted), train, hosted };
-}
-
-export function describe(e) {
-  if (e.state === "pass") return "owner Mac train run " + e.train.run + " attempt " + e.train.attempt + ": every leg green";
-  const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why })),
-    ...e.hosted.flatMap((h) => (h.failed.length ? h.failed : h.state === "pass" ? [] : [{ key: h.workflow.split("/").pop(), cls: h.state, why: h.why }]))];
-  return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "");
+  const train = trainVerdict({ run, jobs, sha, policy });
+  return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: train.state, train, hosted: [] };
 }
 
 // Train runs on main, the newest run per commit only (a commit's later run supersedes its earlier ones).
@@ -269,57 +180,133 @@ export function latestPerSha(runs, policy = POLICY) {
   }
   return best;
 }
+const runsAt = (gh, sha, policy = POLICY) => gh.all("/actions/workflows/" + policy.workflow.split("/").pop() + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100);
+
+// macrevb-1543-1: the last read before any success. The train runs at exactly e.sha are listed again; the newest must
+// be the judged run, completed, at the judged attempt (a rerun of it or a newer run at the commit withholds success).
+export async function confirmNewest(gh, e, policy = POLICY) {
+  if (e.state !== "pass") return false;
+  const now = latestPerSha(await runsAt(gh, e.sha, policy), policy).get(e.sha);
+  return !!now && now.id === e.train.run && now.status === "completed" && now.run_attempt === e.train.attempt;
+}
+
+export function describe(e) {
+  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every owner and hosted Mac leg green";
+  const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
+  return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "");
+}
 
 export async function readGreen(gh, policy = POLICY) {
   try { return (await gh.get("/git/ref/heads/" + policy.greenRef))?.object?.sha ?? null; }
   catch (e) { if (/HTTP 404/.test(String(e?.message))) return null; throw e; }
 }
 
-export async function publish({ gh, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {} }) {
+// A train-ok check is trusted for deduplication only when its external_id names the same train run and attempt and a
+// publisher run of train-ok.yml on main (macrevb-1543-3); anything else is republished.
+export function parseExternal(id) {
+  const m = /^train-ok:(\d+):(\d+):(\d+):(\d+)$/.exec(String(id ?? ""));
+  return m ? { publisher: Number(m[1]), publisherAttempt: Number(m[2]), run: Number(m[3]), attempt: Number(m[4]) } : null;
+}
+export const TRAIN_OK_WORKFLOW = ".github/workflows/train-ok.yml";
+export async function trustedPublisherRun(gh, id, cache = new Map()) {
+  if (!cache.has("pub:" + id)) {
+    let r = null;
+    try { r = await gh.get("/actions/runs/" + id); } catch { r = null; }
+    cache.set("pub:" + id, !!r && file(r.path) === TRAIN_OK_WORKFLOW && r.head_branch === "main" && ["workflow_run", "workflow_dispatch"].includes(r.event));
+  }
+  return cache.get("pub:" + id);
+}
+
+// macrevb-1543-3 (coordinator ruling, round 4): green moves only while its four protecting rules are readable and
+// active on it: creation, update, deletion and non_fast_forward (GET /rules/branches/green lists only active rules), and
+// every ruleset they come from reads back as enforcement "active". That the modelplan-gates App is the sole bypass actor
+// is verified by the coordinator with admin credentials (a daily config check): neither publisher token can read the
+// bypass list. Anything unreadable or missing: hold.
+export const GREEN_RULES = Object.freeze(["creation", "update", "deletion", "non_fast_forward"]);
+export async function greenPublisherOnly({ gh, app, policy = POLICY }) {
+  if (!app) return { ok: false, why: "no gates App token (GREEN_TOKEN)" };
+  let rules;
+  try { rules = await gh.get("/rules/branches/" + policy.greenRef); } catch { return { ok: false, why: "rules of " + policy.greenRef + " unreadable" }; }
+  if (!Array.isArray(rules)) return { ok: false, why: "rules of " + policy.greenRef + " unreadable" };
+  const types = new Set(rules.map((r) => r.type));
+  const missing = GREEN_RULES.filter((t) => !types.has(t));
+  if (missing.length) return { ok: false, why: policy.greenRef + " lacks " + missing.join(", ") };
+  for (const id of new Set(rules.map((r) => r.ruleset_id))) {
+    let rs;
+    try { rs = id ? await gh.get("/rulesets/" + id) : null; } catch { rs = null; }
+    if (rs?.enforcement !== "active") return { ok: false, why: "ruleset " + id + " is not readable as active" };
+  }
+  return { ok: true, why: null };
+}
+export const RECHECK_MS = 24 * 3600 * 1000;
+
+// gh: the workflow token (reads, check runs). app: the gates App token, used only to write green.
+export async function publish({ gh, app = null, git, dryRun = false, say = () => {}, summary = null, policy = POLICY, publisher = {}, now = Date.now() }) {
   const order = git.firstParent("HEAD", policy.window);
   const runs = latestPerSha(await gh.all("/actions/workflows/" + policy.workflow.split("/").pop() + "/runs?branch=main", "workflow_runs", 100), policy);
   const green = await readGreen(gh, policy);
   const cache = new Map();
   const passing = new Set();
   const records = [];
-  // Commits at or behind green are judged again too (a later failed attempt supersedes their success), but only
-  // while their newest train run is among the recent ones; green itself never moves back.
+  // Commits at or behind green are judged again too (a later failed attempt supersedes their success) while their
+  // newest train run changed within RECHECK_MS; green itself never moves back.
+  let behind = false;
   for (const sha of order) {
+    if (sha === green) behind = true;
     const run = runs.get(sha);
     if (!run) continue;
+    if (behind && green && run.updated_at && now - Date.parse(run.updated_at) > RECHECK_MS) continue;
     const e = await evaluateSha({ gh, git, sha, run, policy, cache });
     records.push(e);
-    if (e.state === "pass") passing.add(sha);
-    const st = statusFor(e.state, describe(e));
+    let st = statusFor(e.state, describe(e));
     say({ sha, run: run.id, attempt: run.run_attempt, state: e.state, status: st?.state ?? "none" });
-    if (!st || dryRun) continue;
-    const existing = latestCheck((await gh.get("/commits/" + sha + "/check-runs?check_name=" + policy.context + "&filter=all&per_page=100"))?.check_runs, policy);
+    if (!st) continue;
+    const existing = dryRun ? null : latestCheck((await gh.get("/commits/" + sha + "/check-runs?check_name=" + policy.context + "&filter=all&per_page=100"))?.check_runs, policy);
+    const ext = parseExternal(existing?.external_id);
+    const trusted = !!ext && ext.run === run.id && ext.attempt === run.run_attempt && (await trustedPublisherRun(gh, ext.publisher, cache));
+    // The last read before a success: the judged run is still the newest at this commit, at that attempt.
+    if (e.state === "pass" && !(await confirmNewest(gh, e, policy))) {
+      e.state = "pending";
+      e.train.reasons.push("a newer run or attempt appeared at this commit after it was read");
+      st = statusFor("pending", describe(e));
+    }
+    if (e.state === "pass") passing.add(sha);
+    if (dryRun) continue;
     const want = { name: policy.context, head_sha: sha, external_id: "train-ok:" + (publisher.run ?? "local") + ":" + (publisher.attempt ?? 0) + ":" + run.id + ":" + run.run_attempt,
       details_url: publisher.url ?? run.html_url, output: { title: st.description, summary: "Train run " + run.html_url + " attempt " + run.run_attempt + ", policy " + POLICY_HASH + ", tree " + e.tree + ". Judged by " + (publisher.url ?? "a local run") + "." } };
     if (st.state === "in_progress") want.status = "in_progress";
     else Object.assign(want, { status: "completed", conclusion: st.state });
-    if (checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title) continue;
+    if (trusted && checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title) continue;
     await gh.post("/check-runs", want);
   }
-  const next = nextGreen({ current: green, passing, order, isAncestor: git.isAncestor });
-  say({ green, next, dryRun });
+  let next = nextGreen({ current: green, passing, order, isAncestor: git.isAncestor });
+  let held = null;
+  if (next) {
+    // Ref and ruleset reads first; the evidence confirmation is the last read before the write.
+    const nowGreen = await readGreen(gh, policy);
+    const guard = await greenPublisherOnly({ gh, app, policy });
+    if (nowGreen !== green) held = "green moved to " + String(nowGreen).slice(0, 12) + " during this pass";
+    else if (!guard.ok) held = guard.why;
+    else if (!(await confirmNewest(gh, records.find((e) => e.sha === next), policy))) held = "a newer run or attempt appeared at " + next.slice(0, 12);
+    if (held) next = null;
+  }
+  say({ green, next, held, dryRun });
   if (next && !dryRun) {
     // force: false makes GitHub refuse anything but a fast-forward, whatever this process believes.
-    if (green) await gh.patch("/git/refs/heads/" + policy.greenRef, { sha: next, force: false });
-    else await gh.post("/git/refs", { ref: "refs/heads/" + policy.greenRef, sha: next });
+    if (green) await app.patch("/git/refs/heads/" + policy.greenRef, { sha: next, force: false });
+    else await app.post("/git/refs", { ref: "refs/heads/" + policy.greenRef, sha: next });
   }
-  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged)") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
+  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
     "| commit | tree | run/attempt | state | detail |", "|---|---|---|---|---|",
     ...records.map((e) => "| " + e.sha.slice(0, 12) + " | " + String(e.tree).slice(0, 12) + " | " + e.train.run + "/" + e.train.attempt + " | " + e.state + " | " + describe(e).replaceAll("|", "\\|") + " |"),
     "", "<details><summary>evidence</summary>", "", FENCE + "json", JSON.stringify(records, null, 1), FENCE, "</details>"].join("\n"));
-  return { green, next, records };
+  return { green, next, held, records };
 }
 
 export async function buildCheck({ gh, git, sha, walkthroughRun }) {
   if (!SHA_RE.test(sha ?? "")) return { ok: false, problems: ["--sha must be a full commit sha"] };
   const problems = [];
-  const runs = latestPerSha(await gh.all("/actions/workflows/" + POLICY.workflow.split("/").pop() + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100));
-  const e = await evaluateSha({ gh, git, sha, run: runs.get(sha) ?? null });
+  const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
   if (e.state !== "pass") problems.push("no passing train at exactly " + sha + " (" + describe(e) + ")");
   const green = await readGreen(gh);
   if (!green || !(green === sha || git.isAncestor(sha, green))) problems.push("green (" + (green ?? "unset") + ") has not reached " + sha);
@@ -331,28 +318,32 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
       || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
       problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch titled 'Test build walkthrough " + sha + "'");
   }
+  // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
+  if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");
   return { ok: !problems.length, problems, train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
 }
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 async function main() {
   const env = process.env;
-  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
+  const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const gh = client({ token: env.GITHUB_TOKEN, repo });
   const git = gitTools();
   const say = (o) => console.log(JSON.stringify(o));
   const cmd = process.argv[2];
   if (cmd === "publish") {
     const summary = env.GITHUB_STEP_SUMMARY ? (t) => appendFileSync(env.GITHUB_STEP_SUMMARY, t + "\n") : null;
-    const publisher = { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, url: env.GITHUB_RUN_ID ? "https://github.com/" + (env.GITHUB_REPOSITORY || "modelplan/modelplan") + "/actions/runs/" + env.GITHUB_RUN_ID : null };
-    const r = await publish({ gh, git, dryRun: process.argv.includes("--dry-run"), say, summary, publisher });
+    const app = env.GREEN_TOKEN ? client({ token: env.GREEN_TOKEN, repo }) : null;
+    const publisher = { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, url: env.GITHUB_RUN_ID ? "https://github.com/" + repo + "/actions/runs/" + env.GITHUB_RUN_ID : null };
+    const r = await publish({ gh, app, git, dryRun: process.argv.includes("--dry-run"), say, summary, publisher });
     if (env.TRAIN_EVIDENCE) writeFileSync(env.TRAIN_EVIDENCE, JSON.stringify(r, null, 1));
   } else if (cmd === "verify") {
     const sha = arg("--sha");
     if (!SHA_RE.test(sha ?? "")) throw new Error("--sha must be a full commit sha");
-    const runs = latestPerSha(await gh.all("/actions/workflows/" + POLICY.workflow.split("/").pop() + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100));
-    const e = await evaluateSha({ gh, git, sha, run: runs.get(sha) ?? null });
+    const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
+    const ok = e.state === "pass" && (await confirmNewest(gh, e));
     say(e);
-    process.exitCode = e.state === "pass" ? 0 : 1;
+    process.exitCode = ok ? 0 : 1;
   } else if (cmd === "build-check") {
     const r = await buildCheck({ gh, git, sha: arg("--sha"), walkthroughRun: arg("--walkthrough-run") });
     say(r);
