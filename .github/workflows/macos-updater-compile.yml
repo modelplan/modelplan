@@ -46,8 +46,10 @@ jobs:
           subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
           PY
       - name: Update channel settings tests (default build)
+        timeout-minutes: 15
         run: swift test --package-path desktop/native/ModelPlanSettings --filter UpdateChannelSettingsTests
       - name: Updater seam tests (default build, no Sparkle)
+        timeout-minutes: 15
         run: swift test --package-path desktop/native/ModelPlanAppIntegration --filter AppUpdateTests
       - name: Build the app with the updater compiled in
         env:
