@@ -671,6 +671,27 @@ export function reviewLabelProblems(text) {
   return problems;
 }
 
+// D594: the macos-release environment holds the Developer ID certificate and the notary key. Only the sign job of
+// macos-release.yml names it, and that workflow starts only from workflow_dispatch; no other job there names a secret.
+// The enforced boundary is the environment itself (owner as required reviewer, deployment refs main and macos-v* only).
+export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
+const MACOS_RELEASE_NAME = /^\s*(?:-\s*)?(?:environment|name)\s*:\s*["']?macos-release["']?\s*(?:#.*)?$/m;
+export function macosReleaseProblems(text, path = "") {
+  const problems = [];
+  const named = [text, decodedVariant(text)].some((t) => t.split("\n").some((l) => !/^\s*#/.test(l) && MACOS_RELEASE_NAME.test(l)));
+  if (path !== MACOS_RELEASE_PATH) {
+    if (named) problems.push("only macos-release.yml may use the macos-release environment");
+    return problems;
+  }
+  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  const jobs = jobBlocks(text);
+  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: macos-release$/.test(l)));
+  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && /\bsecrets\b/.test(l)));
+  if (envJobs.length !== 1 || holders.length !== 1 || holders[0] !== envJobs[0]) problems.push("macos-release.yml reads secrets only in its one macos-release environment job");
+  if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
+  return problems;
+}
+
 // GitHub runs top-level .yml and .yaml files under .github/workflows/.
 export function isWorkflowFile(path) {
   return /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
@@ -731,6 +752,7 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.

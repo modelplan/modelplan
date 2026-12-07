@@ -32,8 +32,75 @@ claim. PRs labelled `release-candidate`, on a `candidate/` or
 pin also run the tree check in `repo-checks.yml`. Missing tags, differing
 trees and unreadable helpers fail closed; nothing is tagged or published.
 
+## Developer ID release (D594)
+
+`.github/workflows/macos-release.yml` produces the signed, notarized official app. It
+starts only from a manual dispatch on `main` or a `macos-vX.Y.Z` tag (a tag must
+name a commit already on `main`). Its `build` job has no secrets and builds the
+same ad-hoc package as the CI path. Only its `sign` job is bound to the
+`macos-release` environment (owner as required reviewer, deployment refs `main`
+and `macos-v*` only), and `scripts/workflow-policy.mjs` refuses any other
+workflow that names that environment. `developer_id.py` runs four steps:
+
+1. `keychain`: imports the Developer ID Application identity from
+   `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned
+   Developer ID G2 intermediate into a temporary keychain, and requires exactly one
+   identity for `MACOS_TEAM_ID`. The decoded .p12 is deleted at once.
+2. `sign`: refuses anything but the official `ai.modelplan.app` package carrying the
+   approved helper bytes, then signs nested code inside-out (Mach-O files deepest first,
+   then code bundles, never `--deep`) and the app last, each with hardened runtime, a
+   secure timestamp and its existing identifier and entitlements; `get-task-allow` is
+   refused. It re-pins the credential helper (below), refreshes the bundled CLI's
+   identity records (`modelplan.sha256`, `ModelPlanBundledHelperSHA256`) before the
+   app seal, and verifies team, runtime, timestamp, architectures and pins again.
+3. `notarize`: submits with `notarytool` and the App Store Connect API key
+   (`APPLE_NOTARY_KEY_P8_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`),
+   staples, and requires `stapler validate`, `codesign --verify --deep --strict`
+   and `spctl -a -vv` reporting `source=Notarized Developer ID`. Only then does it
+   write `ModelPlan-arm64.zip`, `SHA256SUMS` and `build-receipt.json`, which records
+   `signing: Developer ID Application`, `notarized: true`, `stapled: true`, the notary
+   request ID and the helper hashes. A rejected submission writes no archive or receipt.
+4. `cleanup` (`if: always()`): restores the keychain search list and deletes the
+   keychain, the key files and the signing state.
+
+Secret values are read from step environments only, never passed to child processes'
+environments, and redacted from tool output; `security` output is never shown. The
+workflow publishes nothing: it uploads a 14-day CI artifact. Publication and Sparkle
+(#1393) are separate.
+
+### Credential helper re-pin
+
+The approved helper is ad-hoc signed and pinned by its bytes
+(`desktop/native/credential-agent-artifact-pin.json`, `MODELPLAN_CREDENTIAL_AGENT_SHA256`).
+Notarization needs every executable signed with Developer ID, so its bytes change.
+The sign step therefore:
+
+1. checks the bundled helper equals the approved pin before any signature;
+2. records the SHA-256 of the approved helper with its signature removed
+   (`codesign --remove-signature` on a copy);
+3. signs the helper (`--identifier ai.modelplan.credential-agent`, no entitlements);
+4. requires the signed helper's code, with its signature removed again, to have the
+   same SHA-256, and its signature to be the team's Developer ID with hardened runtime;
+5. rewrites the bundle's `Contents/Resources/credential-agent.json` with the signed
+   `sha256` and `bytes` (`inputSHA256` and `bundleIdentifier` unchanged) before the
+   app seal covers it.
+
+The repository pin is not changed: it still names the approved ad-hoc artifact, and
+every release proves its signed helper is that code. The receipt keeps
+`approvedSHA256`, `signedSHA256` and `unsignedContentSHA256`. If step 4 ever fails
+(for example if a toolchain change makes signature removal not byte-identical), the
+release stops without re-pinning anything. The fallback is a one-time signed-helper
+approval: sign the approved helper once in this environment, upload it, and have the
+owner approve its signed hash as a second pin, as was done for the helper itself in
+D509. With Developer ID the helper's designated requirement is its identifier and team,
+so Keychain grants survive later re-signing; the one change from the ad-hoc helper of
+test build 10 to build 11 may ask once.
+
+## Historical routines
+
 `release.py` retains older signing, notarization and appcast helper routines for
-historical compatibility. The v1 workflow does not call them. Their presence is
+historical compatibility. Neither the v1 CI workflow nor the Developer ID release
+calls them. Their presence is
 not an update service or authorization to sign, notarize or publish. Real
 release decisions, trusted-candidate verification, user consent and owner
 approval remain separate gates.
