@@ -154,7 +154,7 @@ test('G-a the range row is total tokens from cost.daily; a source shared by two 
  await expect(cols(page).nth(0).locator('.qrow-t .qtokens')).toHaveText('5.0M');
  await expect(cols(page).nth(1).locator('.qrow-t .qtokens')).toHaveText('2.0M');
  await cols(page).nth(0).locator('.qrow-t').hover();
- await expect(page.locator('.hc-card')).toContainText('5.0M tokens in total',{timeout:1500});
+ await expect(page.locator('.hc-card')).toContainText('Total tokens 5.0M',{timeout:1500});
  await expect(page.locator('.hc-card')).toContainText('≈$3');
  // Now both subscriptions read the same source.
  data.history.subscriptions[1].sources=[src('synthetic-1')];
