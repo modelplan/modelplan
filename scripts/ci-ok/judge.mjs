@@ -8,9 +8,8 @@
 // queueCheckState, guiLegState, groupTimeout), imported from the default branch, so the shadow comparison measures the
 // split and the reporting path, not two different readings of a run. Stricter than the gate:
 //  - a required queue workflow whose whole run concluded "skipped" or "neutral" fails (no job ran: an unexpected skip);
-//  - a pending result past the job's deadline fails (run.mjs), so a missing workflow never leaves the check pending.
-// Every unknown is pending and every pending ends as a failure at the deadline: nothing here ever answers success for
-// lack of evidence.
+// Every unknown is pending (run.mjs never waits: a later workflow_run event judges again): nothing here ever answers
+// success for lack of evidence.
 import { readFileSync } from "node:fs";
 import {
   ANCHOR_WORKFLOW, COMPILE_CONTEXT, CONTEXT, DATA_SYNC, FAILURE, FILE_LIST_LIMIT, PENDING, QUEUE_WORKFLOWS, QUEUED_WAIT_MS, REPO,
@@ -94,12 +93,6 @@ export function judgeGroup(head, members = []) {
   const bad = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
   if (bad) return { state: bad.state === FAILURE ? FAILURE : PENDING, why: bad.name + " " + bad.why };
   return { state: SUCCESS, why: members.length ? "group and " + members.length + " earlier entries green" : "group green" };
-}
-
-// A pending result at the job's deadline is a failure: a check that cannot decide never reports success.
-export function settle(result, { now = Date.now(), deadline = Infinity } = {}) {
-  if (result.state === PENDING && now >= deadline) return { state: FAILURE, why: "no decision before the deadline: " + result.why };
-  return result;
 }
 
 // The annotation line run.mjs writes; compare.mjs parses it back.

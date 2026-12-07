@@ -1,0 +1,1 @@
+Claude Code usage now counts linked response blocks once, reads usage records with JSON whitespace or wrapped in progress messages, and retains restored transcripts with recent entries and older modification times.

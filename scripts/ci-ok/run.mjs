@@ -7,17 +7,20 @@
 // Env: GITHUB_TOKEN (actions/checks/statuses/pull-requests: read), GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH;
 // CI_OK_MODE: "enforce" fails the job on any verdict but success; anything else (shadow, the default) records the verdict
 // in a notice annotation titled VERDICT_TITLE and the step summary and ends the job green, so the shadow check never
-// blocks anything. CI_OK_MAX_MINUTES (default 170, below the queue's 180-minute check_response_timeout): a result still
-// pending then is a failure.
+// blocks anything.
 //
-// It polls: every workflow it judges runs in another workflow, so it cannot wait on them with needs:. Reads use ETags
-// (an unchanged answer is a 304, which GitHub does not count against the repository's GITHUB_TOKEN rate limit, shared
-// with merge-gates), and the poll slows down when fewer than LOW_REMAINING requests are left.
+// It never waits. One pass reads GitHub and ends in seconds (the job has a 3-minute cap), so no runner is held while the
+// judged workflows run. A result that is still undecided is reported as pending; the verdict is completed by the
+// workflow_run events of the judged workflows (ci-ok.yml), each of which evaluates once more and publishes the check run
+// "linux-ok" / "mac-ok" on the judged commit through the Checks API (the newest one per name wins, as compare.mjs reads).
+// A missing required workflow therefore stays pending until a later event, and enforcement (CI_OK_MODE=enforce) needs the
+// ruleset to read the published check run; both are for the enforcement rollout, not for this shadow phase.
+// Reads use ETags (an unchanged answer is a 304, which GitHub does not count against the repository's GITHUB_TOKEN rate limit).
 import { appendFileSync, readFileSync } from "node:fs";
 import * as G from "../merge-gates/git.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, queueRunScope } from "../merge-gates/rules.mjs";
-import { CHECKS, FAILURE, PENDING, SUCCESS, VERDICT_TITLE, judgeCommit, judgeGroup, judgePr, settle, verdictLine } from "./judge.mjs";
+import { CHECKS, FAILURE, PENDING, SUCCESS, VERDICT_TITLE, judgeCommit, judgeGroup, judgePr, verdictLine } from "./judge.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -29,12 +32,6 @@ const mode = env.CI_OK_MODE === "enforce" ? "enforce" : "shadow";
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
 const MAIN = "refs/remotes/origin/main";
-const POLL_MS = (Number(env.CI_OK_POLL_SECONDS) > 0 ? Number(env.CI_OK_POLL_SECONDS) : 60) * 1000;
-const SLOW_POLL_MS = 5 * 60 * 1000;
-const LOW_REMAINING = 300;
-const MAX_ERRORS = 10;
-const deadline = Date.now() + (Number(env.CI_OK_MAX_MINUTES) > 0 ? Number(env.CI_OK_MAX_MINUTES) : 170) * 60 * 1000;
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // ---- GitHub REST with ETags ----
 const API = "https://api.github.com";
@@ -48,22 +45,23 @@ const endpointClass = (path) => String(path).replace(/^https:\/\/api\.github\.co
   .replace(/[0-9a-f]{40}/g, "{sha}").replace(/\/[0-9]+(?=\/|$)/g, "/{id}");
 // Our own SafeError messages pass; anything else is reduced to its error class.
 const safeReason = (e) => (e instanceof SafeError ? e.message : (e?.name && /^[A-Za-z]+$/.test(e.name) ? e.name : "Error") + " (details withheld)");
-let remaining = null;
 async function req(path) {
   const url = path.startsWith("http") ? path : API + "/repos/" + repo + path;
-  for (let attempt = 0; ; attempt++) {
+  {
     const cached = etags.get(url);
     const r = await fetch(url, { headers: cached ? { ...headers, "if-none-match": cached.etag } : headers });
-    const left = Number(r.headers.get("x-ratelimit-remaining"));
-    if (Number.isFinite(left) && r.headers.has("x-ratelimit-remaining")) remaining = left;
     if (r.status === 304 && cached) return cached;
-    if (r.status >= 500 && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
     if (!r.ok) throw new SafeError("GET " + endpointClass(url) + ": HTTP " + r.status);
     const out = { json: await r.json(), link: r.headers.get("link") ?? "" };
     const etag = r.headers.get("etag");
     if (etag) etags.set(url, { ...out, etag });
     return out;
   }
+}
+async function post(path, body) {
+  const url = API + "/repos/" + repo + path;
+  const r = await fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new SafeError("POST " + endpointClass(url) + ": HTTP " + r.status);
 }
 const get = async (path) => (await req(path)).json;
 async function all(path, key, max = 3000) {
@@ -115,19 +113,19 @@ async function commitResult(sha) {
     all("/commits/" + sha + "/check-runs", "check_runs", 1000),
   ]);
   const input = { cls, sha, queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, repo, now: Date.now() };
-  let r = judgeCommit(input);
-  if (r.state === PENDING && r.why === "desktop jobs not read") {
-    const desktop = queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
-    const desktopJobs = await all("/actions/runs/" + desktop.id + "/jobs", "jobs", 500);
-    const guiCover = await readGuiCover(sha, desktopJobs);
-    r = judgeCommit({ ...input, desktopJobs, guiCover, desktopRunId: desktop.id });
-  }
-  return r;
+  // macrevb-1500-2: the Jobs read is newer than the Checks read, and the timeout rule prefers it (AUD-05). The mac check therefore reads the
+  // desktop run's jobs BEFORE the first judgement, so a stale queued Checks record never fails the group on its own.
+  const desktop = cls === "mac" ? queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0] : null;
+  if (!desktop) return judgeCommit(input);
+  const desktopJobs = await all("/actions/runs/" + desktop.id + "/jobs", "jobs", 500);
+  const guiCover = await readGuiCover(sha, desktopJobs);
+  return judgeCommit({ ...input, desktopJobs, guiCover, desktopRunId: desktop.id });
 }
 
-let commits = null;
+const chains = new Map();
 async function groupResult(groupSha) {
-  commits ??= groupCommits(groupSha);
+  if (!chains.has(groupSha)) chains.set(groupSha, groupCommits(groupSha));
+  const commits = chains.get(groupSha);
   if (commits.error) return { state: FAILURE, why: commits.error };
   const [head, ...below] = commits.commits;
   const own = await commitResult(head);
@@ -153,44 +151,115 @@ async function prResult(pr) {
   return judgePr({ cls, pr, runs, statuses, files });
 }
 
-function report(sha, result) {
+// The verdict of this pass. On pull_request and merge_group it is the job's own annotation. On workflow_run it is also
+// published as the check run of the judged commit (the job itself belongs to the default branch's head). A pass that could
+// not read GitHub (readError) is never published: a terminal verdict already recorded on that commit must not be replaced by
+// a newer pending one (compare.mjs takes the newest check run per name); it stays visible as a warning and in the summary.
+// A genuinely undecided pass (a newer upstream attempt, a still-missing workflow) is published as pending.
+async function report(sha, result, { publish = false, readError = false } = {}) {
   const line = verdictLine({ check, state: result.state, sha, mode, why: result.why });
   console.log("::notice title=" + VERDICT_TITLE + "::" + line);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, "**" + check + "** " + result.state + " (" + mode + ") at " + sha + "\n\n" + String(result.why).replace(/`/g, "'") + "\n");
-  if (mode === "enforce" && result.state !== SUCCESS) process.exitCode = 1;
+  const failing = mode === "enforce" && result.state !== SUCCESS;
+  if (publish && readError) console.log("::warning title=ci-ok not published::" + sha + " " + result.why);
+  else if (publish) {
+    try {
+      await post("/check-runs", { name: check, head_sha: sha, status: "completed", conclusion: failing ? "failure" : "success",
+        output: { title: check + " " + result.state, summary: line, annotations: [{ path: ".github", start_line: 1, end_line: 1, annotation_level: "notice", title: VERDICT_TITLE, message: line }] } });
+    } catch (e) { console.log("::warning title=ci-ok publish::" + safeReason(e)); process.exitCode = 1; }
+  }
+  if (failing) process.exitCode = 1;
+}
+
+// Queue groups that sit above commit sha (their group judges sha as an earlier entry): when sha's workflows finish last,
+// those groups' verdicts change too (the gate's evaluate.mjs re-evaluates descendants the same way).
+async function queueDescendants(sha) {
+  const refs = await all("/git/matching-refs/heads/gh-readonly-queue/main/", null, 200);
+  const out = [];
+  for (const r of refs) {
+    const top = r.object?.sha;
+    if (!top || top === sha) continue;
+    try { if (groupCommits(top).commits?.includes(sha)) out.push(top); } catch { /* an unreadable group is judged by its own events */ }
+  }
+  return out;
+}
+
+// The PR a mac-compile run compiled: its run title names the head ("mac-compile <sha>", "mac-compile PR #n @ <sha>",
+// "mac-compile PR #n"). The PR must still be at that head; a superseded head is skipped.
+async function compilePr(title) {
+  const m = /^mac-compile (?:PR #(\d+)(?: @ ([0-9a-f]{40}))?|([0-9a-f]{40}))$/.exec(String(title ?? ""));
+  if (!m) return null;
+  const want = m[2] ?? m[3] ?? null;
+  const pr = m[1] ? await get("/pulls/" + m[1]) : (await get("/commits/" + want + "/pulls")).find((p) => p.state === "open" && p.base?.ref === "main" && p.head?.sha === want);
+  return pr && pr.state === "open" && (!want || pr.head.sha === want) ? pr : null;
 }
 
 const event = env.GITHUB_EVENT_NAME;
 const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-let sha, once;
+const QUEUE_REF = "refs/heads/gh-readonly-queue/main/";
+// plan() resolves to the commits to judge: [{ sha, once }]; once() resolves to a verdict, or null for a stale head.
+let plan, publish = false;
+const groupTarget = (sha) => ({ sha, once: () => groupResult(sha) });
+const prTarget = (pr) => ({ sha: pr.head.sha, once: () => prResult(pr) });
 if (event === "merge_group") {
-  sha = ev.merge_group?.head_sha;
-  if (!String(ev.merge_group?.head_ref ?? "").startsWith("refs/heads/gh-readonly-queue/main/")) {
-    report(sha ?? "0".repeat(40), { state: FAILURE, why: "not a main merge-queue group: " + ev.merge_group?.head_ref });
+  const sha = ev.merge_group?.head_sha;
+  if (!String(ev.merge_group?.head_ref ?? "").startsWith(QUEUE_REF)) {
+    await report(sha ?? "0".repeat(40), { state: FAILURE, why: "not a main merge-queue group: " + ev.merge_group?.head_ref });
     process.exit();
   }
-  once = () => groupResult(sha);
+  plan = async () => [groupTarget(sha)];
 } else if (event === "pull_request") {
-  sha = ev.pull_request.head.sha;
-  once = () => prResult(ev.pull_request);
+  plan = async () => [prTarget(ev.pull_request)];
+} else if (event === "workflow_run") {
+  // A judged workflow finished: evaluate what its result can change, once, and publish each verdict on its commit.
+  const wr = ev.workflow_run ?? {};
+  publish = true;
+  if (wr.event === "merge_group" && String(wr.head_branch ?? "").startsWith("gh-readonly-queue/main/")) {
+    plan = async () => {
+      let above = [];
+      try { above = await queueDescendants(wr.head_sha); } catch (e) { console.log("::warning title=ci-ok queue::descendant groups not read: " + safeReason(e)); }
+      return [groupTarget(wr.head_sha), ...above.map(groupTarget)];
+    };
+  } else if (wr.name === "mac-compile") {
+    plan = async () => { const pr = await compilePr(wr.display_title); return pr ? [prTarget(pr)] : []; };
+  } else if (wr.event === "pull_request" && wr.pull_requests?.[0]?.number) {
+    plan = async () => {
+      const pr = await get("/pulls/" + wr.pull_requests[0].number);
+      return pr.head.sha === wr.head_sha ? [prTarget(pr)] : []; // a newer head reports through its own runs
+    };
+  } else {
+    console.log("::notice title=ci-ok::workflow_run of event " + wr.event + " is not judged");
+    process.exit();
+  }
+} else if (event === "workflow_dispatch") {
+  // AUD-03: the retry-expiry wake of rerun-once.yml names one queue commit or one PR; the verdict is published like a workflow_run's.
+  const sha = String(ev.inputs?.group_sha ?? ""), num = String(ev.inputs?.pr ?? "");
+  if (/^[0-9a-f]{40}$/.test(sha)) {
+    publish = true;
+    plan = async () => {
+      let above = [];
+      try { above = await queueDescendants(sha); } catch (e) { console.log("::warning title=ci-ok queue::descendant groups not read: " + safeReason(e)); }
+      return [groupTarget(sha), ...above.map(groupTarget)];
+    };
+  } else if (/^[1-9][0-9]*$/.test(num)) {
+    publish = true;
+    plan = async () => { const pr = await get("/pulls/" + num); return pr.state === "open" ? [prTarget(pr)] : []; };
+  } else {
+    console.log("::notice title=ci-ok::a manual dispatch without group_sha or pr judges nothing");
+    process.exit();
+  }
 } else {
-  report(env.GITHUB_SHA ?? "0".repeat(40), { state: FAILURE, why: "event " + event + " is not judged" });
+  await report(env.GITHUB_SHA ?? "0".repeat(40), { state: FAILURE, why: "event " + event + " is not judged" });
   process.exit();
 }
 
-let result, errors = 0, last = "";
-for (;;) {
-  try { result = await once(); errors = 0; }
-  catch (e) {
-    errors++;
-    result = { state: PENDING, why: "read error: " + safeReason(e) };
-    if (errors >= MAX_ERRORS) result = { state: FAILURE, why: MAX_ERRORS + " consecutive read errors; last " + result.why };
-  }
-  result = settle(result, { now: Date.now(), deadline });
-  if (result.state !== PENDING) break;
-  const line = result.state + ": " + result.why;
-  if (line !== last) console.log(new Date().toISOString() + " " + line + (remaining != null ? " (rate limit left " + remaining + ")" : ""));
-  last = line;
-  await sleep(remaining != null && remaining < LOW_REMAINING ? SLOW_POLL_MS : POLL_MS);
+let targets = [];
+try { targets = await plan(); }
+catch (e) { console.log("::warning title=ci-ok not published::" + safeReason(e)); if (!publish) await report(env.GITHUB_SHA ?? "0".repeat(40), { state: PENDING, why: "read error: " + safeReason(e) }); }
+if (!targets.length) console.log("::notice title=ci-ok::nothing to judge (stale or unmatched head)");
+for (const t of targets) {
+  let result, readError = false;
+  try { result = await t.once(); }
+  catch (e) { result = { state: PENDING, why: "read error: " + safeReason(e) }; readError = true; }
+  await report(t.sha, result, { publish, readError });
 }
-report(sha, result);

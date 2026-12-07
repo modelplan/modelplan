@@ -60,9 +60,10 @@ type readerMetadata struct {
 
 // Stable metadata is projected explicitly, never a persisted raw vendor payload.
 type readerPlanDetails struct {
-	Minutes int        `json:"minutes"`
-	ResetAt *time.Time `json:"resetAt,omitempty"`
-	Unified bool       `json:"unified"`
+	MeasuredMinutes int        `json:"measuredMinutes,omitempty"`
+	Minutes         int        `json:"minutes"`
+	ResetAt         *time.Time `json:"resetAt,omitempty"`
+	Unified         bool       `json:"unified"`
 }
 
 // readerFailure retains only a bounded reader code and the per-profile attempt
@@ -803,7 +804,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 			continue
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
-		if w.WindowMinutes > 0 {
+		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds
 		}
