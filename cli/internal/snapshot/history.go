@@ -22,6 +22,19 @@ const BindingSourceWideCurrent = "source-wide-current-binding"
 
 var subscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
+// LedgerSource maps a quota account's source name to the name the local ledgers record its
+// traffic under. Most names agree (codex, claude-code); ZCode's account is native:zai and
+// OpenCode Go's is native:opencodego, while their ledger rows use zcode and opencode.
+func LedgerSource(accountSource string) string {
+	switch accountSource {
+	case "native:zai":
+		return "zcode"
+	case "native:opencodego":
+		return "opencode"
+	}
+	return accountSource
+}
+
 // SourceBindings names, for every source with exactly one fresh verified binding, the
 // subscription its locally observed traffic may be shown under. A source missing from the map is
 // ambiguous or unverified: its figures then stay source-wide and are never copied to a
@@ -36,7 +49,8 @@ func SourceBindings(accounts []quota.Account, now time.Time) map[string]string {
 		if account.Source == "" {
 			continue
 		}
-		c := bySource[account.Source]
+		key := LedgerSource(account.Source)
+		c := bySource[key]
 		b := account.Subscription
 		if account.Stale || b == nil || b.Status != "verified" || !subscriptionRef.MatchString(b.Ref) || b.ObservedAt.IsZero() || b.ObservedAt.After(now) || now.Sub(b.ObservedAt) > time.Hour {
 			c.ambiguous = true
@@ -45,7 +59,7 @@ func SourceBindings(accounts []quota.Account, now time.Time) map[string]string {
 		} else {
 			c.ref = b.Ref
 		}
-		bySource[account.Source] = c
+		bySource[key] = c
 	}
 	out := map[string]string{}
 	for source, c := range bySource {

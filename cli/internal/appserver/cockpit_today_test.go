@@ -47,6 +47,25 @@ func TestCockpitTodayTotalsRequiresUniqueCurrentBinding(t *testing.T) {
 	}
 }
 
+func TestCockpitTodayAttributesZCodeAndOpenCodeLedgerSources(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.Local)
+	day := now.Format("2006-01-02")
+	zai := quota.Account{Source: "native:zai", Subscription: &quota.Binding{Ref: "0123456789abcdef", Status: "verified", ObservedAt: now}}
+	oc := quota.Account{Source: "native:opencodego", Subscription: &quota.Binding{Ref: "fedcba9876543210", Status: "verified", ObservedAt: now}}
+	view := speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Rows: []speed.PerfRow{
+		{Day: day, Source: "zcode", ObservedRequests: 5, ObservedOutputTokens: 120},
+		{Day: day, Source: "opencode", ObservedRequests: 3, ObservedOutputTokens: 60},
+	}}}
+	got := CockpitTodayTotals([]quota.Account{zai, oc}, view)
+	refs := map[string]string{}
+	for _, g := range got {
+		refs[g.Source] = g.SubscriptionRef
+	}
+	if len(got) != 2 || refs["zcode"] != "0123456789abcdef" || refs["opencode"] != "fedcba9876543210" {
+		t.Fatalf("zcode/opencode not attributed: %#v", got)
+	}
+}
+
 func TestCockpitTodayDoesNotInventZeroWithoutAnObservedRequest(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.Local)
 	account := quota.Account{Source: "codex", Subscription: &quota.Binding{Ref: "0123456789abcdef", Status: "verified", ObservedAt: now}}
