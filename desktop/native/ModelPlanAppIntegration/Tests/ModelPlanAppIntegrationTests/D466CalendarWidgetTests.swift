@@ -300,10 +300,12 @@ final class D466CalendarWidgetTests: XCTestCase {
         let facts = [DockNextFact(kind: .fiveHourReset, at: at("2026-11-26T21:04:00Z")),
                      DockNextFact(kind: .weeklyReset, at: at("2026-12-02T05:42:00Z"))]
         let peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
-        let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来 · 现在闲时", "21:04 5小时额度重置", "22:00–02:00 高峰"])
-        let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc).map(\.value)
-        XCTAssertEqual(en, ["Next · Off-peak now", "21:04 5h reset", "22:00–02:00 Peak"])
+        let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc)
+        XCTAssertEqual(zh.map(\.value), ["接下来 · 闲时", "21:04 5小时额度重置", "22:00 进入高峰 · 持续 4h"])
+        XCTAssertEqual(zh.map(\.showsNoticeInk), [false, false, true])
+        let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc)
+        XCTAssertEqual(en.map(\.value), ["Next · Off-peak", "21:04 5h reset", "22:00 Peak starts · lasts 4h"])
+        XCTAssertEqual(en.map(\.showsNoticeInk), [false, false, true])
     }
 
     func testNextBlockInPeakAndRunOutAndTomorrow() {
@@ -380,7 +382,7 @@ final class D466CalendarWidgetTests: XCTestCase {
         row.peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         row.hasPeakRules = true
         let values = row.cardNextRows(at: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5小时额度重置", "22:00–02:00 高峰"])
+        XCTAssertEqual(values, ["接下来 · 闲时", "21:04 5小时额度重置", "22:00 进入高峰 · 持续 4h"])
         XCTAssertTrue(row.cardNextRows(at: now, english: false, calendar: utc).allSatisfy { $0.kind == .event })
     }
 

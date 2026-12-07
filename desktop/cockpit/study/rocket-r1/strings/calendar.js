@@ -19,6 +19,8 @@ register('cal', {
   monthly: ['lcd', '每月', 'Monthly'],
   peakSpan: ['line', '高峰', 'Peak'],
   peakTentative: ['line', '高峰（暂定）', 'Peak (tentative)'],
+  peakStarts: ['line', '进入高峰', 'Peak starts'],
+  peakStartsDuration: ['line', '进入高峰 · 持续 {dur}', 'Peak starts · lasts {dur}'],
   offPeakAt: ['line', '闲时', 'Off-peak'],
   runOut: ['line', '预计用完', 'est. run-out'],
   officialAnn: ['line', '官方额度重置 · 已公告', 'Official reset · announced'],

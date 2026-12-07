@@ -662,7 +662,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .ec-next .ln b{font-weight:500;color:#c6ced7}
 #cockpit .ec-next .ln em{font-style:normal}
 #cockpit .ec-next .ln.now b,#cockpit .ec-next .ln.now em{color:var(--st-ok)}
-#cockpit .ec-next .ln.peak b{color:#c4b5ff}
+#cockpit .ec-next .ln.peak :is(b,em){color:var(--trial)}
 #cockpit .ec-next .ln.warn :is(b,em){color:var(--st-mid)}
 #cockpit .ec-next .ln.news :is(b,em){color:var(--trial)}
 #cockpit .ec-next .ln.quiet{display:block;color:var(--lcd-muted)}
@@ -784,6 +784,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .mo-day.today .mo-n{border-radius:7px;background:var(--cal-now);color:#06120f}
 .cal-page .mo-ms{display:flex;flex-direction:column;min-width:0}
 .cal-page .mo-m{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:10px;min-width:0;font:10px/10px var(--f-lcd);color:#c6ced7;white-space:nowrap;overflow:hidden}
+.cal-page .mo-peak{flex:none;width:7px;height:7px;border-left:2px solid var(--c);border-radius:2px;background:color-mix(in srgb,var(--c) 38%,transparent)}
 .cal-page .mo-m>span{overflow:hidden;text-overflow:ellipsis}
 .cal-page .mo-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--c,var(--lcd-muted))}
 .cal-page .mo-dash{flex:none;width:7px;height:0;border-top:1.5px dashed var(--st-low)}
