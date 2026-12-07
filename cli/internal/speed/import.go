@@ -138,6 +138,7 @@ func LoadImported(cache string) (l ImportLedger, ok bool) {
 	if l.Rows == nil {
 		l.Rows = []PerfRow{}
 	}
+	l.splitZCodeImported() // saved before the cache split: normalised on load, kept by the next write
 	return l, true
 }
 
@@ -269,7 +270,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) && !(source == "zcode" && importedBy(l, "zcode", parserZCodeV1)) {
+	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -401,19 +402,17 @@ type importJob struct {
 	dirs        []string // under the root
 	// reread: the source's older span is replaced, rows included, by this run's (glm-967-2).
 	reread bool
-	// migrate: the re-read replaces ZCode rows recorded before the cache split; dbRead: the database was read to the end.
-	migrate, dbRead bool
-	db              bool   // the source is a database file (root.Dir), not a folder of logs
-	prefix          string // file name prefix, "" for any
-	newP            func() parser
-	parser          string
-	ranges          []span
-	list            []string
-	pend            []RetryFile // unreadable logs of an earlier run, read again alone
-	failed          []RetryFile // logs of this run that could not be read
-	rows            []PerfRow
-	turns           int
-	status          string
+	db     bool   // the source is a database file (root.Dir), not a folder of logs
+	prefix string // file name prefix, "" for any
+	newP   func() parser
+	parser string
+	ranges []span
+	list   []string
+	pend   []RetryFile // unreadable logs of an earlier run, read again alone
+	failed []RetryFile // logs of this run that could not be read
+	rows   []PerfRow
+	turns  int
+	status string
 	// epoch: the grant the run was admitted under; live reads the grant in force now (nil: no
 	// live check). withdrawn: the grant changed mid-run, so nothing of this source is written.
 	epoch     *GrantEpoch
@@ -502,13 +501,6 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 				jfrom = c.From
 			}
 			c, j.reread = Span{}, true
-		}
-		if j.source == "zcode" && !c.From.IsZero() && importedBy(led, "zcode", parserZCodeV1) {
-			// Imported before ZCode's cache was split out of input_tokens: read the whole span again.
-			if c.From.Before(jfrom) {
-				jfrom = c.From
-			}
-			c, j.reread, j.migrate = Span{}, true, true
 		}
 		j.cleared = clr.tool(j.source)
 		if j.cleared.After(jfrom) {
@@ -877,7 +869,6 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			break
 		}
 	}
-	j.dbRead = true
 	for _, r := range tmp.Rows {
 		r.Origin = OriginImport
 		j.rows = append(j.rows, r)
@@ -1056,9 +1047,6 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		led.Coverage = map[string]Span{}
 	}
 	c := led.Coverage[j.source]
-	if j.migrate && !j.dbRead && sameEpoch(c.Epoch, epoch) {
-		return nil // the replacement was not read (no database, another layout, a failed read): the saved rows stay
-	}
 	if !sameEpoch(c.Epoch, epoch) || j.reread { // an older grant's (or a re-read span's) rows are replaced
 		kept := led.Rows[:0]
 		for _, r := range led.Rows {

@@ -1,1 +1,1 @@
-ZCode usage: history recorded before the cache was split out of input_tokens (live ledger and imported history) is read again from the database, so stored totals stop counting cached input twice.
+ZCode usage: history saved before the cache was split out of input_tokens (live ledger, long daily ledger and imported history) is corrected in place, so stored totals stop counting cached input twice; nothing is dropped or read again.

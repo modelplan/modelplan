@@ -13,8 +13,9 @@ import (
 // working directory. Read as tokei (github.com/cclank/tokei, MIT) and Tokscale
 // (github.com/junhoyeo/tokscale, MIT) read it; no transcript is read.
 
-// zcode-db/2: input_tokens is split from the cache counters (b10-owner-112). Rows recorded as /1
-// kept the raw input and showed the cache twice; they are dropped and read again (resetZCodeV1).
+// zcode-db/2: input_tokens is split from the cache counters (b10-owner-112). Usage saved as /1 is
+// normalised in place when it is loaded (splitZCodeKinds), never dropped or read again, so a database
+// that was pruned or recreated cannot erase it.
 const ParserZCode = "zcode-db/2"
 
 const parserZCodeV1 = "zcode-db/1"
@@ -117,98 +118,78 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		scan := func(at time.Time) bool {
-			return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, at, readZCode)
-		}
-		migrated := l.replaceZCodeV1(path, now, scan)
-		migrated = l.reattributeDB(path, "zcode", zcodeSessions) || migrated
-		return scan(now) || migrated
+		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
 	})
 }
 
-// replaceZCodeV1 reads the database again for what an earlier build recorded with the cache counted
-// twice (live rows, sessions, hourly sums, live records, the read position). The saved /1 data is set
-// aside and the database read from the start, as the first read did (only requests since the ledger
-// began count). Only when every batch was read does the replacement stand; a missing, unreadable or
-// locked database, or a failed batch, puts the saved data back untouched, to be tried again later.
-func (l *PerfLedger) replaceZCodeV1(path string, now time.Time, read func(now time.Time) bool) bool {
+// splitZCodeKinds takes the cache out of a stored input that still includes it (what a build before the
+// split kept): input := input - cache read - cache write. A figure smaller than the cache it would
+// lose is already uncached input and stays. Reports whether it changed.
+func splitZCodeKinds(k *TokenKinds) bool {
+	if k == nil || k.InputTokens == nil {
+		return false
+	}
+	var cache int64
+	for _, n := range []*int64{k.CacheReadTokens, k.CacheWriteTokens} {
+		if n != nil {
+			cache += *n
+		}
+	}
+	if cache == 0 || *k.InputTokens < cache {
+		return false
+	}
+	rest := *k.InputTokens - cache
+	k.InputTokens = &rest
+	return true
+}
+
+// splitZCodeV1 normalises, in place, the live ZCode usage saved as /1: days, sessions' days and hourly
+// sums. Sessions and hourly sums carry no parser, so they follow the rows: they are touched only
+// when a /1 row was found, which is only the first load after the upgrade.
+func (l *PerfLedger) splitZCodeV1() bool {
 	old := false
-	for _, r := range l.Rows {
-		if r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
-			old = true
-			break
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser, old = ParserZCode, true
 		}
 	}
 	if !old {
 		return false
 	}
-	rows, sessions, hourly, live, stores := l.Rows, l.Sessions, l.Hourly, l.Live, l.Stores
-	key := "zcode:" + fileKey(path)
-	saved, had := stores[key]
-	// Fresh slices and map: the saved ones are never written to while the replacement is built.
-	l.Rows, l.Sessions, l.Hourly, l.Live = nil, nil, nil, nil
-	for _, r := range rows {
-		if !(r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1) {
-			l.Rows = append(l.Rows, r)
+	for i := range l.Sessions {
+		if l.Sessions[i].Source == "zcode" {
+			for j := range l.Sessions[i].Days {
+				splitZCodeKinds(l.Sessions[i].Days[j].Kinds)
+			}
 		}
 	}
-	for _, s := range sessions {
-		if s.Source != "zcode" {
-			l.Sessions = append(l.Sessions, s)
+	for i := range l.Hourly {
+		if l.Hourly[i].Source == "zcode" {
+			splitZCodeKinds(&l.Hourly[i].TokenKinds)
 		}
 	}
-	for _, h := range hourly {
-		if h.Source != "zcode" {
-			l.Hourly = append(l.Hourly, h)
-		}
-	}
-	for _, r := range live {
-		if r.Source != "zcode" {
-			l.Live = append(l.Live, r)
-		}
-	}
-	l.Stores = map[string]DBCursor{}
-	for k, v := range stores {
-		if k != key {
-			l.Stores[k] = v
-		}
-	}
-	ok := true
-	for i := 0; ok; i++ {
-		if i > 10000 {
-			ok = false
-			break
-		}
-		// Each batch is a scan a gate apart, as separate runs would be.
-		ok = read(now.Add(time.Duration(i) * dbEvery))
-		if c, found := l.Stores[key]; !found || !ok {
-			ok = false
-		} else if !c.More {
-			break
-		}
-	}
-	if !ok {
-		l.Rows, l.Sessions, l.Hourly, l.Live, l.Stores = rows, sessions, hourly, live, stores
-		if had {
-			l.Stores[key] = saved
-		}
-		return false
-	}
-	if l.replaced == nil {
-		l.replaced = map[string]bool{}
-	}
-	l.replaced["zcode"] = true
 	return true
 }
 
-// importedBy: the imported ledger holds rows of this source from this parser.
-func importedBy(led ImportLedger, source, parser string) bool {
-	for _, r := range led.Rows {
-		if r.Source == source && r.Parser == parser {
-			return true
+// splitZCodeImported: the same for imported history saved as /1.
+func (l *ImportLedger) splitZCodeImported() {
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser = ParserZCode
 		}
 	}
-	return false
+}
+
+// splitZCodeDaily: the long ledger's ZCode days (they carry no parser, so the ledger is stamped once).
+func (l *LongLedger) splitZCodeDaily() {
+	for i := range l.Rows {
+		if l.Rows[i].Source == "zcode" {
+			splitZCodeKinds(&l.Rows[i].TokenKinds)
+		}
+	}
 }
 
 // zcodeSessions: every session's folder, project and title, as readZCode joins them.
