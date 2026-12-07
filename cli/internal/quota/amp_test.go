@@ -18,7 +18,8 @@ import (
 func TestAmpMoneyPools(t *testing.T) {
 	isolateHome(t)
 	raw := []byte("signed in: private-email-canary\n\x1b[32mAmp Free: **$17.59/$20.00** remaining (+$0.83/hour)\x1b[0m\nIndividual: $10.01 remaining\n")
-	pools, ok := parseAmpUsage(raw)
+	reading, ok := parseAmpUsage(raw)
+	pools := reading.Pools
 	if !ok || len(pools) != 2 || pools[0].Kind != "free" || pools[0].Remaining != 17.59 || *pools[0].Limit != 20 || pools[1].Kind != "paid" || pools[1].Limit != nil {
 		t.Fatal(pools, ok)
 	}
@@ -27,11 +28,59 @@ func TestAmpMoneyPools(t *testing.T) {
 			t.Fatal(raw[:min(len(raw), 100)])
 		}
 	}
-	zero, ok := parseAmpUsage([]byte("Free: $0/$20 remaining\nPaid: $0 remaining"))
+	reading, ok = parseAmpUsage([]byte("Free: $0/$20 remaining\nPaid: $0 remaining"))
+	zero := reading.Pools
 	if !ok || zero[0].Remaining != 0 || zero[1].Limit != nil {
 		t.Fatal(zero)
 	}
 }
+func TestAmpEnterpriseUsage(t *testing.T) {
+	isolateHome(t)
+	fakeAmpArtifact(t)
+	bin := filepath.Join(t.TempDir(), "amp")
+	body := []byte("synthetic-audited-file")
+	if err := os.WriteFile(bin, body, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	t.Setenv("MODELPLAN_AMP", bin)
+	old := ampCommand
+	t.Cleanup(func() { ampCommand = old })
+	base := "Signed in as member@example.test (member)\n**Workspace example:** usage paid by your enterprise - https://ampcode.com/workspaces/example\n"
+	ctx := WithAmpAccess(context.Background(), AmpAccess{Allowed: true, AuditedSHA256: hex.EncodeToString(sum[:])})
+	for _, tc := range []struct {
+		name, extra  string
+		wantPercents int
+		wantPools    int
+	}{
+		{name: "enterprise only"},
+		{name: "free and subscription percentages", extra: "Amp Free: 75% remaining today (resets daily)\nSubscription Pro: 35% other usage and 20% orb usage remaining - resets upon renewal in 4 days\n", wantPercents: 3},
+		{name: "free and subscription dollars", extra: "Amp Free: $7/$10 remaining (+$0.50/hour)\nAmp Pro Tier: agent usage $43 of $50 remaining - resets upon renewal in 4 days\n", wantPools: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ampCommand = func(context.Context, string) ([]byte, error) { return []byte(base + tc.extra), nil }
+			cache := t.TempDir()
+			r := RefreshAmp(ctx, cache, now)
+			if r.Availability != "ok" || r.Freshness != "fresh" || !r.EnterprisePaid || r.Pools == nil || len(r.Pools) != tc.wantPools || len(r.Percentages) != tc.wantPercents {
+				t.Fatalf("unexpected usage: %+v", r)
+			}
+			if tc.wantPercents > 0 && (r.Percentages[0] != (AmpPercentage{Kind: "free", Remaining: 75}) ||
+				r.Percentages[1] != (AmpPercentage{Kind: "subscription", Remaining: 35}) ||
+				r.Percentages[2] != (AmpPercentage{Kind: "orb", Remaining: 20})) {
+				t.Fatalf("unexpected allowances: %+v", r.Percentages)
+			}
+			if tc.wantPools > 0 && (r.Pools[0].Kind != "free" || r.Pools[0].Remaining != 7 ||
+				r.Pools[1].Kind != "included" || r.Pools[1].Remaining != 43) {
+				t.Fatalf("unexpected pools: %+v", r.Pools)
+			}
+			raw, err := os.ReadFile(ampPath(cache))
+			if err != nil || bytes.Contains(raw, []byte("example")) {
+				t.Fatalf("retained usage includes workspace or account text, read error: %v", err)
+			}
+		})
+	}
+}
+
 func TestAmpAdmissionAuditAndCache(t *testing.T) {
 	isolateHome(t)
 	fakeAmpArtifact(t)

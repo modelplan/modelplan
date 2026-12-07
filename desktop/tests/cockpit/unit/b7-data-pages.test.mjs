@@ -90,10 +90,10 @@ const sums=(i,o,cr,cw)=>({inputTokens:i,observedOutputTokens:o,cacheReadTokens:c
 const acct=s=>({usageStats:{recent7d:{sums:s,metrics:{generationTps:{status:'ok',value:45}}},recent30d:{sums:s,metrics:{}}}});
 test('b7-owner-4 the usage block leads with the total tokens: input + output + cache read + cache write',()=>{
  const html=usageBlock(acct(sums(1_900_000,328_000,171_000_000,0)),{range:'7d',lang:'en'});
- assert.match(html,/<span class="stat-total"><span>Total tokens<\/span><b>173M<\/b><\/span>/);
+ assert.match(html,/<span class="stat-total"><b>173M<\/b><small>token<\/small><\/span>/);
  assert.ok(html.indexOf('stat-total')<html.indexOf('Input'),'the total comes first');
  // An unreported kind makes the total unknown, never a partial sum written as the total.
- assert.doesNotMatch(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/stat-total/);
+ assert.match(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/<span class="stat-total"><b>--<\/b><\/span>/);
 });
 test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and clearly labelled with one',()=>{
  const credits={balance:100,readAt:now,limit:null,used:0,resetsAt:null,drawing:false,daily30:Array(30).fill(2)};

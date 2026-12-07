@@ -69,6 +69,10 @@ register('eng', {
   // the text under (or beside) each quota bar
   resetIn: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetUnknown: ['lcd', '重置未知', 'reset ?'],
+  // D535: the dots' hover line: time elapsed, quota used, and what the current pace means.
+  hcPace: ['lcd', '时间已过 {e}% · 已用 {u}% · 按这个速度{p}', 'Time elapsed {e}% · used {u}% · at this pace {p}'],
+  paceRunOut: ['lcd', '约 {t} 后用完', 'runs out in {t}'],
+  paceLasts: ['lcd', '不会用完', 'stays within quota'],
   // D514: one run-out wording (run-out-words.js), the relative form "预计 20h35 后用完".
   runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // the hover and the timeline: the window runs out before it resets
   runOutC: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
@@ -135,7 +139,7 @@ register('eng', {
   allAria: ['aria', '全部订阅（键 0）', 'All subscriptions (key 0)'],
   cautionLitAria: ['aria', '主告警：按下确认并查看告警', 'Master caution: press to acknowledge and see the alerts'],
   cautionAria: ['aria', '主告警灯（无告警）', 'Master caution (no alerts)'],
-  empty: ['text', '未检测到订阅 · modelplan doctor', 'No subscriptions found · modelplan doctor'],
+  empty: ['text', '还没有订阅。登录一个编程工具后会自动出现。', 'No subscriptions yet. Sign in to a coding tool to see it here.'],
   pgPrevAria: ['aria', '上一页订阅', 'Previous subscriptions'],
   pgNextAria: ['aria', '下一页订阅', 'Next subscriptions'],
   pgAria: ['aria', '第 {p} 页，共 {n} 页', 'Page {p} of {n}'],
