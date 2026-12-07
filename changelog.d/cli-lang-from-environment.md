@@ -1,1 +1,0 @@
-The modelplan CLI now picks its default language from LC_ALL, LC_MESSAGES, LANG (and AppleLanguages on macOS) with the app's rule: Chinese for zh*, English otherwise; --lang and MODELPLAN_LANG still override (D18).
