@@ -555,7 +555,7 @@ import ModelPlanWire
         }
         // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
         if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
-            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: .systemOrange)
+            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: UIToken.hintNotice)
             let allow = synchronousButton(Self.openCodeStoreOfferButton, id: prefix + "storedKey.allow." + id, enabled: controller.canMutate) { [weak self] in
                 self?.controller.requestOpenCodeStoredKey(forTool: id, allow: true)
             }
