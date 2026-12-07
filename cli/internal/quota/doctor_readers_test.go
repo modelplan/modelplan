@@ -184,6 +184,9 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 					if _, ok := row["codexCli"]; ok {
 						want++
 					}
+					if _, ok := row["zcodeLogin"]; ok {
+						want++
+					}
 					if len(row) != want {
 						t.Fatal("new output field needs privacy review", row)
 					}
@@ -218,6 +221,11 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 							// A fixed reader code or empty; never text.
 							if !regexp.MustCompile(`^(|file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|unsupported_client|option_rejected|other)$`).MatchString(value.(string)) {
 								t.Fatal("unreviewed cause", row)
+							}
+						case "zcodeLogin":
+							// b8-owner-61: a fixed branch name of ZCode's sign-in route, GLM only; never a path or text.
+							if row["provider"] != "zai" || !regexp.MustCompile(`^(configured_source|no_home|not_automatic|no_login|login_file_missing:(setting|config|credentials)\.json|provider_key_route|configured_key_route|glm_decision|env_or_pasted_key|login_dir_not_local|consent_denied|consent_undecided|keychain_[a-z_]+|login_stamp_unkeyed|selected|selected_unresolved)$`).MatchString(value.(string)) {
+								t.Fatal("unreviewed zcode login note", row)
 							}
 						case "codexCli":
 							// The Codex CLI a read ran: a source word and a version only, never a path.

@@ -33,6 +33,8 @@ type CockpitAccount struct {
 
 // CockpitDetails is present only for a client that negotiated cockpitDetailsV1.
 // Performance and sessions describe observations on this device only.
+const CockpitPeakCalendarLimit = 256
+
 type CockpitDetails struct {
 	Publication     *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
 	Version         int                          `json:"version" schema:"minimum=1,maximum=1"`
@@ -54,11 +56,9 @@ type CockpitDetails struct {
 	// device last observed within the past seven days, newest first. LastObservedAt is a last sighting,
 	// never an end time. A title, total tokens and ≈cost appear when known (D470).
 	RecentSessions []CockpitRecentSession `json:"recentSessions,omitempty" schema:"maxItems=200" null:"forbidden"`
-	// Peaks is present only for a client that negotiated cockpitPeaksV1: for each declared plan row, its current
-	// or next published time-of-day window with a raised rate within 24 hours. EndsAt is null when the window does
-	// not end within the published horizon. A negotiated client with no declared plan gets an empty list, which is
-	// "no rules"; an absent field is "unknown" (an older engine). Hence the pointer: omitempty alone drops [].
-	Peaks *[]CockpitPeak `json:"peaks,omitempty" schema:"maxItems=32" null:"forbidden"`
+	// The extended calendar requires cockpitPeakCalendarV1. Older clients get
+	// at most 32 windows. The pointer preserves an explicitly empty feed.
+	Peaks *[]CockpitPeak `json:"peaks,omitempty" schema:"maxItems=256" null:"forbidden"`
 }
 
 // CockpitPeak is one declared plan's peak-rate window from the publication's multiplier windows.

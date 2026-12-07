@@ -244,7 +244,11 @@ public enum EngineDeadlineFacts {
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
             let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow) { continue }
+            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
+            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
+                member.account.valueState != .current && member.account.valueState != .retained
+            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
             let account=member.account

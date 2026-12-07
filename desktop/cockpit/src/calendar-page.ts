@@ -73,12 +73,19 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
 /** The hover card's lines for one subscription: the next 24 h, else "nothing" and the next two items after it. */
 export function nextLines(model:CalModel,sub:number,locale:Locale):{title:string;now:string|null;lines:{time:string;text:string;tone:string;mark:string|null}[];empty:boolean} {
  const now=model.now,s=model.subs[sub]!,mine=model.items.filter(x=>x.sub===sub&&!x.allDay&&!x.projected);
- const soon=within(mine,now,now+24*HOUR).sort((a,b)=>a.at-b.at),line=(x:CalItem)=>({time:itemTime(x),text:itemWords(x,locale),tone:tone(x),mark:x.news?x.mark:null});
+ const soon=within(mine,now,now+24*HOUR).sort((a,b)=>a.at-b.at);
+ const line=(x:CalItem)=>{
+  if(x.kind!=='peak')return {time:itemTime(x),text:itemWords(x,locale),tone:tone(x),mark:x.news?x.mark:null};
+  const minutes=x.end===null?null:Math.max(1,Math.round((x.end-x.at)/60_000));
+  const duration=minutes===null?'':minutes%60===0?`${minutes/60}h`:rel(minutes*60_000);
+  const text=t(duration?'cal.peakStartsDuration':'cal.peakStarts',{dur:duration});
+  return {time:hhmm(x.at),text,tone:'peak',mark:null};
+ };
  let state:string|null=null;
  if(s.rules){const live=mine.find(x=>x.kind==='peak'&&x.at<=now&&(x.end===null||x.end>now));state=live?t('cal.inPeak',{t:live.end===null?'…':hhmm(live.end)}):t('cal.offPeak');}
  const upcoming=soon.filter(x=>!(x.kind==='peak'&&x.at<=now));
  if(upcoming.length)return {title:t('cal.next24',{s:nameOf(model,sub,locale)}),now:state,lines:upcoming.slice(0,6).map(line),empty:false};
- const later=mine.filter(x=>x.at>=now+24*HOUR).sort((a,b)=>a.at-b.at).slice(0,2).map(x=>({...line(x),time:`${weekday(x.at)} ${itemTime(x)}`}));
+ const later=mine.filter(x=>x.at>=now+24*HOUR).sort((a,b)=>a.at-b.at).slice(0,2).map(x=>({...line(x),time:`${weekday(x.at)} ${line(x).time}`}));
  return {title:t('cal.next24',{s:nameOf(model,sub,locale)}),now:state,lines:later,empty:true};
 }
 /** The hover card for a strip, placed to the left of `anchor` inside `host` (the cockpit), with its "7 天日历 ›" link. */
@@ -198,10 +205,10 @@ function popovers(box:HTMLElement){
 let closeSticky:(()=>void)|null=null;
 if(typeof window!=='undefined')window.addEventListener('keydown',e=>{if(e.key==='Escape')closeSticky?.();});
 
-/** The compact legend of the header: the marks the view draws (a month has no peaks, and a reset is a dot there). */
+/** The compact legend of the header. A reset is a dot in the month view. */
 function legend(locale:Locale,monthly:boolean):HTMLElement {
  const box=el('p','cal-legend');box.setAttribute('aria-label',t('cal.legend'));
- const items:(readonly [string,string])[]=[...(monthly?[]:[['lg-pk','cal.legPeak'] as const]),[monthly?'lg-dot':'lg-rc','cal.legReset'],['lg-run','cal.legRun'],['lg-off','cal.legOfficial'],['lg-conf','cal.legConfirmed']];
+  const items:(readonly [string,string])[]=[['lg-pk','cal.legPeak'],[monthly?'lg-dot':'lg-rc','cal.legReset'],['lg-run','cal.legRun'],['lg-off','cal.legOfficial'],['lg-conf','cal.legConfirmed']];
  for(const [cls,key] of items){const g=el('span','lg');g.append(el('i',cls),el('em','',t(key)));box.append(g);}
  void locale;return box;
 }
@@ -362,13 +369,14 @@ function week(ctx:Ctx){
  grid.append(days,allDay,scroller);box.append(grid);
  keepScroll(ctx.page,scroller,body,wallHours(now)/24);
 }
-const MONTH=30,MONTH_KINDS:readonly string[]=['resetMonth','resetWeek','runout','reserve','official','credit'];
+const MONTH=30,MONTH_KINDS:readonly string[]=['peak','resetMonth','resetWeek','runout','reserve','official','credit'];
 /** One mark of a month cell: a dot and a word (a reset), a dash and a word (a run-out), or a chip (reserve, announcement). */
 function monthMark(ctx:Ctx,x:CalItem):HTMLElement {
  const {model}=ctx,locale=ctx.o.locale;
  const m=marked(el('span','mo-m '+x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')),x);
  m.style.setProperty('--c',model.subs[x.sub]!.colour);
  if(x.kind==='resetWeek'||x.kind==='resetMonth')m.append(el('i','mo-dot'),el('span','',chipWord(x,locale)));
+ else if(x.kind==='peak')m.append(el('i','mo-peak'),el('span','',t('cal.legPeak')));
  else if(x.kind==='runout')m.append(el('i','mo-dash'),el('span','',t('cal.runChipM')));
  else m.append(el('span','',allDayText(x,locale)));
  return withPop(ctx,m,itemPop(model,x,locale));
@@ -382,7 +390,18 @@ function month(ctx:Ctx){
  for(let d=0;d<7;d++)wds.append(el('i','mo-wd',t('plugin.calWd'+d)));
  mo.append(wds);
  const byDay=new Map<number,CalItem[]>();
- for(const x of model.items){if(!MONTH_KINDS.includes(x.kind))continue;const i=dayOffset(now,x.at);if(i<0||i>=MONTH)continue;byDay.set(i,[...(byDay.get(i)??[]),x]);}
+ for(const x of model.items){
+  if(!MONTH_KINDS.includes(x.kind))continue;
+  const days=x.kind==='peak'?dayPieces(x.at,x.end??x.at+1,today,MONTH).map(p=>p.day):[dayOffset(now,x.at)];
+  for(const day of days){
+   if(day<0||day>=MONTH)continue;
+   const marks=byDay.get(day)??[];
+   // One monthly mark per subscription and day; the day popover lists every interval.
+   if(x.kind==='peak'&&marks.some(mark=>mark.kind==='peak'&&mark.sub===x.sub))continue;
+   marks.push(x);
+   byDay.set(day,marks);
+  }
+ }
  for(let w=0;w<weeks;w++){
   const row=el('div','mo-wk');
   for(let c=0;c<7;c++){
