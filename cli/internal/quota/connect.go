@@ -501,7 +501,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
