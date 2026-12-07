@@ -23,6 +23,13 @@ public enum ScopeToolBlock: Sendable, Equatable { case notSignedIn, unsupportedL
 enum ZCodeSavedLogin { static let scope = "zai.account_usage.saved_login" }
 /// D529: the OpenCode Go key OpenCode saved in its own credential store, read only after its own consent.
 enum OpenCodeStoredKey { static let scope = "opencodego.account_usage.opencode_store" }
+/// b9-owner-105 (owner 2026-12-04, revising D35): reading Codex's saved sign-in is its own opt-in extension of the
+/// Codex runtime scope; an older runtime-only allow never covers it (macrev2-1493-1).
+enum CodexSavedLogin {
+    static let scope = "codex.account_usage.saved_login"
+    /// Shown verbatim in both languages: the file read and the only host the sign-in is sent to.
+    static let authFile = "~/.codex/auth.json", host = "chatgpt.com"
+}
 /// G3-45: one detected tool on the first-run page. Built from accepted facts only.
 public struct FirstRunTool: Sendable, Equatable {
     public let tool: String
@@ -350,6 +357,25 @@ public struct FirstRunReading: Sendable, Equatable {
     /// macrevb-1390-5: the row's Allow reading button is enabled only when the same path its press grants is there.
     public func canAllowKeychain(tool: String) -> Bool { canMutate && keychainScope(tool: tool) != nil }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }
+    /// D564 (owner 2026-12-04): Codex's saved sign-in, when the engine found it on this Mac.
+    public var codexSavedLoginScope: WireConsentScope? {
+        facts?.scopes.first { $0.scope == CodexSavedLogin.scope && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
+    }
+    /// D564: the path is on by default; until the user records a choice, Settings shows a one-time notice with
+    /// Keep on and Turn off. Either answer records a decision, so the notice does not come back.
+    public var codexSavedLoginNoticePending: Bool {
+        guard let scope = codexSavedLoginScope else { return false }
+        return scope.state == .unset && scope.defaultCheck
+    }
+    /// Keep on: allow the path by itself (an extension scope is never part of a bulk choice).
+    public func keepCodexSavedLogin() async {
+        guard canMutate, codexSavedLoginNoticePending else { return }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [CodexSavedLogin.scope], keychain: [])))
+        phase = .confirmation(value)
+        await confirm(value.id)
+    }
+    /// Turn off: the usual confirmed revoke of the path (the engine records the refusal).
+    public func turnOffCodexSavedLogin() { requestRevoke(CodexSavedLogin.scope) }
     /// D27 (owner 11-06): a standard reader the engine reads without a consent click — no saved
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {
@@ -471,7 +497,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// b8-owner-37 exception: when the engine's row says the sign-in is the route it waits on and the user has not
     /// refused it (`savedLoginFollowsTool`), the tool's own tick or switch stands for it; a refusal is never overridden.
     /// D529: reading OpenCode's stored OpenCode Go key is its own opt-in too, asked once on detection.
-    public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope, OpenCodeStoredKey.scope]
+    public static let separateOptInScopes: Set<String> = ["gemini.account_usage.token_refresh", ZCodeSavedLogin.scope, OpenCodeStoredKey.scope, CodexSavedLogin.scope]
     /// D380: Keychain-capable scopes whose Keychain read depends on the tool's own store format (ZCode 3.19+ only).
     public static let conditionalKeychainScopes: Set<String> = ["zai.account_usage.saved_login"]
     /// G3-45: each detected tool once, in the engine's order. Browser-session paths stay out:
