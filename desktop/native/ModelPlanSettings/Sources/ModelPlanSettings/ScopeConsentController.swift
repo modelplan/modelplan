@@ -468,7 +468,8 @@ public struct FirstRunReading: Sendable, Equatable {
         return result
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
-    /// refused (or never answered) is reported as its own part so Settings never calls it "Synced". Allowed scopes add nothing.
+    /// explicitly refused is reported as its own part so Settings never calls it "Synced". Allowed and unset scopes add nothing
+    /// (an unset default-on scope on a healthy row is not a problem; macrev2-1462-4).
     public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
         var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
         for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
@@ -476,7 +477,6 @@ public struct FirstRunReading: Sendable, Equatable {
             let tool = scope.tool.lowercased()
             switch scope.state {
             case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
-            case .unset: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_required")
             default: break
             }
         }
