@@ -53,7 +53,7 @@ func TestDailyLongFromLogs(t *testing.T) {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		t.Fatal(err)
 	}
-	if k := keys(raw); fmt.Sprint(k) != "[rows schemaVersion since]" {
+	if k := keys(raw); fmt.Sprint(k) != "[rows schemaVersion since zcodeSplit]" {
 		t.Errorf("top-level fields %v", k)
 	}
 	for _, r := range raw["rows"].([]any) {
