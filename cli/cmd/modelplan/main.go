@@ -1065,7 +1065,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		var other *advise.OtherPlan
 		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			if fact.Kind == "low" {
+			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
 				fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
 				if !looked {
 					other, looked = otherPlanWithRoom(st, report, harness, now), true
@@ -1121,7 +1121,7 @@ func threadAccount(report quota.Report, harness, model string) *quota.Account {
 // back the low or run-out quota notice that thread was sent, when it still holds. Nothing else
 // is sent, refreshed or marked; the next prompt carries on as usual.
 func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, source string, now time.Time) int {
-	if session == "" || (source != "compact" && source != "resume") || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
+	if session == "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
 		return 0
 	}
 	paths := quotaPaths(st)
@@ -1135,13 +1135,27 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 		model = "" // as on a prompt: the status line's reading for this session, not the start's default
 	}
 	acct := threadAccount(report, harness, model)
-	n := advise.Load(st.Dir).QuotaResend(session, acct, now)
-	if n == nil {
+	// Every session start gets the one line of where the account stands against time; a compacted
+	// or resumed one also gets back the low or run-out notice it was sent, while it still holds.
+	var lines []string
+	level := advise.LevelNotice(acct, now)
+	if source == "compact" || source == "resume" {
+		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
+			d, _, _ := publication.Load(st)
+			n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
+			if level != nil && level.Window == n.Window {
+				level = nil // the resent line already says where that window stands
+			}
+			lines = append(lines, style.QuotaNotice(*n))
+		}
+	}
+	if level != nil {
+		lines = append([]string{style.QuotaNotice(*level)}, lines...)
+	}
+	if len(lines) == 0 {
 		return 0
 	}
-	d, _, _ := publication.Load(st)
-	n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": style.QuotaNotice(*n)}})
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": strings.Join(lines, "\n")}})
 	fmt.Fprintln(stdout, string(b))
 	return 0
 }

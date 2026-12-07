@@ -36,6 +36,7 @@ CODEX_FILES, CODEX_TAIL, CODEX_HEAD = 8, 4 << 20, 1 << 20
 # reading at most 10 minutes old; project a run-out only from a rise of 2 points or more; running
 # out within 180 minutes, before the reset, is tight. History: the last hour, one sample per 2 minutes.
 RECENT_LOOK, RECENT_MIN_SPAN, RECENT_FRESH, RECENT_MIN_RISE, RUNS_OUT_TIGHT = 45 * 60, 10 * 60, 10 * 60, 2.0, 180
+PACE_MARGIN = 5.0  # points: allowance left must lead or trail the time left by this much
 RECENT_KEEP, SAMPLE_EVERY = 3600, 120
 
 
@@ -591,35 +592,31 @@ def eval_window(w, now):
     proj = w["projectedPercent"]
     recent_rate(w, recent, now, used, left)
     out = w["runsOutInMinutes"]
-    # Early projections are noisy: alone they decide after a fifth of the window; a window already
-    # half used that is on pace to run out is tight however early it is. A recent burst that runs it
-    # out within three hours, before the reset, is tight whatever the average.
-    if used >= 90 or (proj is not None and proj > 100 and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT):
+    # One measure: allowance left against time left in the window. Tight needs the window underway
+    # (a fifth gone or half used), or a recent burst that runs it out within three hours, before the
+    # reset, whatever the average. A burst that runs it out later never makes it surplus. A nearly
+    # full window is not tight while less of it remains to wait (8% left, 6% of the week to go).
+    rem, time_left = 100 - used, left / length * 100
+    if (rem < time_left - PACE_MARGIN and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT) or (rem < 10 and rem < time_left):
         w["pace"] = "tight"
-    elif 100 - used >= 30 and (left <= length * 0.25 or (proj is not None and proj <= 60 and elapsed >= 0.5)):
+    elif out is None and rem >= time_left + PACE_MARGIN and rem >= 5:
         w["pace"] = "surplus"
     else:
         w["pace"] = "on_track"
 
 
 def headroom(ws):
+    """Exhausted decides; else the longest window with a known pace decides, in both directions.
+    A tight shorter window under a relaxed longer one is a short wait, never conserve."""
     ordered = sorted(ws, key=lambda w: -(w.get("windowMinutes") or 0))
-    for pace, verdict in (("exhausted", "exhausted"), ("tight", "conserve")):
-        for w in ordered:
-            if w["pace"] == pace:
-                return verdict, w["kind"]
-    spend, known = "", False
     for w in ordered:
-        if w["pace"] == "surplus":
-            known = True
-            spend = spend or w["kind"]
-        elif w["pace"] == "on_track":
-            known = True
-            if w["projectedPercent"] is None or w["projectedPercent"] > 80:
-                return "normal", w["kind"]
-    if spend:
-        return "spend", spend
-    return ("normal", "") if known else ("unknown", "")
+        if w["pace"] == "exhausted":
+            return "exhausted", w["kind"]
+    for w in ordered:
+        verdict = {"tight": "conserve", "surplus": "spend", "on_track": "normal"}.get(w["pace"])
+        if verdict:
+            return verdict, w["kind"]
+    return "unknown", ""
 
 
 def evaluate(a, now):

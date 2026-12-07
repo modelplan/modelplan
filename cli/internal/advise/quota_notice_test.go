@@ -90,8 +90,10 @@ func TestQuotaNoticesIndependentWindowsAndPool(t *testing.T) {
 	a.Windows[0].UsedPercent = f(88)
 	a.Windows = append(a.Windows, quota.Window{Kind: "weekly", Limit: "reserve", UsedPercent: f(10), ResetsAt: at(72 * time.Hour), ObservedAt: now})
 	quota.Evaluate(&a, now)
-	if got := s.QuotaNotices("pool-thread", &a, now); len(got) != 0 {
-		t.Fatalf("other pool: %+v", got)
+	for _, n := range s.QuotaNotices("pool-thread", &a, now) {
+		if n.Kind == "low" || n.Window == "five_hour" {
+			t.Fatalf("other pool: %+v", n)
+		}
 	}
 }
 
@@ -116,7 +118,7 @@ func TestQuotaNoticeThresholdsOncePerCycle(t *testing.T) {
 	for _, c := range []struct {
 		used float64
 		want string
-	}{{75, ""}, {80, "low:five_hour"}, {85, ""}, {89.5, ""}, {90, "low:five_hour"}, {95, "low:five_hour"}, {99, ""}, {70, ""}, {96, ""}} {
+	}{{75, "pace:five_hour"}, {80, "low:five_hour"}, {85, ""}, {89.5, ""}, {90, "low:five_hour"}, {95, "low:five_hour"}, {99, ""}, {70, ""}, {96, ""}} {
 		if got := notice(c.used, 2*time.Hour); got != c.want {
 			t.Fatalf("%g%% used: %q, want %q", c.used, got, c.want)
 		}
@@ -170,7 +172,7 @@ func TestQuotaNoticeSurplusOncePerCycle(t *testing.T) {
 	if a.Headroom != "spend" {
 		t.Fatalf("fixture headroom %q", a.Headroom)
 	}
-	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "surplus:five_hour" {
+	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "pace:five_hour" {
 		t.Fatalf("surplus: %q", got)
 	}
 	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
@@ -264,7 +266,7 @@ func TestQuotaMarksMergeAcrossWritersAndSchemas(t *testing.T) {
 			QuotaMark{ResetAt: r, Level: 10, Pace: true, Surplus: true}},
 		{"disk holds the later cycle", QuotaMark{ResetAt: r, Level: 5}, QuotaMark{ResetAt: later, WasLow: true}, QuotaMark{ResetAt: later, WasLow: true}},
 		{"memory holds the later cycle", QuotaMark{ResetAt: later, Level: 20}, QuotaMark{ResetAt: r, Level: 5}, QuotaMark{ResetAt: later, Level: 20}},
-		{"old schema on disk", QuotaMark{}, QuotaMark{LowResetAt: r}, QuotaMark{ResetAt: r, Level: 20}},
+		{"old schema on disk", QuotaMark{}, QuotaMark{LowResetAt: r}, QuotaMark{ResetAt: r, Level: 20, Tier: "tight"}},
 		{"old schema, recovered", QuotaMark{ResetAt: r, Pace: true}, QuotaMark{LowResetAt: r, Recovered: true}, QuotaMark{ResetAt: r, Pace: true}},
 	} {
 		cache := t.TempDir()
@@ -342,5 +344,83 @@ func TestQuotaMarksSurviveConcurrentWriters(t *testing.T) {
 	}
 	if m := got["shared"].Windows["k"]; m != (QuotaMark{ResetAt: r, Level: 10, Pace: true, Surplus: true}) {
 		t.Fatalf("shared thread mark: %+v", m)
+	}
+}
+
+// The account's level goes out when it changes, once per window cycle and level, and never as a
+// second style beside a low notice; a tight short window under a relaxed week is a wait.
+func TestQuotaNoticePaceLevelOncePerLevel(t *testing.T) {
+	s := Load(t.TempDir())
+	week := func(used float64, resetIn time.Duration) quota.Account {
+		a := claude("medium", used, resetIn, 10080)
+		a.Windows[0].Kind = "weekly"
+		quota.Evaluate(&a, now)
+		return a
+	}
+	// 20% left with 12% of the week to go: slower than time.
+	a := week(80, 1210*time.Minute)
+	got := s.QuotaNotices("thread", &a, now)
+	if len(got) != 1 || got[0].Kind != "pace" || got[0].Verdict != "surplus" || got[0].WindowMinutes != 10080 {
+		t.Fatalf("first prompt: %+v", got)
+	}
+	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+		t.Fatalf("nothing changed: %+v", got)
+	}
+	// On pace, then surplus again: each change is told once.
+	b := week(55, 5040*time.Minute)
+	if got := kinds(s.QuotaNotices("thread", &b, now)); got != "pace:weekly" {
+		t.Fatalf("on pace: %q", got)
+	}
+	if got := s.QuotaNotices("thread", &b, now); len(got) != 0 {
+		t.Fatalf("repeat on pace: %+v", got)
+	}
+}
+
+func TestQuotaNoticeShortTightWindowUnderRelaxedWeekIsAWait(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 92, 42*time.Minute, 300) // 8% left, 14% of the window to go: tight
+	w := a.Windows[0]
+	w.Kind, w.UsedPercent, w.WindowMinutes, w.ResetsAt = "weekly", f(30), 10080, at(5040*time.Minute)
+	a.Windows = append(a.Windows, w)
+	quota.Evaluate(&a, now)
+	if a.Headroom == "conserve" {
+		t.Fatalf("a tight five-hour window under a relaxed week must not conserve: %q", a.Headroom)
+	}
+	got := s.QuotaNotices("thread", &a, now)
+	var wait *QuotaNotice
+	for i := range got {
+		if got[i].Window == "five_hour" {
+			wait = &got[i]
+		}
+		if got[i].Kind == "low" {
+			t.Fatalf("a low notice would tell the model to save: %+v", got[i])
+		}
+	}
+	if wait == nil || wait.Kind != "wait" || wait.Longer != "weekly" {
+		t.Fatalf("wait: %+v", got)
+	}
+	for _, n := range s.QuotaNotices("thread", &a, now) {
+		if n.Window == "five_hour" {
+			t.Fatalf("wait repeated: %+v", n)
+		}
+	}
+	// The pre-tool spend warning never carries it: it is not a reason to spawn fewer agents.
+	if got := s.SpendNotices("other", &a, now); len(got) != 0 {
+		t.Fatalf("spend notices: %+v", got)
+	}
+}
+
+func TestLevelNoticeForAStartingThread(t *testing.T) {
+	a := claude("medium", 80, 100*time.Minute, 300)
+	a.Windows[0].Kind = "weekly"
+	a.Windows[0].WindowMinutes = 10080
+	a.Windows[0].ResetsAt = at(1210 * time.Minute)
+	quota.Evaluate(&a, now)
+	n := LevelNotice(&a, now)
+	if n == nil || n.Verdict != "surplus" || n.Window != "weekly" || n.Remaining != 20 {
+		t.Fatalf("level: %+v", n)
+	}
+	if LevelNotice(&quota.Account{Source: "claude-code", Headroom: "unknown"}, now) != nil {
+		t.Fatal("a line without a reading")
 	}
 }
