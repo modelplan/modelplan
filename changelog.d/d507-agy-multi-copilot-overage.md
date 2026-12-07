@@ -1,0 +1,1 @@
+Antigravity quota now tries every running language server instead of reporting "not supported yet", and a Copilot limit that may run over reads "full" at 100% (a seat past its allowance shows the overrun, e.g. 100% + 50 over, not 117%).

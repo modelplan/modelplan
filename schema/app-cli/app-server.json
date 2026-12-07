@@ -814,7 +814,8 @@
             "tight",
             "on_track",
             "surplus",
-            "exhausted"
+            "exhausted",
+            "full"
           ],
           "type": "string"
         },

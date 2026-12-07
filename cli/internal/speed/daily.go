@@ -35,6 +35,9 @@ type LongLedger struct {
 	// TrimmedFrom: once the size limit dropped the oldest days, the first local day kept whole.
 	TrimmedFrom string  `json:"trimmedFrom,omitempty"`
 	Rows        []Daily `json:"rows"`
+	// ZCodeSplit: 2 once the ZCode days were normalised for the cache split (zcode-db/2).
+	ZCodeSplit int  `json:"zcodeSplit,omitempty"`
+	zsplit     bool // normalised on this load: the next write keeps it
 }
 
 // LongPath is the ledger file.
@@ -46,7 +49,7 @@ func LongPath(cache string) string { return filepath.Join(cache, "observed", "da
 func LoadLong(cache string) (l LongLedger, ok bool) {
 	b, err := idlework.ReadFile(LongPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return LongLedger{SchemaVersion: 1}, true
+		return LongLedger{SchemaVersion: 1, ZCodeSplit: 2}, true
 	}
 	if err != nil || len(b) > maxLongFile {
 		return LongLedger{}, false
@@ -54,6 +57,10 @@ func LoadLong(cache string) (l LongLedger, ok bool) {
 	idlework.Decode()
 	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
 		return LongLedger{}, false
+	}
+	if l.ZCodeSplit < 2 {
+		l.splitZCodeDaily()
+		l.ZCodeSplit, l.zsplit = 2, true
 	}
 	return l, true
 }
@@ -75,7 +82,7 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 	}
 	changed := l.merge(roll)
 	b, dropped := l.prune(now)
-	if !created && !changed && !dropped {
+	if !created && !changed && !dropped && !l.zsplit {
 		return nil
 	}
 	return write(LongPath(cache), b)

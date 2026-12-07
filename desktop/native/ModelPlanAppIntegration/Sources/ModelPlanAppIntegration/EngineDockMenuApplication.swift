@@ -1528,6 +1528,7 @@ struct StatusNoticePresentation {
         let presented = composition.presentedContent
         if !lifecyclePaused, content.status == .ready,
            let alert = MenuAlertLine.text(presented, redBelow: Double(composition.latestSettings?.effective.redBelow ?? SettingsPreferences().redBelow),
+                                      yellowBelow: Double(composition.latestSettings?.effective.yellowBelow ?? SettingsPreferences().yellowBelow),
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }

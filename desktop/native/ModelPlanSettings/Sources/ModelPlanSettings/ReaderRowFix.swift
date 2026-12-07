@@ -8,6 +8,8 @@ public enum RowFixTarget: String, Sendable, Equatable {
     case installNode, retry, allowKeychain, openTool, openSettings, explain
     /// Open the tool's install page (kiro-cli) or reveal the manual key entry (D90).
     case installTool, addKey
+    /// b8-owner-56: a changed reading format is fixed by a newer ModelPlan, so the button checks for updates (D531).
+    case checkUpdate
 }
 
 /// One row cause: a short reason and one fix action, in both languages.

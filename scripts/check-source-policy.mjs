@@ -12,6 +12,7 @@ const hash = (b) => createHash("sha256").update(b).digest("hex");
 const policy = JSON.parse(await read("source-policy.json"));
 verifyFontPack(root);
 verifyPortholePack(root);
+execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);
 const tracked = execFileSync(
   "git",
   ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],

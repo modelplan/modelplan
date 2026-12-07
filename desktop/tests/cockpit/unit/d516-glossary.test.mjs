@@ -73,15 +73,20 @@ test('D516 glossary: native sources use none of the retired variants',async()=>{
  assert.deepEqual(hits,[]);
 });
 
-// macrevc-1400-2: the legend says "red dash", so every run-out mark must be drawn in the red status token, not amber.
-test('D516 review: calendar run-out marks are red, as the legend says',async()=>{
+// macrevc-1400-2 / macrev2-1397-6 (D516/D519): the legend says "red dash". Two roles: status dashes and the legend use --st-low;
+// small red TEXT (run-out labels) uses --hint-alert. Neither may be amber.
+const calDecls=async sels=>{
  const {readFileSync}=await import('node:fs');
  const css=readFileSync(new URL('../../../cockpit/web/cockpit.css',import.meta.url),'utf8');
- const rule=sel=>css.split('\n').filter(l=>l.includes(sel));
- for(const sel of ['.cal-page .lg-run{','.cal-page .ag-run::before','.cal-page .ag-run span','.cal-page .w7-run::before','.cal-page .w7-run span','.cal-page .mo-dash{']){
-  const lines=rule(sel);assert.ok(lines.length,sel);
-  for(const l of lines){const body=l.slice(l.indexOf(sel));const decl=body.slice(0,body.indexOf('}')+1);assert.match(decl,/var\(--st-low\)/,sel+' must be red');assert.doesNotMatch(decl,/--st-mid/,sel+' must not be amber');}
- }
+ return sels.map(sel=>{const lines=css.split('\n').filter(l=>l.includes(sel));assert.ok(lines.length,sel);return lines.map(l=>{const body=l.slice(l.indexOf(sel));return [sel,body.slice(0,body.indexOf('}')+1)];});}).flat();
+};
+test('D516 review: calendar run-out dashes and legend use --st-low',async()=>{
+ for(const [sel,decl] of await calDecls(['.cal-page .lg-run{','.cal-page .ag-run::before','.cal-page .w7-run::before','.cal-page .mo-dash{'])){assert.match(decl,/var\(--st-low\)/,sel+' must be red (status)');assert.doesNotMatch(decl,/--st-mid/,sel+' must not be amber');}
+});
+test('D516 review: calendar run-out text uses --hint-alert',async()=>{
+ for(const [sel,decl] of await calDecls(['.cal-page .ag-run span','.cal-page .w7-run span','.cal-page .mo-m.runout'])){assert.match(decl,/var\(--hint-alert\)/,sel+' must use the red text token');assert.doesNotMatch(decl,/--st-low|--st-mid/,sel+' must not use a status token');}
+});
+test('D516 review: legend wording',()=>{
  for(const lang of ['zh-CN','en'])assert.match(tables[lang]['cal.legend'],lang==='en'?/red dash/:/红虚线/);
 });
 

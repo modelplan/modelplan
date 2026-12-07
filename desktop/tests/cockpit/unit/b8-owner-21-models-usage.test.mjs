@@ -4,7 +4,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
@@ -14,7 +14,7 @@ import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 globalThis.document??={documentElement:{}};
 setLanguage('zh-CN');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',compiled)))symlinkSync('../../study',new URL('study',compiled).pathname);
+linkCompiledStudy();
 const {historyView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
 const {cardUsage}=await import('../../../cockpit/.tmp/compiled/src/model-card.js');
 
