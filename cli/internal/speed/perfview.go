@@ -51,7 +51,7 @@ func basisOf(parser string) Basis {
 	if parser == ParserClaude {
 		t.First, t.End = "thinking-start", "last-block-logged"
 	}
-	if parser == ParserOpenCode || parser == ParserZCode {
+	if parser == ParserOpenCode || parser == parserOpenCodeV1 || parser == ParserZCode {
 		t = Timing{Start: "request-started", First: "unavailable", End: "request-completed", Quality: "harness-db-end-to-end"}
 	}
 	return Basis{TokenBasis: "harness-reported-output", Timing: t, Quantile: quantileName}

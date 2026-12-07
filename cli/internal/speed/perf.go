@@ -54,7 +54,10 @@ type PerfLedger struct {
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	// Reconciled: the one-time repairs of stored usage against the source rows that have run (reconcile.go).
+	Reconciled map[string]bool          `json:"reconciled,omitempty"`
+	longFixes  []func(*LongLedger) bool // while observing: repairs the long ledger takes before it merges (reconcile.go)
+	zsplit     bool                     // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -231,15 +234,15 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if b == nil {
 		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
 		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
-		if l.zsplit {
-			return observeLong(cache, now, l.Since, roll)
+		if l.zsplit || len(l.longFixes) > 0 {
+			return observeLong(cache, now, l.Since, roll, l.longFixes...)
 		}
 		return nil
 	}
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
 	}
-	return observeLong(cache, now, l.Since, roll)
+	return observeLong(cache, now, l.Since, roll, l.longFixes...)
 }
 
 func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) bool {

@@ -20,10 +20,13 @@ import (
 //
 // Token accounting matches ccusage (tokenacct, ccusage@58866ba6 rust/adapters/opencode): a
 // completed compaction is billed usage of its own; rows a fork copied from its parent (seq at
-// or below the fork boundary) are not counted again; output is output + reasoning + whatever
-// part of a reported total the other buckets leave unexplained.
-
-const ParserOpenCode = "opencode-db/1"
+// or below the fork boundary) are not counted again; output is output + reasoning, and the part of a
+// reported total the other buckets leave unexplained is kept apart in the recorded total.
+//
+// opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
+// counted as generated output (#1433). Usage saved as /1 is replaced from the database's own rows where
+// they are still there (reconcile.go) and keeps /1 where they are not.
+const ParserOpenCode = "opencode-db/2"
 
 // OpenCodeDB: $MODELPLAN_OPENCODE_DB, else <data home>/opencode/opencode.db, else the first
 // release channel's opencode-<channel>.db there.
@@ -126,7 +129,9 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
+		fixed := l.reconcileFromDB(cache, path, reconSpec{source: "opencode", stamp: reconStampOpenCode, mode: reconOutput, read: readOpenCode,
+			reqs: openCodeReconReqs, from: parserOpenCodeV1, to: ParserOpenCode})
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated || fixed
 	})
 }
 
