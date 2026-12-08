@@ -248,3 +248,15 @@ test('D612 a hold pending when the engine is replaced opens nothing from the old
  await expect(page.locator('.eng-pgmenu')).toHaveCount(0);
  expect(await page.locator('body').innerText()).not.toContain('订阅8');
 });
+
+// Codex P1 on #1574: an open hull-key list is refreshed by the deadline tick with the cells' lapse rule, never keeping the old reading.
+test('D612 an open hull-key list drops a retained reading when its reset passes on a deadline tick', async({page})=>{
+ const {data,account,sync}=fixture(9);const a=account(6);retained(a);for(const w of a.windows)Object.assign(w,{remainingPercent:80,resetsAt:iso(30)});sync();
+ const {send,receive}=await open(page,data);
+ await page.locator('.eng-pk-next').click({button:'right'});
+ const rows=page.locator('.eng-pgmenu [data-jump]');await expect(rows).toHaveCount(3);await expect(rows.first()).toContainText('80%');
+ expect(await receive(send('tick',{nowUnixMs:String(NOW+60*60000),reason:'deadline'}))).toBe(true);
+ await expect(page.locator('.eng-pgmenu [data-jump]')).toHaveCount(3);
+ await expect(page.locator('.eng-pgmenu [data-jump]').first()).toContainText('订阅7');
+ await expect(page.locator('.eng-pgmenu [data-jump]').first()).not.toContainText('80%');
+});

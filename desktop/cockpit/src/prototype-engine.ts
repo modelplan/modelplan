@@ -158,6 +158,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  let colWidth:number|null=null;
  const measuredColumn=()=>{const cols=host.querySelector<HTMLElement>('.eng-cols'),n=Number(host.querySelector<HTMLElement>('.eng-keys')?.dataset.slots);return cols&&cols.isConnected&&cols.clientWidth>0&&n>0?cols.clientWidth/n:null;};
  let calendar:CalModel|null=null;
+ let afterPaint:()=>void=()=>{};// macrev2-1574 (Codex P1): an open hull-key menu is rebuilt from the model every paint
  const paint=(time?:number)=>{
   if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:true,pctMode:showUsed()?'used':'left',redAt:redBelow(),yellowAt:yellowBelow(),ack:null,lang:locale,now,colWidth};
   const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;lastModel=model;const turn=shownPage!==null&&model.page!==shownPage?(model.page>shownPage?'next':'prev'):'';shownPage=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
@@ -209,6 +210,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   // C27 (D474): the 全部 key carries no stale dot; failing reads say so in their own column (失败·2h) and the grey line.
   fit();
   hover.refresh();
+  afterPaint();
  };
  // G3-109: a cell line that does not fit its column takes the view's shorter forms (data-short, then data-small);
  // CSS ellipsis is the last resort. Measured again whenever the table's width changes (not laid out yet: skipped).
@@ -319,10 +321,10 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   if(had)(host.querySelector<HTMLElement>(`.eng-pk[data-bpage="${step}"]`)??host.querySelector<HTMLElement>('.eng-pk'))?.focus();return true;};
  // D612: the hidden side's subscriptions (right-click, or press and hold 0.5 s on a page key): one row each, number, name and the
  // tightest remaining share (red when it alerts); a row selects that subscription and turns to its page.
- let menu:HTMLElement|null=null,pressHeld=false;
+ let menu:HTMLElement|null=null,pressHeld=false,menuSide=1;
  const closeMenu=()=>{menu?.remove();menu=null;};
  const hidden=(side:number)=>{const m=lastModel;if(!m?.leds)return [];return m.leds.filter((l:any)=>side<0?l.page<m.page:l.page>m.page).flatMap((l:any)=>l.accounts.map((a:any,j:number)=>({...a,k:(l.from??0)+j+1})));};
- const openMenu=(button:HTMLElement)=>{closeMenu();const side=button.dataset.bpage==='-1'?-1:1,items=hidden(side);if(!items.length)return;
+ const openMenu=(button:HTMLElement)=>{closeMenu();const side=button.dataset.bpage==='-1'?-1:1,items=hidden(side);menuSide=side;if(!items.length)return;
   const box=document.createElement('div');box.className='eng-pgmenu';box.setAttribute('role','menu');box.setAttribute('aria-label',button.getAttribute('aria-label')??'');
   for(const item of items){const row=document.createElement('button');row.type='button';row.setAttribute('role','menuitem');row.dataset.jump=item.id;
    const k=document.createElement('span'),n=document.createElement('span'),p=document.createElement('span');k.className='k';k.textContent=String(item.k);n.className='n';n.textContent=item.name;p.className='p'+(item.status?' al':'');p.textContent=item.remaining==null?'':Math.round(item.remaining)+'%';
@@ -330,6 +332,11 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const base=cockpit(),bb=base.getBoundingClientRect(),kb=button.getBoundingClientRect();base.append(box);
   const w=box.offsetWidth;box.style.left=Math.max(4,Math.min(bb.width-w-4,side>0?kb.right-bb.left-w:kb.left-bb.left))+'px';box.style.top=(kb.bottom-bb.top+6)+'px';
   menu=box;box.querySelector<HTMLElement>('button')?.focus();};
+ // Every paint (a deadline tick, a new display, a range or language change) rebuilds the open list from the current model, so a reading whose
+ // reset passed shows what its cell shows (the same lapse rule); a side that no longer has hidden subscriptions closes it.
+ afterPaint=()=>{if(!menu||detached)return;const had=menu.contains(document.activeElement),jump=(document.activeElement as HTMLElement|null)?.dataset?.jump,prior=document.activeElement as HTMLElement|null,button=host.querySelector<HTMLElement>(`.eng-pk[data-bpage="${menuSide}"]`);
+  if(!button){closeMenu();return;}openMenu(button);if(!menu)return;
+  const row=jump?[...menu.querySelectorAll<HTMLElement>('[data-jump]')].find(x=>x.dataset.jump===jump):null;if(row)row.focus();else if(!had&&prior?.isConnected)prior.focus();};
  const jumpTo=(id:string)=>{const hit=lastModel?.leds?.flatMap((l:any)=>l.accounts.map((a:any,j:number)=>({id:a.id,at:(l.from??0)+j})))?.find((x:any)=>x.id===id);closeMenu();if(!hit||!seen.has(id))return;
   if(plugins?.dismissScreen())paint();if(!onSelect(id))return;scope=id;page=pageOf(hit.at);paint();host.querySelector<HTMLElement>(`.ek[data-sub="${CSS.escape(id)}"]`)?.focus();};
  const docAbort=new AbortController();
