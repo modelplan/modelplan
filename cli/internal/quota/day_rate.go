@@ -69,6 +69,8 @@ func (w Window) LastDayRunout(now time.Time) *int {
 // RunOutForecast is the window's outlook for a consumer that needs a stable moment rather
 // than a countdown: it is derived from the reading, so it does not move with the clock. A
 // recent rate wins over the cycle average, the same order evalWindow uses for its pace.
+// Both rates come from the account's own percent readings, which the provider counts for the whole
+// account, so use on another machine is already in them; this machine's token log never enters.
 func (w Window) RunOutForecast() *rows.WindowForecast {
 	switch w.Pace {
 	case "tight", "on_track", "surplus", "exhausted", "full":
