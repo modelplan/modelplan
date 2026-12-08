@@ -8,7 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import '../../../cockpit/study/rocket-r1/strings/host.js';
 import {dhm,approxCost} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
 import {cockpitMembers,setHiddenMembers,unavailableZCodeMember} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {sessionMember} from '../../../cockpit/.tmp/compiled/src/session-binding.js';
@@ -87,11 +88,14 @@ for(const [lang,cards,expiry,points] of [['en','2 resets','2 expire in 30h','Cre
  });
 
 // Coordinator copy decision 2026-12-08: a figure from this Mac's local logs says so; account-wide quota labels stay unqualified.
-for(const lang of ['en','zh-CN'])test(`copy 12-08 only the local-log Today row carries the this-Mac qualifier (${lang})`,()=>{
- const html=view([account('a',[win('5h',75,90),win('week',60,2460)],{todayTokens:1e6})],lang);
+for(const lang of ['en','zh-CN'])test(`copy 12-08 only the local-log range rows (Today, 7d, 30d) carry the this-Mac qualifier; toggles stay plain (${lang})`,()=>{
+ for(const range of ['today','7d','30d']){
+ const html=view([account('a',[win('5h',75,90),win('week',60,2460)],{todayTokens:1e6})],lang,[],{range});
  const labels=[...html.matchAll(/<span class="lb lb-([^"]+)"[^>]*>([^<]*)</g)];
  assert.ok(labels.length>=3);
- for(const [,row,text] of labels)assert.equal(/本机|this Mac/.test(text),row==='t',row+' '+text);
+ for(const [,row,text] of labels)assert.equal(/本机|this Mac/.test(text),row==='t',range+' '+row+' '+text);
+ }
+ for(const k of ['host.rangeToday','host.range7d','host.range30d'])assert.doesNotMatch(tables[lang][k],/本机|this Mac/,k);
 });
 
 // D464 (reverses CKP-ENG-53's order): tokens are the big figure, then ≈cost, then speed.
@@ -212,7 +216,7 @@ for(const [lang,range,none] of [['en','today','No usage today'],['en','7d','No u
  });
 
 // CKP-ENG-53: the row is labelled with the header range and shows ≈cost, tokens and speed for it (never a quota-only text).
-for(const [range,zh,en] of [['today','今天 · 本机','Today · this Mac'],['7d','7天','7d'],['30d','30天','30d']])
+for(const [range,zh,en] of [['today','今天 · 本机','Today · this Mac'],['7d','7天 · 本机','7d · this Mac'],['30d','30天 · 本机','30d · this Mac']])
  test(`CKP-ENG-53 the range row is labelled ${range} and shows cost, tokens and speed`,()=>{
   for(const [lang,label] of [['zh-CN',zh],['en',en]]){
    const html=view([account('use',[win('5h',80,90)],{todayTokens:212e6,rangeCost:64,todayAverageGenerationTps:52})],lang,[],{range});

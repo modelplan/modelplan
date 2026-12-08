@@ -105,7 +105,7 @@ register('eng', {
   quotaOnlyGo: ['lcd', '看订阅 ›', 'Details ›'],
   // G3-156 / CKP-ENG-53: the range row follows the header range; history is read but nothing is recorded in the range
   noUsage: ['lcd', '{r}没有用量', 'No usage {r}'],
-  rangeToday: ['silk', '今天 · 本机', 'Today · this Mac'], range7d: ['silk', '7天', '7d'], range30d: ['silk', '30天', '30d'],
+  rangeToday: ['silk', '今天 · 本机', 'Today · this Mac'], range7d: ['silk', '7天 · 本机', '7d · this Mac'], range30d: ['silk', '30天 · 本机', '30d · this Mac'],
   noUsageRangeToday: ['lcd', '今天', 'today'], noUsageRange7d: ['lcd', '7天', 'in 7d'], noUsageRange30d: ['lcd', '30天', 'in 30d'],
   rangeBasis: ['aria', '所选时间范围内的 token 总量与平均生成速度（可测速输出 token 总量除以生成秒数总量），按当前来源关联，非历史账号归属', 'Total tokens and average generation speed over the selected range (measurable output tokens over generation seconds); bound to the current source, not historic account ownership'],
   costHint: ['aria', '估算费用：按公开价格和你的用量估算，不是账单', 'Estimated cost: your usage at public prices, not a bill'], // CKP-ENG-53 ≈
