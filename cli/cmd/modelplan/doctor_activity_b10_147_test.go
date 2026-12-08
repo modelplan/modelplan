@@ -125,6 +125,8 @@ func TestB10Owner147DoctorActivityRejectsUntrustedRows(t *testing.T) {
 			{"tool":"claude","watched":"yes","logs":-2,"working":0,"unbound":0},
 			{"tool":"claude","watched":"yes","logs":1,"working":0,"unbound":99999999}`,
 		"a count of the wrong type": `{"tool":"claude","watched":"yes","logs":1,"working":"syntheticname","unbound":0}`,
+		// Review round 2 PRIV-1: a quoted number is not a count either.
+		"a quoted count": `{"tool":"claude","watched":"yes","logs":"7","working":0,"unbound":0}`,
 	} {
 		body := fmt.Sprintf(`{"at":%q,"tools":[%s,%s]}`, at, valid, rows)
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

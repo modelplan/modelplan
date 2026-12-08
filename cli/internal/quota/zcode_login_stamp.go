@@ -66,20 +66,6 @@ const zcodeStampWithdrawn = "withdrawn"
 // sign-in files is opened and before any derived stamp is written, so an operation that captured
 // the grant before a withdrawal never opens the files or writes a stamp after it. nil admits
 // (tests and callers that hold no grant-bound projection).
-// zcodeMemoStamp is the account stamp the projection last computed for exactly the sign-in files'
-// current metadata, or "" when it has not looked at them yet. It opens no sign-in file (D632
-// activity binding).
-func zcodeMemoStamp(cache, dir string) string {
-	m, ok := zcodeStampMemo.Load(cache + "\x00" + dir)
-	if !ok {
-		return ""
-	}
-	if last := m.(zcodeStampMemoEntry); last.meta == zcodeLoginMeta(dir) {
-		return last.stamp
-	}
-	return ""
-}
-
 func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal string) {
 	meta := zcodeLoginMeta(dir)
 	key := cache + "\x00" + dir

@@ -16,56 +16,6 @@ import (
 // logs in the shape the tools write today (ZCode cli/log 2026-12-07, Codex 0.169 rollouts), so each
 // step of the chain (log -> verdict -> session binding) is checked on its own.
 
-// A Codex session whose first turn was recorded while no Codex account reading was known keeps an empty
-// subscription in history. Its next turn in flight must bind to the account signed in now; before the
-// fix the live record copied the empty reference and the turn never reached the ring or the cockpit.
-func TestB10Owner147UnboundSessionTakesTheCurrentAccount(t *testing.T) {
-	utc(t)
-	cache, dir := t.TempDir(), t.TempDir()
-	seedPerf(t, cache, t0.Add(-time.Hour))
-	p := filepath.Join(dir, "rollout.jsonl")
-	writeLines(t, p, cxTurnLines(1, high, 5, req{40, 1, 2})...)
-	observeCx(t, cache, t0.Add(10*time.Second), p) // no account reading yet: recorded unbound
-	if l, _ := LoadPerf(cache); len(l.Sessions) != 1 || l.Sessions[0].SubscriptionRef != "" {
-		t.Fatalf("setup: one unbound session expected: %+v", l.Sessions)
-	}
-	// The second turn is in flight: a tool call after the turn started.
-	writeLines(t, p, cx(20, "event_msg", `{"type":"task_started"}`), cx(20, "turn_context", high),
-		cx(22, "response_item", `{"type":"custom_tool_call","call_id":"c2","name":"apply_patch"}`))
-	now := t0.Add(25 * time.Second)
-	os.Chtimes(p, now, now)
-	const account = "aaaaaaaaaaaaaaaa"
-	if err := ObserveLive(cache, []LiveLog{{Path: p, Source: "codex"}}, false, map[string]string{"codex": account}, now); err != nil {
-		t.Fatal(err)
-	}
-	l, _ := LoadPerf(cache)
-	var bindings []ActivityBinding
-	for _, r := range l.Live {
-		bindings = append(bindings, ActivityBinding{Source: r.Source, Key: r.Key, SubscriptionRef: r.SubscriptionRef, SessionRef: r.Ref, Verified: true})
-	}
-	got := NewActivityObserver().Observe(context.Background(), []LiveLog{{Path: p, Source: "codex"}}, bindings, now)
-	if len(got) != 1 || got[0].Phase != "tool" || got[0].SubscriptionRef != account {
-		t.Fatalf("the turn in flight is not bound to the signed-in account: %+v (live %+v)", got, l.Live)
-	}
-	// Review ACT-2: the same turn in flight never moves to an account learned later (B after A).
-	if err := ObserveLive(cache, []LiveLog{{Path: p, Source: "codex"}}, false, map[string]string{"codex": "cccccccccccccccc"}, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if l, _ = LoadPerf(cache); len(l.Live) != 1 || l.Live[0].SubscriptionRef != account {
-		t.Fatalf("the turn in flight moved account: %+v", l.Live)
-	}
-	// A session recorded under one account stays that account's (the recorded session is the authority).
-	l.Sessions[0].SubscriptionRef = "bbbbbbbbbbbbbbbb"
-	l.Live = nil
-	writePerfFile(t, cache, l)
-	if err := ObserveLive(cache, []LiveLog{{Path: p, Source: "codex"}}, false, map[string]string{"codex": account}, now); err != nil {
-		t.Fatal(err)
-	}
-	if l, _ = LoadPerf(cache); len(l.Live) != 1 || l.Live[0].SubscriptionRef != "bbbbbbbbbbbbbbbb" {
-		t.Fatalf("a bound session moved account: %+v", l.Live)
-	}
-}
-
 // Pulse@e66568f AgentActivity.swift verdict(in:provider:) .codex: tool search calls hand the turn to a
 // tool, their output hands it back to the model.
 func TestB10Owner147CodexToolSearchPhases(t *testing.T) {

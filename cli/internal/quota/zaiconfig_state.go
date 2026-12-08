@@ -327,10 +327,6 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		e.Admission = access.Admission
 		if key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(cache, "api-key:zai", key, now) // a key is one subscription
-		} else if key == "" && e.zcodeAccount != "" && !IdentityOff() {
-			// D632 (owner 2026-12-08): ZCode's QR-code sign-in gets a local reference like the other
-			// routes. Its basis is the keyed account stamp the read resolved, never a credential.
-			e.SubscriptionRef = assignSubscription(cache, zcodeLoginBasis, e.zcodeAccount, now)
 		}
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration

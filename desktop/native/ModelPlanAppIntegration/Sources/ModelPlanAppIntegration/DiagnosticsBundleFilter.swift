@@ -82,6 +82,8 @@ public enum DiagnosticsBundleFilter {
         /// A whole non-negative count up to the bound; anything else (a string, a fraction, a negative
         /// number, a boolean) drops the enclosing record.
         case count(Int)
+        /// A string matching the rule; any other value (a number, a boolean, an array) is not kept.
+        case string(Rule)
         /// Every field outside `optional` must be present and kept, or the whole record is dropped.
         case record([String: Shape], optional: Set<String>)
     }
@@ -145,6 +147,9 @@ public enum DiagnosticsBundleFilter {
         case .array(let element):
             guard let list = value as? [Any] else { return nil }
             return list.prefix(4096).compactMap { project($0, element) }
+        case .string(let rule):
+            guard let text = value as? String, full(rule.expression, text) != nil else { return nil }
+            return text
         case .word(let words):
             guard let text = value as? String, words.contains(text) else { return nil }
             return text
@@ -208,7 +213,7 @@ public enum DiagnosticsBundleFilter {
         "activity": .array(.record([
             "tool": .word(["claude", "codex", "zai"]), "watched": .word(["yes", "no_consent", "no_account", "off"]),
             "logs": .count(activityCountBound), "working": .count(activityCountBound), "unbound": .count(activityCountBound),
-            "last": .value(.pattern(#"^(?:[0-9]{1,10}s|unknown)$"#)),
+            "last": .string(.pattern(#"^(?:[0-9]{1,10}s|unknown)$"#)),
         ], optional: ["last"])),
     ])
     /// The reader fields only; the CLI's human message and anything not in the schema are dropped.

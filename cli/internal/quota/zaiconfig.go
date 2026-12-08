@@ -21,7 +21,7 @@ type ZaiConfigSource struct {
 	Keychain *ZCodeKeychain `json:"-"`
 	// Resolved receives the account a read opened (ZCode sign-in route only) and returns the
 	// generation to file its result under, and whether it is the account the read was admitted for.
-	Resolved func(zcodeLogin) (generation, account string, same bool) `json:"-"`
+	Resolved func(zcodeLogin) (string, bool) `json:"-"`
 }
 type zaiConfigSourceKey struct{}
 
@@ -211,8 +211,7 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 	}
 	if source.Tool == zcodeLoginTool {
 		// D369: ZCode's sign-in. Its credential never leaves fetchZCodeLogin: no key is returned,
-		// so no subscription reference is derived from it. The reference (D632) is keyed on the
-		// account stamp the read resolved instead.
+		// so no subscription reference (a keyed hash) is derived from it or stored.
 		e := fetchZCodeLogin(ctx, c, source, now)
 		if e.Status != "ok" {
 			state := "upstream_changed"

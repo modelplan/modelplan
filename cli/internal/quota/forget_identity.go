@@ -97,9 +97,7 @@ func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
 		}
 	}
 	for id, item := range m.Refs {
-		// D632: forgetting ZCode's sign-in scope erases the sign-in's own reference.
-		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore) ||
-			scope == consent.ScopeZaiAccountUsageSavedLogin && item.Basis == zcodeLoginBasis {
+		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore) {
 			delete(m.Refs, id)
 			continue
 		}

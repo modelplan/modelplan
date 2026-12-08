@@ -40,15 +40,10 @@ a brand-new session can take up to that long to light. `refs[source]` is not ses
 the legacy fallback now disappears when multiple different accounts share a
 source, and the new observer excludes that fallback entirely. Missing or
 conflicting session bindings remain unbound. The ZCode DB observer records no
-subscription reference, so ZCode binds through its account instead: its one configured key, or, for
-ZCode's QR-code sign-in, the local reference made from the account stamp the read resolved (D632). That
-reference binds only while the sign-in scope is allowed and the latest read resolved the same account;
-Forget of the sign-in scope erases it. No
+subscription reference, so ZCode binds through its one configured key instead. No
 provider-wide animation is substituted.
 
-A session first recorded while no account reading was known has no reference in history; its live
-record then takes the account signed in now, so its next turn in flight binds (b10-owner-147). A
-session recorded under an account keeps that account. The app-server's observer also records, per
+The app-server's observer also records, per
 tool, whether its log is watched, how many recent logs it found and how many turns in flight were bound
 or unbound (fixed words and counts only, `observed/activity-diagnostics.json`, written on change);
 `modelplan doctor readers` prints that view without opening any log.

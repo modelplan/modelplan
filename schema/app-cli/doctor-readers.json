@@ -132,7 +132,7 @@
           },
           "watched": {
             "type": "string",
-            "description": "yes; no_consent (its local history is not allowed); no_account (ZCode: no verified reading of its account, by configured key or QR-code sign-in, so its log is not read); off (recording is off).",
+            "description": "yes; no_consent (its local history is not allowed); no_account (ZCode: no verified reading of its configured key's account; its QR-code sign-in has no account reference, so its log is not read); off (recording is off).",
             "enum": [
               "yes",
               "no_consent",

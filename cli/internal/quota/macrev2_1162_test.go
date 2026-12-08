@@ -170,8 +170,7 @@ func TestMacrev1162DeniedPastedKeyNeverSentBySavedLoginRefresh(t *testing.T) {
 				t.Fatalf("requests = %d, want the one saved-login read", sent)
 			}
 			for _, e := range loadNative(cache).Providers {
-				// D632: the sign-in's own reference (account-stamp basis) is expected; never the pasted key's.
-				if e.Provider == "zai" && (e.ManualKeyGeneration != 0 || e.SubscriptionRef != "" && subscriptionBasisOf(cache, e.SubscriptionRef) != zcodeLoginBasis) {
+				if e.Provider == "zai" && (e.ManualKeyGeneration != 0 || e.SubscriptionRef != "") {
 					t.Fatalf("reading attributed to the pasted key: %+v", e)
 				}
 			}

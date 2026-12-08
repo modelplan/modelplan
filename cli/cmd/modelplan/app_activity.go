@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -228,29 +227,26 @@ func doctorActivity(cache string, now time.Time) []activityDiagnostic {
 	}
 	out := []activityDiagnostic{}
 	for _, raw := range d.Tools {
+		// Typed decode: a count must be a JSON number that is a whole int (a quoted number, a
+		// fraction, a boolean or an array fails the row).
 		var row struct {
-			Tool, Watched          string
-			Logs, Working, Unbound json.Number
+			Tool    string `json:"tool"`
+			Watched string `json:"watched"`
+			Logs    *int   `json:"logs"`
+			Working *int   `json:"working"`
+			Unbound *int   `json:"unbound"`
 		}
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		if len(out) == 8 || dec.Decode(&row) != nil || !activityTools[row.Tool] || !activityWatched[row.Watched] {
+		if len(out) == 8 || json.Unmarshal(raw, &row) != nil || !activityTools[row.Tool] || !activityWatched[row.Watched] {
 			continue
 		}
-		counts := [3]int{}
 		ok := true
-		for i, n := range []json.Number{row.Logs, row.Working, row.Unbound} {
-			v, err := strconv.Atoi(string(n))
-			if err != nil || v < 0 || v > activityCountBound {
-				ok = false
-				break
-			}
-			counts[i] = v
+		for _, n := range []*int{row.Logs, row.Working, row.Unbound} {
+			ok = ok && n != nil && *n >= 0 && *n <= activityCountBound
 		}
 		if !ok {
 			continue
 		}
-		out = append(out, activityDiagnostic{Tool: row.Tool, Watched: row.Watched, Logs: counts[0], Working: counts[1], Unbound: counts[2], Last: last})
+		out = append(out, activityDiagnostic{Tool: row.Tool, Watched: row.Watched, Logs: *row.Logs, Working: *row.Working, Unbound: *row.Unbound, Last: last})
 	}
 	return out
 }

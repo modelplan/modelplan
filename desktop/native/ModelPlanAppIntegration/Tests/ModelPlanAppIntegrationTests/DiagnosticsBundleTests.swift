@@ -106,7 +106,7 @@ final class DiagnosticsBundleTests: XCTestCase {
     private func doctorHelper() throws -> URL {
         try script("""
         if [ "$1 $2 $3" = "doctor readers --json" ]; then
-          printf '{"readers":[{"provider":"codex","state":"fresh","consent":"allowed","cause":"synthetic private words","email":"synthetic-account-123"}],"activity":[{"tool":"zai","watched":"no_account","logs":0,"working":0,"unbound":0,"last":"4s","path":"/Users/synthetic/.zcode"},{"tool":"syntheticproject","watched":"yes","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"syntheticaccount","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":"syntheticname","working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":-3,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":1.5,"working":0,"unbound":0}],"message":"synthetic private words","debug":"token=ghp_SYNTHETICgithubtoken000000000003"}\\n'
+          printf '{"readers":[{"provider":"codex","state":"fresh","consent":"allowed","cause":"synthetic private words","email":"synthetic-account-123"}],"activity":[{"tool":"zai","watched":"no_account","logs":0,"working":0,"unbound":0,"last":"4s","path":"/Users/synthetic/.zcode"},{"tool":"syntheticproject","watched":"yes","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"syntheticaccount","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":"syntheticname","working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":-3,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":1.5,"working":0,"unbound":0},{"tool":"claude","watched":"off","logs":0,"working":0,"unbound":0,"last":4242424242},{"tool":"claude","watched":"off","logs":0,"working":0,"unbound":0,"last":true},{"tool":"claude","watched":"off","logs":0,"working":0,"unbound":0,"last":[4242424243]},{"tool":"claude","watched":"off","logs":"4242424244","working":0,"unbound":0}],"message":"synthetic private words","debug":"token=ghp_SYNTHETICgithubtoken000000000003"}\\n'
           exit 0
         fi
         exit 64
@@ -172,7 +172,9 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertTrue(doctor.contains("\"cause\":\"<omitted>\""), doctor)
         XCTAssertTrue(doctor.contains("\"watched\":\"no_account\""), doctor) // b10-owner-147
         // Review PRIV-1 (#1605): rows with a non-fixed word or a non-count value are dropped whole.
-        for gone in ["syntheticproject", "syntheticaccount", "syntheticname", "-3", "1.5", "\"tool\":\"codex\""] {
+        // Review round 2: a non-string age never survives; a quoted count drops its row.
+        XCTAssertTrue(doctor.contains("\"tool\":\"claude\""), doctor)
+        for gone in ["syntheticproject", "syntheticaccount", "syntheticname", "-3", "1.5", "\"tool\":\"codex\"", "4242424242", "4242424243", "4242424244", "\"last\":true"] {
             XCTAssertFalse(doctor.contains(gone), "\(gone) kept:\n\(doctor)")
         }
         XCTAssertFalse(doctor.contains("message") || doctor.contains("debug") || doctor.contains("email") || doctor.contains("synthetic/.zcode"), doctor)

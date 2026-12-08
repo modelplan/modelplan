@@ -290,10 +290,8 @@ func TestD369ConsentOnReadsCodingPlanQuota(t *testing.T) {
 	if a == nil || len(a.Windows) == 0 || a.Windows[0].UsedPercent == nil || *a.Windows[0].UsedPercent != 40 {
 		t.Fatalf("no quota row: account=%+v source=%+v", a, s)
 	}
-	// D632 (supersedes the D369 "no reference" rule): the sign-in has a local reference keyed on the
-	// resolved account stamp, never on its credential, and the activity observer binds to that one.
-	if a.Subscription == nil || subscriptionBasisOf(cache, a.Subscription.Ref) != zcodeLoginBasis || ZCodeSubscription(cache, consent.Capture(), now) != a.Subscription.Ref {
-		t.Fatalf("the sign-in has no local account reference: %+v", a.Subscription)
+	if a.Subscription != nil || ZCodeSubscription(cache, consent.Capture(), now) != "" {
+		t.Fatalf("a reference was derived from the sign-in: %+v", a.Subscription)
 	}
 	if after := zcodeSnapshot(t, dir); len(after) != len(before) {
 		t.Fatalf("ZCode folder changed: %v -> %v", before, after)

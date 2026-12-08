@@ -564,10 +564,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		e.ErrorCode, e.Error = code, code
 		return e
 	}
-	generation, account := "", ""
+	generation := ""
 	if source.Resolved != nil {
 		var same bool
-		if generation, account, same = source.Resolved(login); !same || generation == "" {
+		if generation, same = source.Resolved(login); !same || generation == "" {
 			e.zcodeMismatch = true
 			e.ErrorCode, e.Error = "consent_required", "consent_required"
 			return e
@@ -575,7 +575,7 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 	}
 	login.store, login.material = nil, ""
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
-	e.zcodeGeneration, e.zcodeAccount = generation, account
+	e.zcodeGeneration = generation
 	return e
 }
 
