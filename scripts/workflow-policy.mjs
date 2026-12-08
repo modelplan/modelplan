@@ -709,7 +709,8 @@ export const RELEASE_ENVIRONMENTS = {
   // D531: the feed job signs the appcast entry with the Sparkle key only.
   "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
 };
-const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
+// R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
 const SECRET_REF = /\bsecrets\b/;
 const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
 const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
@@ -738,11 +739,13 @@ export function macosReleaseProblems(text, path = "") {
     const holders = {};
     for (const [id, job] of Object.entries(jobs)) {
       const env = environmentName(job?.environment);
+      const key = env === null ? null : env.toLowerCase();
+      const rule = key !== null && Object.hasOwn(RELEASE_ENVIRONMENTS, key) ? RELEASE_ENVIRONMENTS[key] : null;
       if (env !== null) {
-        if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
-        else (holders[env] ??= []).push(id);
+        if (!rule?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[key] ??= []).push(id);
       }
-      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      const allowed = rule?.jobs.includes(id) ? new Set(rule.secrets) : new Set();
       for (const use of secretUses(job)) {
         const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
         const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
@@ -758,7 +761,7 @@ export function macosReleaseProblems(text, path = "") {
   // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
   const jobs = jobBlocks(text);
   for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
-    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`).test(l)));
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`, "i").test(l)));
     if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
   }
   const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));

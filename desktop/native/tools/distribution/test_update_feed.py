@@ -3,6 +3,7 @@
 import base64
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -101,6 +102,39 @@ class UpdateFeedTests(unittest.TestCase):
                 add(None, '1', display_version=bad)
 
 
+class ChannelFeedTests(unittest.TestCase):
+    """R1393-9: beta copies read appcast-beta.xml, stable copies appcast.xml; a beta release never touches the stable feed."""
+    STABLE = 'https://updates.example.invalid/macos/appcast.xml'
+
+    def item(self, version, channel):
+        return dict(version=version, display_version='1.0.' + version, channel=channel,
+                    archive_url=f'https://updates.example.invalid/macos/ModelPlan-1.0.{version}-{version}-arm64.zip',
+                    length=10, signature=SIG, notes_en='Fixes.', notes_zh='修复。')
+
+    def test_beta_feed_sits_next_to_the_configured_feed(self):
+        self.assertEqual(feed_module.beta_feed_url(self.STABLE), 'https://updates.example.invalid/macos/appcast-beta.xml')
+        for bad in ('https://updates.example.invalid/macos/feed.xml', 'http://updates.example.invalid/macos/appcast.xml'):
+            with self.assertRaises(ValueError):
+                feed_module.beta_feed_url(bad)
+
+    def test_a_beta_release_writes_only_the_beta_feed_and_a_stable_release_writes_both(self):
+        self.assertEqual([name for name, _ in feed_module.feed_files(self.STABLE, 'beta')], ['appcast-beta.xml'])
+        self.assertEqual([name for name, _ in feed_module.feed_files(self.STABLE, 'stable')], ['appcast.xml', 'appcast-beta.xml'])
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            written = feed_module.write_feeds(out / 'stable', feed=self.STABLE, **self.item('10', 'stable'))
+            self.assertEqual(sorted(path.name for path in written), ['appcast-beta.xml', 'appcast.xml'])
+            stable = ET.fromstring((out / 'stable/appcast.xml').read_bytes())
+            self.assertEqual(stable.findtext('channel/link'), self.STABLE)
+            beta = ET.fromstring((out / 'stable/appcast-beta.xml').read_bytes())
+            self.assertEqual(beta.findtext('channel/link'), feed_module.beta_feed_url(self.STABLE))
+            self.assertEqual(versions((out / 'stable/appcast-beta.xml').read_bytes()), [('10', None)])
+            written = feed_module.write_feeds(out / 'beta', feed=self.STABLE, **self.item('11', 'beta'))
+            self.assertEqual([path.name for path in written], ['appcast-beta.xml'])
+            self.assertFalse((out / 'beta/appcast.xml').exists())
+            self.assertEqual(versions((out / 'beta/appcast-beta.xml').read_bytes()), [('11', 'beta')])
+
+
 class UpdateWorkflowShapeTests(unittest.TestCase):
     """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
     def setUp(self):
@@ -124,6 +158,13 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.feed)
         self.assertIn('name: modelplan-macos-developer-id', self.feed)
         self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
+
+    def test_r1393_feed_files_per_channel_and_approval_digests_in_the_run_summary(self):
+        self.assertIn('--output-dir "$RUNNER_TEMP/update-artifact"', self.feed)
+        self.assertNotIn('--output "$RUNNER_TEMP/update-artifact/appcast.xml"', self.feed)
+        self.assertIn('appcast*.xml > SHA256SUMS', self.feed)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', self.feed)
+        self.assertIn('"$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json', self.feed)
 
     def test_draft_only_one_release_per_feed_and_no_upload(self):
         """CR-1796701374: the feed job writes a one-release appcast and a draft; CI uploads nothing."""

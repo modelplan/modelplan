@@ -1494,19 +1494,27 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
-test("D594/D531: only the listed jobs of macos-release.yml name the release environments or a secret", () => {
+test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   assert.deepEqual(workflowProblems(real, MACOS_RELEASE_PATH), []);
-  // macrevb-1550-2: every YAML spelling of the environment in another workflow is refused.
-  for (const env of Object.keys(RELEASE_ENVIRONMENTS)) {
-    for (const other of [
+  // macrevb-1550-2: every YAML spelling of the environment in another workflow is refused. R1393-1: GitHub matches
+  // environment names case-insensitively, so every capitalization is the same credential-bearing environment.
+  for (const name of Object.keys(RELEASE_ENVIRONMENTS)) {
+    const variants = [name, name.toUpperCase(), name[0].toUpperCase() + name.slice(1), name.replace(/-(\w)/, (_, c) => "-" + c.toUpperCase()), name.replace("macos", "MacOS")];
+    for (const env of variants) for (const other of [
       `on: pull_request\njobs:\n  steal:\n    runs-on: macos-latest\n    environment: ${env}\n`,
       `jobs:\n  steal:\n    environment:\n      name: "${env}"\n`,
       `jobs:\n  steal:\n    environment: {name: ${env}, url: "https://x"}\n`,
       `jobs:\n  steal:\n    environment: { "name" : '${env}' }\n`,
       `jobs:\n  steal: {runs-on: macos-latest, environment: ${env}}\n`,
     ]) assert.ok(workflowProblems(other, ".github/workflows/other.yml").includes("only macos-release.yml may use the release environments"), other);
+    // R1393-1: inside macos-release.yml a job other than the approved one may not request it in any capitalization either.
+    for (const env of variants) for (const form of [`    environment: ${env}\n`, `    environment:\n      name: ${env}\n`, `    environment: {name: "${env}"}\n`]) {
+      const b = real.replace("  build:\n", "  build:\n" + form);
+      assert.notEqual(b, real);
+      assert.ok(workflowProblems(b, MACOS_RELEASE_PATH).some((p) => /may not use environment|must be used by exactly|release environment jobs/.test(p)), form);
+    }
   }
   const bad = [
     real.replace("on:\n  workflow_dispatch:", "on:\n  workflow_dispatch:\n  pull_request:"),
@@ -1518,15 +1526,20 @@ test("D594/D531: only the listed jobs of macos-release.yml name the release envi
     real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.GITHUB_TOKEN_OTHER }}"),
   ];
   for (const b of bad) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
-  // D531: the feed job holds only the Sparkle key, and the sign job never holds it.
+  // The inline object form, or another capitalization, is accepted for the right job (it is the same request).
+  assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n"), MACOS_RELEASE_PATH), []);
+  assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: MacOS-Release\n"), MACOS_RELEASE_PATH), []);
+  for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
+    assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
+});
+
+test("D531: only the feed job of macos-release.yml names the macos-update environment or the Sparkle key", () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   for (const b of [
     real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"),
     real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
     real.replace("    environment: macos-update\n", ""),
     real.replace("  build:\n", "  build:\n    environment: {name: macos-update}\n"),
+    real.replace("  build:\n", "  build:\n    environment: {name: MACOS-UPDATE}\n"),
   ]) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
-  // The inline object form is accepted for the right job (it is the same request).
-  assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n"), MACOS_RELEASE_PATH), []);
-  for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
-    assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
 });

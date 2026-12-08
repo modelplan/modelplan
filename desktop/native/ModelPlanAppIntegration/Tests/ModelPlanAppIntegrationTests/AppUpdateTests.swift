@@ -60,6 +60,16 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(AppUpdateSchedule.showsScheduledWindow(immediateFocus: false))
     }
 
+    /// R1393-9: beta copies read appcast-beta.xml, stable copies the configured feed, so a beta never hides the stable offer.
+    func testEachChannelReadsItsOwnFeed() {
+        let configured = URL(string: feed)!
+        XCTAssertEqual(AppUpdateFeed.url(for: .stable, configured: configured), configured)
+        XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: configured).absoluteString,
+                       "https://updates.modelplan.ai/macos/appcast-beta.xml")
+        let other = URL(string: "https://updates.modelplan.ai/macos/feed.xml")!
+        XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: other), other)
+    }
+
     @MainActor func testDefaultBuildHasNoUpdater() {
         // The test bundle carries no SUFeedURL, and without MODELPLAN_SPARKLE no updater is compiled in.
         XCTAssertNil(AppUpdateServiceFactory.make(bundle: Bundle(for: AppUpdateTests.self)))

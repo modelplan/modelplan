@@ -4,9 +4,10 @@ release body. Plain sentences; one bold lead-in per item is fine; no HTML.
 
 Publishing checklist (paste into the GitHub release body under the notes; manual for now, CR-1796701374):
 
-- [ ] `shasum -a 256 -c SHA256SUMS`: both lines OK
-- [ ] `build-receipt.json`: notarized, stapled, Developer ID Application, ai.modelplan.app, this version and build,
-      `archiveSHA256` equals the zip digest
+- [ ] the run summary's `--approve` lines copied here at review (R1393-5)
+- [ ] `build-receipt.json`: notarized, stapled, Developer ID Application, ai.modelplan.app, this version and build
+- [ ] `update_publish.py check-upload` with those `--approve` lines passed right before the upload (approved bytes,
+      no newer live feed replaced, beta never in `appcast.xml`)
 - [ ] zip name not yet in the bucket; zip uploaded first; public zip digest matches
-- [ ] `appcast.xml` uploaded last; public appcast digest matches after up to 5 minutes
+- [ ] only the feed file(s) check-upload listed uploaded, last; public digests match after up to 5 minutes
 - [ ] draft release published

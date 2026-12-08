@@ -54,6 +54,16 @@ public enum AppUpdateSchedule {
     }
 }
 
+/// R1393-9: one feed per channel. A stable copy reads the configured feed (appcast.xml); a beta copy reads
+/// appcast-beta.xml next to it, which also gets every stable release. Publishing a beta never touches appcast.xml, so a
+/// stable copy is still offered the latest stable build while a beta is out (update_feed.py feed_files).
+public enum AppUpdateFeed {
+    public static func url(for channel: UpdateChannel, configured: URL) -> URL {
+        guard channel == .beta, configured.lastPathComponent == "appcast.xml" else { return configured }
+        return configured.deletingLastPathComponent().appendingPathComponent("appcast-beta.xml")
+    }
+}
+
 /// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
 public enum AppUpdateOutcome: Equatable, Sendable {
     case found(version: String), noUpdate, unreachable, dismissed
@@ -84,10 +94,11 @@ public enum AppUpdateLamp {
 public enum AppUpdateServiceFactory {
     /// nil unless this build has the updater compiled in and the bundle carries a valid configuration.
     @MainActor public static func make(bundle: Bundle) -> (any AppUpdateServing)? {
-        guard let info = bundle.infoDictionary, AppUpdateConfiguration(info: info) != nil else { return nil }
+        guard let info = bundle.infoDictionary, let configuration = AppUpdateConfiguration(info: info) else { return nil }
         #if MODELPLAN_SPARKLE && canImport(Sparkle)
-        return SparkleAppUpdateService()
+        return SparkleAppUpdateService(feedURL: configuration.feedURL)
         #else
+        _ = configuration
         return nil
         #endif
     }
@@ -103,7 +114,7 @@ public enum AppUpdateServiceFactory {
                                                                userDriverDelegate: relay)
     private var started = false
 
-    init() { relay.owner = self }
+    init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
 
     func start(automaticChecks: Bool, channel: UpdateChannel) {
         guard !started else { return apply(automaticChecks: automaticChecks, channel: channel) }
@@ -147,8 +158,16 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     weak var owner: SparkleAppUpdateService?
     /// Read by Sparkle at every check, so a channel change applies to the next one.
     var channel: UpdateChannel = .stable
+    /// SUFeedURL from Info.plist (already validated by AppUpdateConfiguration).
+    var configuredFeed: URL?
 
     nonisolated func allowedChannels(for updater: SPUUpdater) -> Set<String> { channel.sparkleChannels }
+
+    /// R1393-9: read by Sparkle at every check; nil keeps SUFeedURL (stable).
+    nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
+        guard let configuredFeed, channel == .beta else { return nil }
+        return AppUpdateFeed.url(for: channel, configured: configuredFeed).absoluteString
+    }
 
     // Nothing but the feed URL goes out: no profile, no extra parameters.
     nonisolated func feedParameters(for updater: SPUUpdater, sendingSystemProfile sendingProfile: Bool) -> [[String: String]] { [] }

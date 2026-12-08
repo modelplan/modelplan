@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""D531: the one Sparkle feed for ModelPlan updates (stable and beta in one file).
+"""D531: the Sparkle feeds for ModelPlan updates (one per channel, R1393-9).
 
-Sparkle 2 channels: an item without <sparkle:channel> reaches everyone; an item tagged
-<sparkle:channel>beta</sparkle:channel> reaches only copies whose updater allows "beta"
-(Settings > About > Update channel). One file means one cache entry, one rollback place and
-no way for a beta build to land in a stable-only feed by picking the wrong file.
+Copies set to stable read the configured feed (appcast.xml); copies set to beta read appcast-beta.xml next to it
+(Settings > About > Update channel; AppUpdateFeed in AppUpdate.swift picks the file). A beta release is written to
+the beta feed only, so publishing it never takes the stable offer away; a stable release is written to both, so beta
+copies are offered it too. Beta items also carry <sparkle:channel>beta</sparkle:channel>, so a stable copy would skip
+one even if it ever read the beta feed. Each feed file holds one release (CR-1796701374): nothing is carried forward.
 
 Rules enforced here, before anything is uploaded:
 - every URL is credential-free HTTPS, the feed's own <link> is the configured feed;
@@ -14,6 +15,7 @@ Rules enforced here, before anything is uploaded:
   so a rollback is always "publish the old code as a new, higher build", never a downgrade;
 - no sparkle:releaseNotesLink (Sparkle would load a remote page in a web view); notes are
   inline <description xml:lang> text, escaped, English and Simplified Chinese;
+- a beta item is never written to the stable feed;
 - at most MAX_ITEMS items are kept, newest first.
 
 `withdraw` removes one build from the feed (rollback step one); copies that already
@@ -167,6 +169,36 @@ def withdraw(previous, *, feed, version):
     return ET.tostring(rss, encoding='utf-8', xml_declaration=True)
 
 
+def beta_feed_url(feed):
+    """R1393-9: the beta channel's feed sits next to the configured (stable) feed."""
+    https_url(feed)
+    if not feed.endswith('/appcast.xml'):
+        raise ValueError('The configured feed must end in /appcast.xml')
+    return feed[:-len('appcast.xml')] + 'appcast-beta.xml'
+
+
+def feed_files(feed, channel):
+    """(file name, feed URL) for every feed a release of this channel is written to, the channel's own feed first."""
+    if channel not in CHANNELS:
+        raise ValueError('Unsupported update channel')
+    beta = ('appcast-beta.xml', beta_feed_url(feed))
+    return [beta] if channel == 'beta' else [('appcast.xml', feed), beta]
+
+
+def write_feeds(output, *, feed, channel, published=None, **item):
+    """Writes the one-release feed file(s) for this release into a new directory; returns the paths."""
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    published = published or email.utils.parsedate_to_datetime(email.utils.formatdate(usegmt=True))
+    written = []
+    for name, url in feed_files(feed, channel):
+        if (output / name).exists():
+            raise ValueError(f'{name} already exists')
+        (output / name).write_bytes(add_item(None, feed=url, channel=channel, published=published, **item))
+        written.append(output / name)
+    return written
+
+
 def archive_url_for(download_base, display_version, version):
     return f'{https_url(download_base).rstrip("/")}/ModelPlan-{display_version}-{version}-arm64.zip'
 
@@ -185,13 +217,13 @@ def sign(args):
     if args.archive_url != archive_url_for(args.download_base, info['CFBundleShortVersionString'], info['CFBundleVersion']):
         raise ValueError('The archive URL is not the update host name for this version and build')
     signature = release.sign_archive(info, args.archive, args.tool)
-    # CR-1796701374: one release per feed for now. Earlier entries are not carried forward, so nothing that did not pass
-    # this run's notarized-archive gate can be offered; Sparkle offers only builds newer than the installed one anyway.
-    feed = add_item(None, feed=args.feed, version=info['CFBundleVersion'],
-                    display_version=info['CFBundleShortVersionString'], channel=args.channel,
-                    archive_url=args.archive_url, length=args.archive.stat().st_size, signature=signature,
-                    notes_en=args.notes_en.read_text(), notes_zh=args.notes_zh.read_text())
-    args.output.write_bytes(feed)
+    # CR-1796701374: one release per feed file for now. Earlier entries are not carried forward, so nothing that did not
+    # pass this run's notarized-archive gate can be offered; Sparkle offers only builds newer than the installed one anyway.
+    # R1393-9: a beta writes appcast-beta.xml only, so the stable feed keeps its offer.
+    write_feeds(args.output_dir, feed=args.feed, version=info['CFBundleVersion'],
+                display_version=info['CFBundleShortVersionString'], channel=args.channel,
+                archive_url=args.archive_url, length=args.archive.stat().st_size, signature=signature,
+                notes_en=args.notes_en.read_text(), notes_zh=args.notes_zh.read_text())
 
 
 def main(argv=None):
@@ -207,7 +239,7 @@ def main(argv=None):
     s.add_argument('--channel', choices=CHANNELS, required=True)
     s.add_argument('--notes-en', type=Path, required=True)
     s.add_argument('--notes-zh', type=Path, required=True)
-    s.add_argument('--output', type=Path, required=True)
+    s.add_argument('--output-dir', type=Path, required=True, help='gets appcast-beta.xml, and appcast.xml for stable')
     w = sub.add_parser('withdraw', help='remove one build from the feed (rollback)')
     w.add_argument('--feed', required=True)
     w.add_argument('--previous', type=Path, required=True)

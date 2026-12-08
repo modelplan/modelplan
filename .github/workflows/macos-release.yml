@@ -10,10 +10,11 @@ name: macOS release signing
 #
 # D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
 # feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
-# approval again), signs the stapled archive with the Sparkle EdDSA key, merges it into the one appcast (stable + beta)
-# and leaves a draft GitHub release. The appcast holds this one release only (CR-1796701374: no earlier entries are
-# carried forward). Nothing is uploaded to the update host: the owner checks the draft's SHA-256 digests and uploads
-# the archive, then the appcast, by hand (desktop/native/update/README.md). Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
+# approval again), signs the stapled archive with the Sparkle EdDSA key, writes the channel's feed (appcast-beta.xml for
+# beta; appcast.xml and appcast-beta.xml for stable, R1393-9) and leaves a draft GitHub release. Each feed holds this one
+# release only (CR-1796701374: no earlier entries are carried forward). Nothing is uploaded to the update host: the
+# owner records the digests from the run summary, and update_publish.py check-upload compares the draft with them and
+# with the live feeds before the owner uploads the archive, then the feeds, by hand (desktop/native/update/README.md). Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 on:
   workflow_dispatch:
     inputs:
@@ -281,9 +282,17 @@ jobs:
             --archive-url "$MODELPLAN_UPDATE_DOWNLOAD_BASE/$ARCHIVE" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE" --tool "$RUNNER_TEMP/sparkle-tools/sign_update" \
             --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" \
             --notes-en "desktop/native/update/notes/$VERSION.en.md" --notes-zh "desktop/native/update/notes/$VERSION.zh.md" \
-            --output "$RUNNER_TEMP/update-artifact/appcast.xml"
+            --output-dir "$RUNNER_TEMP/update-artifact"
           rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
-          (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast.xml > SHA256SUMS)
+          (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast*.xml > SHA256SUMS)
+          # R1393-5: the digests the owner approves come from this run's summary, not from the draft release (whose files
+          # and SHA256SUMS anyone with write access could replace together). check-upload takes them as --approve.
+          {
+            echo "### Update draft digests (record these in the approval; check-upload compares the draft with them)"
+            echo '```'
+            awk '{print "--approve " $2 "=" $1}' "$RUNNER_TEMP/update-artifact/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: modelplan-macos-update-signed
@@ -299,7 +308,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/update-artifact"
-          gh release create "macos-v$VERSION" "$ARCHIVE" appcast.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
+          gh release create "macos-v$VERSION" "$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
             --draft --target "$GITHUB_SHA" --title "ModelPlan $VERSION for macOS ($CHANNEL)" \
             --notes-file "$GITHUB_WORKSPACE/desktop/native/update/notes/$VERSION.en.md"
 
