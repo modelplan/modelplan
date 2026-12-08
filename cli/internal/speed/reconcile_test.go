@@ -786,3 +786,45 @@ func TestReview1591CompactedHourlyRecordedTotal(t *testing.T) {
 		})
 	}
 }
+
+// macrev2-1591-1 (round 3): a same-path database copy that keeps the request at the import's watermark but holds
+// other requests in an older bucket coinciding in day, model, count and stale figure does not vouch for it: the
+// request ids differ, so the imported history is left exactly as saved.
+func TestReview1591CurrentImportSharedAnchorReplacement(t *testing.T) {
+	f := newFixture(t)
+	home := t.TempDir()
+	insert := func(db *sql.DB, id string, at time.Time, input int) {
+		exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+			VALUES (?, 's', 't', 'glm-5.4', ?, ?, ?, 50, 990)`, id, ms(at), ms(at.Add(time.Second)), input)
+	}
+	db := sqliteDB(t, ZCodeDB(home), zcodeSchema)
+	insert(db, "a", t0.Add(-48*time.Hour), 990) // all cached: the correct uncached input is 0
+	insert(db, "b", t0.Add(-48*time.Hour), 990)
+	insert(db, "live", t0.Add(time.Minute), 1000)
+	seedPerf(t, f.cache, t0)
+	if err := ObserveZCode(f.cache, home, Ingest{}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Import(context.Background(), f.cache, ImportOptions{Days: 30, ZCode: &ImportRoot{Dir: ZCodeDB(home)}, Now: f.now, Admission: admitted(consent.ScopeZaiLocalHistory)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := importedInput(t, f.cache); got != 0 {
+		t.Fatalf("fixture: imported input %d, want 0", got)
+	}
+	// The restored copy: the same watermark request at the same row, other requests before it.
+	db.Close()
+	os.Remove(ZCodeDB(home))
+	db = sqliteDB(t, ZCodeDB(home), zcodeSchema)
+	insert(db, "p", t0.Add(-48*time.Hour), 1000) // stale (split again) 0, current 10 each
+	insert(db, "q", t0.Add(-48*time.Hour), 1000)
+	insert(db, "live", t0.Add(time.Minute), 1000)
+	l, _ := LoadImported(f.cache)
+	l.Reconciled = nil // the repair is still owed when the copy is restored
+	writeImported(f.cache, l)
+	for i := 0; i < 3; i++ {
+		ObserveZCode(f.cache, home, Ingest{}, f.now.Add(time.Duration(i)*time.Hour))
+		if got := importedInput(t, f.cache); got != 0 {
+			t.Fatalf("run %d: fresh import rewritten using different request IDs: input=%d, want original 0", i, got)
+		}
+	}
+}

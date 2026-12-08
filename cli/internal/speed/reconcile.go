@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -446,9 +447,12 @@ func (l *PerfLedger) repairImported(cache, path string, db *sql.DB, spec reconSp
 	if led.Reconciled == nil {
 		led.Reconciled = map[string]bool{}
 	}
-	if m == nil || m.RowID <= 0 || m.Anchor == "" {
+	unverified := func() bool {
 		led.Reconciled[spec.stamp], led.Reconciled[spec.stamp+reconUnverified] = true, true
 		return writeImported(cache, *led) == nil
+	}
+	if m == nil || m.RowID <= 0 || m.Anchor == "" || len(m.Buckets) == 0 {
+		return unverified()
 	}
 	if m.Key != fileKey(path) {
 		return true // imported from a database at another path: not this one's to repair
@@ -466,7 +470,25 @@ func (l *PerfLedger) repairImported(cache, path string, db *sql.DB, spec reconSp
 			rows = append(rows, r)
 		}
 	}
-	reconcileBuckets(spec.mode, perfTargets(led.Rows, spec.source, OriginImport, "", "", ""), spec.reqs(rows), nil)
+	// Request identity: every bucket the import recorded that the database still has rows for must hold
+	// exactly the recorded requests (their id sums agree). A copy that shares the watermark request but
+	// holds other requests in any such bucket is not the database that was read: nothing of the source is
+	// repaired, and the saved rows stay as they are.
+	sums := map[string]uint64{}
+	for _, r := range rows {
+		b := bucketOf(r.start, r.model)
+		sums[b.day+"|"+b.model] += importIDSum(r.key)
+	}
+	for k, n := range sums {
+		if want, ok := m.Buckets[k]; ok && want != strconv.FormatUint(n, 16) {
+			return unverified()
+		}
+	}
+	vouch := func(b reconBucket, _ []reconReq) bool {
+		n, ok := sums[b.day+"|"+b.model]
+		return ok && m.Buckets[b.day+"|"+b.model] == strconv.FormatUint(n, 16)
+	}
+	reconcileBuckets(spec.mode, perfTargets(led.Rows, spec.source, OriginImport, "", "", ""), spec.reqs(rows), vouch)
 	led.Reconciled[spec.stamp] = true
 	return writeImported(cache, *led) == nil
 }
