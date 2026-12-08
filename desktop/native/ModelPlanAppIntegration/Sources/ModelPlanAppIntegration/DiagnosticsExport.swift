@@ -173,7 +173,7 @@ public enum DiagnosticsBundle {
                            (both with rotated copies)
         \(crashFolder)/     ModelPlan .ips crash reports from the last 14 days, reduced to identity and versions, exception
                            type and codes, threads with stack frames, and binary images; application text and paths are dropped
-        \(doctorName)  `modelplan doctor readers --json`: reader states and fixed error codes only
+        \(doctorName)  `modelplan doctor readers --json`: reader states, activity counts and fixed error codes only
 
         Never included: API keys, tokens, cookies, prompt or reply text, account emails or ids.
         Every file was passed through a redaction step that replaces anything shaped like a key, token,

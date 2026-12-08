@@ -472,7 +472,11 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			recorded = true
 			r.Ref = s.Ref
 			r.ProjectRef = s.ProjectRef
-			r.SubscriptionRef = s.SubscriptionRef
+			// b10-owner-147: a session first recorded while no account reading was known has no
+			// reference; its turn now runs under the account signed in now, so it keeps that one.
+			if s.SubscriptionRef != "" {
+				r.SubscriptionRef = s.SubscriptionRef
+			}
 			if s.FirstAt.Before(r.StartedAt) {
 				r.StartedAt = s.FirstAt
 			}

@@ -3,8 +3,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -28,58 +32,182 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 	if inventory == nil {
 		inventory = &logindex.Inventory{}
 	}
-	logsIndex := speed.ActivityLogIndex{Inventory: inventory}
+	logsIndex := &speed.ActivityLogIndex{Inventory: inventory}
+	var reported []activityDiagnostic
 	// ticket is the withdrawal ticket the caller took before it captured a (macrev2-1261-2).
 	return func(ctx context.Context, a consent.Admission, ticket logindex.Ticket, now time.Time) []rows.ActivityInput {
-		if speed.Off() {
-			observer.Observe(ctx, nil, nil, now)
-			return nil
-		}
-		home, _ := os.UserHomeDir()
-		state := a.State()
-		allowed := func(scope, tool string) bool {
-			return state.AllowsScope(scope, a.Mode()) && !a.CleanupPending(scope) && !a.CleanupPending(tool)
-		}
-		claude, codex, zcode, zcodeRef := "", "", "", ""
-		if allowed(consent.ScopeClaudeLocalHistory, "claude") {
-			claude = os.Getenv("CLAUDE_CONFIG_DIR")
-			if claude == "" {
-				claude = filepath.Join(home, ".claude")
-			}
-		}
-		if allowed(consent.ScopeCodexLocalHistory, "codex") {
-			codex = quota.CodexHome()
-		}
-		// ZCode's ledger has no account. Its one configured key does, and that reading also proves
-		// ZCode points at Z.ai, so nothing needs to open ZCode's own settings here.
-		if allowed(consent.ScopeZaiLocalHistory, "zai") {
-			if zcodeRef = quota.ZCodeSubscription(cache, a, now); zcodeRef != "" {
-				zcode = filepath.Join(home, ".zcode")
-			}
-		}
-		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
-		bindings := []speed.ActivityBinding{}
-		if len(logs) > 0 {
-			bindings = speed.ExistingActivityBindings(cache, a)
-		}
-		values := observer.Observe(ctx, logs, bindings, now)
-		out := []rows.ActivityInput{}
-		for _, v := range values {
-			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
-				v.SubscriptionRef = zcodeRef
-			}
-			if v.SubscriptionRef == "" {
-				continue
-			}
-			tool := v.Source
-			switch tool {
-			case "claude-code":
-				tool = "claude"
-			case "zcode":
-				tool = "zai"
-			}
-			out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt})
+		out, diags := observeAppActivity(ctx, observer, logsIndex, cache, a, ticket, now, elapsed())
+		// The observer's own view for `doctor readers`, which opens no session itself: written only when
+		// it changes, so an idle engine writes nothing.
+		if ctx.Err() == nil && !speed.Off() && !reflect.DeepEqual(diags, reported) && writeActivityDiagnostics(cache, diags, now) == nil {
+			reported = diags
 		}
 		return out
 	}
+}
+
+// activityDiagnostic is one adapted tool's activity chain as one observation saw it (b10-owner-147:
+// D521 shipped with no way to tell from a diagnostics export why a working tool did not turn its
+// ring). Fixed words and counts only: no path, session, account or reference.
+type activityDiagnostic struct {
+	Tool string `json:"tool"`
+	// Watched: yes; no_consent (its local history is not allowed); no_account (ZCode: no verified
+	// reading of the account its configured key belongs to, so its log is not read); off.
+	Watched string `json:"watched"`
+	Logs    int    `json:"logs"`    // recent logs found under its history root
+	Working int    `json:"working"` // turns in flight bound to an account
+	// Unbound: turns in flight with no session bound to an account; they reach no ring or cockpit line.
+	Unbound int `json:"unbound"`
+	// Last: in doctor output, the age of the observation in whole seconds.
+	Last string `json:"last,omitempty"`
+}
+
+var activityWord = regexp.MustCompile(`^[a-z_]{1,16}$`)
+
+func observeAppActivity(ctx context.Context, observer *speed.ActivityObserver, logsIndex *speed.ActivityLogIndex, cache string, a consent.Admission, ticket logindex.Ticket, now, elapsed time.Time) ([]rows.ActivityInput, []activityDiagnostic) {
+	diags := []activityDiagnostic{{Tool: "claude", Watched: "off"}, {Tool: "codex", Watched: "off"}, {Tool: "zai", Watched: "off"}}
+	if speed.Off() {
+		observer.Observe(ctx, nil, nil, now)
+		return nil, diags
+	}
+	home, _ := os.UserHomeDir()
+	state := a.State()
+	allowed := func(scope, tool string) bool {
+		return state.AllowsScope(scope, a.Mode()) && !a.CleanupPending(scope) && !a.CleanupPending(tool)
+	}
+	claude, codex, zcode, zcodeRef := "", "", "", ""
+	diags[0].Watched, diags[1].Watched, diags[2].Watched = "no_consent", "no_consent", "no_consent"
+	if allowed(consent.ScopeClaudeLocalHistory, "claude") {
+		claude = os.Getenv("CLAUDE_CONFIG_DIR")
+		if claude == "" {
+			claude = filepath.Join(home, ".claude")
+		}
+		diags[0].Watched = "yes"
+	}
+	if allowed(consent.ScopeCodexLocalHistory, "codex") {
+		codex = quota.CodexHome()
+		diags[1].Watched = "yes"
+	}
+	// ZCode's ledger has no account. Its one configured key does, and that reading also proves
+	// ZCode points at Z.ai, so nothing needs to open ZCode's own settings here.
+	if allowed(consent.ScopeZaiLocalHistory, "zai") {
+		diags[2].Watched = "no_account"
+		if zcodeRef = quota.ZCodeSubscription(cache, a, now); zcodeRef != "" {
+			zcode = filepath.Join(home, ".zcode")
+			diags[2].Watched = "yes"
+		}
+	}
+	logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed, ticket)
+	bindings := []speed.ActivityBinding{}
+	if len(logs) > 0 {
+		bindings = speed.ExistingActivityBindings(cache, a)
+	}
+	diag := func(source string) *activityDiagnostic {
+		switch source {
+		case "claude-code":
+			return &diags[0]
+		case "codex":
+			return &diags[1]
+		case "zcode":
+			return &diags[2]
+		}
+		return nil
+	}
+	for _, log := range logs {
+		if d := diag(log.Source); d != nil {
+			d.Logs++
+		}
+	}
+	values := observer.Observe(ctx, logs, bindings, now)
+	out := []rows.ActivityInput{}
+	for _, v := range values {
+		if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+			v.SubscriptionRef = zcodeRef
+		}
+		inFlight := v.Phase != "finished" && now.Before(v.ExpiresAt)
+		if v.SubscriptionRef == "" {
+			if d := diag(v.Source); d != nil && inFlight {
+				d.Unbound++
+			}
+			continue
+		}
+		if d := diag(v.Source); d != nil && inFlight {
+			d.Working++
+		}
+		tool := v.Source
+		switch tool {
+		case "claude-code":
+			tool = "claude"
+		case "zcode":
+			tool = "zai"
+		}
+		out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt})
+	}
+	return out, diags
+}
+
+// activityDiagnosticsFile holds the app-server observer's latest activityDiagnostic per tool.
+func activityDiagnosticsFile(cache string) string {
+	return filepath.Join(cache, "observed", "activity-diagnostics.json")
+}
+
+type activityDiagnostics struct {
+	At    time.Time            `json:"at"`
+	Tools []activityDiagnostic `json:"tools"`
+}
+
+func writeActivityDiagnostics(cache string, diags []activityDiagnostic, now time.Time) error {
+	if cache == "" {
+		return os.ErrInvalid
+	}
+	b, err := json.Marshal(activityDiagnostics{At: now.UTC().Truncate(time.Second), Tools: diags})
+	if err != nil {
+		return err
+	}
+	path := activityDiagnosticsFile(cache)
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".activity-*")
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Close()
+	} else {
+		f.Close()
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
+// doctorActivity is what the running app's activity observer last saw, read from ModelPlan's cache
+// (doctor readers opens no session log). Last is its age in whole seconds; nil when it never ran.
+func doctorActivity(cache string, now time.Time) []activityDiagnostic {
+	b, err := os.ReadFile(activityDiagnosticsFile(cache))
+	if err != nil || len(b) > 64<<10 {
+		return nil
+	}
+	var d activityDiagnostics
+	if json.Unmarshal(b, &d) != nil || d.At.IsZero() {
+		return nil
+	}
+	last := "unknown"
+	if age := now.Sub(d.At); age >= 0 {
+		last = strconv.FormatInt(int64(age/time.Second), 10) + "s"
+	}
+	out := []activityDiagnostic{}
+	for _, t := range d.Tools {
+		if len(out) == 8 || !activityWord.MatchString(t.Tool) || !activityWord.MatchString(t.Watched) {
+			continue
+		}
+		t.Last = last
+		out = append(out, t)
+	}
+	return out
 }

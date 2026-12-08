@@ -13,7 +13,7 @@ import ModelPlanEngineClient
 /// - crash reports: `.ips` JSON only, projected to an allowlist of fields (identity and version, exception type and
 ///   codes, threads with frames, binary images). Application-specific text, paths and everything else are dropped;
 ///   a report that is not `.ips` JSON becomes its length.
-/// - doctor-readers.json: the reader fields of `modelplan doctor readers --json` with token values only.
+/// - doctor-readers.json: the reader and activity fields of `modelplan doctor readers --json` with token values only.
 /// - versions.txt: known keys with version-shaped values only.
 public enum DiagnosticsBundleFilter {
     // MARK: ModelPlan.log
@@ -170,6 +170,10 @@ public enum DiagnosticsBundleFilter {
             "provider": .value(.token), "detected": .value(.token), "consent": .value(.token), "admitted": .value(.token),
             "state": .value(.token), "windows": .value(.token), "last": .value(.token), "beta": .value(.token), "cause": .value(.token),
             "failures": .array(.object(["code": .value(.token), "at": .value(.token), "streakSeconds": .value(.token)])),
+        ])),
+        // b10-owner-147: each adapted tool's activity chain, fixed words and counts only.
+        "activity": .array(.object([
+            "tool": .value(.token), "watched": .value(.token), "logs": .value(.token), "working": .value(.token), "unbound": .value(.token), "last": .value(.token),
         ])),
     ])
     /// The reader fields only; the CLI's human message and anything not in the schema are dropped.

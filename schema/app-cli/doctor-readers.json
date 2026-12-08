@@ -106,6 +106,61 @@
     },
     "consentStore": {
       "const": "consent_store_unreadable"
+    },
+    "activity": {
+      "type": "array",
+      "description": "Present once the app-server's activity observer has run (b10-owner-147): its latest per-tool view, read from ModelPlan's cache; doctor readers opens no session log. Fixed words and counts only.",
+      "items": {
+        "type": "object",
+        "required": [
+          "tool",
+          "watched",
+          "logs",
+          "working",
+          "unbound"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string",
+            "description": "Machine value: claude, codex or zai (ZCode).",
+            "enum": [
+              "claude",
+              "codex",
+              "zai"
+            ]
+          },
+          "watched": {
+            "type": "string",
+            "description": "yes; no_consent (its local history is not allowed); no_account (ZCode: no verified reading of its configured key's account, so its log is not read); off (recording is off).",
+            "enum": [
+              "yes",
+              "no_consent",
+              "no_account",
+              "off"
+            ]
+          },
+          "logs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Recent logs found under its history root."
+          },
+          "working": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Turns in flight bound to an account."
+          },
+          "unbound": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Turns in flight with no session bound to an account; they reach no ring or cockpit line."
+          },
+          "last": {
+            "type": "string",
+            "description": "Age of the observation in whole seconds, as \"<n>s\", or unknown."
+          }
+        }
+      }
     }
   },
   "required": [

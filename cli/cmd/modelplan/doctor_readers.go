@@ -29,6 +29,7 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		p = quotaPaths(st)
 	}
 	rows := quota.ReaderDiagnostics(p, time.Now().UTC())
+	activity := doctorActivity(st.Dir, time.Now().UTC())
 	message := "Paste this whole output back to the coordinator; it contains no personal data."
 	if c.lang == "zh" {
 		message += "\n请将完整输出粘贴给协调者；其中不含个人数据。"
@@ -41,9 +42,10 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 	if c.json {
 		return printJSON(stdout, struct {
 			Readers      []quota.ReaderDiagnostic `json:"readers"`
+			Activity     []activityDiagnostic     `json:"activity,omitempty"`
 			Message      string                   `json:"message"`
 			ConsentStore string                   `json:"consentStore,omitempty"`
-		}{rows, message, storeCode})
+		}{rows, activity, message, storeCode})
 	}
 	for _, r := range rows {
 		cause := ""
@@ -57,6 +59,9 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		for _, f := range r.Failures {
 			fmt.Fprintf(stdout, "  %s failure  code=%s  at=%s  streak=%ds\n", r.Provider, f.Code, f.At, f.StreakSeconds)
 		}
+	}
+	for _, a := range activity {
+		fmt.Fprintf(stdout, "activity %s  watched=%s  logs=%d  working=%d  unbound=%d  last=%s\n", a.Tool, a.Watched, a.Logs, a.Working, a.Unbound, a.Last)
 	}
 	fmt.Fprintln(stdout, message)
 	return 0
