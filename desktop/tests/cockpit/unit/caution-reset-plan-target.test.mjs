@@ -3,12 +3,12 @@
 // alert row's click target (its `member`) is never another plan's subscription of the same tool.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture} from '../fixture.mjs';
 
 // The compiled page code imports the plain-JS study modules next to it; link them into the build output (ignored by git).
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+linkCompiledStudy();
 globalThis.document??={documentElement:{}};
 const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
 
@@ -33,4 +33,13 @@ test('an announcement for both plans, or with no plan list, keeps the first matc
 });
 test('an announcement for a plan this reader does not hold lists nothing',()=>{
  assert.equal(target(data(['max'])),undefined);
+});
+
+test('an OpenCode Go no-plan row stays quiet while a real 403 offers Settings',()=>{
+ const d=capture(),row=d.projection.rows[0];
+ Object.assign(row,{id:'opencodego',kind:'tool',name:{en:'OpenCode Go',zh:'OpenCode Go'},consent:'allowed',state:'needs_action',surfaces:['settings'],accounts:[]});
+ d.projection.rows=[row];d.subscriptions=[];d.details=null;
+ const alert=code=>{row.reason={code,text:{en:'',zh:''}};return cautionItems(d,NOW,25).filter(x=>x.kind==='unreadable');};
+ assert.deepEqual(alert('no_plan'),[]);
+ assert.equal(alert('http_403')[0]?.settings,true);
 });

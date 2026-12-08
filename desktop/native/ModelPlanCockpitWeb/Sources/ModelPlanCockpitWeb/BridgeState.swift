@@ -2,6 +2,7 @@
 import Foundation
 import OSLog
 import ModelPlanWire
+import ModelPlanDock
 
 public enum CockpitBridgeError: Error {
   case invalidContext, unavailable, limit, invalidMessage, staleContext, unsupportedPageContract
@@ -49,9 +50,13 @@ public struct CockpitAppearance: Equatable, Sendable {
   }
   /// D444 (owner, 2026-11-25): one cockpit layout; the short (640) version is retired.
   public enum Profile: String, Sendable { case full }
+  /// D604 (owner 2026-12-07): the night colourway from Settings > Appearance. Graphite is the page's default, so the wire
+  /// carries `skin` only for grey and an absent field means graphite (like `memberOrder`).
+  public enum Skin: String, Sendable { case graphite, grey }
   public let theme: Theme, locale: Locale, profile: Profile
   public let reduceMotion: Bool, reduceTransparency: Bool, shutterClosed: Bool, detached: Bool
   public let redBelow: Int
+  public let yellowBelow: Int
   /// Settings "Project names": off withholds project labels from every cockpit surface.
   public let showProjectNames: Bool
   /// Settings "Percentage mode" = used (SET-9-10): the engine table shows used, text and bars.
@@ -65,18 +70,17 @@ public struct CockpitAppearance: Equatable, Sendable {
   public let memberOrder: [String]
   /// Subscription visibility from Settings; session data remains available to the tape.
   public let hiddenMembers: [String]
-  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = []) {
+  public let skin: Skin
+  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite) {
+    self.skin = skin
     self.showProjectNames = showProjectNames; self.showUsedPercent = showUsedPercent; self.showAllModels = showAllModels; self.size = size
     var seen = Set<String>()
     self.memberOrder = Array(memberOrder.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
     seen.removeAll()
     self.hiddenMembers = Array(hiddenMembers.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
-    if let redBelow, [10, 15, 20, 25, 30, 40].contains(redBelow) {
-      self.redBelow = redBelow
-    } else {
-      self.redBelow = 25
-      Logger(subsystem: "org.modelplan.community", category: "cockpit").warning("Missing or invalid cockpit alert threshold; using default")
-    }
+    let critical = QuotaColour.red(redBelow)
+    self.redBelow = critical
+    self.yellowBelow = QuotaColour.yellow(yellowBelow, above: critical)
     self.reduceMotion = reduceMotion; self.reduceTransparency = reduceTransparency; self.shutterClosed = shutterClosed; self.detached = detached
     self.theme = theme
     self.locale = locale
@@ -108,14 +112,18 @@ public struct CockpitShellState: Equatable, Sendable {
   public let refreshing: Bool
   /// b8-owner-63: the engine is slow to answer the open page's read; the page's waiting line says so (no alert).
   public let busy: Bool
+  /// D532 option B: an app update is waiting; the page lights a small blue lamp on the gear. Sent only when true.
+  public let updateAvailable: Bool
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false) {
-    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false) {
+    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
   var fields: [String: Any] {
-    ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
+    var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
+    if updateAvailable { out["updateAvailable"] = true }
+    return out
   }
 }
 public struct CockpitVisibility: Equatable, Sendable {
@@ -128,7 +136,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
-  case chooseSetup, openSettings, openSettingsSubscriptions, close, detach, putBack, shutterToggle, openField
+  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
   case openFieldAt(String)
@@ -487,7 +495,7 @@ public final class CockpitBridgeState {
         "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
         "showProjectNames": appearance.showProjectNames,
       ],
-      "shell": shell.fields, "redBelow": appearance.redBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
+      "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     // G3-56: sent only when there is something to restore, so a page that has none sees the unchanged contract.
     if CockpitCautionIdentities.valid(ackedCautions), !ackedCautions.isEmpty { extra["ackedCautions"] = ackedCautions }
@@ -495,6 +503,8 @@ public final class CockpitBridgeState {
     // D244: likewise the saved member order; absent means the engine's default order.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
+    // D604: only grey is named; absent means graphite, so a page and a host that predate the skin still agree.
+    if appearance.skin == .grey { extra["skin"] = appearance.skin.rawValue }
     return try envelope("load", extra: extra, receipt: "ready")
   }
   public func setAppearance(_ appearance: CockpitAppearance, deadlineEligible: Bool = false) throws -> String {
@@ -503,11 +513,12 @@ public final class CockpitBridgeState {
     var extra: [String: Any] = [
       "theme": appearance.theme.rawValue, "locale": appearance.locale.rawValue,
       "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
-      "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
+      "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
+    if appearance.skin == .grey { extra["skin"] = appearance.skin.rawValue }
     return try envelope("appearance", extra: extra, appearanceDeadline: correlated)
   }
   public func setShell(_ shell: CockpitShellState) throws -> String {
@@ -823,6 +834,8 @@ public final class CockpitBridgeState {
       case "openSettings": intent = .openSettings
       // CKP-SHELL-39: the empty engine screen's one button; it opens the Subscriptions pane and carries nothing.
       case "openSettingsSubscriptions": intent = .openSettingsSubscriptions
+      // D532 option B: the gear with the update lamp opens Settings on About; it carries nothing.
+      case "openSettingsUpdate": intent = .openSettingsUpdate
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }

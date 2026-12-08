@@ -4,7 +4,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {fileURLToPath} from 'node:url';
 import {capture} from '../fixture.mjs';
 import {HOUR,addDays,startOfDay,dayOffset,stripWindow,dayWindow,hourMarks,midnights,dayPieces,packLanes,nextMinute,wallHours,hhmm} from '../../../cockpit/.tmp/compiled/src/calendar-time.js';
@@ -369,8 +369,7 @@ test('D466 the strip hover card: the next 24 h, else "nothing" and the next two 
  globalThis.document??={documentElement:{}};
  // macrev2-1291-1: tsc emits only src/, but calendar-page.ts imports the study i18n tables. A clean checkout has no
  // .tmp/compiled/study, so link it (realpath resolution keeps one i18n instance, the one setLanguage below drives).
- const compiledStudy=fileURLToPath(new URL('../../../cockpit/.tmp/compiled/study',import.meta.url));
- if(!existsSync(compiledStudy))symlinkSync(fileURLToPath(new URL('../../../cockpit/study',import.meta.url)),compiledStudy,'dir');
+ linkCompiledStudy();
  const {setLanguage}=await import('../../../cockpit/study/rocket-r1/i18n.js');
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  const {nextLines}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');

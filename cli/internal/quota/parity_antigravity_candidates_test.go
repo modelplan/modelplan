@@ -22,7 +22,7 @@ func TestAntigravityTriesEveryCandidateAndSkipsARefusal(t *testing.T) {
 		_, _ = w.Write([]byte(antigravityFixture))
 	})
 	second.PID = 102
-	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{first, second}, now)
+	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{first, second}, now, false)
 	if got.Status != "ok" || len(got.Windows) != 2 || refused.Load() != 1 || answered.Load() != 1 {
 		t.Fatalf("%+v refused=%d answered=%d", got, refused.Load(), answered.Load())
 	}
@@ -39,7 +39,7 @@ func TestAntigravityLegacyCandidateWithUnownedPeerGetsNoToken(t *testing.T) {
 	b, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { owned.Add(1); _, _ = w.Write([]byte(antigravityFixture)) })
 	b.PID = 102
 	antigravitySocketOwner = func(_ context.Context, s AntigravityServer, _ int) bool { return s.PID == 102 }
-	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{a, b}, now)
+	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{a, b}, now, false)
 	if got.Status != "ok" || unowned.Load() != 0 || owned.Load() != 1 {
 		t.Fatalf("%+v unowned=%d owned=%d", got, unowned.Load(), owned.Load())
 	}
@@ -49,7 +49,7 @@ func TestAntigravityRefusedByEveryCandidateStaysExpired(t *testing.T) {
 	isolateHome(t)
 	a, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 401) })
 	b, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 403) })
-	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{a, b}, now)
+	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{a, b}, now, false)
 	if got.Status != "error" || got.ErrorCode != "unauthorized" && !strings.Contains(got.ErrorCode, "40") {
 		t.Fatalf("%+v", got)
 	}

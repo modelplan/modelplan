@@ -10,7 +10,7 @@ import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture,renderVisualDeck} from '../visual-fixture.mjs';
 
 const STATUS={ok:[90,217,186],mid:[234,193,123],low:[239,68,68]};
-const DAY_LOW=[179,51,51];
+const DAY_LOW=[192,38,45];
 const BRAND={night:[223,96,76],day:[187,52,44]};
 const css=([r,g,b])=>`rgb(${r}, ${g}, ${b})`;
 const near=(a,b,tolerance)=>a.slice(0,3).every((v,i)=>Math.abs(v-b[i])<=tolerance);

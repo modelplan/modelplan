@@ -67,6 +67,10 @@ type subscriptionItem struct {
 	Ref    string    `json:"ref"`
 	Basis  string    `json:"basis"`
 	LastAt time.Time `json:"lastAt"`
+	// OpenCodeStore (PRIV-11): a reference made under the shared OpenCode Go key basis before the
+	// store scope (D529) had its own, and since seen carrying a store reading. Forget of that scope
+	// erases it; nothing else reads the mark.
+	OpenCodeStore bool `json:"openCodeStore,omitempty"`
 }
 
 func subscriptionID(key []byte, basis, identity string) string {
@@ -169,6 +173,81 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 		return ""
 	}
 	return it.Ref
+}
+
+// markOpenCodeStoreRefs (PRIV-11) marks the shared-basis items among refs as seen with a store
+// reading, so Forget of the store scope finds them after that reading is replaced or revoked. It
+// never reads a credential: refs come from cached readings, or from a lookup by a key the caller
+// already holds for its own read.
+func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
+	want := map[string]bool{}
+	for _, r := range refs {
+		if r != "" {
+			want[r] = true
+		}
+	}
+	if cache == "" || len(want) == 0 {
+		return nil
+	}
+	shared := nativeIdentityBasis(Selection{Provider: "opencodego"})
+	pending := func(m subscriptionMap) bool {
+		for _, it := range m.Refs {
+			if want[it.Ref] && it.Basis == shared && !it.OpenCodeStore {
+				return true
+			}
+		}
+		return false
+	}
+	if m, ok := readSubscriptionMap(cache); !ok || !pending(m) {
+		return nil // nothing to mark (an unreadable map is Forget's to report), so no lock or write
+	}
+	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	if !ok {
+		return errors.New("identity cleanup busy")
+	}
+	defer unlock()
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
+		return nil
+	}
+	changed := false
+	for id, it := range m.Refs {
+		if want[it.Ref] && it.Basis == shared && !it.OpenCodeStore {
+			it.OpenCodeStore = true
+			m.Refs[id] = it
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(subscriptionsPath(cache), append(out, '\n'))
+}
+
+// openCodeStoreStampedRefs: the references carried by cached OpenCode Go readings stamped with the
+// store scope (native.json).
+func openCodeStoreStampedRefs(cache string) []string {
+	b, status := readBounded(nativePath(cache), 4<<20)
+	if status != "" {
+		return nil
+	}
+	var doc struct {
+		Providers []codexbarEntry `json:"providers"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return nil
+	}
+	var refs []string
+	for _, e := range doc.Providers {
+		if e.Provider == "opencodego" && e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && e.SubscriptionRef != "" {
+			refs = append(refs, e.SubscriptionRef)
+		}
+	}
+	return refs
 }
 
 func randomBytes(n int) []byte {

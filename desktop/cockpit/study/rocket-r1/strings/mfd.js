@@ -88,6 +88,9 @@ register('mfd', {
   dShort: ['lcd', '{n}天', '{n}d'],
   credits: ['silk', '点数', 'Credits'],
   creditsRead: ["lcd", "{t}读取", "Read {t}"],
+  // D516 section 2.4: one percent basis per screen, following the Settings choice. The caption names it on pages that list quota %.
+  pctHeadLeft: ['silk', '剩余%', '% left'],
+  pctHeadUsed: ['silk', '已用%', '% used'],
   creditsLimit: ['line', '已用 {u}/{l} · 剩 {r}%', 'Used {u}/{l} · {r}% left'],
   creditsReset: ['lcd', '{t} 后重置', 'resets in {t}'],
   credits30: ['lcd', '30天消耗点数 {n}', 'Credits used in 30 d {n}'],

@@ -467,6 +467,21 @@ public struct FirstRunReading: Sendable, Equatable {
         for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue) }
         return result
     }
+    /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
+    /// explicitly refused is reported as its own part so Settings never calls it "Synced". Allowed and unset scopes add nothing
+    /// (an unset default-on scope on a healthy row is not a problem; macrev2-1462-4).
+    public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
+        var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
+        for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
+            guard let capability = SubscriptionCapabilities.capability(forScope: scope.scope) else { continue }
+            let tool = scope.tool.lowercased()
+            switch scope.state {
+            case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
+            default: break
+            }
+        }
+        return result
+    }
     /// Not committed: refused before dispatch, not sent, or answered by the engine with an error.
     private static func attempt(after error: Error) -> ScopeConsentAttempt {
         if let error = error as? EngineClientError {
@@ -534,7 +549,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// local login data that cannot be read. A timeout, a network error or a pending read is not in this set: it may
     /// succeed on a retry, so its tool stays ticked.
     static let definitiveNothingToRead: Set<String> = [
-        "no_plan", "not_signed_in", "login_expired", "unsupported_login", "team_unsupported", "codex_custom_provider",
+        "no_plan", "not_signed_in", "login_expired", "unsupported_login", "unsupported_client", "team_unsupported", "codex_custom_provider",
         "file_missing", "file_unreadable", "region_refused",
     ]
     /// True when the engine's row for this tool is a definitive "nothing to read" answer.

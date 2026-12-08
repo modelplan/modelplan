@@ -50,23 +50,40 @@ var zcodeStampMemo sync.Map
 // zcodeLoginStamp is the account part of the sign-in route's generation; "" when it cannot be
 // keyed now.
 func zcodeLoginStamp(cache, dir string) string {
-	stamp, _ := zcodeLoginStampSeal(cache, dir)
+	stamp, _ := zcodeLoginStampSeal(cache, dir, nil)
 	return stamp
 }
 
+// zcodeStampWithdrawn is the seal zcodeLoginStampSeal returns when admit refused: the saved-login
+// grant (or its Keychain choice) was withdrawn after the caller captured it. Nothing was opened.
+const zcodeStampWithdrawn = "withdrawn"
+
 // zcodeLoginStampSeal also returns the keyed seal: the stored values as they are, which a read in
 // flight checks to know that nothing it opened was replaced meanwhile.
-func zcodeLoginStampSeal(cache, dir string) (stamp, seal string) {
+//
+// PRIV-07: admit is the live saved-login admission (scope and Keychain choice, read from the
+// consent store now, not from the caller's captured state). It is asked before each of ZCode's
+// sign-in files is opened and before any derived stamp is written, so an operation that captured
+// the grant before a withdrawal never opens the files or writes a stamp after it. nil admits
+// (tests and callers that hold no grant-bound projection).
+func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal string) {
 	meta := zcodeLoginMeta(dir)
 	key := cache + "\x00" + dir
 	var last zcodeStampMemoEntry
 	if m, ok := zcodeStampMemo.Load(key); ok {
 		last = m.(zcodeStampMemoEntry)
 		if last.meta == meta {
+			// A warm memo opens nothing, but a stale projection still must not select the route.
+			if admit != nil && !admit() {
+				return "", zcodeStampWithdrawn
+			}
 			return last.stamp, last.seal
 		}
 	}
-	in, transient := zcodeStampInputs(dir)
+	in, transient, refused := zcodeStampInputs(dir, admit)
+	if refused {
+		return "", zcodeStampWithdrawn
+	}
 	if transient {
 		if last.stamp == "" {
 			last.stamp = zcodeLastStamp(cache)
@@ -89,6 +106,9 @@ func zcodeLoginStampSeal(cache, dir string) (stamp, seal string) {
 	}
 	if stamp == "" {
 		return "", ""
+	}
+	if admit != nil && !admit() {
+		return "", zcodeStampWithdrawn
 	}
 	zcodeStampMemo.Store(key, zcodeStampMemoEntry{meta: meta, stamp: stamp, seal: seal})
 	if !strings.HasPrefix(stamp, zcodeUnresolved) {
@@ -127,9 +147,13 @@ func (in zcodeStampInput) sealKey() string {
 }
 
 // zcodeStampInputs reads the three files. transient: one exists but cannot be read or parsed.
-func zcodeStampInputs(dir string) (zcodeStampInput, bool) {
-	var in zcodeStampInput
+// refused: admit withdrew the grant before a file (or ZCode's machine secret) was opened.
+func zcodeStampInputs(dir string, admit func() bool) (in zcodeStampInput, transient, refused bool) {
 	read := func(name string, into any) (present, transient bool) {
+		if admit != nil && !admit() {
+			refused = true
+			return false, false
+		}
 		b, err := zcodeLoginRead(filepath.Join(dir, name))
 		if err != nil {
 			if errorCode(err) == "file_missing" {
@@ -152,8 +176,11 @@ func zcodeStampInputs(dir string) (zcodeStampInput, bool) {
 		into any
 	}{{"setting.json", &settings}, {"config.json", &registry}, {"credentials.json", &store}} {
 		present, transient := read(f.name, f.into)
+		if refused {
+			return in, false, true
+		}
 		if transient {
-			return in, true
+			return in, true, false
 		}
 		if !present && f.name != "credentials.json" {
 			in.state = "missing:" + f.name
@@ -164,7 +191,7 @@ func zcodeStampInputs(dir string) (zcodeStampInput, bool) {
 	}
 	if in.state != "" {
 		in.material = zcodeMaterial(map[string]any{"state": in.state})
-		return in, false
+		return in, false, false
 	}
 	in.format = zcodeStoreFormat(detect.ZCodeKeychainMarkerPresent(dir), store)
 	in.sealed[0], _ = store["oauth:"+in.sel.family+":user_info"].(string)
@@ -175,10 +202,13 @@ func zcodeStampInputs(dir string) (zcodeStampInput, bool) {
 	case "os":
 		// Opens only inside a read (Keychain); resolved through zcodeRememberSeal.
 	default:
+		if admit != nil && !admit() {
+			return in, false, true
+		}
 		secret := zcodeCredentialSecret()
 		in.material = zcodeAccountMaterial(in.sel, in.format, store, func(v string) string { return zcodeDecrypt(v, secret) })
 	}
-	return in, false
+	return in, false, false
 }
 
 // zcodeAccountMaterial names the account the read would use, in memory only. It follows
@@ -301,8 +331,10 @@ func zcodeSaveLastStamp(cache, stamp string) {
 // zcodeRememberSeal records, after a read opened the store, which account its sealed values name.
 // The projection then resolves the same sealed values to the same stamp without opening anything.
 // It returns the keyed stamp and seal of what the read opened ("" without the installation key).
-func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, store map[string]any, material string) (string, string) {
-	if cache == "" {
+// PRIV-07: admit (the live saved-login admission, nil admits) fences the write: a read that
+// finishes after a withdrawal records nothing derived from the files it opened.
+func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, store map[string]any, material string, admit func() bool) (string, string) {
+	if cache == "" || admit != nil && !admit() {
 		return "", ""
 	}
 	in := zcodeStampInput{sel: sel, format: format}
@@ -314,6 +346,10 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 		return "", ""
 	}
 	zcodeStampFileMu.Lock()
+	if admit != nil && !admit() {
+		zcodeStampFileMu.Unlock()
+		return "", ""
+	}
 	f := loadZCodeStampFile(cache)
 	kept := f.Seals[:0]
 	for _, s := range f.Seals {

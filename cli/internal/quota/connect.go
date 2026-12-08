@@ -255,7 +255,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
-				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
+				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()
@@ -368,12 +370,7 @@ func ReadPermitted(p Paths, now time.Time) Report {
 	if s.Allows("claude", consent.Local, mode) {
 		add(readClaudeCode(p.Cache, p.ClaudeSession, now))
 	}
-	if s.Allows("codex", consent.Local, mode) && codexHistoryStillAllowed() {
-		add(readCodexFenced(p, codexFence))
-	}
-	if s.Allows("codex", consent.Runtime, mode) && p.CodexHome != "" {
-		applyAccount(&r, p.Cache, now, admission)
-	}
+	readPermittedCodex(&r, p, admission, codexFence, now)
 	add(readLocal(p.LocalFile, now))
 	applyCodexBar(&r, p, now)
 	applyNative(&r, p, now)
@@ -384,6 +381,33 @@ func ReadPermitted(p Paths, now time.Time) Report {
 		return Report{SchemaVersion: 1, EvaluatedAt: now.UTC(), Accounts: []Account{}, Sources: []SourceStatus{{Source: "readers", Status: "off", Reason: "consent-changed"}}}
 	}
 	return r
+}
+
+// CodexStatusAccount projects only the admitted Codex sources for the local status-line command.
+func CodexStatusAccount(cache string, now time.Time) *Account {
+	fence := codexRolloutFence()
+	admission := consent.Capture()
+	p := ProductionWatchPaths(cache)
+	p.Admission = &admission
+	var report Report
+	readPermittedCodex(&report, p, admission, fence, now)
+	if len(report.Accounts) == 0 || !consent.CurrentFence(admission.Fence()) {
+		return nil
+	}
+	a := &report.Accounts[0]
+	Evaluate(a, now)
+	return a
+}
+
+func readPermittedCodex(r *Report, p Paths, admission consent.Admission, fence uint64, now time.Time) {
+	if admission.Allows("codex", consent.Local) && codexHistoryStillAllowed() {
+		accounts, source := readCodexFenced(p, fence)
+		r.Accounts = append(r.Accounts, accounts...)
+		r.Sources = append(r.Sources, source)
+	}
+	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		applyAccount(r, p.Cache, now, admission)
+	}
 }
 
 // codexHistoryStillAllowed re-reads consent after the memo fence was taken (sampling 11-21 S6).
@@ -478,8 +502,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
+	if tool == "opencodego" {
+		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
+		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
+		// the store scope still finds them.
+		if err := markOpenCodeStoreRefs(p.Cache, openCodeStoreStampedRefs(p.Cache), time.Now()); err != nil {
+			return err
+		}
+	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
