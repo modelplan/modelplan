@@ -295,6 +295,49 @@ func TestAntigravityHubPrefersQuotaSummary(t *testing.T) {
 	}
 }
 
+func TestAntigravityGroupedQuotaSurvivesIncompleteRefresh(t *testing.T) {
+	isolateHome(t)
+	h := newHubFixture(t, true)
+	h.summary = antigravitySummaryFixture
+	p := nativePaths(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "antigravity", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := RefreshNative(ctx, p, now); err != nil {
+		t.Fatal(err)
+	}
+	first := replayAccount(Read(p, now), "native:antigravity")
+	if first == nil || len(first.Windows) != 4 || first.Stale {
+		t.Fatalf("first grouped reading: %+v", first)
+	}
+
+	// An incomplete grouped answer must not get replaced by a well-formed
+	// GetUserStatus reply with per-model pools and a new timestamp.
+	h.summary = `{"response":{"groups":[]}}`
+	later := now.Add(10 * time.Minute)
+	if err := RefreshNative(ctx, p, later); err != nil {
+		t.Fatal(err)
+	}
+	retained := replayAccount(Read(p, later), "native:antigravity")
+	if retained == nil || !retained.Stale || !retained.ObservedAt.Equal(first.ObservedAt) || len(retained.Windows) != len(first.Windows) {
+		t.Fatalf("grouped reading after transient refresh: %+v, original: %+v", retained, first)
+	}
+	if got := strings.Join(h.methods, ","); got != "RetrieveUserQuotaSummary,RetrieveUserQuotaSummary" {
+		t.Fatalf("grouped refresh called %s", got)
+	}
+
+	h.summary = strings.Replace(antigravitySummaryFixture, "0.82", "0.55", 1)
+	recoveredAt := later.Add(nativeRetryAfter)
+	if err := RefreshNative(ctx, p, recoveredAt); err != nil {
+		t.Fatal(err)
+	}
+	recovered := replayAccount(Read(p, recoveredAt), "native:antigravity")
+	if recovered == nil || recovered.Stale || !recovered.ObservedAt.Equal(recoveredAt) || len(recovered.Windows) != 4 || *recovered.Windows[1].UsedPercent < 44.99 || *recovered.Windows[1].UsedPercent > 45.01 {
+		t.Fatalf("grouped reading after recovery: %+v", recovered)
+	}
+}
+
 // macrevb-1282-4: the outer native failure reservation must not hold the 45 s re-check or Settings Retry.
 func TestAntigravityNotRunningOuterGatesAllowRecheckAndRetry(t *testing.T) {
 	isolateHome(t)

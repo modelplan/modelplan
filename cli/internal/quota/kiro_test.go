@@ -178,7 +178,7 @@ func TestKiroRejectedEngineFlagIsNotTooOld(t *testing.T) {
 	}
 	t.Setenv("MODELPLAN_KIRO", bin)
 	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
-	if e.Status != "error" || e.ErrorCode != "rpc_error" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
+	if e.Status != "error" || e.ErrorCode != "option_rejected" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
 		t.Fatalf("%+v", e)
 	}
 	if kiroReason("bad --agent-engine value") == "Kiro CLI is too old for its usage call; update it" {

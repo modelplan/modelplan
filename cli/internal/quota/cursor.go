@@ -239,6 +239,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 	e := codexbarEntry{Status: "error", Error: "unsupported Cursor quota format", ObservedAt: now.UTC()}
 	var s struct {
 		Membership string `json:"membershipType"`
+		Start      string `json:"billingCycleStart"`
 		End        string `json:"billingCycleEnd"`
 		Individual struct {
 			Plan     map[string]json.RawMessage `json:"plan"`
@@ -273,6 +274,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 		}
 	}
 	reset := stamp(s.End)
+	cycleMinutes := cursorCycleMinutes(stamp(s.Start), reset)
 	if reset == nil {
 		reset = cursorEpoch(p.Info.End)
 	}
@@ -284,6 +286,14 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 	}
 	base := func(kind, name string, minutes int, at *time.Time) Window {
 		return Window{Kind: kind, Limit: name, WindowMinutes: minutes, ResetsAt: at, ResetMode: "fixed", ObservedAt: now.UTC()}
+	}
+	billingWindow := func(kind, name string) Window {
+		w := base(kind, name, 43200, reset)
+		w.DurationUnreported = cycleMinutes == 0
+		if cycleMinutes > 0 {
+			w.WindowMinutes = cycleMinutes
+		}
+		return w
 	}
 	percent := func(v map[string]json.RawMessage, k string) *float64 {
 		n := kimiNumber(v[k], false)
@@ -312,7 +322,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 	} else if p.Merged != nil {
 		v := s.Individual.Plan
 		if v != nil {
-			w := base("monthly", "Included", 43200, reset)
+			w := billingWindow("monthly", "Included")
 			w.UsedPercent = percent(v, "totalPercentUsed")
 			w.UsedUSD, w.LimitUSD = cursorUSD(v["used"]), cursorUSD(v["limit"])
 			if w.UsedPercent == nil && w.UsedUSD != nil && w.LimitUSD != nil && *w.LimitUSD > 0 {
@@ -322,7 +332,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 			add(w)
 			for _, lane := range []struct{ key, name string }{{"autoPercentUsed", "Cursor Models"}, {"apiPercentUsed", "Other Models"}} {
 				if n := percent(v, lane.key); n != nil {
-					w := base("monthly", lane.name, 43200, reset)
+					w := billingWindow("monthly", lane.name)
 					w.UsedPercent = n
 					add(w)
 				}
@@ -338,7 +348,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 				used = kimiNumber(v["numRequests"], true)
 			}
 			if used != nil || limit != nil {
-				w := base("monthly", "Included requests", 43200, reset)
+				w := billingWindow("monthly", "Included requests")
 				w.Requests = &RequestUsage{}
 				if used != nil {
 					n := int64(*used)
@@ -357,7 +367,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 		}
 	}
 	if v := s.Individual.OnDemand; v != nil {
-		w := base("spend", "Usage-based spend", 43200, reset)
+		w := billingWindow("spend", "Usage-based spend")
 		w.UsedUSD, w.LimitUSD = cursorUSD(v["used"]), cursorUSD(v["limit"])
 		if w.UsedUSD != nil && w.LimitUSD != nil && *w.LimitUSD > 0 {
 			n := min(100, *w.UsedUSD / *w.LimitUSD * 100)
@@ -555,6 +565,26 @@ func cursorFreePlan(raw []byte) bool {
 	return false
 }
 
+// Pulse@d92b381 (CursorUsageService.swift): the clock uses the two boundaries
+// from the same window. A reset by itself is never evidence of its length.
+func cursorCycleMinutes(start, end *time.Time) int {
+	if start == nil || end == nil || !end.After(*start) {
+		return 0
+	}
+	return int(end.Sub(*start).Round(time.Minute) / time.Minute)
+}
+
+func cursorCycleStamp(raw json.RawMessage) *time.Time {
+	if at := cursorEpoch(raw); at != nil {
+		return at
+	}
+	var iso string
+	if json.Unmarshal(raw, &iso) == nil {
+		return stamp(iso)
+	}
+	return nil
+}
+
 func parseCursorPlan(raw []byte) (string, *readerPlanDetails) {
 	var p struct {
 		Merged json.RawMessage `json:"isMerged"`
@@ -562,6 +592,7 @@ func parseCursorPlan(raw []byte) (string, *readerPlanDetails) {
 			Name   string          `json:"planName"`
 			Period string          `json:"includedUsagePeriod"`
 			Reset  json.RawMessage `json:"includedUsageResetsAt"`
+			Start  json.RawMessage `json:"billingCycleStart"`
 			End    json.RawMessage `json:"billingCycleEnd"`
 		} `json:"planInfo"`
 	}
@@ -576,15 +607,13 @@ func parseCursorPlan(raw []byte) (string, *readerPlanDetails) {
 	if minutes == 0 {
 		return "", nil
 	}
-	details := &readerPlanDetails{Minutes: minutes, ResetAt: cursorEpoch(p.Info.Reset), Unified: merged && minutes == 10080}
+	end := cursorCycleStamp(p.Info.End)
+	details := &readerPlanDetails{Minutes: minutes, ResetAt: cursorCycleStamp(p.Info.Reset), Unified: merged && minutes == 10080}
 	if details.ResetAt == nil {
-		details.ResetAt = cursorEpoch(p.Info.End)
+		details.ResetAt = end
 	}
-	if details.ResetAt == nil {
-		var iso string
-		if json.Unmarshal(p.Info.Reset, &iso) == nil {
-			details.ResetAt = stamp(iso)
-		}
+	if minutes == 43200 && end != nil && details.ResetAt.Equal(*end) {
+		details.MeasuredMinutes = cursorCycleMinutes(cursorCycleStamp(p.Info.Start), end)
 	}
 	plan := ""
 	if details.Unified {
@@ -605,6 +634,8 @@ func parseCursorPeriod(raw []byte, details *readerPlanDetails, now time.Time) ([
 	var usage struct {
 		Enabled *bool                      `json:"enabled"`
 		Plan    map[string]json.RawMessage `json:"planUsage"`
+		Start   json.RawMessage            `json:"billingCycleStart"`
+		End     json.RawMessage            `json:"billingCycleEnd"`
 	}
 	if json.Unmarshal(raw, &usage) != nil || (usage.Enabled != nil && !*usage.Enabled) {
 		return nil, false
@@ -613,10 +644,22 @@ func parseCursorPeriod(raw []byte, details *readerPlanDetails, now time.Time) ([
 	if pct == nil || *pct > 100 {
 		return nil, false
 	}
-	if details.ResetAt != nil && !details.ResetAt.After(now) {
+	reset, measured := details.ResetAt, details.MeasuredMinutes
+	if details.Minutes == 43200 {
+		if end := cursorCycleStamp(usage.End); end != nil && (reset == nil || end.Equal(*reset)) {
+			if span := cursorCycleMinutes(cursorCycleStamp(usage.Start), end); span > 0 {
+				reset, measured = end, span
+			}
+		}
+	}
+	if reset != nil && !reset.After(now) {
 		return nil, false
 	}
-	return []Window{{Kind: kindOf(details.Minutes), Limit: "Included", WindowMinutes: details.Minutes, ResetsAt: details.ResetAt, UsedPercent: pct, ObservedAt: now.UTC(), ResetMode: "fixed"}}, true
+	minutes := details.Minutes
+	if measured > 0 {
+		minutes = measured
+	}
+	return []Window{{Kind: kindOf(details.Minutes), Limit: "Included", WindowMinutes: minutes, DurationUnreported: measured == 0 && details.Minutes == 43200, ResetsAt: reset, UsedPercent: pct, ObservedAt: now.UTC(), ResetMode: "fixed"}}, true
 }
 
 func cursorStoreErrorCode(err error) string {

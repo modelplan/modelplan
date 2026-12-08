@@ -7,13 +7,15 @@ public struct SettingsText: Equatable, Sendable {
     public func value(_ language: SettingsLanguage) -> String { language == .english ? english : chinese }
 }
 public enum SettingKey: String, CaseIterable, Sendable {
-    case theme, size, motion, transparency, percentageMode, showPercentages, percentagePin, redBelow, sliverAlert
+    case theme, size, motion, transparency, percentageMode, showPercentages, percentagePin, redBelow, yellowBelow, sliverAlert
     case showAllModels
+    /// D604: the cockpit's night colourway (Settings > Appearance).
+    case skin
     case showDock, autoHide, reveal, magnification, fullscreen, captureHiding, activeDisplay, order
     case login, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, opening, countdown, resetHints, cockpitSize
     case notificationConsent, forecast, reset, official, expiring, stale
     case visible, alias, source, projectNames, retention, clearCLI, clearAppCache, privacyStatement
-    case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, licenses, consentHelp
+    case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, exportDiagnosticsAbout, licenses, consentHelp
     case dockEdge, dockDisplay, dockPosition, detectedReaders, optionalReaders
     case updateStatus, websiteLink, methodologyLink, privacyLink, repositoryLink
     case loginSystemSettings, notificationSystemSettings
@@ -103,7 +105,7 @@ public struct SettingsAbout: Sendable {
     public var cliStatus: SettingsText {
         switch cliState {
         case .ready: return .init("CLI component verified (" + safeVersion(cliVersion) + "). Usage permission is separate.", "CLI组件已核验（" + safeVersion(cliVersion) + "）；用量授权另行确认。")
-        case .unavailable: return .init("A verified CLI component is not available.", "暂无已核验的CLI组件。")
+        case .unavailable: return .init("A verified CLI component is not available.", "还没有已核验的CLI组件。")
         case .denied: return .init("CLI reading is blocked by current permissions.", "当前权限阻止CLI读取。")
         case .stale: return .init("CLI status needs to be checked again.", "CLI状态需要重新检查。")
         }
@@ -162,7 +164,7 @@ public struct SettingsPageContext: Sendable {
     /// The Quota Widget settings whose effect the widget itself applies. Each becomes usable in
     /// v1 only once the widget reports that it consumes that key; until then the row keeps its
     /// visible reason. The saved preferences are never changed here.
-    public static let widgetConsumedKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow]
+    public static let widgetConsumedKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
     /// Called by the Quota Widget host with the keys it applies (from the committed
     /// `SettingsPreferences`: `magnification`, `showPercentages`, `sliverAlert`,
     /// `showOverFullscreen`, `redBelow`). Keys outside `widgetConsumedKeys` are ignored.
@@ -250,8 +252,10 @@ public enum SettingsCatalogue {
         .init(.showPercentages,"Quota Widget percentages","额度挂件百分比","Keep notification indicators when numbers are hidden.","隐藏数字后仍保留提示点。"),
         .init(.percentagePin,"Percentage window","百分比窗口","Select the tightest, 5-hour or weekly window per subscription.","为每个订阅选择最紧的、5小时或每周窗口。"),
         .init(.redBelow,"Critical threshold","变红阈值","Red at remaining quota ≤ the threshold, even when displaying used quota.","剩余额度 ≤ 阈值时变红，即使显示已用额度也一样。"),
+        .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
         .init(.showAllModels,"Show all models","显示全部模型","Off: the cockpit shows your own plans' models, up to 12. On: every published model.","关闭：驾驶舱只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
+        .init(.skin,"Cockpit colourway","驾驶舱配色","Deep graphite or the original side-frame grey. Changes the cockpit only; the Quota Widget keeps its look.","深石墨或原侧框灰。只改变驾驶舱，额度挂件保持原样。"),
         .init(.showDock,"Show Quota Widget","显示额度挂件","Same as Show Quota Widget in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度挂件」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Widget menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度挂件右键菜单里的「自动收起」相同。"),
         .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Widget.","在边缘停留后展开。"),
@@ -299,7 +303,8 @@ public enum SettingsCatalogue {
         .init(.exportDiagnostics,"Export diagnostics…","导出诊断包…","App and engine logs, crash reports and reader status in one file you save yourself. Nothing is uploaded.","把应用与引擎日志、崩溃报告和读取状态存成一个文件，由你自己保存，不会上传。"),
         .init(.readerDetails,"Reader status","读取状态","Source and reading times for admitted readers.","已授权读取器的来源与读取时间。"),
         .init(.refreshHistory,"Recent refreshes","最近刷新","Recent admitted refresh outcomes.","最近的已授权刷新结果。"),
-        .init(.feedback,"Feedback","反馈","Open the public issue template; nothing is submitted automatically.","打开公开问题模板，不自动提交内容。"),
+        .init(.exportDiagnosticsAbout,"Export diagnostics…","导出诊断包…","Saves the local diagnostics file on this Mac. Nothing is uploaded or attached to feedback for you.","在本机保存诊断包；不会上传，也不会替你附到反馈里。"),
+        .init(.feedback,"Send feedback","发送反馈","Shows the exact versions, reader ids and error codes first; after you confirm, your browser opens a public issue form with them filled in. GitHub receives them when the page opens; publishing is up to you.","先列出版本、读取器标识和错误代码，原样展示；你确认后，浏览器才会打开已填好这些内容的公开问题表单。页面打开时网站就会收到这些内容，是否发布由你决定。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),
@@ -336,7 +341,7 @@ public enum SettingsCatalogue {
                     if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
                     if c.v1NormalEntry && [.automaticUpdates, .updateStatus].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
-                    if c.v1NormalEntry && key == .exportDiagnostics && !c.capabilities.diagnosticsExportAvailable { return nil }
+                    if c.v1NormalEntry && [.exportDiagnostics, .exportDiagnosticsAbout].contains(key) && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
                     let baseMatches = query.isEmpty || [d.key.rawValue, d.title.english, d.title.chinese,
                         d.subtitle.english, d.subtitle.chinese, pane.title.english, pane.title.chinese,
@@ -373,7 +378,7 @@ public enum SettingsCatalogue {
         case .login: return .available // The local choice stays editable even when service actions are unavailable.
         case .clearAppCache: return c.capabilities.appCacheClearAvailable ? .available : .cacheUnavailable
         case .updateStatus: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
-        case .exportDiagnostics: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
+        case .exportDiagnostics, .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
         default: return .available
         }
     }
@@ -406,8 +411,10 @@ public enum SettingsCatalogue {
         case .showPercentages: return .toggle(p.showPercentages)
         case .percentagePin: return perSub(options: PercentagePin.allCases.map(\.rawValue)) { (p.subscriptionSettings[$0.id]?.percentagePin ?? .auto).rawValue }
         case .redBelow: return .choice(String(p.effectiveRedBelow), options: SettingsPreferences.redBelowChoices.map(String.init))
+        case .yellowBelow: return .choice(String(p.effectiveYellowBelow), options: p.yellowBelowChoices.map(String.init))
         case .sliverAlert: return .toggle(p.sliverAlert)
         case .showAllModels: return .toggle(p.showAllModels)
+        case .skin: return choices(p.skin)
         case .showDock: return .toggle(p.showDock)
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))
@@ -474,7 +481,7 @@ public enum SettingsCatalogue {
         case .privacyLink: return .link(SettingsPublicLink.privacy.url)
         case .repositoryLink: return .link(SettingsPublicLink.repository.url)
         case .updateStatus: return .text(c.updateState.rawValue)
-        case .exportDiagnostics: return .action(nil)
+        case .exportDiagnostics, .exportDiagnosticsAbout: return .action(nil)
         }
     }
     private static func shortcut(_ chord: ShortcutChord) -> String {

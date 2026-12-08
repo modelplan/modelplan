@@ -670,7 +670,7 @@
           "items": {
             "$ref": "#/$defs/CockpitPeak"
           },
-          "maxItems": 32,
+          "maxItems": 256,
           "type": "array"
         },
         "planModels": {
@@ -814,7 +814,8 @@
             "tight",
             "on_track",
             "surplus",
-            "exhausted"
+            "exhausted",
+            "full"
           ],
           "type": "string"
         },
@@ -3101,6 +3102,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -4562,6 +4565,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -5952,6 +5957,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -6040,6 +6047,9 @@
               "type": "null"
             }
           ]
+        },
+        "full": {
+          "type": "boolean"
         },
         "id": {
           "type": "string"

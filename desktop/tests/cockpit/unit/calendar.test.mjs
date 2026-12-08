@@ -4,7 +4,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {fileURLToPath} from 'node:url';
 import {capture} from '../fixture.mjs';
 import {HOUR,addDays,startOfDay,dayOffset,stripWindow,dayWindow,hourMarks,midnights,dayPieces,packLanes,nextMinute,wallHours,hhmm} from '../../../cockpit/.tmp/compiled/src/calendar-time.js';
@@ -61,7 +61,7 @@ test('overlapping peaks sit side by side; touching ones do not share a group',()
 });
 
 const week={version:1,peakRules:'yes',
- subs:[{abbr:'CL',colour:'#ff9a6a',name:{en:'Claude',zh:'Claude'}},{abbr:'CX',colour:'#6aa8ff',name:{en:'Codex',zh:'Codex'}},{abbr:'GL',colour:'#8f7dff',name:{en:'GLM',zh:'GLM'}}],
+ subs:[{abbr:'CL',colour:'#ff9a6a',name:{en:'Claude',zh:'Claude'}},{abbr:'CX',colour:'#6aa8ff',name:{en:'Codex',zh:'Codex'}},{abbr:'GL',colour:'#0096ae',name:{en:'GLM',zh:'GLM'}}],
  peaks:[{sub:2,from:local(2026,11,11,22),to:local(2026,11,12,2),tentative:false}],
  resets:[{sub:0,at:local(2026,11,11,12,30),kind:'5h'},{sub:0,at:local(2026,11,12,9),kind:'week'},{sub:1,at:local(2026,11,13,6),kind:'week'}],
  spans:[{sub:0,kind:'cards',from:NOW,to:local(2026,11,13,18),count:1},{sub:2,kind:'announced',from:local(2026,11,10,10),to:local(2026,11,16),count:null}]};
@@ -165,7 +165,7 @@ test('shaping from the display data: own subscriptions only, peaks, own 5 h and 
  data.subscriptions=[{subscriptionRef:ref,accounts:[]}];
  const cal=calendarFromCockpit(data,NOW);
  assert.ok(parseCalendarData(cal),'the shaped data passes the plugin shape');
- assert.deepEqual(cal.subs.map(s=>[s.abbr,s.colour]),[['CL','#ff9a6a'],['CX','#6aa8ff'],['GL','#8f7dff']]);
+ assert.deepEqual(cal.subs.map(s=>[s.abbr,s.colour]),[['CL','#ff9a6a'],['CX','#6aa8ff'],['GL','#0096ae']]);
  assert.deepEqual(cal.peaks,[{sub:1,from:local(2026,11,11,14),to:null,tentative:true},{sub:2,from:local(2026,11,11,22),to:local(2026,11,12,2),tentative:false}]);
  assert.deepEqual(cal.resets.map(r=>[r.sub,r.kind,hhmm(r.at)]),[[0,'5h','12:30'],[1,'5h','13:30'],[2,'5h','14:30'],[0,'week','09:00']]);
  // Cards: the earliest expiry that has not passed, with the count; the announced reset takes effect mid-window, to the half hour.
@@ -369,8 +369,7 @@ test('D466 the strip hover card: the next 24 h, else "nothing" and the next two 
  globalThis.document??={documentElement:{}};
  // macrev2-1291-1: tsc emits only src/, but calendar-page.ts imports the study i18n tables. A clean checkout has no
  // .tmp/compiled/study, so link it (realpath resolution keeps one i18n instance, the one setLanguage below drives).
- const compiledStudy=fileURLToPath(new URL('../../../cockpit/.tmp/compiled/study',import.meta.url));
- if(!existsSync(compiledStudy))symlinkSync(fileURLToPath(new URL('../../../cockpit/study',import.meta.url)),compiledStudy,'dir');
+ linkCompiledStudy();
  const {setLanguage}=await import('../../../cockpit/study/rocket-r1/i18n.js');
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  const {nextLines}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
@@ -378,7 +377,7 @@ test('D466 the strip hover card: the next 24 h, else "nothing" and the next two 
  const {data}=display(),m=calendarModel(data,NOW);
  const glm=nextLines(m,2,'zh-CN');
  assert.equal(glm.title,'GLM Coding · 接下来 24 小时');assert.equal(glm.now,'闲时');assert.equal(glm.empty,false);
- assert.ok(glm.lines.some(l=>l.time==='22:00–02:00'&&l.text==='高峰'));
+ assert.ok(glm.lines.some(l=>l.time==='22:00'&&l.text==='进入高峰 · 持续 4h'));
  // Codex has no rules and (here) nothing in 24 h beyond its 5 h reset; drop that to see the "later" form.
  const quiet={...m,items:m.items.filter(x=>!(x.sub===1&&x.at<NOW+24*HOUR))};
  const codex=nextLines(quiet,1,'zh-CN');

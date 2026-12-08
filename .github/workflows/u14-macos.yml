@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 name: U14 macOS skeleton
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   workflow_dispatch:
     inputs:
       preference_case:
@@ -71,9 +73,23 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
 
-  macos-skeleton:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u14-macos.yml
+      paths: ^(tools/u14/.*$|desktop/native/.*$|\.github/workflows/u14-macos\.yml$)
+
+  macos-skeleton:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     permissions:
       contents: read
       actions: read
@@ -106,9 +122,15 @@ jobs:
         run: |
           node scripts/check-source-policy.mjs
           python3 -m unittest discover -s tools/u14/tests -p test_macos_runner.py -v
+      - name: Cache the approved credential helper archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: credential-helper-${{ hashFiles('desktop/native/credential-agent-artifact-pin.json') }}
       - name: Build actual bundle, launch synthetic app, collect AX and offscreen evidence
         env:
           GH_TOKEN: ${{ github.token }}
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: python3 tools/u14/macos_runner.py --output "$GITHUB_WORKSPACE/.tmp/u14-macos" --case "$U14_CASE" --scenarios "$U14_SCENARIOS"
       - name: Preserve only the part-B synthetic evidence bundle
         if: always()

@@ -76,11 +76,12 @@ public enum SystemSignal: Equatable, Sendable {
     }
     /// Pure reduction of the queries; `NSScreen` is read only by the main-actor entry above, never in a default argument.
     nonisolated public static func pauseReasons(displayIDs: Set<UInt32>, onConsole: Bool?,
-                                                screenLocked: Bool?) -> Set<LifecycleCoordinator.PauseReason> {
+                                                screenLocked: Bool?,
+                                                displaysAsleep: (Set<UInt32>) -> Bool = SystemEvents.allDisplaysAsleep) -> Set<LifecycleCoordinator.PauseReason> {
         var reasons: Set<LifecycleCoordinator.PauseReason> = []
         if displayIDs.isEmpty { reasons.insert(.noDisplay) }
         if onConsole == false { reasons.insert(.sessionInactive) }
-        if allDisplaysAsleep(displayIDs) { reasons.insert(.screenSleep) }
+        if displaysAsleep(displayIDs) { reasons.insert(.screenSleep) }
         if screenLocked == true { reasons.insert(.screenLocked) }
         return reasons
     }

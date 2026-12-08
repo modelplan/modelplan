@@ -136,7 +136,7 @@ public struct DockNozzlePose: Equatable, Sendable {
         c.translateBy(x: -canvas.minX, y: -canvas.minY)
         c.setAllowsAntialiasing(true);c.setShouldAntialias(true);c.interpolationQuality = .high
         func ink(_ name:String) throws -> CGColor {guard let v=skin.palette[name],v.valid else{throw DockArtworkError.invalidManifest};return v.cg}
-        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false,whiteMark:Bool = false) throws {
+        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false) throws {
             guard rect.minX.isFinite,rect.minY.isFinite,rect.width>0,rect.height>0,rect.width<=4096,rect.height<=4096 else{throw DockArtworkError.invalidManifest}
             let size=Int(ceil(max(rect.width,rect.height)*CGFloat(scale)))
             var image: CGImage
@@ -144,10 +144,6 @@ public struct DockNozzlePose: Equatable, Sendable {
             catch DockArtworkError.missingResource {
                 guard let supplementalResources else { throw DockArtworkError.missingResource(resource) }
                 image = try fitVisibleGlyph ? supplementalResources.fittedGlyph(resource,targetPixelSize:max(1,size)) : supplementalResources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels)
-            }
-            if whiteMark {
-                guard let white = DockWhiteMark.whitened(image) else { throw DockArtworkError.corruptResource(resource) }
-                image = white
             }
             // Static SVG marks retain their intrinsic aspect ratio in the square
             // placement box, matching SVG's default xMidYMid meet behavior.
@@ -284,8 +280,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // Pulse UsageRingView (v1.12.4) trims a Circle and strokes with round caps. The rounded ends
-                    // overlap when the remaining arc is shorter than the stroke, so near-full quota rings close.
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
                     c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
@@ -421,11 +417,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                 c.strokeEllipse(in:CGRect(x:station.centre.x-rr,y:station.centre.y-rr,width:2*rr,height:2*rr))
                 try ring(station.outer,reading.outer,station.centre,plugin:reading.pluginRing,faint:reading.pluginRing?.outerFaint ?? 0)
                 if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing,isInner:true)}
-                if station.notchWidth>0 {
-                    c.setLineWidth(station.notchWidth);c.setStrokeColor(try ink("notch"))
-                    c.move(to:CGPoint(x:station.centre.x,y:station.centre.y-station.diameter/2))
-                    c.addLine(to:CGPoint(x:station.centre.x,y:station.centre.y-radius));c.strokePath()
-                }
+                // b9-owner-79: the skin's `notchWidth` used to stroke a dark radial line across the ring at twelve o'clock,
+                // which read as a broken notch or tick on every ring, even a 100 % one. Pulse's UsageRingView draws no
+                // such marker, so none is drawn: the arc starts at twelve and the rest is a plain track.
                 if reading.pluginRing != nil {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
@@ -433,7 +427,7 @@ public struct DockNozzlePose: Equatable, Sendable {
                 } else if let key=reading.vendorResourceKey,let resource=station.glyphs[key] {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
-                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true,whiteMark:true)
+                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true)
                 } else if station.fallbackVendorName != false {
                     // b8-owner-11: no checked mark is a white monogram, never a blank (a skin may still opt out explicitly).
                     try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, DockWhiteMark.ink, fit: true)

@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the coordinator's sol-consult.sh policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
@@ -43,8 +43,10 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // The routing class of a PR from the REST pull request and files, as the gate computes it.
 // D482: items (rules.mjs feed()) give the trusted REVIEW-TIER override; the body gives the R13 ledger line.
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
-export const prRoute = (pr, files, items = []) => prReview({ paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
-export const prClass = (pr, files, items = []) => prRoute(pr, files, items).cls;
+// codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
+// Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
+export const prRoute = (pr, files, items = [], codexDecides = false) => prReview({ paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: codexDecides && fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase()) });
+export const prClass = (pr, files, items = [], codexDecides = false) => prRoute(pr, files, items, codexDecides).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
@@ -102,14 +104,15 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const { tier, cls } = prRoute(pr, files, items);   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
+  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);
+  if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
   // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
-  // workflow) or on a dispatch. IMPORTANT heads (D520 risk paths) keep the Sol review; tier 0 keeps its advisory GLM review.
+  // workflow) or on a dispatch. IMPORTANT heads that are sensitive (D566: credentials, privacy/consent, CI trust) keep the Sol review; tier 0 keeps its advisory GLM review.
   // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
   const watchFallback = watchFallbackMarked(comments, head);
-  if (codex && cls === NORMAL && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
+  if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.
@@ -449,15 +452,17 @@ export function renderSolComment({ answer, head, lane, mode, base, tier, meta = 
 // assigned meanwhile to another reviewer (REVIEWER:) or to the other provider, and in counting mode no other counting
 // verdict may have landed unless the run was forced. posted: the lane the verdict goes out under (postLane), or null for
 // the advisory wait note, which has no lane of its own. Returns null to post, else the reason.
-export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, files = null, glmTiers = DEFAULT_GLM_TIERS }) {
+export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false }) {
   if (pr?.state !== "open") return `PR is ${pr?.state}`;
   if (String(pr.head?.sha ?? "").toLowerCase() !== head) return `head moved to ${pr.head?.sha ?? "?"} after the review of ${head}`;
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
-  const tier = files ? prRoute(pr, files, items).tier : Number(preparedTier);
+  const route = files ? prRoute(pr, files, items, codex) : null;
+  if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const tier = route ? route.tier : Number(preparedTier);
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
-  const cls = files ? prClass(pr, files, items) : IMPORTANT;
+  const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;
   const gpt = wantsGpt(pr);
   // Tier 0 and an outside PR (D395 advisory review): only the GLM verdict goes out, once per head, and only on the owner's dispatch
   // for an outside PR; nothing else is checked (the gate counts no verdict there).
@@ -490,15 +495,18 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   // means that scope is wrong for the new tier (a tier-1 delta after a Terra-only predecessor is not a tier-2 review), so no
   // counting verdict goes out; the next run prepares fresh at the right tier. A delta is never upgraded.
   if (files && tier !== Number(preparedTier)) return `${SCOPE_CHANGED}: prepared for tier ${preparedTier}, now tier ${tier}`;
+  // The same holds for the class (D566): a delta prepared on an eligible predecessor (an earlier GLM review of a NORMAL head) is
+  // wrong once an explicit label, a sensitive change or a lost fallback makes the head IMPORTANT at the same tier.
+  if (files && preparedCls && cls !== preparedCls) return `${SCOPE_CHANGED}: prepared for a ${preparedCls} head, now ${cls}`;
   return null;
 }
 export const SCOPE_CHANGED = "scope changed, full review required";
 export const scopeEvent = (head, lane) => `${SCOPE_CHANGED} @ ${head} (${lane})`;
 export const scopeNoted = (items, head) => items.some((x) => String(x.body).split("\n")[0].replace(/\r$/, "").startsWith(`${SCOPE_CHANGED} @ ${head} `));
 // Non-counting notice: no VERDICT line, no gate marker.
-export function renderScopeNote({ head, lane, preparedTier, tier, runUrl = "" }) {
+export function renderScopeNote({ head, lane, preparedTier, tier, preparedCls = null, cls = null, runUrl = "" }) {
   const body = [scopeEvent(head, lane), "",
-    `_Advisory, no verdict. This review was prepared for tier ${preparedTier}, but the trusted tier is now ${tier}, so its scope does not fit and nothing is counted. The next run prepares a complete tier-${tier} review of this head.${runUrl ? ` [run](${runUrl})` : ""}_`].join("\n");
+    `_Advisory, no verdict. This review was prepared for tier ${preparedTier}${preparedCls ? ` (${preparedCls})` : ""}, but the trusted tier is now ${tier}${cls ? ` (${cls})` : ""}, so its scope does not fit and nothing is counted. The next run prepares a complete tier-${tier} review of this head.${runUrl ? ` [run](${runUrl})` : ""}_`].join("\n");
   if (body.split("\n").some((l) => MARKER.test(l))) throw new Error("scope note has a gate marker");
   return body;
 }

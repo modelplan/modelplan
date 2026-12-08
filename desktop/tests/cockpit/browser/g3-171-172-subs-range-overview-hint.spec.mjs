@@ -61,8 +61,8 @@ test('G3-171 opening Subscriptions before the first reply shows a loading state,
  await page.locator('[data-range-key="30d"]').click();
  await plans(page);
  await expect(page.locator('.mfd-page')).toHaveAttribute('aria-busy','true');
- await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading');
- await expect(page.locator('.mfd-page')).not.toContainText('No subscriptions found');
+ await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading…');
+ await expect(page.locator('.mfd-page .fr-guide')).toHaveCount(0);
  expect(await receive(send('display',{data:history()}))).toBe(true);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
  await page.keyboard.press('1');
@@ -73,16 +73,17 @@ test('G3-171 opening Subscriptions before the first reply shows a loading state,
 test('G3-171 an empty accepted reply ends loading on Overview and Plans',async({page})=>{
  const {send,receive}=await open(page,{display:false});
  await expect(page.locator('.mfd-page')).toHaveAttribute('aria-busy','true');
- await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading');
+ await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading…');
  const data=history();data.projection.rows=[];data.subscriptions=[];data.details=null;
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
  await expect(page.locator('.mfd-page .mp-loading')).toHaveCount(0);
- await expect(page.locator('.mfd-page .mp-empty')).toContainText('No subscriptions found');
+ // b8-owner-55: the first-run guide replaces the old one-line empty text.
+ await expect(page.locator('.mfd-page .fr-guide[data-first-run="overview"] .fr-title')).toHaveText('No coding tool connected yet');
  await plans(page);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
  await expect(page.locator('.mfd-page .mp-loading')).toHaveCount(0);
- await expect(page.locator('.mfd-page .mp-empty')).toContainText('No subscriptions found');
+ await expect(page.locator('.mfd-page .fr-guide[data-first-run="sub"] .fr-link')).toHaveText('Connect your first tool ›');
 });
 
 test('G3-172 the Overview bottom keys always name the chart mode that is drawn',async({page})=>{

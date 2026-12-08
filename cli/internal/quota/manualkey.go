@@ -263,6 +263,10 @@ func invalidateManualKeyReadings(dir, provider string) error {
 	// generation snapshot and reads the cache under the same lock, so it sees either the state before this change or the
 	// one after it, never a mix.
 	if provider == "opencodego" {
+		// PRIV-11: the cached reading may be a store reading carrying a legacy shared-basis reference.
+		if err := markOpenCodeStoreRefs(dir, openCodeStoreStampedRefs(dir), time.Now()); err != nil {
+			return err
+		}
 		if _, err := os.Stat(nativePath(dir)); err == nil {
 			_ = filterCachedSource(nativePath(dir), "native.json", provider, false, nil)
 		}
