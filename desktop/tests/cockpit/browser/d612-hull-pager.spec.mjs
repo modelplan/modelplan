@@ -16,6 +16,7 @@ async function open(page,data,{locale='zh-CN',scope='',nudge=false,reduce=false}
  expect(await receive(send('load',{appearance:{...appearance,locale,...(reduce?{reduceMotion:true}:{})},shell:scope?{...shell,scope}:shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
+ return {send,receive};
 }
 function fixture(n) {
  const data=visualFixture().data,seed=data.projection.rows[0],detail=data.details.subscriptions[0];
@@ -224,4 +225,26 @@ test('D612 reduced motion: a page change is a 0.15 s fade, not a slide', async({
 test('D612 up to six subscriptions: nothing changes (no page key, no marker)', async({page})=>{
  const {data}=fixture(6);await open(page,data);
  await expect(page.locator('.eng-pk')).toHaveCount(0);await expect(page.locator('.eng-pgn')).toHaveCount(0);
+});
+
+// macrev2-1574-3: a hold started before the engine detaches (a consent clear, an engine replacement) is dropped; no menu opens from an old model.
+async function holdThen(page,data,act){
+ const {send,receive}=await open(page,data);
+ const box=await page.locator('.eng-pk-next').boundingBox();
+ await page.mouse.move(box.x+4,box.y+13);await page.mouse.down();await page.waitForTimeout(200);
+ await act(send,receive);
+ await page.waitForTimeout(600);await page.mouse.up();
+}
+test('D612 a hold pending when a consent clear is delivered opens nothing (no table, no menu, no old names)', async({page})=>{
+ const {data}=fixture(9);
+ await holdThen(page,data,async(send,receive)=>{expect(await receive(send('clear',{generation:'42',viewRevision:'4'}))).toBe(true);});
+ await expect(page.locator('.eng-pgmenu')).toHaveCount(0);await expect(page.locator('.eng-krow')).toHaveCount(0);
+ expect(await page.locator('body').innerText()).not.toContain('订阅8');
+});
+
+test('D612 a hold pending when the engine is replaced opens nothing from the old model', async({page})=>{
+ const {data}=fixture(9);
+ await holdThen(page,data,async(send,receive)=>{const next=fixture(9).data;for(const row of next.projection.rows)row.name={en:'New '+row.id,zh:'新'+row.id};expect(await receive(send('display',{data:next}))).toBe(true);});
+ await expect(page.locator('.eng-pgmenu')).toHaveCount(0);
+ expect(await page.locator('body').innerText()).not.toContain('订阅8');
 });

@@ -341,7 +341,8 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  // depends on a CSS animation event (WebKit does not always deliver one).
  let holdTimer=0;
  const clearHold=()=>{if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0;}};
- const startHold=(b:HTMLElement)=>{clearHold();pressHeld=false;holdTimer=window.setTimeout(()=>{holdTimer=0;pressHeld=true;openMenu(b);},500);};
+ let detached=false;// macrev2-1574-3: a detached engine (consent clear, engine replacement) never opens a menu from its old model
+ const startHold=(b:HTMLElement)=>{clearHold();pressHeld=false;if(detached)return;holdTimer=window.setTimeout(()=>{holdTimer=0;if(detached||!host.isConnected)return;pressHeld=true;openMenu(b);},500);};
  host.addEventListener('pointerdown',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&e.button===0)startHold(b);});
  host.addEventListener('keydown',e=>{if(e.repeat||e.key!==' ')return;const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b)startHold(b);});
  for(const type of ['pointerup','pointercancel','pointerleave'])host.addEventListener(type,clearHold);
@@ -376,6 +377,6 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  // D612: where a subscription sits when it is not on the page shown (the ALERT list says "on page 2").
  const pageNote=(member:string)=>{const at=members.findIndex(m=>m.key===member);if(at<0||pageCount()<2)return null;const p=pageOf(at);if(p===page)return null;setLanguage(locale);return t('eng.pgOn',{p:p+1});};
  plugins?.bindEngine(()=>paint());paint();const pageBy=(step:number)=>goPage(step);
- return {table:host,applyScope,pageBy,pageNote,memberAt:(n:number)=>members[n-1]?.key??null,detachHover(){hover.detach();closeMenu();docAbort.abort();},setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
+ return {table:host,applyScope,pageBy,pageNote,memberAt:(n:number)=>members[n-1]?.key??null,detachHover(){detached=true;clearHold();pressHeld=false;hover.detach();closeMenu();docAbort.abort();},setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
   if(perPage()!==before){const at=scope?members.findIndex(m=>m.key===scope):-1,shown=at>=first&&at<first+before;page=pageOf(Math.max(0,shown?at:first));}paint(now);},focusIdentity(element){return focusIdentities.get(element)??null;},fit};
 }
