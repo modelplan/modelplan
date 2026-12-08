@@ -13,7 +13,8 @@ import (
 func TestD240AutoLocalLogScopesAreLocalLogsOnly(t *testing.T) {
 	s := Empty()
 	got := AutoLocalLogScopes(s, map[string]bool{"gemini": true, "kiro": true, "antigravity": true, "minimax": true, "opencode": true, "cursor": true})
-	want := []string{ScopeCursorLocalHistory, ScopeGeminiLocalHistory}
+	// D542: Antigravity local history is offered like the other local-log scopes.
+	want := []string{ScopeAntigravityLocalHistory, ScopeCursorLocalHistory, ScopeGeminiLocalHistory}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("auto scopes = %v, want %v", got, want)
 	}

@@ -55,11 +55,6 @@ class Acc {
 }
 
 /** The ≈cost view for the cockpit, or null when there is none (no published prices, or the setting is off). */
-/** The range's complete tokens (day buckets, unattributed use included): the one denominator of a share on the lever cards and the Models page. */
-export function rangeWhole(data:WireCockpitData|null|undefined,range:'today'|'7d'|'30d',now:number):number{
- return costView(data,now)?.total[range==='today'?'today':range==='7d'?'last7d':'last30d'].tokens??0;
-}
-
 export function costView(data:WireCockpitData|null|undefined,now:number):CostView|null {
  const h=data?.history,c=h?.cost;if(!h||h.coverage!=='local-history'||!usable(c))return null;
  const owner=new Map<string,string>();
@@ -92,6 +87,13 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
  for(const [ref,s] of subs)bySubscription.set(ref,{today:s.today.sum(),last7d:s.last7d.sum(),last30d:s.last30d.sum()});
  return {pricesAsOf:c.pricesAsOf,total:{today:total.today.sum(),last7d:total.last7d.sum(),last30d:total.last30d.sum()},bySubscription,
   daily:bars(daily),hourly:bars(hourly),models:{today:models(c.models.today,total.today),last7d:models(c.models.recent7d,total.last7d),last30d:models(c.models.recent30d,total.last30d)}};
+}
+
+/** THE whole of a share (b8-owner-77/78, D515): the tokens of the window, the figure the cockpit's own 今天/7天/30天 line shows (the day buckets, unattributed use
+ *  included), for all tools or for one subscription. 0 when the view has none; the caller then falls back to the model rows' total. */
+export function windowTokens(view:CostView|null,range:'today'|'7d'|'30d',ref:string|null):number {
+ const k:CostRange=range==='today'?'today':range==='7d'?'last7d':'last30d';
+ return (ref===null?view?.total[k].tokens:view?.bySubscription.get(ref)?.[k].tokens)??0;
 }
 
 /** One subscription's ≈cost per range, or null when the view has none for it (no ≈$ is drawn). */

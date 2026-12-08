@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D474 (master spec round 5) for the band cells, #1290: one time format (§2.1), one width threshold (§6.1), the amber
-// rule of decision 2 (C9), two lines per cell (§3.2, decision 1, C26), the lapse rule (§3.4) and the C33 names.
+// rule of D539, two lines per cell (§3.2, decision 1, C26), the lapse rule (§3.4) and the C33 names.
 // Pure study model/view; synthetic data only. The built page is checked by browser/master-cells.spec.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ test('§2.1 countdown: 4d14h / 3h09 / 42m; narrow rounds ten days or more to who
  assert.equal(countdown(119.7),'2h00');assert.equal(countdown(0.2),'1m');assert.equal(countdown(null),'--');
  assert.equal(countdown(14*1440+23*60),'14d23h');assert.equal(countdown(14*1440+23*60,{narrow:true}),'15d');
  assert.equal(countdown(9*1440+23*60,{narrow:true}),'9d23h');
- assert.equal(ago(28),'28m前');assert.equal(ago(100),'1h40前');assert.equal(ago(3060),'2d3h前');assert.equal(ago(28,'en'),'28m ago');
+ assert.equal(ago(28),'28m 前');assert.equal(ago(100),'1h40 前');assert.equal(ago(3060),'2d3h 前');assert.equal(ago(28,'en'),'28m ago');
  const at=Date.UTC(2026,10,27,9,14);assert.match(estimateAt(at),/ 前后$/);assert.match(estimateAt(at,{lang:'en'}),/^around /);
 });
 
@@ -35,11 +35,11 @@ test('§6.1 one threshold: measured column width 140 pt; unmeasured: up to 3 col
  assert.equal(model([account('a',[win('5h',50,60)])],'en',{colWidth:120}).cls,'narrow');
 });
 
-test('decision 2 (C9): amber only when the estimate runs out before the reset; red at the line, used up or drawing',()=>{
- assert.equal(levelOf(45),'ok','no 50 % rule');assert.equal(levelOf(45,25,{runOutBefore:true}),'mid');
+test('D539: amber from the threshold or an early run-out, red at the line, used up or drawing',()=>{
+ assert.equal(levelOf(45),'mid','the fixed warning threshold applies');assert.equal(levelOf(45,25,{runOutBefore:true}),'mid');
  assert.equal(levelOf(25),'low');assert.equal(levelOf(0),'low');assert.equal(levelOf(60,25,{drawing:true}),'low');
  assert.equal(levelOf(null),'none');
- const m=model([account('a',[win('5h',60,240,{trend:-1,runOutMin:120}),win('week',40,3000,{trend:-1,runOutMin:4000})],{forecast:{runOutMin:120}})],'zh-CN');
+ const m=model([account('a',[win('5h',60,240,{trend:-1,runOutMin:120}),win('week',60,3000,{trend:-1,runOutMin:4000})],{forecast:{runOutMin:120}})],'zh-CN');
  assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
 });
 
@@ -55,11 +55,11 @@ for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重�
   assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…/);
  });
 
-for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','失败·2h'],['en','used up','no reading','Fail·2h']])
+for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','读数过期·2h'],['en','used up','no reading','Stale·2h']])
  test(`used up, kept and lapsed readings (${lang})`,()=>{
   const used=cellsOf(view([account('a',[win('5h',0,198)])],lang))[0];
   assert.equal(used.value,'0');assert.equal(used.l2,usedUp);assert.equal(used.l2cls,'crit');assert.match(used.l1,/3h18/);
-  // §3.4: a kept reading keeps its numbers with 失败·2h; once its reset passes it lapses to -- 读不到, column kept.
+  // §3.4: a kept reading keeps its numbers with 读数过期·2h; once its reset passes it lapses to -- 读不到, column kept.
   const kept=account('k',[win('5h',70,30),win('week',40,3000)],{state:'error-lastgood',ageMin:120});
   const [k5,kw]=cellsOf(view([kept],lang));
   assert.equal(k5.value,'70');assert.equal(k5.l1,fail);assert.equal(kw.value,'40');

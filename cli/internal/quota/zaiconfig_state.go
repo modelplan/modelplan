@@ -26,6 +26,9 @@ type ZaiConfigAccess struct {
 	// An opaque keyed generation changed after login changes or Settings Retry.
 	// Never pass a token, account ID or path.
 	LoginGeneration string
+	// RereadOnMove (b8-owner-61): ZCode's own routes (sign-in, provider file) read at once when the
+	// generation moved since the last attempt; other configured sources keep their floor.
+	RereadOnMove bool
 }
 
 // zaiConfigAfterAdmission is a test seam: it runs right after a read's final admission check.
@@ -51,15 +54,19 @@ type ZaiConfigResult struct {
 	Reading       *Account  `json:"reading,omitempty"`
 }
 type zaiConfigState struct {
-	ErrorCode       string         `json:"errorCode,omitempty"`
-	SchemaVersion   int            `json:"schemaVersion"`
-	AttemptAt       time.Time      `json:"attemptAt"`
-	NextAt          time.Time      `json:"nextAt"`
-	Failures        int            `json:"failures"`
-	Availability    string         `json:"availability"`
-	LoginGeneration string         `json:"loginGeneration,omitempty"`
-	GoodGeneration  string         `json:"goodGeneration,omitempty"`
-	Good            *codexbarEntry `json:"lastGood,omitempty"`
+	ErrorCode       string    `json:"errorCode,omitempty"`
+	SchemaVersion   int       `json:"schemaVersion"`
+	AttemptAt       time.Time `json:"attemptAt"`
+	NextAt          time.Time `json:"nextAt"`
+	Failures        int       `json:"failures"`
+	Availability    string    `json:"availability"`
+	LoginGeneration string    `json:"loginGeneration,omitempty"`
+	// AttemptGeneration: the route generation the latest attempt was admitted under (before a sign-in
+	// read files its result under the account it opened). A different current generation makes a
+	// read due at once (b8-owner-61, zcodeGenerationRetryDue).
+	AttemptGeneration string         `json:"attemptGeneration,omitempty"`
+	GoodGeneration    string         `json:"goodGeneration,omitempty"`
+	Good              *codexbarEntry `json:"lastGood,omitempty"`
 }
 
 func zaiConfigStatePath(cache string) string {
@@ -255,10 +262,21 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	defer unlock()
 	s := loadZaiConfigState(cache)
-	if last, ok := zaiConfigAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
+	// b8-owner-61 (2): a moved route generation (a token reseal, a provider-file rewrite) is read at
+	// once, at most once a minute, to settle which account the files name now.
+	attempted := s.AttemptGeneration
+	if attempted == "" {
+		attempted = s.LoginGeneration
+	}
+	moved := access.RereadOnMove && access.LoginGeneration != "" && attempted != "" && attempted != access.LoginGeneration
+	floor := 5 * time.Minute
+	if moved {
+		floor = zcodeGenerationRetryFloor
+	}
+	if last, ok := zaiConfigAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
-	if now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
+	if (!moved && now.Before(s.NextAt)) || now.Before(s.AttemptAt.Add(floor)) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	// A supplied generation permits an authentication hold until a proven tool
@@ -270,6 +288,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
+	s.AttemptGeneration = access.LoginGeneration
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
@@ -291,6 +310,18 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	if e.zcodeGeneration != "" {
 		access.LoginGeneration = e.zcodeGeneration
 		s.LoginGeneration = e.zcodeGeneration
+		// macrevb-1413-6: the read settled the generation it was admitted under (an unresolved sealed
+		// store now names its account); the attempt counts for that generation, so no extra read follows.
+		s.AttemptGeneration = e.zcodeGeneration
+	}
+	if e.Status != "ok" && key != "" && s.Good != nil && s.GoodGeneration != access.LoginGeneration {
+		// b8-owner-61 (2): the provider file moved and this read, though it failed, used its key. The
+		// key's reference (looked up, never allocated) proves whether the last good reading is this
+		// account's: the same subscription keeps it, marked stale, under the new generation; another
+		// one (or no verified reference) never borrows it, and it stays filed under its own generation.
+		if !IdentityOff() && s.Good.SubscriptionRef != "" && lookupSubscription(cache, "api-key:zai", key) == s.Good.SubscriptionRef {
+			s.GoodGeneration = access.LoginGeneration
+		}
 	}
 	if e.Status == "ok" {
 		e.Admission = access.Admission

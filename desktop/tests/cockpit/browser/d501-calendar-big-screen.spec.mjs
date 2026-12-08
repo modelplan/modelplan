@@ -61,7 +61,7 @@ test('D501 今天 is the Apple day view with the next 24 hours on its right, fil
  const [day,side,lane]=await Promise.all([cal.locator('.ag-day').boundingBox(),cal.locator('.ag-side').boundingBox(),cal.locator('.ag-lane').boundingBox()]);
  expect(side.x).toBeGreaterThanOrEqual(day.x+day.width);expect(day.width).toBeGreaterThan(side.width);
  expect(lane.height).toBeGreaterThan(100);
- await expect(cal.locator('.ag-h')).toHaveCount(8);await expect(cal.locator('.ag-adl')).toHaveText(locale==='en'?'All day':'全天');
+ await expect(cal.locator('.ag-h')).toHaveCount(24);// one label per hour (Apple day view), on a scrollable axisawait expect(cal.locator('.ag-adl')).toHaveText(locale==='en'?'All day':'全天');
  // The now line is at 09:02 of the day, in the cockpit teal, with its time in the gutter.
  const now=await cal.locator('.ag-now').boundingBox();expect(Math.abs((now.y-lane.y)/lane.height-(9+2/60)/24)).toBeLessThan(.02);
  await expect(cal.locator('.ag-nt')).toHaveText('09:02');
@@ -82,7 +82,7 @@ test('D501 今天 is the Apple day view with the next 24 hours on its right, fil
  expect(await cal.locator('.ag-now-pill,.ag-w .aw-w,.cal-later span,.ag-w .aw-t').evaluateAll(es=>es.filter(e=>e.scrollWidth>e.clientWidth+1).length)).toBe(0);
  // Pointing at a chip opens its popover, leaving it closes it.
  await cal.locator('.ag-rc').first().hover();
- const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5-hour reset':'5 小时额度重置');
+ const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'5h reset':'5小时额度重置');
  expect(inside(await pop.boundingBox(),await cal.boundingBox(),1)).toBe(true);
  await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
 });
@@ -102,8 +102,12 @@ test('D501 7天 is the Apple week view: day headers, an all-day lane, a 0–24 g
  const fri=await cal.locator('.w7-col').nth(4).boundingBox(),res=await cal.locator('.w7-chip.reserve').boundingBox();expect(res.x).toBeGreaterThanOrEqual(fri.x-1);expect(res.x+res.width).toBeLessThanOrEqual(fri.x+fri.width+1);
  const pk=await cal.locator('.w7-pk').first().boundingBox();expect(pk.width).toBeGreaterThan(fri.width-5);
  await expect(cal.locator('.w7-run')).toHaveCount(1);await expect(cal.locator('.w7-now.across')).toHaveCount(1);
- const nowLine=await cal.locator('.w7-now:not(.across)').boundingBox();expect(Math.abs((nowLine.y-body.y)/body.height-(9+2/60)/24)).toBeLessThan(.02);
- for(const m of await cal.locator('.w7-body [data-pop]').all())expect(inside(await m.boundingBox(),body,1.5)).toBe(true);
+ // The grid is a scrollable 24 h axis, one line and one label per hour; the now line is on the axis at 09:02 and in view at first paint.
+ const axis=await cal.locator('.w7-in').boundingBox(),nowLine=await cal.locator('.w7-now:not(.across)').boundingBox();
+ expect(Math.abs((nowLine.y-axis.y)/axis.height-(9+2/60)/24)).toBeLessThan(.02);
+ await expect(cal.locator('.w7-hl')).toHaveCount(23);await expect(cal.locator('.w7-g')).toHaveCount(23);
+ expect(nowLine.y).toBeGreaterThanOrEqual(body.y-1);expect(nowLine.y).toBeLessThanOrEqual(body.y+body.height+1);
+ for(const m of await cal.locator('.w7-in [data-pop]').all())expect(inside(await m.boundingBox(),axis,1.5)).toBe(true);
  // Hover: a popover with the details, gone when the pointer leaves; a click on a day header opens that day's list.
  await cal.locator('.w7-rc.resetWeek').first().hover();
  const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop).toContainText(locale==='en'?'Weekly reset':'每周额度重置');
@@ -123,8 +127,10 @@ test('D501 30天 is the Apple month view, Sunday first, filling the screen; a cl
  expect(wk).toHaveLength(5);expect(Math.min(...wk)).toBeGreaterThan(24);expect(Math.max(...wk)-Math.min(...wk)).toBeLessThan(1);// the rows share the screen's height
  await expect(cal.locator('.mo-wd').first()).toHaveText(locale==='en'?'Sun':'周日');
  await expect(cal.locator('.mo-day[data-day]')).toHaveCount(30);await expect(cal.locator('.mo-day.today')).toHaveCount(1);
- // The legend of a month has no peak; its marks are dots, dashes and chips.
- await expect(cal.locator('.cal-head .cal-legend i')).toHaveCount(3);
+ // Both sides of a midnight-crossing peak are visible as marks; the legend lists peak, reset, run, official and confirmed.
+ await expect(cal.locator('.cal-head .cal-legend i')).toHaveCount(5);
+ await expect(cal.locator('.mo-day[data-day="0"] .mo-m.peak').first()).toBeVisible();
+ await expect(cal.locator('.mo-day[data-day="24"] .mo-m.peak').first()).toBeVisible();
  await expect(cal.locator('.mo-day[data-day="1"] .mo-m.runout')).toHaveCount(1);await expect(cal.locator('.mo-day[data-day="4"] .mo-m.reserve')).toHaveCount(1);
  await expect(cal.locator('.mo-day[data-day="2"] .mo-m.resetWeek')).toHaveCount(1);
  // Every mark fits its cell, whole.
@@ -170,12 +176,12 @@ test('D501 every visible mark of the 30天 month view opens its own popover on h
  const marks=cal.locator('.mo-m');const n=await marks.count();expect(n).toBeGreaterThan(5);
  const kinds=new Set();
  for(let i=0;i<n;i++){
-  const m=marks.nth(i);kinds.add(await m.evaluate(e=>[...e.classList].find(c=>['resetWeek','resetMonth','runout','reserve','official','credit'].includes(c))));
+  const m=marks.nth(i);kinds.add(await m.evaluate(e=>[...e.classList].find(c=>['peak','resetWeek','resetMonth','runout','reserve','official','credit'].includes(c))));
   await m.hover();const pop=cal.locator('.cal-pop');await expect(pop).toBeVisible();await expect(pop.locator('.cp-h')).not.toHaveText('');
   expect(await pop.evaluate(e=>{const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1;})).toBe(true);
   await page.mouse.move(5,5);await expect(pop).toHaveCount(0);
  }
- expect([...kinds].sort()).toEqual(['reserve','resetWeek','runout']);
+ expect([...kinds].sort()).toEqual(['peak','reserve','resetWeek','runout']);
 });
 
 // macrevc-1354-2: the day popover lists a peak that started the evening before, in the week and the month.

@@ -455,6 +455,18 @@ func replayCheck(o replayObservation, e replayExpect) error {
 		if len(windows) == 0 {
 			return fmt.Errorf("no windows")
 		}
+	case "no_label":
+		// macrevb-1407-5: vendor picker text never becomes a window label.
+		for _, w := range windows {
+			for _, s := range want.Texts {
+				if strings.Contains(strings.ToLower(w.Label.EN+" "+w.Label.ZH), strings.ToLower(s)) {
+					return fmt.Errorf("label %q carries %q: %s", w.Label.EN, s, replayWindows(windows))
+				}
+			}
+		}
+		if len(windows) == 0 {
+			return fmt.Errorf("no windows")
+		}
 	case "limit_keys":
 		var got []string
 		for _, w := range windows {

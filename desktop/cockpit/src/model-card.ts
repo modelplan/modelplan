@@ -35,7 +35,7 @@ const costRowsOf=(h:History,range:CardRange):readonly CostRow[]|null=>{
  *    tokens has none. The bank order is the caller's and does not change.
  *  - Without it (no publication loaded, or "Show estimated cost" off): the history ranking's output tokens and their
  *    share of the ranking total, as before (the one page note for this case is the overview's). */
-export function cardUsage(h:History,range:CardRange,whole=0):Map<string,CardUse>{
+export function cardUsage(h:History,range:CardRange):Map<string,CardUse>{
  const out=new Map<string,CardUse>(),costRows=costRowsOf(h,range);
  if(costRows){
   const tokens=new Map<string,number>(),usd=new Map<string,number>();let total=0;
@@ -46,8 +46,6 @@ export function cardUsage(h:History,range:CardRange,whole=0):Map<string,CardUse>
    tokens.set(name,(tokens.get(name)??0)+priced+unpriced);
    if(priced>0&&cost!==null)usd.set(name,(usd.get(name)??0)+cost);
   }
-  // `whole` (rangeWhole): the range's complete tokens from the day buckets, which the producer's model-row cap never trims; the page divides by the same.
-  total=Math.max(total,finite(whole)??0);
   for(const [name,n] of tokens){
    if(!(n>0))continue;
    const cost=usd.get(name),share=total>0?Math.min(1,n/total):0;
@@ -60,6 +58,14 @@ export function cardUsage(h:History,range:CardRange,whole=0):Map<string,CardUse>
  const total=Math.max(finite(w?.totalObservedOutputTokens)??0,[...tokens.values()].reduce((n,v)=>n+v,0));
  for(const [name,n] of tokens)if(n>0)out.set(name,{tokens:n,share:total>0?n/total:0});
  return out;
+}
+
+/** b8-owner-77/78 (D515): the card's use with its share re-based on the window's whole tokens (prototype-cost.ts windowTokens), the Models page's denominator.
+ *  Without a whole (0: no day buckets) the shares stay the rows' own. */
+export function cardUsageIn(h:History,range:CardRange,whole:number):Map<string,CardUse>{
+ const u=cardUsage(h,range);
+ if(!(whole>0))return u;
+ return new Map([...u].map(([name,x])=>[name,{...x,share:Math.min(1,x.tokens/whole)}]));
 }
 
 /** The whole of the range's tokens a card's share is a share of (macrevb-1364-3): every cost row including the `unknown` one the publication cannot

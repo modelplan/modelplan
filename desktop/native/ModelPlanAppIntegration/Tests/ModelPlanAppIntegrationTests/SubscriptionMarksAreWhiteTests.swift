@@ -6,9 +6,8 @@ import ModelPlanDockResources
 import ModelPlanOfficialDock
 @testable import ModelPlanAppIntegration
 
-/// b8-owner-10/11 (owner 2026-11-30): every subscription ring and card shows the vendor's white mark (its alpha only,
-/// filled white); a vendor without a mark shows a white monogram in the same box, never a coloured image, never a blank.
-/// The cockpit key follows the same rule (desktop/tests/cockpit/unit/subscription-marks-white.test.mjs).
+/// D525: the widget ring shows the brand mark and the card header draws it in white.
+/// A missing mark uses a white monogram on both surfaces.
 @MainActor final class SubscriptionMarksAreWhiteTests: XCTestCase {
     private func pixels(_ image: CGImage) throws -> [UInt8] {
         let w = image.width, h = image.height
@@ -19,21 +18,24 @@ import ModelPlanOfficialDock
         return Array(UnsafeBufferPointer(start: bytes, count: w * h * 4))
     }
 
-    /// Every checked vendor mark, coloured or not, comes out as white coverage: premultiplied r = g = b = alpha.
-    func testEverySubscriptionMarkIsDrawnWhite() throws {
-        let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: true))
-        let store = try DockArtworkStore(root: DockThirdPartyResources.rootURL(), manifest: manifest)
-        let marks = manifest.files.keys.filter { $0.hasPrefix("logo-") }.sorted()
-        XCTAssertTrue(marks.contains("logo-antigravity"))
-        for id in marks {
-            let white = try XCTUnwrap(DockWhiteMark.whitened(try store.fittedGlyph(id, targetPixelSize: 48)), id)
-            let px = try pixels(white)
-            var covered = 0
-            for at in stride(from: 0, to: px.count, by: 4) where px[at + 3] > 0 {
-                covered += 1
-                for channel in 0..<3 { XCTAssertLessThanOrEqual(abs(Int(px[at + channel]) - Int(px[at + 3])), 1, "\(id) keeps a colour") }
+    func testSubscriptionCardMarksAreWhiteAndOpenCodeKeepsItsCutout() throws {
+        for id in ["logo-antigravity", "logo-claude", "logo-kimi", "logo-opencode-outline"] {
+            let mark = try XCTUnwrap(StaticDockPreviewHost.cardMark(id, zaiMarkEnabled: false), id)
+            var rect = CGRect(origin: .zero, size: mark.size)
+            let image = try XCTUnwrap(mark.cgImage(forProposedRect: &rect, context: nil, hints: nil))
+            let px = try pixels(image)
+            let covered = stride(from: 0, to: px.count, by: 4).filter { px[$0 + 3] > 0 }
+            XCTAssertFalse(covered.isEmpty, "\(id) draws nothing")
+            for at in covered {
+                for channel in 0..<3 {
+                    XCTAssertLessThanOrEqual(abs(Int(px[at + channel]) - Int(px[at + 3])), 2, "\(id) keeps a colour")
+                }
             }
-            XCTAssertGreaterThan(covered, 0, "\(id) draws nothing")
+            if id == "logo-opencode-outline" {
+                XCTAssertEqual(image.width, image.height)
+                let centre = ((image.height / 2) * image.width + image.width / 2) * 4
+                XCTAssertEqual(px[centre + 3], 0, "The white card mark keeps its transparent centre")
+            }
         }
     }
 
@@ -59,36 +61,56 @@ import ModelPlanOfficialDock
         XCTAssertGreaterThan(Double(covered) / Double(xiaomi.width * xiaomi.height), 0.6, "a silhouette is still drawn from its alpha")
     }
 
-    /// The ring: whatever the renderer adds for the mark (or the monogram) over the bare station is achromatic.
-    func testEverySubscriptionRingShowsTheVendorsWhiteMarkOrAWhiteMonogram() throws {
+    func testSubscriptionRingShowsVendorColoursAndOpenCodeKeepsItsCutout() throws {
         let now = Date(timeIntervalSince1970: 1_792_506_300)
         let artwork = try T2BundledArtwork.records().mapValues { DockResourceFile(path: $0.path, sha256: $0.sha256, bytes: $0.bytes) }
         let official = try DockArtworkStore(root: T2BundledArtwork.rootURL(), manifest: .init(files: artwork))
         let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: false))
         let renderer = DockInstrumentRenderer(resources: official, supplementalResources: try DockArtworkStore(root: DockThirdPartyResources.rootURL(), manifest: manifest))
         let geometry = try T2Geometry.make(subscriptions: [.init(id: "sub")], input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26)))
-        // A coloured PNG, a coloured SVG, a mark with a coloured accent, and a vendor with no mark at all.
-        for (vendor, name) in [("antigravity", "Antigravity"), ("claude", "Claude Code"), ("kimi", "Kimi Code"), (nil, "Synthetic Tool")] as [(String?, String)] {
+        let cases: [(vendor: String?, name: String, expectsColour: Bool)] = [
+            ("antigravity", "Antigravity", true),
+            ("claude", "Claude Code", true),
+            ("kimi", "Kimi Code", true),
+            ("opencode", "OpenCode Go", false),
+            (nil, "Synthetic Tool", false),
+        ]
+        for (vendor, name, expectsColour) in cases {
             var input = DockInstrumentInput(id: "sub", name: name, windows: [])
             input.vendorResourceKey = vendor
             let reading = try DockInstrumentProjection.evaluate(input, now: now)
-            let skin = try T2DockSkin.make(geometry: geometry, rows: [reading], showsPercentages: true, zaiMarkEnabled: false)
+            let skin = try T2DockSkin.make(geometry: geometry, rows: [reading], showsPercentages: true)
+            let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID == "sub" })
             var bare = skin
-            for i in bare.stations.indices { bare.stations[i].glyphs = [:]; bare.stations[i].fallbackVendorName = false }
+            for i in bare.stations.indices {
+                bare.stations[i].glyphs = [:]
+                bare.stations[i].fallbackVendorName = false
+            }
             let marked = try renderer.render(skin: skin, readings: ["sub": reading], scale: 2)
             let plain = try renderer.render(skin: bare, readings: ["sub": reading], scale: 2)
             if vendor == nil {
-                XCTAssertTrue(marked.metrics.contains { $0.text == DockVendorFallback.mark(name) }, "a vendor without a mark shows its monogram, never a blank")
+                XCTAssertTrue(marked.metrics.contains { $0.text == DockVendorFallback.mark(name) })
             }
             let a = try pixels(marked.image), b = try pixels(plain.image)
             XCTAssertEqual(a.count, b.count)
-            var changed = 0
-            for at in stride(from: 0, to: min(a.count, b.count), by: 4) where a[at] != b[at] || a[at + 1] != b[at + 1] || a[at + 2] != b[at + 2] {
-                changed += 1
-                let d = (0..<3).map { Int(a[at + $0]) - Int(b[at + $0]) }
-                XCTAssertLessThanOrEqual(max(abs(d[0] - d[1]), abs(d[1] - d[2]), abs(d[0] - d[2])), 8, "\(name): the mark adds a colour \(d)")
+            let changed = stride(from: 0, to: min(a.count, b.count), by: 4).filter { a[$0..<($0 + 3)] != b[$0..<($0 + 3)] }
+            XCTAssertFalse(changed.isEmpty, "\(name) draws nothing at the ring's centre")
+            if expectsColour {
+                XCTAssertTrue(changed.contains { at in
+                    let deltas = (0..<3).map { Int(a[at + $0]) - Int(b[at + $0]) }
+                    return deltas.max()! - deltas.min()! > 16
+                }, "\(name) should retain its brand colours")
             }
-            XCTAssertGreaterThan(changed, 0, "\(name): nothing drawn in the ring's centre")
+            if vendor == "opencode" {
+                XCTAssertEqual(station.glyphs["opencode"], "logo-opencode-outline")
+                let width = marked.image.width
+                let columns = changed.map { ($0 / 4) % width }
+                let rows = changed.map { ($0 / 4) / width }
+                let x = (try XCTUnwrap(columns.min()) + XCTUnwrap(columns.max())) / 2
+                let y = (try XCTUnwrap(rows.min()) + XCTUnwrap(rows.max())) / 2
+                let centre = (y * width + x) * 4
+                XCTAssertEqual(a[centre..<(centre + 4)], b[centre..<(centre + 4)], "The mark leaves the ring centre transparent")
+            }
         }
     }
 

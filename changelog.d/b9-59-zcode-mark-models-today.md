@@ -1,1 +1,1 @@
-Draw ZCode's mark as its white Z instead of a white box, and list per-model use on the Models page for Today like the lever cards.
+Draw ZCode's and Kiro's marks on the white card as their drawing instead of a white square, and give the lever cards the same scoped use and share as the Models page when a subscription is selected.

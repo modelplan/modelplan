@@ -59,7 +59,7 @@ final class SelectionFallbackTests: XCTestCase {
         let page = EffortPagePresentation(models: [], selection: selection, scope: .all,
                                           publication: publication, publicationUsable: false, language: .chinese)
         XCTAssertTrue(page.models.isEmpty); XCTAssertEqual(page.missingModelIDs, ["missing"])
-        XCTAssertTrue(page.emptyStateNotice?.contains("暂无") == true); XCTAssertEqual(page.selectionNotice, "按公开默认")
+        XCTAssertTrue(page.emptyStateNotice?.contains("还没有") == true); XCTAssertEqual(page.selectionNotice, "按公开默认")
         XCTAssertTrue(page.modelAvailabilityNotes.isEmpty)
     }
 

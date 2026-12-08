@@ -36,10 +36,13 @@ public struct EffectiveSettings: Equatable, Sendable {
     public let opening: OpeningPreference, ignitionSeconds: Double?
     public let cockpitSize: SettingsCockpitSize
     public let redBelow: Int
+    public let yellowBelow: Int
     /// SET-9-10 / CKP-ENG-23: the cockpit shows used instead of remaining.
     public let showUsedPercent: Bool
     /// D135: the cockpit shows every published model, not only the own-plan set.
     public let showAllModels: Bool
+    /// D604: the cockpit's night colourway.
+    public let skin: SettingsSkin
     public init(_ p: SettingsPreferences, environment e: SettingsEnvironment) {
         darkAppearance = e.v1NormalEntry || p.theme == .night || (p.theme == .system && e.darkAppearance)
         reduceMotion = p.motion == .on || (p.motion == .system && e.reduceMotion)
@@ -51,7 +54,7 @@ public struct EffectiveSettings: Equatable, Sendable {
         autoHide = p.autoHide; revealSeconds = Double(p.revealMilliseconds) / 1000
         showPercentages = p.showPercentages; sliverAlert = p.sliverAlert
         size = p.size; magnification = reduceMotion ? .none : p.magnification
-        menuDisplay = p.menuDisplay; language = p.language; showProjectNames = p.showProjectNames; redBelow = p.effectiveRedBelow; showUsedPercent = p.percentageMode == .used; showAllModels = p.showAllModels
+        menuDisplay = p.menuDisplay; language = p.language; showProjectNames = p.showProjectNames; redBelow = p.effectiveRedBelow; yellowBelow = p.effectiveYellowBelow; showUsedPercent = p.percentageMode == .used; showAllModels = p.showAllModels; skin = p.skin
         opening = e.v1NormalEntry || p.opening == .quick || reduceMotion || e.macOSMajor < 15 || !e.entranceAccepted ? .quick : .hold
         cockpitSize = p.cockpitSize
         ignitionSeconds = opening == .hold ? 0.2 + 3 * Double(p.beatMilliseconds) / 1000 : nil

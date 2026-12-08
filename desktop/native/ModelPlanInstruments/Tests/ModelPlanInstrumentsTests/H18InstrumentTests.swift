@@ -85,7 +85,7 @@ final class H18ComparisonTests:XCTestCase {
         let provider=NeutralFaderBankRecipe(),size=provider.minimumSize(for:base),a=try provider.recipe(for:base,size:size),b=try provider.recipe(for:trial,size:size)
         XCTAssertEqual(a.caps.first{$0.kind == .real}?.frame,b.caps.first{$0.kind == .real}?.frame)
         XCTAssertEqual(a.regions.first{$0.role == .slider}?.rect,b.regions.first{$0.role == .slider}?.rect)
-        let gold=EngineInk(NSColor.systemYellow),blue=EngineInk(NSColor.systemBlue)
+        let gold=EngineInk(UIToken.star),blue=EngineInk(UIToken.info)
         let frames=b.commands.compactMap { c->CGRect? in if case .stroke(let r,_,let w,let ink)=c,ink==gold,w==1{return r};return nil}
         XCTAssertEqual(frames.count,1)
         let frame=frames[0],blues=b.commands.compactMap { c->CGRect? in if case .fill(let r,_,let ink,_)=c,ink==blue,r.height==1{return r};return nil}
