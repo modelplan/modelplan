@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# WP3 (owner D551-D554, 2026-12-03), phase 1: shadow. Two fail-closed checks, linux-ok and mac-ok, on every pull request
+# WP3 (2026-12-03), phase 1: shadow. Two fail-closed checks, linux-ok and mac-ok, on every pull request
 # head and every merge-queue commit. No paths: filter on purpose: whether a change is in a workflow's scope is decided inside
 # the workflows (their queue-scope / pr-scope jobs), so an out-of-scope change still gets both checks, and green.
 # WP3.1: linux-ok believes only the always-run final job "result" of each Linux-producing workflow (scripts/ci-ok/final.mjs) and
@@ -9,7 +9,7 @@
 # required job fails it; anything still undecided is reported pending, never waited for (scripts/ci-ok/judge.mjs).
 # Shadow: neither check is in the ruleset, modelplan-gates stays, and rules.mjs never waits for or reads these runs.
 # vars.CI_OK_MODE=enforce makes a failing verdict fail the job; otherwise the verdict is an annotation and the job is green.
-# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout (owner D558): enforcement needs only (a) the canary
+# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout: enforcement needs only (a) the canary
 # drills run once on a test branch (a red combined SHA, a cancelled required job, a missing required job and an unexpectedly
 # skipped tail leg each block; an out-of-scope change reports green) and (b) 10 consecutive queue groups where both checks agree
 # with modelplan-gates; then CI_OK_MODE=enforce and both checks join the ruleset beside modelplan-gates.
