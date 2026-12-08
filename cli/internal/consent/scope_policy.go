@@ -330,19 +330,6 @@ func AutoLocalLogScopes(s State, tools map[string]bool) []string {
 	return out
 }
 
-// AntigravityHistoryRepair (D628, owner 2026-12-08, b10-owner-122): an Antigravity user whose tool was
-// granted through its quota scope before antigravity.local_history existed has the tool record but no decision for
-// the history scope, which production.go treats as "read nothing, list nothing" (macrevb-1442-1). The scope is
-// pre-ticked (DefaultCheck, D542), so the missing decision is recorded as the allow the first-run page offers. Only
-// when the tool is detected and allowed; an undecided tool stays with the first-run page, and a recorded decision
-// (allow or deny) is never touched. A tool the user turned off has no allowed record.
-func AntigravityHistoryRepair(s State, detected bool) []string {
-	if !detected || !s.Tools["antigravity"].Allowed || s.ScopeDecided("antigravity", Local) {
-		return nil
-	}
-	return []string{ScopeAntigravityLocalHistory}
-}
-
 // LaterLocalLogScopes lists the local-log scopes of the given tools that are already allowed:
 // the scopes a D240 grant (or the user) opened earlier. Passed to AutoLaterClosedScopes, they
 // let an upgrade close the undecided runtime/account scopes that CLI v0.5.60's D240 grant left
