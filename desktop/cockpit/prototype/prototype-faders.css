@@ -106,7 +106,7 @@
 .dk-fad .cd-use .cd-tok{font:600 12px/13px var(--f-lcd);letter-spacing:-.04em;color:var(--lcd-ink)}
 .dk-fad .cd-use .cd-pct{font-size:10px;color:var(--lcd-muted)}
 .dk-fad .cd-eff{flex:none;margin-top:auto;display:flex;align-items:center;gap:4px;font:10px/11px var(--f-lcd);letter-spacing:-.02em;white-space:nowrap;color:var(--lcd-muted)}
-.dk-fad .cd-cur{color:var(--lcd-ink)}
+.dk-fad .cd-cur,.dk-fad .cd-tag.now{color:var(--lcd-ink)}
 .dk-fad .cd-rec{display:inline-flex;align-items:center;gap:1px;color:var(--gold)}
 .dk-fad .cd-follows .cd-rec{color:color-mix(in srgb,var(--gold) 72%,var(--lcd-glass,#000))}
 .dk-fad .cd-rec .g-star{flex:none;width:7px;height:7px;fill:currentColor}

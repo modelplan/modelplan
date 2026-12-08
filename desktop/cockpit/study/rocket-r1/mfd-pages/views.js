@@ -87,17 +87,17 @@ const GLYPH = {
 
 // One gauge: 14 px tall, drawn on a 0-100 viewBox stretched to the column. 1 border, 5 current, 2 groove, 5 trial, 1 border.
 // With no trial the current fills the lane. Quartile ticks, a bright end stop (= the model's top effort, standard mode) and the gold ★ tick.
-function gaugeHtml(k, cur, trial, rec, trying, topName) {
+function gaugeHtml(k, cur, trial, rec, trying, topName, ref = false) {
   const w = v => (clamp01(v) * 100).toFixed(2), over = v => numeric(v) && v > 1;
   let svg = '<rect class="eg-frame" x="0" y=".5" width="100" height="13" vector-effect="non-scaling-stroke"/>';
   if (trying) svg += '<rect class="eg-groove" x="0" y="6" width="100" height="2"/>';
-  if (cur != null) svg += `<rect class="eg-cur" data-v="${cur}" x="0" y="1" width="${w(cur)}" height="${trying ? 5 : 12}"/>`;
+  if (cur != null) svg += `<rect class="eg-cur${ref ? ' ref' : ''}" data-v="${cur}" x="0" y="1" width="${w(cur)}" height="${trying ? 5 : 12}"/>`;
   if (trying && trial != null) svg += `<rect class="eg-try" data-v="${trial}" x="0" y="8" width="${w(trial)}" height="5"/>`;
   for (const q of [25, 50, 75]) svg += `<line class="eg-tick" x1="${q}" x2="${q}" y1="0" y2="2.5" vector-effect="non-scaling-stroke"/><line class="eg-tick" x1="${q}" x2="${q}" y1="11.5" y2="14" vector-effect="non-scaling-stroke"/>`;
   svg += '<line class="eg-end" x1="100" x2="100" y1="0" y2="14" vector-effect="non-scaling-stroke"/>';
   if (rec != null) svg += `<line class="eg-rec" data-v="${rec}" x1="${w(rec)}" x2="${w(rec)}" y1="0" y2="14" vector-effect="non-scaling-stroke"/>`;
   const chevrons = (over(cur) ? '<i class="eg-over cur" aria-hidden="true">›</i>' : '') + (trying && over(trial) ? '<i class="eg-over try" aria-hidden="true">›</i>' : '');
-  const nums = (cur != null ? `<b class="ev ev-cur" data-role="current">${pctText(cur)}</b>` : '') + (cur != null && trying ? '<i class="ev-arrow" aria-hidden="true">→</i>' : '')
+  const nums = (cur != null ? `<b class="ev ev-cur${ref ? ' ref' : ''}" data-role="current">${pctText(cur)}</b>` : '') + (cur != null && trying ? '<i class="ev-arrow" aria-hidden="true">→</i>' : '')
     + (trying ? `<b class="ev ev-try" data-role="trial">${trial == null ? '—' : pctText(trial)}</b>` : cur == null ? '<b class="ev ev-none">—</b>' : '');
   return `<div class="eg-box"><svg class="eg" data-k="${k}" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true">${svg}</svg>${chevrons}</div><div class="eg-n"><span class="eg-of">${esc(t('mfd.erOf', {e: topName}))}</span>${nums}</div>`;
 }
@@ -154,7 +154,9 @@ export function comparison(d, ui, args) {
   const hasAbility = numeric(topRow(m)?.[1]) && topRow(m)[1] > 0;
   const bolted = f => f ? `<i class="er-bolt" aria-hidden="true">${bolt()}</i>` : '';
   // top row: the title and "now → try" (an unreported current is compared with ★ and says so)
-  const nowSide = cur ? `<span class="er-now">${esc(t('mfd.erNow', {e: base}))}${bolted(s.curFast)}</span>`
+  // b10-owner-166: a reported current that is the ★ effort reads "当前 ★Med · 推荐" (narrow form), never the unreported path
+  const nowText = cur === m.rec ? (x => `${esc(x.slice(0, x.indexOf('★')))}<em class="er-g">${esc(x.slice(x.indexOf('★')) + ' ' + t('mfd.erIsRec'))}</em>`)(t('mfd.erNow', {e: '★' + base})) : esc(t('mfd.erNow', {e: base}));
+  const nowSide = cur ? `<span class="er-now">${nowText}${bolted(s.curFast)}</span>`
     : s.trying ? `<span class="er-now ref">${esc(t('mfd.erRef', {e: base}))}</span>` : `<span class="er-now ref">${esc(t('mfd.erUnreported'))}</span>`;
   const trySide = s.trying ? `<i class="er-arrow" aria-hidden="true">→</i><span class="er-try">${esc(t('mfd.erTry', {e: trial}))}${bolted(s.trialFast)}</span>` : '';
   const head = `<div class="cmp-h"><b class="mfd-title">${esc(t('mfd.erTitle', {m: m.short}))}</b><span class="er-sw">${nowSide}${trySide}</span></div>`;
@@ -162,7 +164,7 @@ export function comparison(d, ui, args) {
   const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), vr = shareOfTop(m, cols.R);
   const dCost = signedPct(ratioOf(cols.T.cost, cols.C.cost)), dAbl = signedPct(ratioOf(cols.T.r[1], cols.C.r[1]));
   const change = x => `<b class="er-d" data-trying="${s.trying}">${s.trying && x ? `<i>${x.sign}</i>${x.n}<small>%</small>` : '<span class="er-none">—</span>'}</b>`;
-  const column = (k, name, x) => `<div class="er-c er-c-${k}"><div class="er-l"><span class="er-name">${esc(name)}</span>${change(x)}</div>${gaugeHtml(k, cur ? vc[k] : null, s.trying ? vt[k] : null, vr[k], s.trying, top)}</div>`;
+  const column = (k, name, x) => `<div class="er-c er-c-${k}"><div class="er-l"><span class="er-name">${esc(name)}</span>${change(x)}</div>${gaugeHtml(k, vc[k], s.trying ? vt[k] : null, vr[k], s.trying, top, !cur)}</div>`;
   const cards = `<div class="er-cols" data-trying="${s.trying}">${column('cost', t('mfd.erCost'), dCost)}${column('abl', t('mfd.erAbility'), dAbl)}</div>`;
   // one reading line: an effort's identity, its ability index and its cost per task. Every effort has one; the base one shows, the deck shows another while it is looked at
   const mode = !!tier && (s.trying ? s.trialFast : s.curFast);
@@ -185,7 +187,7 @@ export function comparison(d, ui, args) {
   const keyCls = l => `${l === base && cur ? 'cur' : ''} ${l === trial && s.trying ? 'try' : ''}`.trim();
   const keys = `<div class="cmp-lad">${levels.map(l => { const c = colOf(m, tier, l, mode); return `<button type="button" class="lad ${keyCls(l)} ${l === m.rec ? 'rec' : ''}" data-mfd="try:${esc(l)}" data-hover="${esc(l)}" data-hv="${esc(l)}" ${l === m.rec ? ` title="${esc(t('mfd.erTipRec', {e: l, m: m.short}))}"` : ''} aria-label="${esc(t('mfd.erKeyAria', {e: l, a: abilityText(c.r[1]), c: costText(c.cost)}))}">${l === m.rec ? '★' : ''}${esc(l)}</button>`; }).join('')}</div>`;
   // footer: which effort the session is on (a trial never changes it), and the website links; a missing ability score is said here
-  const status = !hasAbility ? t('mfd.noAbility') : !cur ? t(s.trying ? 'mfd.erUnreportedTry' : 'mfd.erUnreported') : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
+  const status = !hasAbility ? t('mfd.noAbility') : !cur ? t('mfd.erUnreportedTry') : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
   const href = modelUrl(m.publishedId ?? m.id), room = size.w - textW(status) * 1.2 - 14;
   const full = textW(words.compare + ' ↗') * 1.2 <= room, how = full && (textW(words.compare + ' ↗') + textW(words.how + ' ↗')) * 1.2 + 10 <= room;
   const links = `<span class="cmp-links">${full ? secondaryLink(href, words.compare) + (how ? secondaryLink(methodologyUrl('cost-basis'), words.how) : '')

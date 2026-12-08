@@ -131,9 +131,11 @@ function cardLabel(name) {
   return clip(short === 'Model' && name !== 'Model' ? shortLabel(name) : short);
 }
 // The effort line: "High ★Med"; current = ★ → "★Med"; "XHigh ★High" does not fit → the current effort alone.
+// b10-owner-166: current = ★ and "not reported" are told apart by a tag ("当前 ★Med" / "未报告 ★Med"); the tag is dropped when it does not fit.
 export function effortLine(cur, rec) {
-  if (!cur) return {cur: '', rec};
-  if (cur === rec) return {cur: '', rec};
+  const tag = (kind, key) => { const text = t('fad.' + key); return {cur: '', rec, kind, tag: fits(`${text} ★${rec}`) ? text : ''}; };
+  if (!cur) return tag('unrep', 'cardUnrepTag');
+  if (cur === rec) return tag('now', 'cardNowTag');
   return fits(`${cur} ★${rec}`) ? {cur, rec} : {cur, rec: ''};
 }
 // G3-145: the large slot is 52 px wide, so a small cost has a short form: "<$0.01" under a cent, two decimals under a dollar
@@ -196,12 +198,12 @@ export function card(c, f = {}) {
     lines.eff = {cur: '', rec: c.rec, note: ''};
     return lines;
   }
-  lines.eff = !c.cur && f.live ? {cur: '', rec: '', note: t('fad.cardUnreported')} : {...effortLine(c.cur, c.rec), note: ''};
+  lines.eff = {...effortLine(c.cur, c.rec), note: ''};
   return lines;
 }
 /** Every visible text line of a card, for the 9-character rule (★ counts as one character). */
 export function cardText(k) {
-  const eff = !k.eff ? '' : k.eff.note || [k.eff.cur, k.eff.rec ? '★' + k.eff.rec : ''].filter(Boolean).join(' ');
+  const eff = !k.eff ? '' : k.eff.note || [k.eff.tag, k.eff.cur, k.eff.rec ? '★' + k.eff.rec : ''].filter(Boolean).join(' ');
   return [k.name, k.big, k.use ? k.use.join(' ') : '', k.tryLine, k.nowLine, ...(k.eff && k.eff.rb ? k.eff.rb.rows : [eff])].filter(Boolean);
 }
 
@@ -230,7 +232,7 @@ export function lcdView(c) {
   // A 9-character name ("Terra 6.1") is set 1 px smaller and tighter so it never clips on the 52 px card.
   const name = `<b class="st-name ${[...c.label].length > 8 ? 'long' : ''}">${esc(c.label)}</b>${c.pinned ? `<i class="st-pin" role="img" aria-label="${esc(t('fad.pinnedAria'))}"></i>` : ''}`;
   const eff = !k.eff ? '' : k.eff.rb ? '' : k.eff.note ? `<span class="cd-eff cd-note">${esc(k.eff.note)}</span>`
-    : `<span class="cd-eff${k.eff.cur ? '' : ' cd-follows'}">${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
+    : `<span class="cd-eff${k.eff.cur || k.eff.kind === 'now' ? '' : ' cd-follows'}">${k.eff.tag ? `<span class="cd-tag ${k.eff.kind}">${esc(k.eff.tag)}</span>` : ''}${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
   if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + `<span class="cd-foot">${k.nowRec ? `<span class="cd-now">${esc(t('fad.cardVsRec'))} ${STAR_TEXT(k.nowRec)}</span>` : k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : ''}${k.eff && k.eff.rb ? readoutView(k.eff.rb) : ''}</span>` + eff;
   const bar = k.bar == null ? '' : `<i class="cd-bar" aria-hidden="true" style="--s:${(k.bar * 100).toFixed(1)}%;--v:${esc(c.segments[0] || '')}"></i>`;
   const use = k.use ? `<span class="cd-use"><b class="cd-tok">${esc(k.use[0])}</b>${k.use[1] ? ` <span class="cd-pct">${esc(k.use[1])}</span>` : ''}</span>` : '';

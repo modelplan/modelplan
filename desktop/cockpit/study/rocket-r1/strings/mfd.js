@@ -179,7 +179,7 @@ register('mfd', {
   erTry: ['lcd', '试算 {e}', 'Try {e}'],
   erRef: ['lcd', '参考 ★{e}', 'Ref ★{e}'], // an unreported current is compared with ★
   erUnreported: ['line', '档位未报告', 'Effort not reported'],
-  erUnreportedTry: ['text', '档位未报告 · 仅试算', 'Effort not reported · trial only'],
+  erUnreportedTry: ['text', '档位未报告 · 按推荐档位对比', 'Effort not reported · compared with ★'],
   erCost: ['lcd', '成本', 'Cost'],
   erAbility: ['lcd', '能力', 'Ability'],
   erOf: ['lcd', '占 {e}', 'of {e}'],
