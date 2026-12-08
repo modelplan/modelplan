@@ -210,3 +210,19 @@ func TestChildEnvExportsWhereTheSelectorsAgree(t *testing.T) {
 		}
 	}
 }
+
+// Entries only the app understands (abbreviated CIDR, ranges, wildcards, ports) make the inherited list unexportable.
+func TestChildEnvDeclinesAnInheritedBypassWithNonHostEntries(t *testing.T) {
+	child := fixture(t, "scutil-child.txt")
+	for _, no := range []string{"10.1/16", "10.0.0.0/8", "*.corp", "corp.*", "a.corp:8080", "[::1]:80", "::1", "a.corp,10.1/16"} {
+		in := []string{"PATH=/usr/bin", "NO_PROXY=" + no}
+		if got := resolver(nil, child).ChildEnv(in); strings.Join(got, "\n") != strings.Join(in, "\n") {
+			t.Fatalf("%s: export not declined: %v", no, got)
+		}
+	}
+	got := resolver(nil, child).ChildEnv([]string{"NO_PROXY=a.corp,.b.corp,c.example.org"})
+	routes := childRoutes(t, got, "https://a.corp/", "https://x.b.corp/", "https://api.example.net/")
+	if routes["https://a.corp/"] != "direct" || routes["https://x.b.corp/"] != "direct" || routes["https://api.example.net/"] != "proxy" {
+		t.Fatalf("routes: %v", routes)
+	}
+}

@@ -205,7 +205,7 @@ func (r *Resolver) ChildEnv(env []string) []string {
 	if noProxy == "" {
 		noProxy = lowerNo
 	}
-	if strings.ContainsFunc(noProxy, unicode.IsSpace) {
+	if strings.ContainsFunc(noProxy, unicode.IsSpace) || !plainBypass(noProxy) {
 		return env
 	}
 	s := r.system()
@@ -234,6 +234,20 @@ func (r *Resolver) ChildEnv(env []string) []string {
 		out = append(out, "no_proxy="+list) // curl reads the lower-case form first
 	}
 	return out
+}
+
+// plainBypass is true when every entry is a host name or a domain suffix (a leading dot allowed). CIDR blocks, IP
+// ranges, wildcards and ports are read by the app but not by every tool, so a list holding one is not exported.
+func plainBypass(list string) bool {
+	for _, e := range strings.Split(list, ",") {
+		e = strings.TrimPrefix(strings.TrimSpace(e), ".")
+		for _, c := range e {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // childExceptions spells the macOS exceptions the way every NO_PROXY reader understands: *.suffix becomes .suffix and
