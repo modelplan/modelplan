@@ -10,6 +10,8 @@ import {sampleWithDetails} from '../fixture.mjs';
 import {fleetOf,frontierFleetOf,chartFleetOf} from '../../../cockpit/.tmp/compiled/src/hud-fleet.js';
 import {usageRows,tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {faderModel,marksView,stripAria} from '../../../cockpit/study/rocket-r1/fader-view.js';
+import {frontierSvg} from '../../../cockpit/study/rocket-r1/mfd-pages/frontier.js';
+import {comparison} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
 import {setLanguage,t} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/host.js';
@@ -91,4 +93,32 @@ test('D640 an observed current effort still wins; a model with no scored effort 
  assert.equal(chan(fd({current:'Med'})).base,'Med');
  const none=chan(fd({top:undefined,e:[['Low',null,null,null]]}));
  assert.equal(none.noLever,true);assert.equal(none.card.big,t('fad.cardUnscored'));
+});
+
+// Round 3 (COORD-RULING 1610): ghglm-1610-2 and -7.
+// Invariant (-2): the ability-cost chart draws a gold ★ only at a model's published recommended effort, and plots the same row the list shows (highest ability).
+test('ghglm-1610-2 the chart draws no ★ for a model without a recommended effort and plots its highest-ability row',()=>{
+ const star={id:'a',name:'Alpha',short:'Alpha',rec:'Med',e:[['Low',30,.1,10],['Med',40,.2,10],['High',44,.5,10]]};
+ const bare={id:'b',name:'Beta',short:'Beta',rec:'',e:[['Low',20,.1,10],['High',33,.9,10],['Med',28,.4,10]]};
+ const svg=frontierSvg([star,bare],{w:260,h:180});
+ assert.equal((svg.match(/class="fc-star/g)||[]).length,1,'only the starred model has a ★');
+ const alone=frontierSvg([bare],{w:260,h:180});
+ assert.ok(!/fc-star/.test(alone),'no ★ for rec:""');assert.match(alone,/class="fc-pt/);
+ const pt=/class="fc-pt[^"]*" cx="([\d.]+)" cy="([\d.]+)"/.exec(alone);
+ const top=frontierSvg([{...bare,e:[['High',33,.9,10]]}],{w:260,h:180}),topPt=/class="fc-pt[^"]*" cx="([\d.]+)" cy="([\d.]+)"/.exec(top);
+ assert.ok(pt&&topPt,'a plain point is drawn');assert.deepEqual(pt.slice(1),topPt.slice(1),'the point sits on the High row, not the last published row');
+});
+// Invariant (-7): the effort page never throws for a model with no ★, and never draws a ★ for it; its base is the top effort (D640).
+test('ghglm-1610-7 the effort page opens for a model without a ★, based on its highest effort, with no ★ marks',()=>{
+ const m={id:'b',name:'Beta',short:'Beta',rec:'',pool:null,e:[['Low',20,.1,10],['Med',28,.4,10],['High',33,.9,10]]};
+ const view={models:[m],speedTiers:{},sessionRanking:[],accounts:[],now:0},ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
+ setLanguage('en');
+ const none=comparison(view,ui,{modelId:'b',current:null});
+ assert.match(none,/High/);assert.ok(!/★/.test(none),'no ★ in the markup');assert.ok(!/eg-rec|class="lad [^"]*\brec\b/.test(none));
+ const tried=comparison(view,ui,{modelId:'b',current:'Med',trial:'Low'});
+ assert.ok(!/★/.test(tried));assert.match(tried,/data-trying="true"/);
+ const fromTop=comparison(view,ui,{modelId:'b',current:null,trial:'Low'});
+ assert.match(fromTop,/data-trying="true"/,'the trial is measured against the top effort');
+ const bad={...m,e:[['Low',null,null,null]]};
+ assert.doesNotThrow(()=>comparison({...view,models:[bad]},ui,{modelId:'b',current:null}));
 });

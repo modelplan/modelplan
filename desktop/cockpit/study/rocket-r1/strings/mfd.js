@@ -186,6 +186,8 @@ register('mfd', {
   erReadTry: ['lcd', '试算 {e}', 'Try {e}'],
   erReadNow: ['lcd', '当前 {e}', 'Now {e}'],
   erReadRec: ['line', '推荐 ★{e}', 'Recommended ★{e}'],
+  // D640: no ★ recommendation; the base effort is named with no star and no best/value title.
+  erReadTop: ['line', '{e}', '{e}'],
   erReadView: ['lcd', '查看 {e}', 'View {e}'],
   erPerTask: ['lcd', '/任务', '/task'],
   erKeep: ['line', '试算 · 会话仍用 {e}', 'Trial · session on {e}'],

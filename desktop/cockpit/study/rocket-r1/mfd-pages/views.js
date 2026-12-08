@@ -19,12 +19,14 @@ const POOL_TOOL = {codex: 'Codex', claude: 'Claude Code'};
 // The bottom key row is the view's own (compareKeys): ‹ 返回 <page>, ⚡ 快速 关 | 开.
 
 // One reading of the comparison for the card, its keys and its clicks, so the three always agree.
+// D640: with no ★ and no reported effort the page rests on the highest-ability effort that has a cost (the lever's default), never on ''.
+const bestOf = m => m.e.reduce((b, r) => numeric(r[1]) && numeric(r[2]) && (!b || r[1] > b[1] || (r[1] === b[1] && r[2] < b[2])) ? r : b, null)?.[0] ?? '';
 export function cmpState(d, ui, args) {
   const m = modelOf(d, args.modelId);
   if (!m) return null;
   const now = currentOf(d, {...ui, scope: null}, m.id), tool = now?.tool || POOL_TOOL[m.pool];
   const reported = args.current !== undefined ? args.current : now?.effort ?? null;
-  const cur = rowOf(m, reported) ? reported : null, base = cur || m.rec;
+  const cur = rowOf(m, reported) ? reported : null, base = cur || m.rec || bestOf(m);
   const tier = d.speedTiers[`${tool}|${m.id}`] || d.speedTiers[`${tool}|${m.pool}`] || null, curFast = !!tier && !!(args.currentFast ?? now?.fast ?? false);
   const trialFast = !!tier && !!(args.fast ?? curFast), trial = args.trial && rowOf(m, args.trial) ? args.trial : base;
   // G3-87: a trial only when the tried configuration differs from the real one (current, or ★ when unreported).
@@ -149,7 +151,8 @@ export function comparison(d, ui, args) {
   const s = cmpState(d, ui, args);
   if (!s) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
   const {m, cur, base, tier, trial} = s;
-  const cols = {C: colOf(m, tier, base, s.curFast), T: colOf(m, tier, trial, s.trialFast), R: colOf(m, tier, m.rec, false)};
+  if (!rowOf(m, base)) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
+  const cols = {C: colOf(m, tier, base, s.curFast), T: colOf(m, tier, trial, s.trialFast), R: rowOf(m, m.rec) ? colOf(m, tier, m.rec, false) : null};
   const words = websiteWords(ui.lang), size = fill(ui, 'cmp', {w: 300, h: 60}), levels = m.e.map(r => r[0]), top = topRow(m)?.[0] ?? 'Max';
   const hasAbility = numeric(topRow(m)?.[1]) && topRow(m)[1] > 0;
   const bolted = f => f ? `<i class="er-bolt" aria-hidden="true">${bolt()}</i>` : '';
@@ -159,7 +162,7 @@ export function comparison(d, ui, args) {
   const trySide = s.trying ? `<i class="er-arrow" aria-hidden="true">→</i><span class="er-try">${esc(t('mfd.erTry', {e: trial}))}${bolted(s.trialFast)}</span>` : '';
   const head = `<div class="cmp-h"><b class="mfd-title">${esc(t('mfd.erTitle', {m: m.short}))}</b><span class="er-sw">${nowSide}${trySide}</span></div>`;
   // the two changes (raw values, rounded once at the end) and the gauges (shares of the top effort at standard speed)
-  const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), vr = shareOfTop(m, cols.R);
+  const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), vr = cols.R ? shareOfTop(m, cols.R) : {};
   const dCost = signedPct(ratioOf(cols.T.cost, cols.C.cost)), dAbl = signedPct(ratioOf(cols.T.r[1], cols.C.r[1]));
   const change = x => `<b class="er-d" data-trying="${s.trying}">${s.trying && x ? `<i>${x.sign}</i>${x.n}<small>%</small>` : '<span class="er-none">—</span>'}</b>`;
   const column = (k, name, x) => `<div class="er-c er-c-${k}"><div class="er-l"><span class="er-name">${esc(name)}</span>${change(x)}</div>${gaugeHtml(k, cur ? vc[k] : null, s.trying ? vt[k] : null, vr[k], s.trying, top)}</div>`;
@@ -167,7 +170,7 @@ export function comparison(d, ui, args) {
   // one reading line: an effort's identity, its ability index and its cost per task. Every effort has one; the base one shows, the deck shows another while it is looked at
   const mode = !!tier && (s.trying ? s.trialFast : s.curFast);
   const baseEffort = s.trying ? trial : base;
-  const idOf = l => l === baseEffort ? (s.trying ? t('mfd.erReadTry', {e: l}) : cur ? t('mfd.erReadNow', {e: l}) : t('mfd.erReadRec', {e: l})) : t('mfd.erReadView', {e: (l === m.rec ? '★' : '') + l});
+  const idOf = l => l === baseEffort ? (s.trying ? t('mfd.erReadTry', {e: l}) : cur ? t('mfd.erReadNow', {e: l}) : t(m.rec ? 'mfd.erReadRec' : 'mfd.erReadTop', {e: l})) : t('mfd.erReadView', {e: (l === m.rec ? '★' : '') + l});
   const read = l => { const c = colOf(m, tier, l, mode), a = abilityText(c.r[1]), p = costText(c.cost);
     return `<span class="er-r${l === baseEffort ? ' base' : ''}${l === baseEffort && s.trying ? ' try' : ''}" data-hv="${esc(l)}" data-effort="${esc(l)}"><b class="er-id">${esc(idOf(l))}</b><span class="er-vals"><span class="er-k">${GLYPH.ability}<i>${esc(t('mfd.erAbility'))}</i><b class="er-a">${a}</b></span><span class="er-k">${GLYPH.cost}<b class="er-p">${p}</b><i>${esc(t('mfd.erPerTask'))}</i></span>${bolted(mode)}</span></span>`; };
   const readLine = `<div class="er-line" data-mode="${mode ? 'fast' : 'standard'}">${levels.map(read).join('')}</div>`;

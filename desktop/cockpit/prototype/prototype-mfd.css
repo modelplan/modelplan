@@ -158,7 +158,7 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd .fc-lead{stroke:color-mix(in srgb,var(--lcd-ink) 35%,transparent);stroke-width:.7}
 .dk-mfd .fc-m.old{stroke-dasharray:2 2}
 .dk-mfd .fc-front{fill:none;stroke:var(--gold);stroke-width:1.8;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--gold) 40%,transparent))}
-.dk-mfd .fc-star{fill:var(--gold)}.dk-mfd .fc-star.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}
+.dk-mfd .fc-pt{fill:var(--gold);pointer-events:none}.dk-mfd .fc-pt.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}.dk-mfd .fc-star{fill:var(--gold)}.dk-mfd .fc-star.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}
 .dk-mfd .fc-cur{fill:var(--lcd-ink);stroke:var(--slot-deep);stroke-width:1}
 .dk-mfd .fc-try{fill:none;stroke:var(--blue);stroke-width:1.4}
 .dk-mfd .fc-l{font:10px var(--f-lcd);fill:color-mix(in srgb,var(--lcd-ink) 80%,transparent);paint-order:stroke;stroke:#05080f;stroke-width:3px;stroke-linejoin:round}.dk-mfd .fc-l.dim{fill:var(--lcd-muted)}.dk-mfd .fc-l.sel{font-weight:500;fill:var(--lcd-ink)}.dk-mfd .fc-l.old{font-style:italic}
