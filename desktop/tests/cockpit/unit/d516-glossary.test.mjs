@@ -38,6 +38,7 @@ const BANNED=[
 // Known open items (term kept on purpose, with the reason).
 const OPEN=new Set([
  'mfd.pSub:en', // the "Plans" key legend is a V1-FINAL 14 width decision; the glossary says Subscription
+ 'host.alUnconfirmed:zh','host.alUnconfirmed:en', // owner D624 (2026-12-08) set this exact wording for an unconfirmed kept reading
 ]);
 test('D516 glossary: no registered cockpit string uses a banned variant',()=>{
  const hits=[];

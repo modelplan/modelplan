@@ -867,3 +867,15 @@ func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
 		t.Fatalf("copies left behind: %v", left)
 	}
 }
+
+func d529SwitchStoreKey(t *testing.T, key string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE credential SET value = '{"type":"key","key":"` + key + `"}' WHERE integration_id = 'opencode-go'`); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -42,6 +42,8 @@ type codexOAuthServer struct {
 	body        []byte
 	resetStatus int
 	resetBody   []byte
+	onUsage     func() // runs while a wham/usage request is in flight
+	onReset     func() // runs while a reset-credits request is in flight
 }
 
 func (s *codexOAuthServer) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.requests) }
@@ -81,11 +83,18 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv.mu.Lock()
 		srv.requests = append(srv.requests, r.Clone(context.Background()))
+		hook, resetHook := srv.onUsage, srv.onReset
 		status, b := srv.status, srv.body
 		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
 			status, b = srv.resetStatus, srv.resetBody
 		}
 		srv.mu.Unlock()
+		if hook != nil && r.URL.Path == "/backend-api/wham/usage" {
+			hook()
+		}
+		if resetHook != nil && r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+			resetHook()
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write(b)
 	}))
@@ -204,8 +213,8 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 		rc.Header.Get("OpenAI-Beta") != "codex-1" || rc.Header.Get("Originator") != "Codex Desktop" || rc.Header.Get("ChatGPT-Account-Id") != "acct-canary-id" {
 		t.Fatalf("reset request = %s %v", rc.URL, rc.Header)
 	}
-	// The runtime is asked for the model list only: no rate-limit read, no account read.
-	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
+	// Sol r2 / owner D624: the saved-sign-in route starts no runtime at all, not even for a model list.
+	if b, _ := os.ReadFile(calls); len(b) != 0 {
 		t.Fatalf("runtime calls = %q", b)
 	}
 	s := loadAccount(cache)
@@ -225,36 +234,26 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 	if s.Credits == nil || s.Credits.Count != 2 || len(s.Credits.Expiries) != 2 || !s.Credits.IdentityObserved || len(s.Credits.Items) != 2 {
 		t.Fatalf("reset cards = %+v", s.Credits)
 	}
-	if got := strings.Join(s.ReportedModels, ","); got != "native-a,native-b,native-c" || s.ModelsAt == nil {
-		t.Fatalf("models = %q %v", got, s.ModelsAt)
+	if len(s.ReportedModels) != 0 || s.ModelsAt != nil || s.ModelsTriedAt != nil {
+		t.Fatalf("models = %q %v", s.ReportedModels, s.ModelsAt)
 	}
 	if len(s.SubscriptionRef) != 16 {
 		t.Fatalf("subscription = %q", s.SubscriptionRef)
 	}
 	rep := Report{}
 	applyAccount(&rep, cache, acctNow)
-	if a := rep.Accounts[0]; a.ResetCards == nil || a.ResetCards.Count == nil || *a.ResetCards.Count != 2 || strings.Join(a.ReportedModels, ",") != "native-a,native-b,native-c" {
+	if a := rep.Accounts[0]; a.ResetCards == nil || a.ResetCards.Count == nil || *a.ResetCards.Count != 2 || len(a.ReportedModels) != 0 {
 		t.Fatalf("account = %+v", a)
 	}
 	codexNoTokenLeak(t, cache, err)
 
-	// Within codexModelsEvery the runtime is not started again; the list carries over.
+	// A later refresh does not start the runtime either.
 	_ = os.Remove(calls)
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(10*time.Minute)); err != nil {
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(7*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(calls); len(b) != 0 {
-		t.Fatalf("runtime asked again within the interval: %q", b)
-	}
-	if s := loadAccount(cache); s.Route != "oauth" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
-		t.Fatalf("models not carried: %+v", s)
-	}
-	// After it, the list is asked once more.
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(codexModelsEvery+20*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
-		t.Fatalf("runtime calls after the interval = %q", b)
+		t.Fatalf("runtime started: %q", b)
 	}
 	codexNoTokenLeak(t, cache)
 }
@@ -564,39 +563,6 @@ func TestCodexOAuthOutOfRangeCardExpiryKeepsTheReading(t *testing.T) {
 	}
 }
 
-// macrev2-1493-3: a usage failure that outlives the retained reading does not erase a model list
-// read within codexModelsKeep; the list still expires at seven days.
-func TestCodexOAuthModelsSurviveAFailedRead(t *testing.T) {
-	home, srv, bin, _ := codexOAuthFixture(t)
-	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(30*24*time.Hour)))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(loadAccount(cache).ReportedModels, ","); got != "native-a,native-b,native-c" {
-		t.Fatalf("models = %q", got)
-	}
-	broken := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(7*time.Hour))
-	srv.status = 200
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(8*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Status != "ok" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
-		t.Fatalf("models lost after a failed read: %+v", s.ReportedModels)
-	}
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(codexModelsKeep+time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Status != "ok" || len(s.ReportedModels) != 0 {
-		t.Fatalf("models kept past seven days: %+v", s.ReportedModels)
-	}
-}
-
 // macrev2-1493-4: a custom provider keeps to the runtime even when it declares
 // requires_openai_auth (CodexBar CodexCLIBackendConfiguration: only openai/chatgpt are ChatGPT).
 func TestCodexOAuthCustomProviderWithOpenAIAuthKeepsToTheRuntime(t *testing.T) {
@@ -691,4 +657,23 @@ func TestCodexSavedLoginRevokeAndForgetWithdrawTheReading(t *testing.T) {
 			}
 		})
 	}
+}
+
+// codexSignedInAs is codexSignedIn for another account: the id token's e-mail claim (the subscription
+// identity) and the account id differ.
+func codexSignedInAs(t *testing.T, exp time.Time, email string) map[string]any {
+	t.Helper()
+	auth := codexSignedIn(t, exp)
+	tokens := auth["tokens"].(map[string]any)
+	tokens["id_token"] = codexTestJWT(t, map[string]any{"email": email})
+	tokens["account_id"] = "acct-" + email
+	return auth
+}
+
+// codexSignedInAsAccount is codexSignedInAs with its own provider account id (the e-mail may be shared).
+func codexSignedInAsAccount(t *testing.T, exp time.Time, email, account string) map[string]any {
+	t.Helper()
+	auth := codexSignedInAs(t, exp, email)
+	auth["tokens"].(map[string]any)["account_id"] = account
+	return auth
 }

@@ -208,6 +208,7 @@ public struct RowsAccount: Codable, Sendable {
     public let `observedAt`: WireTimestamp?
     public let `freshUntil`: WireTimestamp?
     public let `lastFailure`: RowsFailure?
+    public let `accountUnconfirmed`: Bool?
     public let `windows`: [RowsWindow]
     private enum CodingKeys: String, CodingKey {
         case `today`
@@ -224,9 +225,10 @@ public struct RowsAccount: Codable, Sendable {
         case `observedAt`
         case `freshUntil`
         case `lastFailure`
+        case `accountUnconfirmed`
         case `windows`
     }
-    public init(`today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow]) throws {
+    public init(`today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `accountUnconfirmed`: Bool? = nil, `windows`: [RowsWindow]) throws {
         self.`today` = `today`
         self.`activity` = `activity`
         self.`resetCards` = `resetCards`
@@ -241,6 +243,7 @@ public struct RowsAccount: Codable, Sendable {
         self.`observedAt` = `observedAt`
         self.`freshUntil` = `freshUntil`
         self.`lastFailure` = `lastFailure`
+        self.`accountUnconfirmed` = `accountUnconfirmed`
         self.`windows` = `windows`
         try validate()
     }
@@ -262,6 +265,8 @@ public struct RowsAccount: Codable, Sendable {
         self.`observedAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`observedAt`)
         self.`freshUntil` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`freshUntil`)
         self.`lastFailure` = try? c.decodeIfPresent(RowsFailure.self, forKey: .`lastFailure`)
+        if c.contains(.`accountUnconfirmed`), try c.decodeNil(forKey: .`accountUnconfirmed`) { throw WireDecodeError.invalidIdentity }
+        self.`accountUnconfirmed` = try? c.decodeIfPresent(Bool.self, forKey: .`accountUnconfirmed`)
         self.`windows` = try c.decode([RowsWindow].self, forKey: .`windows`)
         try validate()
     }
@@ -282,6 +287,7 @@ public struct RowsAccount: Codable, Sendable {
         try c.encode(`observedAt`, forKey: .`observedAt`)
         try c.encode(`freshUntil`, forKey: .`freshUntil`)
         try c.encode(`lastFailure`, forKey: .`lastFailure`)
+        try c.encodeIfPresent(`accountUnconfirmed`, forKey: .`accountUnconfirmed`)
         try c.encode(`windows`, forKey: .`windows`)
     }
     private func validate() throws {

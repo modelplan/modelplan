@@ -384,15 +384,19 @@ type codexbarEntry struct {
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
 	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
 	ReadingGeneration string `json:"readingGeneration,omitempty"`
-	ErrorCode         string `json:"errorCode,omitempty"`
-	CursorState       string `json:"cursorState,omitempty"`
-	Region            string `json:"region,omitempty"`
-	KeyEnv            string `json:"keyEnv,omitempty"`
-	Provider          string `json:"provider"`
-	Source            string `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
-	Status            string `json:"status"`           // ok | estimated | error
-	Error             string `json:"error,omitempty"`
-	Plan              string `json:"plan,omitempty"`
+	// StoreNonce, StoreProof (AUD-02, design I7): a store-route OpenCode Go reading's proof of the key it was
+	// taken with, in both identity modes: a digest of the key under a fresh per-reading nonce, never a reference.
+	StoreNonce  string `json:"storeNonce,omitempty"`
+	StoreProof  string `json:"storeProof,omitempty"`
+	ErrorCode   string `json:"errorCode,omitempty"`
+	CursorState string `json:"cursorState,omitempty"`
+	Region      string `json:"region,omitempty"`
+	KeyEnv      string `json:"keyEnv,omitempty"`
+	Provider    string `json:"provider"`
+	Source      string `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
+	Status      string `json:"status"`           // ok | estimated | error
+	Error       string `json:"error,omitempty"`
+	Plan        string `json:"plan,omitempty"`
 	// DetectedKeyRef (D90, owner 2026-11-14): the local reference (identity.go) of the GLM key detected on
 	// this Mac at this reading, "" when none. Compared with the entered key's reference; never a key.
 	DetectedKeyRef string `json:"detectedKeyRef,omitempty"`

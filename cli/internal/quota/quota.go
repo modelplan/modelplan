@@ -234,9 +234,11 @@ type Account struct {
 	Stale          bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
-	Harness  *Harness `json:"harness,omitempty"`
-	Windows  []Window `json:"windows"`
-	Cards    []Card   `json:"cards,omitempty"`
+	// unconfirmed (owner D624): the retained reading's account could not be confirmed.
+	unconfirmed bool
+	Harness     *Harness `json:"harness,omitempty"`
+	Windows     []Window `json:"windows"`
+	Cards       []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on

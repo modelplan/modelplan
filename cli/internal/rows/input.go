@@ -131,8 +131,10 @@ type AccountInput struct {
 	PlanID          string
 	Beta            bool
 	Estimated       bool
-	Credits         *CreditsInput
-	Windows         []WindowInput
+	// AccountUnconfirmed (owner D624): a retained reading whose account could not be confirmed.
+	AccountUnconfirmed bool
+	Credits            *CreditsInput
+	Windows            []WindowInput
 }
 
 type CreditsInput struct {

@@ -100,6 +100,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 					a.Windows = []Window{}
 					a.FreshUntil = nil
 				}
+				a.AccountUnconfirmed = raw.AccountUnconfirmed && a.ValueState == ValueStateRetained
 			} else {
 				// Old subscription identity and values cannot follow a changed login/grant.
 				a.SubscriptionRef = nil

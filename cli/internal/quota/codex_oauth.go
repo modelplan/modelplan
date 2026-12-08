@@ -75,27 +75,16 @@ type codexSignIn struct {
 	access, account, email string
 }
 
-// loadCodexSignIn reads <home>/auth.json read-only: tokens.access_token and refresh_token (both
-// required, as CodexBar tokenCredentials), the account id (tokens.account_id, else the JWT claim),
-// the e-mail claim for the subscription identity, and whether the token needs a refresh.
-func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
-	if home == "" || !filepath.IsAbs(home) {
-		return nil, codexHandOff{"missing"}
-	}
-	b, status := readBounded(filepath.Join(home, "auth.json"), codexAuthMaxBytes)
-	switch status {
-	case "":
-	case "missing":
-		return nil, codexHandOff{"missing"}
-	default:
-		return nil, codexHandOff{"unreadable"}
-	}
+// parseCodexSignIn decodes the bytes of auth.json (read only by codexOpenSignIn, codex_signin.go):
+// tokens.access_token and refresh_token (both required, as CodexBar tokenCredentials), the account id
+// (tokens.account_id, else the JWT claim), the e-mail claim, and whether the token needs a refresh.
+func parseCodexSignIn(b []byte, now time.Time) (in *codexSignIn, expired bool, err error) {
 	var f struct {
 		Tokens      map[string]any `json:"tokens"`
 		LastRefresh any            `json:"last_refresh"`
 	}
 	if json.Unmarshal(b, &f) != nil {
-		return nil, codexHandOff{"unreadable"}
+		return nil, false, codexHandOff{"unreadable"}
 	}
 	str := func(snake, camel string) string {
 		for _, k := range []string{snake, camel} {
@@ -107,18 +96,15 @@ func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
 	}
 	access, refresh := str("access_token", "accessToken"), str("refresh_token", "refreshToken")
 	if access == "" || refresh == "" {
-		return nil, codexHandOff{"no_tokens"} // an API-key-only auth.json included
+		return nil, false, codexHandOff{"no_tokens"} // an API-key-only auth.json included
 	}
 	idToken := str("id_token", "idToken")
-	in := &codexSignIn{access: access, account: str("account_id", "accountId")}
+	in = &codexSignIn{access: access, account: str("account_id", "accountId")}
 	if in.account == "" {
 		in.account = codexAccountFromJWT(idToken, access)
 	}
 	in.email = codexEmailFromJWT(idToken)
-	if codexNeedsRefresh(access, f.LastRefresh, now) {
-		return nil, codexHandOff{"expired"}
-	}
-	return in, nil
+	return in, codexNeedsRefresh(access, f.LastRefresh, now), nil
 }
 
 // codexNeedsRefresh (CodexBar needsRefresh): with an exp claim, within codexRefreshWindow of it;
@@ -259,19 +245,23 @@ func codexDefaultBase(home string) bool {
 	return base == "" || base == "https://chatgpt.com" || base == "https://chatgpt.com/backend-api"
 }
 
-// codexOAuthRead asks wham/usage with the saved sign-in. A codexHandOff error sends the read to the
-// app-server; any other error is the read's outcome (a fixed code), as CodexBar shouldFallback.
-func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlResponse, error) {
+// codexSavedLoginHandOff decides, from config.toml alone (no credential), whether the saved sign-in may
+// be used at all: a custom model provider or another chatgpt_base_url hands the read to the runtime
+// before auth.json is opened (macrevb-1587-6).
+func codexSavedLoginHandOff(home string) error {
 	if codexActiveCustomProvider(home) {
-		return nil, codexHandOff{"custom_provider"}
+		return codexHandOff{"custom_provider"}
 	}
 	if !codexDefaultBase(home) {
-		return nil, codexHandOff{"base_url"}
+		return codexHandOff{"base_url"}
 	}
-	in, err := loadCodexSignIn(home, now)
-	if err != nil {
-		return nil, err
-	}
+	return nil
+}
+
+// codexOAuthReadWith asks wham/usage with a sign-in codexOpenSignIn has read. A codexHandOff error sends
+// the read to the app-server; any other error is the read's outcome (a fixed code), as CodexBar
+// shouldFallback.
+func codexOAuthReadWith(ctx context.Context, in *codexSignIn, now time.Time) (*rlResponse, error) {
 	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient) // one guard for both stages
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {

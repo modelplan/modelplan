@@ -14,6 +14,9 @@
             }
           ]
         },
+        "accountUnconfirmed": {
+          "type": "boolean"
+        },
         "activity": {
           "items": {
             "$ref": "#/$defs/AccountActivity"

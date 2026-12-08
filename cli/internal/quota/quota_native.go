@@ -487,6 +487,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope) {
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
+				e.StoreNonce, e.StoreProof = old.StoreNonce, old.StoreProof
 			}
 		}
 		if e.Status == "ok" {
@@ -524,6 +525,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
+		}
+		if e.Status == "ok" && key != "" && stampScope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+			e.StoreNonce, e.StoreProof = storeProof(key) // AUD-02: the key's per-reading proof, in both identity modes
 		}
 		if e.Error != "" {
 			e.Error = clean(e.Error, home)
@@ -925,6 +929,9 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
+	if ok && (e.Status == "ok" || len(e.Windows) != 0) && openCodeGoStoreReading(e) && !openCodeGoStoreBound(p, e) {
+		return codexbarEntry{}, false // AUD-02: not the store's key now, or not provably: withdrawn
+	}
 	return e, ok
 }
 
@@ -933,7 +940,8 @@ const readingLostReason = "reading lost: read before under the same consent, not
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
-	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false) &&
+		(!openCodeGoStoreReading(e) || openCodeGoStoreBound(p, e))
 }
 
 // legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the
@@ -1001,6 +1009,10 @@ func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, s
 	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
+	}
+	if scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore || openCodeGoStoreReading(old) {
+		// AUD-02: a store reading survives only a failure of the same key, proven by its own proof.
+		return scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && openCodeGoStoreReading(old) && storeProofMatches(old.StoreNonce, old.StoreProof, key)
 	}
 	if key != "" {
 		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeKeyBasis(x, scope), key) == old.SubscriptionRef
