@@ -87,7 +87,7 @@ if (official) {
   css+='\n'+await readFile(resolve(assets,'cockpit/cockpit.css'),'utf8');
   const strip=resolve(assets,'cockpit/strip'),stripCss=await readFile(resolve(strip,'strip.css'));
   if(createHash('sha256').update(stripCss).digest('hex')!=='b369d93fa369a81470688c91583868a308a62f3762cdfead2694377a1f5e3b02')throw Error('Unapproved cockpit strip stylesheet');
-  const stripFiles=['close-hover@3x.png','close-normal@3x.png','close-pressed@3x.png','detach-hover@3x.png','detach-normal@3x.png','detach-pressed@3x.png','detach.svg','gear-hover@3x.png','gear-normal@3x.png','gear-pressed@3x.png','lamp-amber-body@3x.png','lamp-amber-glow@3x.png','lamp-amber-pressed-body@3x.png','lamp-amber-pressed-glow@3x.png','lamp-off-body@3x.png','lamp-off-glow@3x.png','lamp-off-pressed-body@3x.png','lamp-off-pressed-glow@3x.png','lamp-red-body@3x.png','lamp-red-glow@3x.png','lamp-red-pressed-body@3x.png','lamp-red-pressed-glow@3x.png','put-back.svg','shutter-material@3x.png','slider-track@3x.png','strip-panel@3x.png','thumb-closed@3x.png','thumb-open@3x.png','wordmark@3x.png','porthole-switch-open@3x.png','porthole-switch-closed@3x.png','date-key-normal@3x.png','date-key-selected@3x.png'];
+  const stripFiles=['close-hover@3x.png','close-normal@3x.png','close-pressed@3x.png','detach-hover@3x.png','detach-normal@3x.png','detach-pressed@3x.png','detach.svg','gear-hover@3x.png','gear-normal@3x.png','gear-pressed@3x.png','lamp-amber-body@3x.png','lamp-amber-glow@3x.png','lamp-amber-pressed-body@3x.png','lamp-amber-pressed-glow@3x.png','lamp-off-body@3x.png','lamp-off-glow@3x.png','lamp-off-pressed-body@3x.png','lamp-off-pressed-glow@3x.png','lamp-red-body@3x.png','lamp-red-glow@3x.png','lamp-red-pressed-body@3x.png','lamp-red-pressed-glow@3x.png','put-back.svg','shutter-material@3x.png','slider-track@3x.png','strip-panel@3x.png','thumb-closed@3x.png','thumb-open@3x.png','wordmark@3x.png','porthole-switch-open@3x.png','porthole-switch-open-grey@3x.png','porthole-switch-closed@3x.png','date-key-normal@3x.png','date-key-selected@3x.png'];
   const policy=JSON.parse(await readFile(resolve(repo,'source-policy.json'),'utf8'));
   await mkdir(resolve(output,'assets'),{recursive:true});
   for(const name of stripFiles){
@@ -129,7 +129,11 @@ if (official) {
   // Hull shape (owner build 13): the study's alpha masks for the narrow upper wall, the taper and the wide lower wall.
   for(const v of [890,'closed'])for(const d of ['1x','2x'])hullFiles.push(`upper-walls-${v}-${d}.png`,`upper-skin-${v}-${d}.png`);
   for(const d of ['1x','2x'])hullFiles.push(`taper-890-${d}.png`,`lower-stage-890-${d}.png`);
-  await mkdir(resolve(output,'assets/hull'),{recursive:true});
+  // D604: the original side-frame grey colourway (Settings > Appearance); hull/skin.css switches to these on html[data-skin="grey"].
+  // cap-closed and the 1x canopy raster stay in the source folder unshipped, exactly like graphite's.
+  for(const d of ['1x','2x'])hullFiles.push(`grey/aft-890-${d}.png`,`grey/aft-closed-${d}.png`,`grey/lower-skin-890-${d}.png`,`grey/title-edge-${d}.png`);
+  hullFiles.push('grey/cap-slab.svg','grey/canopy-890-2x.png');
+  await mkdir(resolve(output,'assets/hull/grey'),{recursive:true});
   for(const name of hullFiles){
     const bytes=await readFile(resolve(hull,'assets',name)),expected=policy.reservedVisuals.binaries['desktop/official-visuals/cockpit/hull/assets/'+name];
     if(!expected||createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Unapproved cockpit hull resource: '+name);
