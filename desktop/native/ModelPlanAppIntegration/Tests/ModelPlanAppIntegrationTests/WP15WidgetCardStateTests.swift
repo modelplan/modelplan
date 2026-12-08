@@ -360,4 +360,26 @@ actor WP15Engine: EngineClient {
         XCTAssertTrue(reserve.detail.contains("expired"), reserve.detail)
         XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")
     }
+
+    /// AUD-10 (headless, production mapping): wire peaks with the producer's status go through the provider's peak mapping into
+    /// the card's 接下来 rows; a tentative peak is worded "tentative" now and ahead, a confirmed one is not.
+    func testAUD10WirePeakStatusReachesTheCardRows() throws {
+        func peak(_ status: String) throws -> WireCockpitPeak {
+            let json = #"{"rowId":"codex","startsAt":"2026-11-26T22:00:00Z","endsAt":"2026-11-27T02:00:00Z","status":"\#(status)"}"#
+            return try WireDecoder.decode(WireCockpitPeak.self, from: Data(json.utf8))
+        }
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let iso = ISO8601DateFormatter()
+        func rows(_ status: String, now: String, english: Bool) throws -> [String] {
+            var input = DockInstrumentInput(id: "member", name: "Codex", windows: [])
+            input.dataState = .fresh
+            var row = DockContentRow(input: input, reason: "", nextStep: "")
+            row.peaks = EngineDockPeaks.windows([try peak(status)]); row.hasPeakRules = true
+            return row.cardNextRows(at: iso.date(from: now)!, english: english, calendar: utc).map(\.value)
+        }
+        XCTAssertEqual(try rows("tentative", now: "2026-11-26T20:00:00Z", english: true), ["Next · Off-peak", "22:00 Peak starts (tentative) · lasts 4h"])
+        XCTAssertEqual(try rows("tentative", now: "2026-11-26T23:00:00Z", english: false).first, "接下来 · 高峰中（暂定） · 02:00 结束")
+        XCTAssertEqual(try rows("confirmed", now: "2026-11-26T20:00:00Z", english: true), ["Next · Off-peak", "22:00 Peak starts · lasts 4h"])
+        XCTAssertEqual(try rows("confirmed", now: "2026-11-26T23:00:00Z", english: true).first, "Next · In peak · ends 02:00")
+    }
 }

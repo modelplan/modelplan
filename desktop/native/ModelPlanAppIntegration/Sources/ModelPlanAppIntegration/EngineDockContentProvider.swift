@@ -51,6 +51,19 @@ public struct EngineContentAndDeadline: Sendable {
     public var retainedWindows: [EngineRetainedWindow] = []
 }
 
+/// AUD-10: the producer's published peaks as the card's windows. A peak whose status is not "confirmed" (unverified plan
+/// applicability or extra conditions) is tentative, the cockpit calendar's rule, so the card never presents it as definite.
+enum EngineDockPeaks {
+    static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
+        peaks.compactMap { peak in
+            guard let from = EngineResetTimestampContract.date(peak.startsAt) else { return nil }
+            let to = EngineResetTimestampContract.date(peak.endsAt)
+            if let to, to <= from { return nil }
+            return DockPeakWindow(from: from, to: to, tentative: peak.status != "confirmed")
+        }
+    }
+}
+
 /// The merged generated row decoder rejects malformed non-null reset timestamps
 /// as an invalid row. There is no runtime override for this decoder contract.
 enum EngineResetTimestampContract {
@@ -424,12 +437,7 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             let memberPeaks=wirePeaks.filter { $0.rowId == member.rowID }
-            presentation.peaks=memberPeaks.compactMap { peak in
-                guard let from=date(peak.startsAt) else { return nil }
-                let to=date(peak.endsAt)
-                if let to, to <= from { return nil }
-                return DockPeakWindow(from:from,to:to,tentative:peak.status != "confirmed")
-            }
+            presentation.peaks=EngineDockPeaks.windows(memberPeaks)
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
             // carry a done reset and the next one; the done one never hides the next).
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
