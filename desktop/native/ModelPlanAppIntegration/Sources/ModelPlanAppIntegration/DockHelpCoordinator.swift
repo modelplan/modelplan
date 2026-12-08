@@ -38,6 +38,9 @@ struct DockStatusHelpDismissal {
     private var cockpitSurface: DockHelpSurface?
     private let statusRequestID: @MainActor () -> UUID?
     private let statusDidDismiss: @MainActor (UUID) -> Void
+    /// D641: the first-run tour; built with the presenter, driven from the same surface updates.
+    private var tour: TourCoordinator?
+    private let tourSupport: TourSupport
     private var statusDismissal = DockStatusHelpDismissal()
     private var activeSurface: DockHelpSurface?
     private var statusSurface: DockHelpSurface?
@@ -57,15 +60,27 @@ struct DockStatusHelpDismissal {
         cockpitShowing = showing
         if showing { explanationTask?.cancel(); explanationTask = nil; presenter?.hideExplanation() }
         else if let interaction = explanationInteraction { interactionDidChange(interaction) }
+        tour?.refresh()
     }
     var isInstalled: Bool { !retired && presenter != nil && binding != nil }
+    /// D641: what the app supplies to the tour beyond the Dock surface.
+    struct TourSupport {
+        var cockpitTourFrames: @MainActor () -> [String: CGRect] = { [:] }
+        var refreshCockpitTourFrames: @MainActor () -> Void = {}
+        var openCockpit: @MainActor () -> Void = {}
+        var hasSubscription: @MainActor () -> Bool = { true }
+    }
+    /// "See what's here" starts the tour; false when this build has no tour (no cockpit entry).
+    @discardableResult func startTourFromFirstRun() -> Bool { tour?.startFromFirstRun() == true }
 
     private init(dock: StaticDockPreviewHost, application: SettingsApplicationCoordinator,
                  composition: InstrumentHelpComposition, router: HelpOverlayRouter,
                  statusAnchor: @escaping @MainActor () -> DockStatusHelpAnchor?,
                  cockpitAnchor: @escaping @MainActor () -> CockpitAttachmentHintAnchor?,
                  statusRequestID: @escaping @MainActor () -> UUID?,
-                 statusDidDismiss: @escaping @MainActor (UUID) -> Void) {
+                 statusDidDismiss: @escaping @MainActor (UUID) -> Void,
+                 tourSupport: TourSupport) {
+        self.tourSupport = tourSupport
         self.dock = dock; self.application = application
         self.composition = composition; self.router = router
         self.statusAnchor = statusAnchor; self.cockpitAnchor = cockpitAnchor
@@ -77,7 +92,8 @@ struct DockStatusHelpDismissal {
                          statusAnchor: @escaping @MainActor () -> DockStatusHelpAnchor? = { nil },
                          cockpitAnchor: @escaping @MainActor () -> CockpitAttachmentHintAnchor? = { nil },
                          statusRequestID: @escaping @MainActor () -> UUID? = { nil },
-                         statusDidDismiss: @escaping @MainActor (UUID) -> Void = { _ in }) async -> DockHelpCoordinator? {
+                         statusDidDismiss: @escaping @MainActor (UUID) -> Void = { _ in },
+                         tourSupport: TourSupport = TourSupport()) async -> DockHelpCoordinator? {
         var routed: HelpOverlayRouter?
         let composition = await InstrumentHelpComposition.restored(application: application, overlayFactory: { cockpit in
             let router = HelpOverlayRouter(cockpit: cockpit)
@@ -88,7 +104,8 @@ struct DockStatusHelpDismissal {
         let owner = DockHelpCoordinator(dock: dock, application: application,
                                         composition: composition, router: router, statusAnchor: statusAnchor,
                                         cockpitAnchor: cockpitAnchor,
-                                        statusRequestID: statusRequestID, statusDidDismiss: statusDidDismiss)
+                                        statusRequestID: statusRequestID, statusDidDismiss: statusDidDismiss,
+                                        tourSupport: tourSupport)
         owner.install()
         return owner
     }
@@ -156,6 +173,7 @@ struct DockStatusHelpDismissal {
             guard accepted, case .resetHelpHints = edit.kind else { return }
             self?.refresh()
         }
+        installTour()
         router.installDock(binding)
         dock.dockHelpSurfaceDidChange = { [weak self] surface in self?.update(surface) }
         dock.dockHelpInteractionDidChange = { [weak self] interaction in self?.interactionDidChange(interaction) }
@@ -225,7 +243,8 @@ struct DockStatusHelpDismissal {
         let admittedSurface = eligible ? (cockpitSurface ?? statusSurface ?? surface) : nil
         activeSurface = admittedSurface
         var context = composition.host.hints.context
-        context.helpMapVisible = mapSurface != nil
+        // D641: no one-time hint appears while the tour invite or a tour step is up.
+        context.helpMapVisible = mapSurface != nil || tour?.blocksHints == true
         context.v1MinimalHints = true
         context.ringRefreshAvailable = statusSurface == nil && dock?.ringRefreshAvailable == true
         context.widgetConcealed = concealed
@@ -242,6 +261,53 @@ struct DockStatusHelpDismissal {
             // Do not mark an unverified offer as shown on invalid geometry or time.
             composition.host.suspend()
         }
+        tour?.refresh()
+    }
+
+    private func installTour() {
+        let support = tourSupport
+        let environment = TourCoordinator.Environment(
+            host: composition.host,
+            language: { [weak self] in self?.application.latest?.effective.language == .chinese ? .chinese : .english },
+            reduceMotion: { [weak self] in self?.application.latest?.effective.reduceMotion ?? true },
+            cockpitEntryAvailable: { [weak self] in self?.dock?.cockpitEntryEnabled == true },
+            hasSubscription: { support.hasSubscription() },
+            widgetShown: { [weak self] in
+                guard let self else { return false }
+                return self.application.latest?.snapshot.preferences.onboarding.completed == true
+                    && self.dock?.spotlightHold != true && self.dock?.currentDockHelpSurface != nil
+            },
+            widgetTurnedOff: { [weak self] in
+                if case .suppressed(.userHidden)? = self?.dock?.edgePresentation?.state { return true }
+                return false
+            },
+            helpMapVisible: { [weak self] in self?.mapSurface != nil },
+            dragging: { [weak self] in self?.activeSurface?.dragging == true },
+            widgetFrame: { [weak self] in
+                guard let rects = self?.dock?.currentDockHelpSurface?.anchors.values, let first = rects.first else { return nil }
+                return rects.reduce(first) { $0.union($1) }
+            },
+            launchButtonFrame: { [weak self] in self?.dock?.currentDockHelpSurface?.anchors[.ignition] },
+            menuBarIconFrame: { [weak self] in self?.statusAnchor()?.frame },
+            cockpitAttachmentKey: { [weak self] in self?.cockpitAnchor() },
+            cockpitTourFrames: { support.cockpitTourFrames() },
+            refreshCockpitFrames: { support.refreshCockpitTourFrames() },
+            cockpitShowing: { [weak self] in self?.cockpitShowing == true },
+            openCockpit: { support.openCockpit() },
+            windowPolicy: { [weak self] in
+                guard let self else { return nil }
+                if let anchor = self.cockpitAnchor() { return (anchor.sharing, anchor.collection) }
+                if let surface = self.dock?.currentDockHelpSurface, let policy = self.dock?.dockHelpWindowPolicy(surface) { return policy }
+                if let anchor = self.statusAnchor() { return (anchor.sharing, anchor.collection) }
+                return nil
+            })
+        let coordinator = TourCoordinator(environment)
+        coordinator.onReplayFromMap = { [weak self] in
+            self?.dismissRequestedMap()
+            self?.tour?.replay()
+        }
+        coordinator.onBlocksHintsChange = { [weak self] in self?.refresh() }
+        tour = coordinator
     }
 
     @discardableResult func presentRequestedMap() -> Bool {
@@ -280,6 +346,7 @@ struct DockStatusHelpDismissal {
             guard mapSurface == surface, !retired, !suspended, isCurrent(surface) else { finishMap(); return false }
             statusDismissal.arm(requestID)
             dock?.helpMapHold = true
+            tour?.showReplayFooter()
             return true
         } catch { finishMap(); return false }
     }
@@ -296,7 +363,7 @@ struct DockStatusHelpDismissal {
     private func finishMap(reason: HelpUIDismissReason? = nil) {
         dock?.helpMapHold = false
         let id = statusDismissal.take(reason: reason)
-        mapSurface = nil; mapStatusFrame = nil; presenter?.endMap()
+        mapSurface = nil; mapStatusFrame = nil; presenter?.endMap(); tour?.hideReplayFooter()
         if let id { statusDidDismiss(id) }
     }
 
@@ -321,6 +388,7 @@ struct DockStatusHelpDismissal {
         explanationTask?.cancel(); explanationTask = nil; explanationInteraction = nil; presenter?.hideExplanation()
         dismissRequestedMap()
         suspended = true
+        tour?.suspend()
         if let binding { try? binding.update(nil, context: composition.host.hints.context, host: composition.host) }
         composition.host.suspend()
     }
@@ -335,6 +403,7 @@ struct DockStatusHelpDismissal {
         dismissRequestedMap(); retired = true; activeSurface = nil; statusSurface = nil; cockpitSurface = nil; dock?.dockHelpSurfaceDidChange = nil
         dock?.dockHelpInteractionDidChange = nil
         if let binding { try? binding.retire(context: composition.host.hints.context, host: composition.host) }
+        tour?.dispose(); tour = nil
         router.installDock(nil); presenter?.dispose(); presenter = nil; binding = nil
         await composition.flush()
         composition.dispose()

@@ -32,6 +32,7 @@ const BANNED=[
  ['official news verbs (#25)','zh',/预告|已预告|官方[^·]*预计/],['tentative peak (#24)','zh',/未确认|现在闲时|回到闲时/],
  ['settings link (#21)','zh',/打开设置 ›|打开 设置|在设置检查/],
  ['porthole','zh',/悬窗/],
+ ['D641 Tour','zh',/新手引导|引导|向导|教程/],['D641 Tour','en',/\bonboarding tour\b|\bwalkthrough\b|\btutorial\b/i],
  ['D638 Quota Gauges','zh',/额度挂件|(?<!额度)挂件/],['D638 Quota Gauges','en',/Quota Widget/],
  ['D638 Launch button','zh',/点火/],['D638 Launch button','en',/\b[Ii]gnition\b|ignite/],
  ['D638 Attach to menu bar / Float as window','zh',/挂在菜单栏下|放回|分离|解绑/],['D638 Attach to menu bar / Float as window','en',/\bPut back\b|\bDetach\b/],
