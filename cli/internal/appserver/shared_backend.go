@@ -194,6 +194,7 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 		return View{}, err
 	}
 	b.allowLaterLocalLogs(ctx)
+	b.recordAntigravityHistoryScope(ctx)
 	ticket := takeTicket(b.config.Ticket) // before BuildStable captures the admission
 	result := consent.BuildStable(func(admission consent.Admission) View { return b.buildView(admission, ticket, false) }, func(admission consent.Admission) View { return b.buildView(admission, ticket, true) })
 	if ctx.Err() != nil {
@@ -203,6 +204,34 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
 	return result, nil
+}
+
+func antigravityDetected(r detect.Report) bool {
+	for _, tool := range r.Tools {
+		if tool.ProviderID == "antigravity" && tool.Detected {
+			return true
+		}
+	}
+	return false
+}
+
+// recordAntigravityHistoryScope writes the explicit antigravity.local_history decision a quota-only Antigravity
+// grant never had (D628), through the same grant path Settings uses, once.
+func (b *SharedBackend) recordAntigravityHistoryScope(ctx context.Context) {
+	if b.config.ReadOnly {
+		return
+	}
+	admission := consent.Capture()
+	if admission.Mode() == consent.Off {
+		return
+	}
+	state := admission.State()
+	scopes := consent.AntigravityHistoryRepair(state, antigravityDetected(b.config.Detect()))
+	if state.StoreEpoch == "" || len(scopes) == 0 {
+		return
+	}
+	_, _ = b.Grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf("d628-antigravity-history-%d", state.Generation), ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes})
 }
 
 // allowLaterLocalLogs applies D240 (owner 2026-11-13): a tool installed after the first run
@@ -731,11 +760,14 @@ func (b *SharedBackend) laterPending(detection detect.Report) bool {
 	if b.config.ReadOnly {
 		return false
 	}
+	state := consent.Capture().State()
+	if len(consent.AntigravityHistoryRepair(state, antigravityDetected(detection))) > 0 {
+		return true
+	}
 	later := b.config.LaterInstalled(detection)
 	if len(later) == 0 {
 		return false
 	}
-	state := consent.Capture().State()
 	return len(consent.AutoLocalLogScopes(state, later)) > 0 || len(consent.AutoLaterClosedScopes(state, consent.LaterLocalLogScopes(state, later))) > 0
 }
 

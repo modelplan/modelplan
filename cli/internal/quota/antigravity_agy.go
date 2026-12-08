@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-// Antigravity standalone CLI fallback (owner decision D563, 2026-12-04; coordinator ruling 12-04:
-// only on a refresh the user asked for, never from the background poll).
+// Antigravity standalone CLI route (owner decisions D563 2026-12-04 and D628 2026-12-08): when no language server
+// produced figures, the official agy is asked, like Pulse and Token Monitor do, on any refresh.
 //
 // Ported from (MIT, Copyright (c) Javis603):
 //   - TokenMonitor@9c63e554 src/shared/providers/antigravity/cliQuota.js:readAntigravityCliQuota
-//     (version gate, `agy usage --json` on 1.5.22+, AGY_CLI_DISABLE_AUTO_UPDATE, 3 s / 20 s, kill)
+//     (version gate 1.1.11, `agy usage --json` on 1.5.22+, `-p /usage --output-format json --log-file <null>` before,
+//     AGY_CLI_DISABLE_AUTO_UPDATE, 3 s version, kill; Pulse's 30 s usage deadline)
 //     and :parseCliUsage (status SUCCESS, num_turns 0, no conversation id) -> fetchAntigravityAgy,
 //     parseAntigravityAgy.
 //   - TokenMonitor@9c63e554 cliQuota.js:findAgy -> antigravityAgyLookup.
@@ -16,9 +17,11 @@
 //     stubs that exit 1 in a private 0700 directory first on PATH, BROWSER pointed at the stub; no run
 //     when the stubs cannot be written; version cached per executable identity (AgyVersionCache).
 //
-// Deviations: no legacy `-p /usage` route for agy < 1.5.22 (D563); no Gemini.app bundled copy
-// (ModelPlan never runs a program inside another app, toolcli.ErrInsideAppBundle); no offline
-// check (coordinator ruling C, the browser stubs cover the visible effect).
+//   - Pulse@e66568f AntigravityCLIUsage.swift: no launch without a network (#134), version minimum 1.1.11,
+//     ~/.gemini/bin/agy after the usual folders (locateCLI).
+//
+// Deviation: the Gemini.app bundled copy (Contents/Helpers/agy) is not run (ModelPlan never runs a program inside
+// another app, toolcli.ErrInsideAppBundle, owner build-6 #14); the app's updater installs ~/.gemini/bin/agy, which is.
 
 package quota
 
@@ -28,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,23 +44,53 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
-// antigravityAgyMinVersion: `agy usage` was added in 1.5.22 (vendor release notes 2026-12-02).
-var antigravityAgyMinVersion = [3]int{1, 5, 22}
+// antigravityAgyMinVersion: before 1.1.11 a slash command in print mode is sent to the model (Pulse, Token Monitor).
+// antigravityAgyUsageCommandVersion: `agy usage` was added in 1.5.22 (vendor release notes 2026-12-02).
+var (
+	antigravityAgyMinVersion          = [3]int{1, 1, 11}
+	antigravityAgyUsageCommandVersion = [3]int{1, 5, 22}
+)
 
-// antigravityAgyArgs is the whole usage command line. The log-file flag is pending a V1 check of
-// which form `agy usage` accepts (coordinator ruling A); tests pin this exact argv.
-var antigravityAgyArgs = []string{"usage", "--json"}
+// The two usage command lines (Token Monitor cliQuota.js usageArgs); tests pin them exactly.
+var (
+	antigravityAgyArgs       = []string{"usage", "--json"}
+	antigravityAgyLegacyArgs = []string{"-p", "/usage", "--output-format", "json", "--log-file", os.DevNull}
+)
 
 var (
 	antigravityAgyVersionTimeout = 3 * time.Second
-	antigravityAgyUsageTimeout   = 20 * time.Second
+	antigravityAgyUsageTimeout   = 30 * time.Second // Pulse: the run is about 8.5 s, most of it agy's own network check
 )
+
+// antigravityOffline reports a machine with no usable network interface. agy takes a token renewal that cannot
+// reach Google for a missing login and starts signing in again (Pulse #134), so it is not started then. An
+// interface list that cannot be read counts as online.
+var antigravityOffline = func() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 const antigravityAgyMaxOutput = 256 << 10
 
 // antigravityAgyLookup finds the standalone `agy`: PATH, then the usual install folders and
 // ~/.gemini/bin. Never `antigravity` (the editor's own command), never a copy inside an app bundle.
-var antigravityAgyLookup = func() string {
+var antigravityAgyLookup = antigravityAgyDefaultLookup
+
+func antigravityAgyDefaultLookup() string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
@@ -115,10 +149,10 @@ func parseAntigravityAgyVersion(out []byte) ([3]int, bool) {
 	return v, true
 }
 
-func antigravityAgyNewEnough(v [3]int) bool {
+func antigravityAgyAtLeast(v, min [3]int) bool {
 	for i := range v {
-		if v[i] != antigravityAgyMinVersion[i] {
-			return v[i] > antigravityAgyMinVersion[i]
+		if v[i] != min[i] {
+			return v[i] > min[i]
 		}
 	}
 	return true
@@ -217,6 +251,9 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	if blocked {
 		return fail("other")
 	}
+	if antigravityOffline() {
+		return fail("network") // keeps the language server's reason and the last reading
+	}
 	dir, err := antigravityAgyStubs()
 	if err != nil {
 		return fail("other") // without the browser guard agy is not run
@@ -235,10 +272,14 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 		antigravityAgyVersions[id] = version
 		antigravityAgyMu.Unlock()
 	}
-	if !antigravityAgyNewEnough(version) {
+	if !antigravityAgyAtLeast(version, antigravityAgyMinVersion) {
 		return fail("runtime_missing") // too old: never asked (older print modes could send /usage to the model)
 	}
-	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, antigravityAgyArgs...)
+	args := antigravityAgyLegacyArgs
+	if antigravityAgyAtLeast(version, antigravityAgyUsageCommandVersion) {
+		args = antigravityAgyArgs
+	}
+	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, args...)
 	if err != nil {
 		code := "rpc_error"
 		if errors.Is(err, context.DeadlineExceeded) {

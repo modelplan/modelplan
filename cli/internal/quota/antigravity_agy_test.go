@@ -28,10 +28,11 @@ func fakeAgy(t *testing.T, version, usageBody string) (bin, log string) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := antigravityAgyLookup
+	old, oldOffline := antigravityAgyLookup, antigravityOffline
 	antigravityAgyLookup = func() string { return bin }
+	antigravityOffline = func() bool { return false }
 	t.Cleanup(func() {
-		antigravityAgyLookup = old
+		antigravityAgyLookup, antigravityOffline = old, oldOffline
 		antigravityAgyMu.Lock()
 		antigravityAgyVersions = map[antigravityAgyIdentity][3]int{}
 		antigravityAgyBlocked = map[antigravityAgyIdentity]bool{}
@@ -53,14 +54,63 @@ func agyCalls(t *testing.T, log string) []string {
 
 func catUsage(body string) string { return "cat <<'EOF'\n" + body + "\nEOF" }
 
-func TestAgyBelow1522IsNeverAskedForUsage(t *testing.T) {
-	for _, v := range []string{"1.5.21", "1.1.11", "1.5.22-beta", "agy 1.5.22", ""} {
+// Pulse@e66568f AntigravityCLIUsage.swift (minimum 1.1.11) and Token Monitor@282dbc6c cliQuota.js: before 1.1.11 a slash
+// command in print mode is sent to the model, so such a binary is only asked for its version.
+func TestAgyBelow1111IsNeverAskedForUsage(t *testing.T) {
+	for _, v := range []string{"1.1.10", "1.0.9", "0.9.9", "1.5.22-beta", "agy 1.5.22", ""} {
 		_, log := fakeAgy(t, v, catUsage(agyUsageOK))
 		got := fetchAntigravityAgy(context.Background(), now)
 		calls := agyCalls(t, log)
 		if got.Status == "ok" || len(calls) != 1 || !strings.HasPrefix(calls[0], "ARGS --version |") {
 			t.Fatalf("version %q: %+v calls=%q", v, got, calls)
 		}
+	}
+}
+
+// 1.1.11 to 1.5.21 have no `usage` command: the print-mode /usage answer is read with the log pointed at the null device
+// (Token Monitor cliQuota.js usageArgs; Pulse --log-file /dev/null). A reply that shows a turn is still refused.
+func TestAgyLegacyPrintModeBetween1111And1522(t *testing.T) {
+	for _, v := range []string{"1.1.11", "1.4.0", "1.5.21"} {
+		_, log := fakeAgy(t, v, catUsage(agyUsageOK))
+		got := fetchAntigravityAgy(context.Background(), now)
+		calls := agyCalls(t, log)
+		want := "ARGS -p /usage --output-format json --log-file " + os.DevNull + " |"
+		if got.Status != "ok" || got.Source != "cli" || len(calls) != 2 || !strings.HasPrefix(calls[1], want) {
+			t.Fatalf("version %q: %+v calls=%q", v, got, calls)
+		}
+	}
+}
+
+func TestAgyIsNotLaunchedOffline(t *testing.T) {
+	_, log := fakeAgy(t, "1.5.22", catUsage(agyUsageOK))
+	antigravityOffline = func() bool { return true }
+	got := fetchAntigravityAgy(context.Background(), now)
+	if got.Status == "ok" || got.ErrorCode != "network" || len(agyCalls(t, log)) != 0 {
+		t.Fatalf("%+v calls=%q", got, agyCalls(t, log))
+	}
+}
+
+func TestAgyUsageDeadlineIsThirtySeconds(t *testing.T) {
+	if antigravityAgyUsageTimeout != 30*time.Second {
+		t.Fatal(antigravityAgyUsageTimeout)
+	}
+}
+
+// The Gemini.app helper is not run (toolcli.ErrInsideAppBundle, owner build-6 #14); ~/.gemini/bin/agy, which the app's
+// updater installs (Pulse locateCLI), is found after the usual folders.
+func TestAgyLookupFindsTheGeminiBinCopy(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	home, _ := os.UserHomeDir()
+	bin := filepath.Join(home, ".gemini", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := antigravityAgyDefaultLookup(); got != bin {
+		t.Fatalf("%q want %q", got, bin)
 	}
 }
 
@@ -164,9 +214,9 @@ func TestAgyMissingIsNotAsked(t *testing.T) {
 	}
 }
 
-// Coordinator ruling B (2026-12-04): agy runs only on a refresh the user asked for, and only when no
-// language server produced figures.
-func TestCollectAsksAgyOnlyOnAManualRefresh(t *testing.T) {
+// D628 (2026-12-08): like Pulse and Token Monitor, agy is asked on every refresh that finds no language server
+// figures, background poll included (the shared attempt floor and backoff bound it).
+func TestCollectAsksAgyWhenNoLanguageServerRuns(t *testing.T) {
 	isolateHome(t)
 	oldCmd := antigravityCommand
 	t.Cleanup(func() { antigravityCommand = oldCmd })
@@ -175,25 +225,20 @@ func TestCollectAsksAgyOnlyOnAManualRefresh(t *testing.T) {
 	ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true})
 
 	cache := t.TempDir()
-	if got := collectAntigravity(ctx, nil, cache, now); got.Status == "ok" || len(agyCalls(t, log)) != 0 {
-		t.Fatalf("background poll ran agy: %+v %q", got, agyCalls(t, log))
-	}
-	at := now.Add(2 * antigravityRecheck)
-	got := collectAntigravity(WithManualRefresh(ctx), nil, cache, at)
+	got := collectAntigravity(ctx, nil, cache, now)
 	if got.Status != "ok" || got.Source != "cli" || len(got.Windows) != 3 {
-		t.Fatalf("manual refresh: %+v", got)
+		t.Fatalf("background poll: %+v", got)
 	}
-	r := ReadAntigravityCache(ctx, cache, at)
-	if r.Reading == nil || !r.ObservedAt.Equal(at.UTC()) || r.Freshness != "fresh" {
+	r := ReadAntigravityCache(ctx, cache, now)
+	if r.Reading == nil || !r.ObservedAt.Equal(now.UTC()) || r.Freshness != "fresh" {
 		t.Fatalf("result: %+v", r)
 	}
-	// The next background poll finds no language server: no agy run, the agy reading stays with its time.
+	later := now.Add(11 * time.Minute)
 	n := len(agyCalls(t, log))
-	later := at.Add(11 * time.Minute)
 	collectAntigravity(ctx, nil, cache, later)
 	r = ReadAntigravityCache(ctx, cache, later)
-	if len(agyCalls(t, log)) != n || r.Reading == nil || !r.ObservedAt.Equal(at.UTC()) || r.Freshness != "stale" {
-		t.Fatalf("background after manual: calls %d->%d %+v", n, len(agyCalls(t, log)), r)
+	if len(agyCalls(t, log)) == n || r.Reading == nil || !r.ObservedAt.Equal(later.UTC()) {
+		t.Fatalf("second poll: calls %d->%d %+v", n, len(agyCalls(t, log)), r)
 	}
 }
 

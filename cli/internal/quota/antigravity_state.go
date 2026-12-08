@@ -295,7 +295,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
 		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
 	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
-	// D563/D620: the standalone agy CLI only when no language server produced figures. Its failure keeps the
+	// D563/D628: the standalone agy CLI only when no language server produced figures. Its failure keeps the
 	// language server's reason (Pulse@7e248229 AntigravityCLIUsage.swift:weigh).
 	if e.Status != "ok" && ctx.Err() == nil {
 		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
