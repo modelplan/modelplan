@@ -117,7 +117,7 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(zh.detail(announced, rose: false, now: now), "距截止 21h00")
         XCTAssertEqual(en.detail(announced, rose: false, now: now), "21h00 to the deadline")
         XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T07:20:00Z")), "距截止 40m")
-        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "", "no countdown once the deadline has passed")
+        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "今天 16:00 已到截止时间", "no countdown once the deadline has passed: the elapsed deadline instead (LIFECYCLE.md awaiting confirmation)")
         let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机每周额度尚未见重置")
