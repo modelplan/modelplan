@@ -14,13 +14,16 @@ export interface Context { readonly sessionId:string; readonly storeEpoch:string
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
 export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean }
 export type LiveAppearance = Appearance;
+/** D604: deep graphite (default) or the original side-frame grey. */
+export type Skin = 'graphite'|'grey';
+const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
 export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
-  {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
-  ({readonly type:'appearance'; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} & LiveAppearance) |
+  {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
+  ({readonly type:'appearance'; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} & LiveAppearance) |
   ({readonly type:'shell'} & ShellState) |
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
@@ -53,6 +56,8 @@ export interface CockpitView {
   configure(appearance:Appearance,redBelow:RedBelow,showUsedPercent?:boolean,showAllModels?:boolean,memberOrder?:readonly string[],hiddenMembers?:readonly string[],yellowBelow?:number):void;
   updateAppearance(appearance:LiveAppearance,now:number,redBelow:RedBelow,showUsedPercent?:boolean,showAllModels?:boolean,memberOrder?:readonly string[],hiddenMembers?:readonly string[],yellowBelow?:number):void;
   shell(state:ShellState):void;
+  /** D604: the night colourway (Settings > Appearance); absent on the wire means graphite. Optional so older pages keep working. */
+  skin?(value:Skin):void;
   /** CKP-SHELL-33 (D178/D186): the host lights every base bell with the amber nozzle glow during a rack put-back or key detach. */
   ignite?(on:boolean):void;
   /** WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id or null when it was cleared there. */
@@ -127,8 +132,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
   const validShell=(v:unknown):boolean=>exact(v,['profile','attached','forcedClosed','tier','scope',...(record(v)&&Object.hasOwn(v,'range')?['range']:[]),...(record(v)&&Object.hasOwn(v,'refreshing')?['refreshing']:[]),...(record(v)&&Object.hasOwn(v,'busy')?['busy']:[]),...(record(v)&&Object.hasOwn(v,'updateAvailable')?['updateAvailable']:[])])&&(!record(v)||v.range===undefined||isCockpitRange(v.range))&&(!record(v)||v.refreshing===undefined||typeof v.refreshing==='boolean')&&(!record(v)||v.busy===undefined||typeof v.busy==='boolean')&&(!record(v)||v.updateAvailable===undefined||typeof v.updateAvailable==='boolean')&&['open','closed'].includes(v.profile as string)&&typeof v.attached==='boolean'&&typeof v.forcedClosed==='boolean'&&v.tier==='tall'&&validScope(v.scope);
   switch(m.type) {
-    case 'load': if(!keys(['appearance','shell'],['redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
-    case 'appearance': if(!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
+    case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
+    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
     case 'shell': if(!keys(['profile','attached','forcedClosed','tier','scope'],['range','refreshing','busy','updateAvailable'])||!validShell({profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(Object.hasOwn(m,'range')?{range:m.range}:{}),...(Object.hasOwn(m,'refreshing')?{refreshing:m.refreshing}:{}),...(Object.hasOwn(m,'busy')?{busy:m.busy}:{}),...(Object.hasOwn(m,'updateAvailable')?{updateAvailable:m.updateAvailable}:{})})) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
@@ -229,7 +234,7 @@ export class CockpitBridge {
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
       this.sequence=BigInt(m.sequence); this.loaded=true;this.cleared=false;this.loadRequestId=m.requestId;
       this.hiddenMembers=new Set(m.hiddenMembers??[]);
-      try {this.view.restoreAcked?.(validAcked(m.ackedCautions)?m.ackedCautions:[]);this.view.restorePins?.(validAcked(m.pinnedModels)?m.pinnedModels:[]);this.view.configure(m.appearance,threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.shell(m.shell);} catch {this.unload();return this.no('load.view');}
+      try {this.view.restoreAcked?.(validAcked(m.ackedCautions)?m.ackedCautions:[]);this.view.restorePins?.(validAcked(m.pinnedModels)?m.pinnedModels:[]);this.view.configure(m.appearance,threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.shell(m.shell);this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {this.unload();return this.no('load.view');}
       this.shellState=m.shell;this.syncActive();
       if(this.domReady) {this.emit('ready',m.requestId,{appearanceVersion:2,capabilities:['appearanceUpdates','shellState','shellActions']});this.loadRequestId=null;}
       return true;
@@ -259,7 +264,7 @@ export class CockpitBridge {
     switch(m.type) {
       case 'appearance':
         // Recovery contract: a view exception is refused, never an unload; the page keeps what it shows.
-        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));} catch {return this.no('appearance.view');}
+        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {return this.no('appearance.view');}
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {

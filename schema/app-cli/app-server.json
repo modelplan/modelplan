@@ -6042,6 +6042,9 @@
             }
           ]
         },
+        "full": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },

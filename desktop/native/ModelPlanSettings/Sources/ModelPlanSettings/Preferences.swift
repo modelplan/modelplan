@@ -7,6 +7,9 @@ public enum SettingsError: Error, Equatable {
     case unsupportedSchema, invalidPreference, tooLarge, invalidCatalogue, staleRevision, invalidTime
 }
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
+/// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
+/// Settings > Appearance; the quota widget is unchanged by it.
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey }
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -105,6 +108,8 @@ public struct SettingsPreferences: Codable, Sendable {
     public var sliverAlert = true
     /// D135: the cockpit deck lifts the own-plans filter and the 12-fader cap. Off by default.
     public var showAllModels = false
+    /// D604: the cockpit colourway; a missing key in a saved file means graphite.
+    public var skin: SettingsSkin = .graphite
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -144,7 +149,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
@@ -161,6 +166,7 @@ public struct SettingsPreferences: Codable, Sendable {
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
+        skin = try value(.skin, skin)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)

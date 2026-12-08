@@ -1,1 +1,0 @@
-The cockpit no longer uses text under 10 px, option-key labels and countdowns are lighter, the quota-only cell says why and offers a link to the subscription, the empty record strip says what fills it, and lower-effort advice rows end with an action.

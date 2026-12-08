@@ -255,7 +255,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
-				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
+				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()

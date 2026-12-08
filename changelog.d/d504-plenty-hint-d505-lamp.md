@@ -1,1 +1,0 @@
-A weekly or monthly quota row that resets within 12 hours with at least 25 percent left and no run-out estimate now says "Resets soon · plenty left" (cockpit cells: "plenty") in teal instead of "lasts to reset", on the widget card and the cockpit. The live fader lamp is the pale white-cyan LCD ink again.
