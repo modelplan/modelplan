@@ -6,6 +6,8 @@ import ModelPlanWire
 /// D563 (coordinator ruling A, 2026-12-04): an Antigravity reading the agy CLI answered keeps route runtime_rpc, so the
 /// member is the same account as a language-server reading; only the source label changes ("agy CLI", as Pulse names
 /// the program; Token Monitor's source + sourceDetail two-level label).
+/// @MainActor: EngineDockContentProvider.sourceName is main-actor isolated.
+@MainActor
 final class AntigravityAgySourceDetailTests: XCTestCase {
     private func row(_ tool: String, detail: String?) throws -> RowsRow {
         let detailField = detail.map { #""sourceDetail":""# + $0 + #"","# } ?? ""
