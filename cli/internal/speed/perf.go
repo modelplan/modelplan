@@ -54,7 +54,10 @@ type PerfLedger struct {
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	usageCover   *usageCoverage                                         // with UsageRows: which rows accounting replaces (accounting.go)
+	// accountedUsage: UsageRows without the live records that overlap kept timing rows.
+	accountedUsage []PerfRow
+	zsplit         bool // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
