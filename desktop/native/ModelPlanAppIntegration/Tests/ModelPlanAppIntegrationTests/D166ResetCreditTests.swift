@@ -295,7 +295,7 @@ final class D166ResetCreditTests: XCTestCase {
     }
 
     /// macrev2-1586-3: the card says an announcement once. The shown card-only event is left out of Next.
-    func testNextDoesNotRepeatTheAnnouncementTheCardAlreadySays() throws {
+    @MainActor func testNextDoesNotRepeatTheAnnouncementTheCardAlreadySays() throws {
         let t = at("2026-11-12T10:00:00Z"), through = t.addingTimeInterval(72 * 3600)
         let a = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: t,
             expiresAt: t.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")

@@ -331,6 +331,7 @@ public enum EngineDeadlineFacts {
             // macrev2-1289-4 (DOCK-3.7-03, C19): a confirmed direct reset whose window reading has restarted is no longer
             // news, on the dot and the card alike (the cockpit's news-clock.ts does the same); a banked reset never is.
             var cardOnlyEventID: String?
+            var cardShownEvent: EngineResetEvent?
             let preferred=Self.newsEvent(memberEvents, account: member.account, clock: newsClock, at: context.now)
             if let event=preferred { passNewsKeys.append(DockNewsClock.key(eventID:event.newsIdentity(at:context.now).id,status:event.status)) }
             if let event=preferred {
@@ -355,6 +356,7 @@ public enum EngineDeadlineFacts {
             // The card keeps the message after the dot is out (neutral state word, no dot glyph).
             if let event = preferred ?? Self.cardEvent(memberEvents, account: member.account, at: context.now) {
                 let isNews = preferred != nil
+                cardShownEvent = event
                 let wording = EngineResetEventWording(english: english)
                 let pending = event.status == "announced" && (event.scheduledThrough.map { context.now >= $0 } ?? false)
                 // One place per event: after its dot is out, an announcement still ahead lives in the Next block only.
@@ -480,7 +482,8 @@ public enum EngineDeadlineFacts {
                 }
             }
             let planName: String = account.plan.name.map { text($0) } ?? ""
-            let linkList = preferred.map(resetEventLinks) ?? []
+            // The kept card item carries the same sources as the news item did (original, official, AIHot).
+            let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
                 originalObservedAt: date(account.observedAt), plan: planName,
                 sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
