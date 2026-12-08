@@ -128,6 +128,8 @@ register('host', {
   idleHead: ['line', '现在没有运行中的会话 · 最近', 'Nothing running · recent'],
   alStale: ['alert', '{s} · 读数过期', '{s} · Stale'],
   alStaleAge: ['alert', '{s} · 读数过期 · {age} 前', '{s} · Stale · {age} ago'],
+  // Owner D624 (AUD-03): a kept reading whose account could not be confirmed.
+  alUnconfirmed: ['alert', '{s} · 上次读数 · 账号未确认', '{s} · Last reading · account not confirmed'],
   alCardsOne: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} reset expires within 48 hours'],
   alCardsSome: ['alert', '{s} · 部分额外重置将在 48 小时内到期', '{s} · some resets expire within 48 hours'],
   alCardsMany: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} resets expire within 48 hours'],

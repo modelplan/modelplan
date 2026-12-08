@@ -114,7 +114,10 @@ type Account struct {
 	ObservedAt       *time.Time        `json:"observedAt" null:"coalesced"`
 	FreshUntil       *time.Time        `json:"freshUntil" null:"coalesced"`
 	LastFailure      *Failure          `json:"lastFailure" null:"coalesced"`
-	Windows          []Window          `json:"windows"`
+	// AccountUnconfirmed (owner D624): only with valueState "retained"; the reading is kept although its
+	// account could not be confirmed ("Last reading · account not confirmed").
+	AccountUnconfirmed bool     `json:"accountUnconfirmed,omitempty" null:"forbidden"`
+	Windows            []Window `json:"windows"`
 }
 
 // AccountToday contains only observed values; omission means unknown.

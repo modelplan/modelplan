@@ -79,6 +79,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			value.SubscriptionRef = &ref
 		}
 		value.ResetCards = account.ResetCards
+		value.AccountUnconfirmed = account.unconfirmed
 		if account.Credits != nil {
 			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency}
 		}

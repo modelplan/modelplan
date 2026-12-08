@@ -287,6 +287,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 			return fail("failure code/time")
 		}
 	}
+	if a.AccountUnconfirmed && a.ValueState != ValueStateRetained {
+		return fail("unconfirmed account outside a retained reading")
+	}
 	switch a.ValueState {
 	case ValueStateCurrent:
 		if a.ObservedAt == nil || a.FreshUntil == nil || !a.FreshUntil.After(in.Now) || a.LastFailure != nil {

@@ -699,6 +699,10 @@ public enum EngineDeadlineFacts {
         let row = member.row, account = member.account
         let language: SettingsLanguage = english ? .english : .chinese
         let name = member.name(english: english)
+        // Owner D624 (AUD-03): a kept reading whose account could not be confirmed says so, before any cause line.
+        if account.valueState == .retained, account.accountUnconfirmed == true {
+            return (Self.accountUnconfirmedText(english: english), "")
+        }
         if row.state == .stale || account.valueState == .retained,
            let failure = account.lastFailure,
            let entry = ReaderCauseTable.entry(code: failure.code.rawValue, tool: row.id, toolName: name),
@@ -709,6 +713,10 @@ public enum EngineDeadlineFacts {
         guard row.state == .failed || row.state == .needsAction,
               let entry = ReaderCauseTable.entry(code: message(row, now: now).0.code.rawValue, tool: row.id, toolName: name) else { return nil }
         return (entry.reason.value(language), entry.action.value(language))
+    }
+    /// Owner D624 wording for a retained reading whose account is not confirmed.
+    static func accountUnconfirmedText(english: Bool) -> String {
+        english ? "Last reading · account not confirmed" : "上次读数 · 账号未确认"
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {
         if let expiry = date(row.expiresAt), now >= expiry, let after = row.stateAfterExpiry {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: c3bc17790f891cc5829dd4693cb51ca00c3a4e4920cec1fded570e78d2ff26b5
+// Schema SHA-256: 4fb2df4034fc1e75ad06c84ca5538b496fd4f84ad4fbc66b22afcd2df83db41b
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
   readonly "accountLocator": string | null;
+  readonly "accountUnconfirmed"?: boolean;
   readonly "activity"?: ReadonlyArray<WireAccountActivity>;
   readonly "beta": boolean;
   readonly "credits": WireCredits | null;
@@ -637,6 +638,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "accountUnconfirmed": {
+        "type": "boolean"
       },
       "activity": {
         "items": {

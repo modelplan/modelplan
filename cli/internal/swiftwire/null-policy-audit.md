@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 88 optional/nullable fields reachable from the production
+This inventory covers the 89 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -130,6 +130,7 @@ containers and failure ID retain their required-key checks.
 | rows.Account.ObservedAt | coalesced | Same projection/decoder: absent/null both have no observation timestamp. |
 | rows.Account.FreshUntil | coalesced | Same projection/decoder: absent/null both have no freshness deadline. |
 | rows.Account.LastFailure | coalesced | Same projection/decoder: absent/null both have no recorded failure. |
+| rows.Account.AccountUnconfirmed | forbidden | Owner D624: omitted unless a retained reading's account could not be confirmed; `rows.validateAccount` refuses it outside `retained`. Generated `RowsAccount.init(from:)` rejects null; absent means confirmed (or not retained). The card and the cockpit grey line show "Last reading · account not confirmed" only when it is true. |
 | rows.Plan.Name | coalesced | [catalogue.go:81](../rows/catalogue.go#L81), `planValue`; `RowsPlan` absent/null both have no plan name. |
 | rows.Credits.Balance | coalesced | [values.go:77](../rows/values.go#L77), credit projection; `RowsCredits` absent/null both have unavailable balance, not zero. |
 | rows.Credits.Currency | forbidden | [values.go](../rows/values.go), money projection; absent means the reader reported no currency (the app says so), never null. |
