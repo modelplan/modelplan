@@ -35,6 +35,8 @@ register('fad', {
   // accessible names and tooltips (not drawn)
   running: ['aria', '运行 {t}', 'running {t}'],
   stripAria: ['aria', '{m}：{cur}，推荐 ★{rec}{x}{more}{use}。点一下打开档位页，长按收藏到第 1 组。只是试算，不改工具设置', '{m}: {cur}, recommended ★{rec}{x}{more}{use}. Click to open the effort page, long-press to pin to bank 1. A trial only; your tool settings stay unchanged'],
+  // D640: no ★ recommendation; the lever rests on the highest-ability effort, named without a star or a "recommended" word.
+  stripAriaTop: ['aria', '{m}：{cur}，无推荐档位，按 {rec} 显示{more}{use}。点一下打开档位页，长按收藏到第 1 组。只是试算，不改工具设置', '{m}: {cur}, no recommended effort, shown at {rec}{more}{use}. Click to open the effort page, long-press to pin to bank 1. A trial only; your tool settings stay unchanged'],
   stripAriaUse: ['aria', '；这段时间 {u}', '; in this range {u}'],
   stripAriaX: ['aria', '，成本是推荐的 {x}', ', cost {x} of the recommendation'],
   stripAriaMore: ['aria', '，另有 {more}', ', also {more}'],

@@ -77,7 +77,7 @@ export function faderModel(d, ui) {
 
 function channel(f, ui, colour) {
   const row = l => f.e.find(r => r[0] === l) || null, levels = f.e.map(r => r[0]);
-  const cur = f.current && (f.unlisted || row(f.current)) ? f.current : null, base = cur || f.rec;
+  const cur = f.current && (f.unlisted || row(f.current)) ? f.current : null, base = cur || f.rec || f.top || '';
   const tier = f.tier, costOf = (l, fast) => { const n = row(l)?.[2], factor = fast && tier ? tier.cost : 1; return typeof n === 'number' && Number.isFinite(n) && n >= 0 && typeof factor === 'number' && Number.isFinite(factor) ? n * factor : null; }, speedOf = fast => fast && tier ? tier.speed : 1;
   // The trial: the effort being tried (S.previews, the ghost cap) and/or ⚡ being tried (the comparison view's args).
   // G3-87 (build 14c, owner): an open comparison alone is not a trial. Pressing the LCD only selects the model for the
@@ -95,7 +95,7 @@ function channel(f, ui, colour) {
   const others = Object.entries(f.others).filter(([e]) => row(e)).sort((a, b) => b[1] - a[1] || LADDER.indexOf(b[0]) - LADDER.indexOf(a[0]));
   const from = v ? v.from : null; // the source of this model's comparison view, lit (spec 2.5)
   const name = f.name || f.short, segments = f.accounts.map(id => colour.get(id)).filter(Boolean);
-  const ch = {id: f.id, unlisted: !!f.unlisted, noRec: !!f.noRec, noLever: !!f.unlisted || !!f.noRec, scored: f.e.some(r => r[1] != null), name, label: cardLabel(name), levels, current: f.current, cur, rec: f.rec, base, live: f.live, pinned: f.pinned, used: f.sessions.length > 0,
+  const ch = {id: f.id, unlisted: !!f.unlisted, noRec: !!f.noRec, noLever: !!f.unlisted || (!!f.noRec && !f.top), top: f.top || '', scored: f.e.some(r => r[1] != null), name, label: cardLabel(name), levels, current: f.current, cur, rec: f.rec, base, live: f.live, pinned: f.pinned, used: f.sessions.length > 0,
     currentFast: f.currentFast, tier, follows: !!cur && cur === f.rec && !f.currentFast,
     recX: cur ? costRatio(costOf(cur, f.currentFast), costOf(f.rec, false)) : null, // the current cost against ★ (fast included); aria only
     others, segments,
@@ -154,7 +154,7 @@ export function card(c, f = {}) {
     return lines;
   }
   // D541/D637: a model without a ★ (or without a score) has no ★ and no lever; the card says why.
-  if (c.noRec) {
+  if (c.noRec && !c.top) {
     lines.state = 'unlisted';
     lines.big = t(c.scored ? 'fad.cardNoStar' : 'fad.cardUnscored');
     lines.bigKind = 'note';
@@ -170,8 +170,9 @@ export function card(c, f = {}) {
     // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
     // both move the same way, one arrow per value when they do not.
     if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur});
+    else if (c.top && !c.rec) lines.nowLine = t('fad.cardNow', {e: c.top});
     else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
-    const baseE = c.cur || c.rec, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
+    const baseE = c.cur || c.rec || c.top, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
     const from = share(baseE, c.currentFast), to = share(tr.effort, tr.fast ?? c.currentFast);
     const rel = (x, y) => typeof x === 'number' && typeof y === 'number' && y > 0 ? Math.round((x / y - 1) * 100) : null;
     const val = v => ({v: v == null ? null : Math.abs(v), dir: v == null || v === 0 ? '' : v > 0 ? 'up' : 'down'});
@@ -201,10 +202,10 @@ export function card(c, f = {}) {
     lines.state = 'norecord'; lines.big = t('fad.cardNoRecord'); lines.bigKind = 'note';
   } else {
     lines.state = 'unused'; lines.big = t('fad.cardUnused'); lines.bigKind = 'note';
-    lines.eff = {cur: '', rec: c.rec, note: ''};
+    lines.eff = {cur: c.top && !c.rec ? c.top : '', rec: c.rec, note: ''};
     return lines;
   }
-  lines.eff = !c.cur && f.live ? {cur: '', rec: '', note: t('fad.cardUnreported')} : {...effortLine(c.cur, c.rec), note: ''};
+  lines.eff = !c.cur && f.live ? {cur: '', rec: '', note: t('fad.cardUnreported')} : {...(c.top && !c.rec && !c.cur ? {cur: c.top, rec: ''} : effortLine(c.cur, c.rec)), note: ''};
   return lines;
 }
 /** Every visible text line of a card, for the 9-character rule (★ counts as one character). */
@@ -246,7 +247,7 @@ export function lcdView(c) {
 }
 
 export function stripAria(c) {
-  if (c.noRec) {
+  if (c.noRec && !c.top) {
     const label = `${c.name}: ${t(c.scored ? 'fad.cardNoStarAria' : 'fad.cardUnscoredAria')}`;
     return c.cur ? `${label} · ${c.cur}` : label;
   }
@@ -254,7 +255,7 @@ export function stripAria(c) {
     const label = `${c.name}: ${t('fad.cardUnlisted')}`;
     return c.cur ? `${label} · ${c.cur}` : label;
   }
-  const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
+  const current = t(c.top && !c.rec ? 'fad.stripAriaTop' : 'fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec || c.top, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
     more: c.others.length ? t('fad.stripAriaMore', {more: c.others.map(([e, n]) => `${e}×${n}`).join(' ')}) : '',
     use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.useFull[0] !== c.card.bigFull ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});
   if (!c.trial) return current;

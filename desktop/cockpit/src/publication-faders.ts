@@ -5,7 +5,7 @@
 import {orderModels,starAbility} from './model-order.js';
 import {cardUsage} from './model-card.js';
 import {speedTierFor,type FastTier} from './speed-tiers.js';
-type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true;/** D541/D637: the publication gives this model no ★ (or no effort rows at all); `rec` is empty and no ★ is drawn. */noRec?:true};
+type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true;/** D541/D637: the publication gives this model no ★ (or no effort rows at all); `rec` is empty and no ★ is drawn. */noRec?:true;/** D640: with no ★, the highest-ability effort that has a cost: the lever rests there, with no ★ drawn. */top?:string};
 const object=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
 const text=(value:unknown):string|null=>typeof value==='string'&&value.length>0&&value.length<=200?value:null;
 const number=(value:unknown):number|null=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1e12?value:null;
@@ -112,7 +112,9 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   rows.sort((a,b)=>['Low','Med','High','XHigh','Max'].indexOf(a[0])-['Low','Med','High','XHigh','Max'].indexOf(b[0]));
   const sessions=(Array.isArray(live)?live:[]).flatMap(value=>{const session=object(value),ref=text(session?.sessionRef);return ref&&session?.model===id?[{ref,sub:text(session.subscriptionRef)}]:[];});
   taken.add(id);tierOf.set(id,rank);const tier=speedTierFor(root.speedTiers,id);
-  faders.push({id,name,short:name,rec:recommendedStarred&&recommended?recommended:'',e:rows,...(recommendedStarred&&recommended?{}:{noRec:true as const}),accounts:subscriptions.filter(s=>carries(s,id,developer)).map(s=>s.key),sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
+  let top:string|undefined,topRow:Fader['e'][number]|undefined;
+  if(!(recommendedStarred&&recommended))for(const r of rows)if(r[1]!==null&&r[2]!==null&&(!topRow||r[1]>topRow[1]!||(r[1]===topRow[1]&&r[2]<topRow[2]!))){topRow=r;top=r[0];}
+  faders.push({id,name,short:name,rec:recommendedStarred&&recommended?recommended:'',e:rows,...(recommendedStarred&&recommended?{}:{noRec:true as const,...(top?{top}:{})}),accounts:subscriptions.filter(s=>carries(s,id,developer)).map(s=>s.key),sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
  }
  // C8 (owner 11-29): one order for the lever cards, the Models page and the HUD list: 7-day tokens (history ranking) descending,
  // ties by ability at the recommended effort (study/rocket-r1/model-order.js). A session no longer lifts a model to the front.

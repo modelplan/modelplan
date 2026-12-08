@@ -9,6 +9,7 @@ import {fieldModel} from '../../../cockpit/.tmp/compiled/src/field-model.js';
 import {sampleWithDetails} from '../fixture.mjs';
 import {fleetOf,frontierFleetOf,chartFleetOf} from '../../../cockpit/.tmp/compiled/src/hud-fleet.js';
 import {usageRows,tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
+import {faderModel,marksView,stripAria} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {setLanguage,t} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/host.js';
@@ -63,4 +64,31 @@ test('D541 D637 the Models list lists every used model: unscored and unlisted ro
  assert.ok(!/★<\/i>|★(?=[<"])/.test(html.replace(/★[A-Za-z]/g,'')),'no bare ★');
  const beta=/data-model="b"[^>]*title="([^"]*)"/.exec(html)[1];
  assert.match(beta,/无推荐档位/);assert.ok(!/★/.test(beta));
+});
+
+// D640 (2026-12-08): a scored model with no ★ shows its highest-ability available effort, labelled with the effort name only.
+test('D640 the publication names the highest-ability effort that has a cost for a model without a ★',()=>{
+ const {faders}=publicationFaders(pub,[],[],[],{now:Date.now()});
+ assert.equal(faders.find(f=>f.id==='b').top,'High');
+ assert.equal(faders.find(f=>f.id==='a').top,undefined);
+ assert.equal(faders.find(f=>f.id==='p').top,undefined,'no efforts, nothing to show');
+ const tie={id:'t',name:'Tie',developerId:'openai',recommended:'',efforts:[eff('low','Low',30,.1),eff('high','High',30,.5),eff('medium','Med',null,.2)]};
+ assert.equal(publicationFaders({contractVersion:1,models:[tie]},[],[],[],{now:Date.now()}).faders[0].top,'Low','an ability tie takes the cheaper effort');
+ const noCost={id:'n',name:'NoCost',developerId:'openai',recommended:'',efforts:[eff('low','Low',30,.1),eff('high','High',50,null)]};
+ assert.equal(publicationFaders({contractVersion:1,models:[noCost]},[],[],[],{now:Date.now()}).faders[0].top,'Low','an effort without a cost cannot be placed');
+});
+const fd=(over={})=>({id:'b',name:'Beta',short:'Beta',rec:'',noRec:true,top:'High',e:[['Low',20,.1,10],['Med',28,.4,10],['High',33,.9,10]],current:null,currentFast:false,tier:null,live:false,pinned:false,others:{},accounts:[],sessions:[],...over});
+const chan=(f,previews={})=>faderModel({faders:[f],accounts:[]},{bank:0,bankSize:3,selModel:null,previews,view:null}).channels[0];
+test('D640 a model without a ★ has a slider whose default position is its highest effort, with no gold ★',()=>{
+ const c=chan(fd());
+ assert.equal(c.noLever,false);assert.equal(c.base,'High');assert.equal(c.rec,'');
+ assert.equal(c.card.eff.cur,'High');assert.equal(c.card.eff.rec,'');
+ assert.ok(!/fd-rec|g-star/.test(marksView(c)),'no ★ tick');
+ const aria=stripAria(c);assert.match(aria,/High/);assert.ok(!/★/.test(aria));assert.ok(!/无推荐档位/.test(c.card.big));
+ const tried=chan(fd(),{b:'Low'});assert.equal(tried.trial.effort,'Low');assert.ok(!/★/.test(tried.card.nowLine));
+});
+test('D640 an observed current effort still wins; a model with no scored effort keeps no lever',()=>{
+ assert.equal(chan(fd({current:'Med'})).base,'Med');
+ const none=chan(fd({top:undefined,e:[['Low',null,null,null]]}));
+ assert.equal(none.noLever,true);assert.equal(none.card.big,t('fad.cardUnscored'));
 });
