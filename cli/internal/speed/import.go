@@ -115,7 +115,10 @@ type ImportLedger struct {
 	// import of it starts again under that grant (macrevd-967-4).
 	Cancelled map[string]*GrantMark `json:"cancelled,omitempty"`
 	Coverage  map[string]Span       `json:"coverage,omitempty"`
-	Rows      []PerfRow             `json:"rows"`
+	// Reconciled: the repairs of imported usage against the source rows that have finished (reconcile.go). An older
+	// build that rewrites the file drops it, and the repair runs again.
+	Reconciled map[string]bool `json:"reconciled,omitempty"`
+	Rows       []PerfRow       `json:"rows"`
 }
 
 // ImportPath is the ledger file.

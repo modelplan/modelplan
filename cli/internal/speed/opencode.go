@@ -23,7 +23,11 @@ import (
 // or below the fork boundary) are not counted again; output is output + reasoning + whatever
 // part of a reported total the other buckets leave unexplained.
 
-const ParserOpenCode = "opencode-db/1"
+//
+// opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
+// counted as generated output (#1433). Usage saved as /1 is replaced from the database's own rows where
+// the database is the one that was read and still holds them (reconcile.go), and keeps /1 where not.
+const ParserOpenCode = "opencode-db/2"
 
 // OpenCodeDB: $MODELPLAN_OPENCODE_DB, else <data home>/opencode/opencode.db, else the first
 // release channel's opencode-<channel>.db there.
@@ -126,7 +130,12 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
+		fixed, proceed := l.reconcileFromDB(cache, path, reconSpec{source: "opencode", stamp: reconStampOpenCode, mode: reconOutput, read: readOpenCode,
+			reqs: openCodeReconReqs, anchor: openCodeAnchor, from: parserOpenCodeV1, to: ParserOpenCode})
+		if !proceed {
+			return migrated // a secondary ledger is not repaired yet: count nothing, try again next run
+		}
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated || fixed
 	})
 }
 
