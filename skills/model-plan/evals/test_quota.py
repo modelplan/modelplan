@@ -76,7 +76,7 @@ class ConsentGate(unittest.TestCase):
         self.assertEqual("readers_off", quota.consent_gate({"MODELPLAN_READERS": "bogus"}, home))
         self.assertEqual("", quota.consent_gate({"MODELPLAN_READERS": "passive"}, home))
         self.assertEqual("history_off", quota.consent_gate({"MODELPLAN_HISTORY": "off"}, home))
-        self.assertEqual("consent_unavailable", quota.consent_gate({"MODELPLAN_PROFILE_ROOT": "relative"}, home))
+        self.assertEqual("profile_unusable", quota.consent_gate({"MODELPLAN_PROFILE_ROOT": "relative"}, home))
         store = self.dir / "home" / ".config" / "modelplan" / "consent.json"
         store.write_text("{}")
         self.assertEqual("consent_store_present", quota.consent_gate({}, home))
@@ -108,6 +108,134 @@ class ConsentGate(unittest.TestCase):
         by = {s["source"]: s["status"] for s in r["sources"]}
         self.assertEqual("consent_required", by["codex"])
         self.assertEqual("consent_required", by["claude-code"])
+
+
+class ConsentFenceEntry(unittest.TestCase):
+    """PRIV-04 review macrevb-1578-1/2/3, through the real entry (main) with synthetic profiles."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.home = self.dir / "home"
+        shutil.copytree(FIX / "home", self.home)
+        s = self.home / ".codex" / "sessions" / "2026" / "10"
+        for name, age in (("13/rollout-2026-10-13T09-00-00-old.jsonl", 86400), ("14/rollout-2026-10-14T09-30-00-new.jsonl", 300)):
+            t = NOW.timestamp() - age
+            os.utime(s / name, (t, t))
+        self.ordinary_cache = self.home / ".cache" / "modelplan"
+        (self.ordinary_cache / "observed").mkdir(parents=True)
+        shutil.copy(FIX / "claude-code-snapshot.json", self.ordinary_cache / "observed" / "claude-code.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_main(self, env, spy=None):
+        import contextlib
+        import io
+        from unittest import mock
+        base = {"HOME": str(self.home), "CODEX_HOME": str(self.home / ".codex")}
+        opened = []
+        real_read, real_list, real_scan = quota.read_bounded, quota.newest_rollouts, quota.scan_rollout
+
+        def rb(path, limit):
+            opened.append(path)
+            return real_read(path, limit)
+
+        def nr(root, n):
+            opened.append(root)
+            if spy:
+                spy()
+            return real_list(root, n)
+
+        def sr(path):
+            opened.append(path)
+            return real_scan(path)
+        out = io.StringIO()
+        quota.read_bounded, quota.newest_rollouts, quota.scan_rollout = rb, nr, sr
+        try:
+            with mock.patch.dict(os.environ, {**base, **env}, clear=True), contextlib.redirect_stdout(out):
+                quota.main(["--now", "2026-10-14T10:00:00Z"])
+        finally:
+            quota.read_bounded, quota.newest_rollouts, quota.scan_rollout = real_read, real_list, real_scan
+        r = json.loads(out.getvalue())
+        return r, {s["source"]: s["status"] for s in r["sources"]}, opened
+
+    def harness_opens(self, opened):
+        return [p for p in opened if not p.endswith("local.json")]
+
+    def test_ordinary_profile_control(self):
+        r, by, _ = self.run_main({})
+        self.assertEqual("ok", by["codex"])
+        self.assertEqual("ok", by["claude-code"])
+
+    def test_fresh_profile_never_reads_the_ordinary_snapshot(self):
+        # macrevb-1578-1: the ordinary profile refused (store present); a fresh profile has no store.
+        (self.home / ".config" / "modelplan" / "consent.json").write_text("{}")
+        root = self.dir / "fresh"
+        r, by, opened = self.run_main({"MODELPLAN_PROFILE_ROOT": str(root)})
+        self.assertNotIn(str(self.ordinary_cache / "observed" / "claude-code.json"), opened)
+        self.assertEqual([], [a for a in r["accounts"] if a["source"] == "claude-code"])
+        # The selected profile's own snapshot is read under its own (absent) store.
+        (root / "engine" / "cache" / "observed").mkdir(parents=True)
+        shutil.copy(FIX / "claude-code-snapshot.json", root / "engine" / "cache" / "observed" / "claude-code.json")
+        r, by, opened = self.run_main({"MODELPLAN_PROFILE_ROOT": str(root)})
+        self.assertEqual("ok", by["claude-code"])
+        self.assertIn(str(root / "engine" / "cache" / "observed" / "claude-code.json"), opened)
+        self.assertNotIn(str(self.ordinary_cache / "observed" / "claude-code.json"), opened)
+        # ... and refused once that profile has its own store.
+        (root / "engine" / "config" / "consent.json").write_text("{}")
+        r, by, opened = self.run_main({"MODELPLAN_PROFILE_ROOT": str(root)})
+        self.assertEqual("consent_required", by["claude-code"])
+        self.assertEqual([], self.harness_opens(opened))
+
+    def test_unusable_profile_root_withholds_both_sources(self):
+        # macrevb-1578-2: a root holding a symbolic link is unusable for the CLI; the fallback closes too.
+        for root in (self.dir / "linked", "relative/root", ""):
+            if isinstance(root, Path):
+                (root / "engine").mkdir(parents=True)
+                (root / "engine" / "config").symlink_to(self.home / ".config" / "modelplan")
+            r, by, opened = self.run_main({"MODELPLAN_PROFILE_ROOT": str(root)})
+            self.assertEqual([], self.harness_opens(opened), root)
+            self.assertEqual("consent_required", by["codex"])
+            self.assertEqual("consent_required", by["claude-code"])
+            self.assertEqual([], r["accounts"])
+
+    def test_a_consent_writer_cannot_commit_between_the_check_and_the_reads(self):
+        # macrevb-1578-3: every consent writer takes LOCK_EX on consent.json.lock before it writes.
+        import fcntl
+        lock = self.home / ".config" / "modelplan" / "consent.json.lock"
+        attempts = []
+
+        def writer():
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                (self.home / ".config" / "modelplan" / "consent.json").write_text("{}")  # the refusal commits
+                attempts.append("committed")
+            except BlockingIOError:
+                attempts.append("blocked")
+            finally:
+                os.close(fd)
+        r, by, _ = self.run_main({}, spy=writer)
+        self.assertEqual(["blocked"], attempts)
+        self.assertEqual("ok", by["codex"])  # read before the refusal, which now waits for the reads
+        writer()  # the refusal commits once the fallback is done
+        r, by, opened = self.run_main({})
+        self.assertEqual("consent_required", by["codex"])
+        self.assertEqual([], self.harness_opens(opened))
+
+    def test_a_held_writer_lock_closes_the_gate(self):
+        import fcntl
+        from unittest import mock
+        lock = self.home / ".config" / "modelplan" / "consent.json.lock"
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(quota, "LOCK_WAIT", 0.1):
+                r, by, opened = self.run_main({})
+        finally:
+            os.close(fd)
+        self.assertEqual("consent_required", by["codex"])
+        self.assertEqual([], self.harness_opens(opened))
 
 
 class Pace(unittest.TestCase):
