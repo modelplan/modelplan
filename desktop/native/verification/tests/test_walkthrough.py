@@ -203,6 +203,25 @@ class DogfoodSeed(unittest.TestCase):
         self.assertGreaterEqual(len(models - {"codex-auto-review"}), 4)
         self.assertIn("codex-auto-review", models)
 
+    def test_seed_files_exist_before_the_consent_grant(self):
+        """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
+        home = Path(tempfile.mkdtemp())
+        seen = {}
+
+        class Recording(FakeHost):
+            def run(self, command, env=None, stdin=None, timeout=None):
+                args = command[2:]
+                if args[:1] == ["grant"]:
+                    seen["grant"] = {f["path"]: (home / f["path"]).exists() for f in self.SEED_FILES}
+                    seen["allow"] = json.loads(stdin)["allow"]
+                return argparse.Namespace(returncode=0, stdout=json.dumps(
+                    {"storeEpoch": "e", "generation": 1, "consentTextVersion": "v"}), stderr="")
+        Recording.SEED_FILES = self.SEED["files"]
+        w.seed_profile(Recording(), "cli", home, self.SEED, self.NOW)
+        self.assertTrue(seen["grant"] and all(seen["grant"].values()), seen)
+        self.assertIn("antigravity.runtime_usage", seen["allow"])
+        self.assertTrue((home / ".gemini/antigravity").is_dir())  # the detector's Antigravity signal
+
     def test_old_seed_shape_is_unchanged(self):
         seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
         self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))

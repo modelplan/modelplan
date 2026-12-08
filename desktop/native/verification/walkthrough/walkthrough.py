@@ -879,6 +879,8 @@ def seed_profile(host, cli, home, seed, now):
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
     env = child_environment(home)
+    # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
+    dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
     before = consent_call(host, cli, env, [])
     consent_call(host, cli, env, ["grant"], {
@@ -892,8 +894,7 @@ def seed_profile(host, cli, home, seed, now):
     observed = home / "Library/Caches/modelplan/observed"
     observed.mkdir(parents=True, exist_ok=True)
     (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
-    # Dogfood seed (seed-dogfood.json): tool files, Codex sessions and a 30-day history (imported after the sync).
-    dogfood_seed.write_files(home, seed.get("files", []), now)
+    # Dogfood seed (seed-dogfood.json): Codex sessions and a 30-day history (imported after the sync).
     dogfood_seed.write_sessions(home, seed, now)
     return env
 

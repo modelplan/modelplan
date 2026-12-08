@@ -185,5 +185,6 @@ jobs:
           swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/notch-web" --jobs 2 \
             -Xswiftc -DMODELPLAN_TEST_ONLY_SPI \
             --filter '(ShellLayoutTests|CockpitScreenSelectionTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests)'
-          swift test --package-path desktop/native/ModelPlanCockpitShell --scratch-path "$RUNNER_TEMP/notch-shell" --jobs 2 \
-            --filter 'CockpitGeometryTests'
+          # Root manifest: the lane-local ModelPlanCockpitShell manifest collides with it (its README).
+          swift test --package-path desktop/native --scratch-path "$RUNNER_TEMP/notch-shell" --jobs 2 \
+            --filter CockpitGeometryTests

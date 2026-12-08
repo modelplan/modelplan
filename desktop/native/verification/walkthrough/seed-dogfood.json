@@ -24,8 +24,8 @@
         "label:Models": "label:模型",
         "label:Breakdown": "label:去向",
         "label:Porthole shutter": "label:舷窗快门",
-        "label:Detach": "label:分离",
-        "label:Put back": "label:放回",
+        "label:Float as window": "label:独立窗口",
+        "label:Attach to menu bar": "label:贴在菜单栏",
         "label:Close": "label:关闭",
         "label^:Alert": "label^:告警",
         "value:Cockpit unavailable": "value:驾驶舱暂不可用",
@@ -87,6 +87,7 @@
   "files": [
     {"path": ".claude/settings.json", "json": {"apiKeyHelper": "~/bin/claude-key-helper"}},
     {"path": ".local/bin/kiro-cli", "mode": "755", "text": "#!/bin/sh\n# Dogfood seed: a Kiro CLI whose usage answer cannot be parsed (ReaderRowFix: parse_error).\nwhile IFS= read -r line; do printf '%s\\n' '{not json'; done\n"},
+    {"path": ".gemini/antigravity/state.json", "json": {}},
     {"path": "Library/Caches/modelplan/observed/antigravity-v1.json", "json": {"schemaVersion": 1, "attemptAt": "@now-2m", "nextAt": "@now+30m", "failures": 0, "availability": "not_supported_yet"}}
   ]
 }
