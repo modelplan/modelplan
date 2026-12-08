@@ -151,6 +151,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -181,7 +186,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}

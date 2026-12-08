@@ -14,10 +14,10 @@ M0 has registered this target in the native root package. Use that root entry po
 
 ```sh
 df -h ~
-du -sh ~/mp/build/M2
+du -sh ~/build/native-scratch
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test \
   --package-path desktop/native --filter ModelPlanCockpitShellTests \
-  --scratch-path ~/mp/build/M2 --jobs 2
+  --scratch-path ~/build/native-scratch --jobs 2
 node scripts/check-source-policy.mjs
 git diff --check
 ```

@@ -13,6 +13,8 @@ enum SettingsWords {
         case "system": pair = key == .theme ? ("System", "跟随系统") : ("Follow system", "跟随系统")
         case "day": pair = ("Day", "白天")
         case "night": pair = ("Night", "夜间")
+        case "graphite": pair = ("Deep graphite", "深石墨")
+        case "grey": pair = ("Original grey", "原侧框灰")
         case "on": pair = ("On", "开启")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
@@ -306,11 +308,11 @@ enum SettingsWords {
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false; document.addSubview(stack)
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
-        status.font = .systemFont(ofSize: 12); status.textColor = .systemRed
+        status.font = .systemFont(ofSize: 12); status.textColor = UIToken.critText
         status.setAccessibilityIdentifier("settings.status"); status.setAccessibilityRole(.staticText)
         empty.font = .systemFont(ofSize: 13); empty.textColor = .secondaryLabelColor
         iconNoticeBox.orientation = .horizontal; iconNoticeBox.alignment = .centerY; iconNoticeBox.spacing = 8
-        iconNoticeLabel.font = .systemFont(ofSize: 12); iconNoticeLabel.textColor = .systemOrange
+        iconNoticeLabel.font = .systemFont(ofSize: 12); iconNoticeLabel.textColor = UIToken.warn
         iconNoticeLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         iconNoticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         iconNoticeShortcut.bezelStyle = .rounded; iconNoticeShortcut.target = self; iconNoticeShortcut.action = #selector(iconNoticeSetShortcut)
@@ -420,7 +422,7 @@ enum SettingsWords {
         iconNoticeShortcut.isHidden = !(rows[.openShortcut]?.shortcut?.isEnabled ?? false)
         iconNoticeClose.setAccessibilityLabel(SettingsWords.text("Dismiss", "关闭提示", language))
         status.stringValue = errorMessage ?? deliveryWarning ?? feedbackText ?? (editor.isSaving ? SettingsWords.text("Saving…", "正在保存…", language) : "")
-        status.textColor = errorMessage != nil ? .systemRed : (deliveryWarning == nil ? .secondaryLabelColor : .systemOrange)
+        status.textColor = errorMessage != nil ? UIToken.critText : (deliveryWarning == nil ? .secondaryLabelColor : UIToken.warn)
         status.isHidden = status.stringValue.isEmpty
         do {
             let catalogued = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: editor.context,

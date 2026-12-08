@@ -57,13 +57,13 @@ for(const locale of ['en','zh-CN'])test(`b7-owner-6 band rows line up with their
   expect(Math.abs(o.ink),`col ${o.col} ${o.row}: the row's content is ${o.ink}px off its label`).toBeLessThanOrEqual(1.5);
  }
 });
-for(const locale of ['en','zh-CN'])test(`b7-owner-6 reserve numbers use value ink, labels stay quiet, the 48 h expiry stays amber (${locale})`,async({page})=>{
+for(const locale of ['en','zh-CN'])test(`b7-owner-6 reserve numbers use value ink, labels stay quiet, the 48 h expiry takes the notice hint ink (${locale})`,async({page})=>{
  await open(page,locale);
  await expect(page.locator('.eng-cols > .ec[data-col] .qrv-c .qrv-n').first(),'the count is marked as a number').toBeVisible();
  const ink=await page.evaluate(()=>{const col=document.querySelector('.eng-cols > .ec[data-col]'),c=e=>getComputedStyle(e).color,
   probe=v=>{const p=document.createElement('i');p.style.color=v;col.append(p);const r=c(p);p.remove();return r;};
-  return {value:probe('var(--lcd-ink)'),muted:probe('var(--lcd-muted)'),mid:probe('var(--st-mid)'),
+  return {value:probe('var(--lcd-ink)'),muted:probe('var(--lcd-muted)'),notice:probe('var(--hint-notice)'),
    cards:c(col.querySelector('.qrv-c b.qrv-n')),points:c(col.querySelector('.qrv-p b.qrv-n')),cardsWord:c(col.querySelector('.qrv-c')),expiry:c(col.querySelector('.qrv-x'))};});
  expect(ink.cards,'reset count number').toBe(ink.value);expect(ink.points,'credits number').toBe(ink.value);
- expect(ink.cardsWord,'the label stays quiet').toBe(ink.muted);expect(ink.expiry,'the amber rule stays').toBe(ink.mid);
+ expect(ink.cardsWord,'the label stays quiet').toBe(ink.muted);expect(ink.expiry,'the expiry rule takes the notice hint').toBe(ink.notice);
 });

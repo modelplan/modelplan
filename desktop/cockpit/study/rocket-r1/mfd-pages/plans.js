@@ -6,7 +6,7 @@ import {secondaryLink} from './public-helpers.js';
 //   记录: header; 重置记录 with sources (自然到期 / 官方 / 额外重置 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
-import {esc, tok, dhm, hm, when, md, bar10, level, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
+import {esc, tok, dhm, hm, when, md, bar10, level, pctShown, pctCell, pctCaption, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
 import {levelOf, plentyHint} from '../engine-model.js';
 import {timeLeft} from '../window-time.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
@@ -18,7 +18,7 @@ const forecastBeforeReset = w => w.trend < 0 && w.runOutMin != null && (w.resetI
 const lvOf = (w, ui, fresh) => levelOf(w.remaining, ui.redAt, {fresh, runOutBefore: forecastBeforeReset(w), yellowAt: ui.yellowAt});
 // round D2: the 10-segment bar's lit segments take fillColour() (status colours, or the subscription's identity colour
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
-const qbar = (r, lv, colour) => { const f = lv === 'none' ? null : fillColour(lv, colour); return f ? bar10(r, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(r, lv); };
+const qbar = (r, lv, colour, ui) => { const f = lv === 'none' ? null : fillColour(lv, colour), n = pctShown(r, ui); return f ? bar10(n, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(n, lv); };
 
 const subscriptionMarks = {cursor: 'cursor.svg', copilot: 'copilot.svg', opencode: 'opencode.svg'};
 // Keep the canonical white Z intrinsic: the generic monochrome path masks with vendor ink.
@@ -50,15 +50,17 @@ function winInfo(a, w, extra, ui, runOutW) {
   const r = w.remaining ?? null, grey = a.state !== 'ok';
   const est = extra ? (w.trend != null && w.trend < 0 && w.runOutMin != null ? w.runOutMin : null) : (w === runOutW ? a.forecast.runOutMin : null);
   const runOutBefore = !grey && est != null && r != null && r > 0 && (w.resetIn == null || est < w.resetIn);
-  const drawing = r === 0 && !grey && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
-  return {w, extra, r, per, grey, usedUp: r === 0, drawing, runOutBefore, est: runOutBefore ? est : null,
-    lv: levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
+  // AUD-07 / D507: a limit that may run over (producer fact w.full) is full at 100%, not used up: no red, no drawing.
+  const full = r === 0 && !grey && w.full === true;
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
+  return {w, extra, r, per, grey, usedUp: r === 0 && !full, drawing, runOutBefore, est: runOutBefore ? est : null,
+    lv: full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
     plenty: !grey && plentyHint({period: per, remaining: r, resetIn: w.resetIn ?? null, runOutBefore})};
 }
 const lit = (r, n) => r == null || r <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(r / (100 / n))));
 // n segments (hero 20, others 10); the empty track of a used-up window is tinted red, not grey (Fable: used up = dark-red track).
-function segs(i, n) {
-  const on = lit(i.r, n);
+function segs(i, n, ui) {
+  const on = lit(pctShown(i.r, ui), n);
   return `<span class="sg n${n} lv-${i.lv}${i.usedUp ? ' dead' : ''}">${Array.from({length: n}, (_, k) => k < on ? '<i class="on"></i>' : '<i></i>').join('')}</span>`;
 }
 // D535: time progress is dots only. One dot under each bar segment; lit dots = the time that remains (as the widget ring); the
@@ -76,13 +78,13 @@ function rowTip(i, ui, f) {
 function winRow(i, a, ui) {
   const w = i.w, f = i.grey ? null : timeLeft(w);
   const rst = i.usedUp && !i.grey ? `<em class="crit">${t('mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOutNarrow', {t: dhm(i.est)})}</em>` : `<em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em>`;
-  return `<div class="sp-w ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><span class="bd">${segs(i, 10)}${timeDots(f, 10)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : i.r + '%'}</b>${rst}</div>`;
+  return `<div class="sp-w ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><span class="bd">${segs(i, 10, ui)}${timeDots(f, 10)}</span><b class="v lv-${i.lv}">${pctCell(i.r, ui)}</b>${rst}</div>`;
 }
 // The limiting window gets the hero row: the only row with words about state, so a run-out is said once on the page.
 function heroRow(i, a, ui) {
   const w = i.w, f = i.grey ? null : timeLeft(w);
   const state = i.grey ? '' : i.usedUp ? `<em class="crit">${t(i.drawing ? 'mfd.subUsedDraw' : 'mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOut', {t: dhm(i.est)})}</em>` : i.plenty ? `<em class="good">${t('mfd.subPlenty')}</em>` : '';
-  return `<div class="sp-w hero ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : `${i.r}<small>%</small>`}</b><span class="st">${state}</span><em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em><span class="bd">${segs(i, 20)}${timeDots(f, 20)}</span></div>`;
+  return `<div class="sp-w hero ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : `${pctShown(i.r, ui)}<small>%</small>`}</b><span class="st">${state}</span><em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em><span class="bd">${segs(i, 20, ui)}${timeDots(f, 20)}</span></div>`;
 }
 const rankOf = i => i.r == null ? [3, 0] : i.usedUp ? [0, 0] : i.runOutBefore ? [1, i.r] : [2, i.r];
 const heroOf = list => list.reduce((best, i) => { const x = rankOf(i), y = rankOf(best); return x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]) ? i : best; });
@@ -94,7 +96,7 @@ export function heroState(a, ui) {
 }
 function windows(a, ui) {
   const {list, hero} = heroState(a, ui);
-  return hero ? heroRow(hero, a, ui) + list.filter(i => i !== hero).map(i => winRow(i, a, ui)).join('') : '';
+  return hero ? pctCaption(ui) + heroRow(hero, a, ui) + list.filter(i => i !== hero).map(i => winRow(i, a, ui)).join('') : '';
 }
 // Banked resets as a chip (glossary: 额外重置 {n} 次 · {t} 后到期). Within 48 h the expiry is a notice (--trial), never amber.
 // count: the reported number (null = reported but unknown, shown "--"); times: the known expiries in ms. Zero banked = no chip.
@@ -178,15 +180,15 @@ export function cycles(d, a, ui, kind) {
 // scroll, as before.
 const VG = '<i class="vg" aria-hidden="true"></i>';
 // 专项 under its subscription in the list: the name with its period, the bar, the percentage and the time to the reset.
-const extraRow = (x, ui, colour, fresh) => { const lv = lvOf(x, ui, fresh); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour)}<span class="v lv-${lv}">${x.remaining == null ? '--' : x.remaining + '%'}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
+const extraRow = (x, ui, colour, fresh) => { const lv = lvOf(x, ui, fresh); return `<div class="sa-x" data-tip="${tip([x.label, resetMoment(x,ui)])}"><b>${esc(x.label)}</b>${qbar(x.remaining, lv, colour, ui)}<span class="v lv-${lv}">${pctCell(x.remaining, ui)}</span><em>${x.resetIn != null ? dhm(x.resetIn) : '--'}</em></div>`; };
 function list(d, ui) {
-  const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 12, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
-  return `<div class="sa-list ${two ? 'two' : ''}">${d.accounts.map(a => {
+  const n = d.accounts.length, nx = d.accounts.reduce((k, a) => k + a.extras.length, 0), h = fill(ui, 'page', {w: 330, h: 170}).h - 24, two = n * 30 + (n - 1) * 2 + nx * 15 <= h;
+  return `<div class="sa-list ${two ? 'two' : ''}">${pctCaption(ui)}${d.accounts.map(a => {
     const w = tightest(a), r = w?.remaining, lv = lvOf(w ?? {remaining: r}, ui, a.state === 'ok'), near = a.cards.some(c => (c.expiresAt - ui.now) / 3600e3 <= 48);
     const reserve = [a.cards.length ? `<i class="${near ? 'amber' : ''}">↺${a.cards.length}</i>` : '', a.credits ? `<i class="${a.credits.drawing ? 'lv-low' : ''}">${esc(formatCredits(a.credits.balance,ui.lang))}</i>` : ''].join('');
     const abs = w ? resetMoment(w,ui) : '';
     const sub = two ? `<span class="sa-d">${esc([a.plan, w?.label, abs].filter(Boolean).join(' · '))}</span>` : '';
-    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour)}<span class="v lv-${lv}">${r == null ? '--' : r + '%'}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour, a.state === 'ok')).join('')}`;
+    return `<button class="sa" data-mfd="scope:${a.id}" data-col="${a.id}" data-tip="${tip([a.name, `${w?.label || ''} · ${abs}`])}">${chip(a.colour)}<b>${esc(a.short)}</b>${qbar(r, lv, a.colour, ui)}<span class="v lv-${lv}">${pctCell(r, ui)}</span><em>${w?.resetIn != null ? dhm(w.resetIn) : '--'}</em><span class="sa-r">${reserve}</span>${sub}</button>${a.extras.map(x => extraRow(x, ui, a.colour, a.state === 'ok')).join('')}`;
   }).join(VG)}</div>`;
 }
 

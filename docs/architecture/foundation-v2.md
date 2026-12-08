@@ -6,7 +6,7 @@ Status: **frozen on 2026-10-29** at revision 3. Codex reviewed every revision, a
 - the fence on history and cockpit queries;
 - the admission gates;
 - the proof rules.
-The owner approved the direction and its decisions on 2026-10-29, after a three-way review by Claude (coordinator), Codex (GPT-6.1-Sol, xhigh) and GLM-5.3. Markers:
+The owner approved the direction and its decisions on 2026-10-29, after a three-way independent model review. Markers:
 
 - **[owner]**: an owner decision, dated when it came after the direction.
 - **[agreed]**: the three-way consensus on a design rule.

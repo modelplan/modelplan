@@ -51,7 +51,7 @@ function lines(col,c,m,row,lead,named){
   const age=col.state==='stale'&&col.ageMin!=null&&row===lead?ageText(col.ageMin):'';
   // CKP-ENG-26: an unknown reset time leaves line 1 empty (no "reset ?" in every cell); the hover still says it.
   const reset=c.resetIn==null?NONE:pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
-  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),c.level==='none'?'':'crit')
+  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.full?NONE:c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),c.level==='none'?'':'crit')
     :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),RUN_OUT_TONE)
     :c.plenty?pick(t('eng.plenty'),t('eng.plentyNarrow'),'plenty')
     :NONE;
@@ -210,7 +210,8 @@ export function engineView(m,{changed=new Set(),lang='zh-CN',now=Date.now()}={})
  // CKP-ENG-56 / D95: one add affordance in the first empty bay; paged bays stay blank (CKP-ENG-03).
  const empty=Array.from({length:n-m.cols.length},(_,i)=>emptyColumn(m,m.cols.length+i,addLabel,i===0&&m.pages<2)).join('');
  const emptyKeys=Array.from({length:n-m.cols.length},()=>emptyKey(addLabel)).join('');
- const labels=m.empty?'':m.rows.map(r=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
+ const basis=`<i class="lb-basis" data-basis="${m.used?'used':'left'}">${t(m.used?'eng.headUsed':'eng.head')}</i>`;
+ const labels=m.empty?'':m.rows.map((r,i)=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}${i===0?basis:''}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
  const keys=`<div class="eng-krow${m.pages>1?' paged':''}"><button class="ek ek-all${m.scoped?'':' on'}" data-all data-mat="part" aria-pressed="${!m.scoped}" aria-label="${t('eng.allAria')}"><span>${t('eng.all')}</span><i class="bl" aria-hidden="true"></i></button>${pager(m)}<div class="eng-keys" style="--n:${n}">${m.cols.map(key).join('')}${emptyKeys}</div></div>`;
  return `${keys}<div class="eng-lcd cls-${m.cls}${m.rich?' few-rich':''}${m.reserve?' has-res':''}" data-mat="well" style="--n:${n};--rows:${rowsTemplate(m)}">${m.empty?`<p class="ec-empty">${t('eng.empty')}</p>`:`<div class="eng-labels">${labels}</div><div class="eng-cols">${m.cols.map(col=>column(col,m,ui,changed)).join('')}${empty}</div>`}</div>`;
 }

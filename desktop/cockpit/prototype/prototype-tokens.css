@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: MIT */
+/* GENERATED from desktop/shared/ui-tokens.json by desktop/scripts/gen-ui-tokens.mjs. Do not edit. */
+:root{--st-ok:#5ad9ba;--st-mid:#eac17b;--st-low:#ef4444;--st-crit-text:#ff5f5f;--trial:#9fd2ff;--gold-lcd:#d4b994;--lcd-ink:#e9edf0;--ink-2:#c6ced7;--lcd-muted:#87939e;--ink-key:#a1aab3;--line-dim:#586773;--hud-ink:#aab6bf;--cal-now:#7ff0d6;
+ --st-ok-day:#0e7a64;--st-mid-day:#8a5a00;--st-low-day:#c0262d;--st-crit-text-day:#c0262d;--trial-day:#1f5fa8;--gold-lcd-day:#7a5a2e;--ink-2-day:#3a4047;--ink-key-day:#3a4047;--line-dim-day:#c9ced4;--hud-ink-day:#aab6bf;--cal-now-day:#0f9c80;
+ --hint-normal:var(--ink-2);--hint-normal-label:var(--lcd-muted);--hint-notice:var(--trial);--hint-alert:var(--st-crit-text);--hint-alert-mark:var(--st-low)}

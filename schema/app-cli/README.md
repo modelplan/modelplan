@@ -266,7 +266,7 @@ snapshots and changes, so the App can notify while the cockpit is closed.
 
 Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to receive
 `details.publishedModels`: public data of every published model, in publication
-order, for the launch field and the frontier. `details.publication` keeps its
+order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive

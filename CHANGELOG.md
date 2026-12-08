@@ -6,101 +6,49 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
-## CLI v0.5.81 (2026-12-03)
+## CLI v0.5.82 (2026-12-07)
+
+- The menu-bar item now has an automatic display, the new default: just the icon normally; a compact number (about 42 pt wide, no pill) only while the tracked quota is below your alert line; the icon with a red dot when it is used up; and the icon alone again if macOS squeezes the item out of view. The accessibility label always carries the full reading, for example "ModelPlan · Codex 0%". "Icon only", "Tightest percentage" and "Two windows" stay in Settings.
+
+- The cockpit overview and alert-list line for Antigravity when it is not running now says "not running" instead of "not installed", matching its card.
+
+- Antigravity now asks every language server it finds instead of giving up when Antigravity IDE and the app both run one: a refusal from one server means "not this one", and the next is tried. The reading also shows the plan name (the Google AI tier, such as Ultra) when Antigravity reports it.
+
+- Antigravity detection recognizes the Gemini app’s bundled helper, and a failed Antigravity Hub refresh keeps the last grouped quota reading and its original time.
+
+- When Antigravity is not running, its row now says so and offers to open Antigravity, instead of asking for Node.js (its reader never uses Node.js). Node.js lookup for the readers that do need it skips runtimes bundled inside other apps (such as the ChatGPT app's own node) and also checks fnm, asdf and pnpm install folders.
+
+- The CLI reads Antigravity conversation databases for per-model token usage and sessions behind the new `antigravity.local_history` consent scope, offered and pre-checked on first run like the other local-history scopes and read only after consent. It ports ccusage's decoding, including de-duplication of mirrored usage by step index, and reports provider model names instead of "unknown"; the per-model rows appear in the app snapshot.
+
+- Two publication sources sharing one cache (for example the desktop app on one base and a hook on another) now keep their own verified publication, manifest, check deadline and ETag, so a successful check of one no longer makes the other check again at once, an unchanged pointer no longer takes the displayed publication over (also when both publish the same release ID), the app's scheduler follows its own source's reset announcements and wakes only when its own source's state changes, and `modelplan doctor` shows the other sources redacted.
 
 - Doctor shapes now asks before sampling an explicitly configured local history database when the reader is off or access has been refused.
+
+- Keep the full-thrust flame tips within the cockpit canvas through the animation.
+
+- Keep retained Kimi usage visible when either local history store is added or removed.
 
 - Honor server retry deadlines in the app without repeatedly waking during backoff. The status line, prompt hook, and desktop snapshot now check for publication updates on the three-minute cadence while a reset is pending.
 
 - Explain unavailable usage history in quota-only cells and make their Details action keyboard accessible.
 
-- Keep the closed cockpit cap and header joined at fractional display scales.
+- doctor shapes now asks before sampling a tool's local history database when local history recording is off (MODELPLAN_HISTORY=off), even if the history scope was granted.
 
-- Keep acknowledged cockpit alerts steady within a quota cycle, show the reported effort on unlisted model cards, and name Kiro's monthly Credit and Agent pools in the cockpit.
+- Publication backoff and freshness now apply only to the source they were recorded for (a failed attempt at another source keeps its own schedule beside the cached publication), Gemini cache reads are no longer counted twice when the reported total has an unexplained remainder, and the app wakes its publication scheduler when another client changes the shared publication state.
 
-- Doctor history rows now use each reader's own stores: Kimi with both session folders, Codex with only archived sessions, and Gemini without an Antigravity-only ~/.gemini all report detected correctly.
+- Never ellipsize a percent on the widget card: the value column now grows to the widest percent (build 5 "99.…").
 
-- Kimi Code usage history now appears: its per-session wire logs under ~/.kimi-code (or KIMI_DATA_DIR) are read like the legacy Kimi CLI logs, under the same local-history consent, and a request found in both stores is counted once.
+- First run: the Claude Code Keychain instruction is shown once.
 
-- The CLI now keeps an approximate reset announcement that states a single time (an approximate schedule whose start and end are the same instant) instead of dropping it, so clients show it. It expires 24 hours after that time, like other timed announcements.
+- Cockpit shutter: the official canopy slides behind its own rounded outline during open and close, no longer a flat-topped box with cut-off shoulders (G3-214).
 
-- The CLI re-checks the publication pointer every 3 minutes (instead of 10) while the current publication holds an announced or upstream reset that has not ended (D530). To keep the site unloaded, a failed sync now backs off (min(30 min, 1 min x 2^failures) plus jitter, reset on success, never shortened by the pending-reset interval), honours Retry-After on 429/503, and a forced refresh runs at most once per 30 seconds per machine.
+- Codex's background auto-review threads no longer show up as a session or a named model (their tokens stay in the Codex total). The session area keeps the most recent sessions, up to 5 within 24 hours, marked idle instead of going empty after 5 minutes. Antigravity "not running" is re-checked within a minute instead of backing off for up to an hour, Settings Retry skips the wait, and the process match accepts the language server under any Antigravity.app path (set MODELPLAN_DEBUG to log unmatched candidates).
 
-- The cockpit's engine flames keep a lively, irregular motion while it attaches to or detaches from the menu bar: the frame sequence is no longer a short fixed loop, and the flame length, width and brightness vary unevenly.
+- Cockpit on two displays: the widget's red button, the shortcut and reopening the app no longer open the cockpit just left of the notch on the built-in display when the menu bar icon is hidden there; it opens under the icon on the display that shows it, and a menu bar icon click opens on the display clicked.
 
-- The detached cockpit can be dragged down until the hull meets the bottom edge again, as in build 7; the bell row and flame may hang below it.
+- ModelPlan no longer runs any program inside another app's bundle (for example the Kiro, Kiro CLI or Codex app copies, or a CodexBar link into CodexBar.app), so macOS no longer lists ModelPlan under App Management for "updating or deleting other apps"; every tool it starts for a reading is stopped together with anything that tool started. Kiro without a standalone Kiro CLI now says to install it from kiro.dev/cli instead of "cannot parse the saved reading". ZCode readings no longer disappear while ZCode runs: the sign-in check follows only the files and fields that name the account, so ZCode rewriting its telemetry or other state keeps the last good reading.
 
-- Cockpit Overview: the bar chart is drawn at its measured size (full width), and days after the record start without sessions keep the 3 px stub.
-
-- Reset announcements reach the app within minutes again (b8-owner-62). The 3-minute pending-reset pointer check (D530) never fired: it matched the invented statuses "announced"/"upstream" instead of the published "upstream-announced". It now matches the real status, stays on until the announcement is confirmed (24 hours past its window, 48 hours for an undated one), and the app-server's own scheduler follows it too (it waited 15-30 minutes, or 6 hours without a tracked subscription, so a reset confirmed and a new one announced in the 2026-12-02 publication were missing from the cockpit, widget and calendar for up to that long).
-
-- The cockpit now lists sessions that went quiet earlier today (not only ones it saw working), keeps a busy Codex session in the strip when its model line is far back in the log, names unnamed Codex sessions by a short line from their first message when project labels are on, and the Destinations page hides zero rows, keeps the title and the running marker on one line and says why Auto Review has no cost.
-
-- Keep the menu-bar docking boom compact and steady as the quota percentage changes.
-
-- Four reader fixes from the D507 reference audit: Grok reads 0% (not "format not supported") when a running period omits its usage percentage, Gemini says Google ended Gemini CLI for individual, AI Pro and Ultra accounts and points to Antigravity, OpenCode Go shows a quiet "no subscription" state on a 403 EntitlementError, and a Kiro CLI that rejects the --agent-engine option is named as such instead of "too old".
-
-- The cockpit working light and recent-session strip now follow the same verified activity as the quota widget.
-
-- The modelplan CLI now picks its default language from LC_ALL, LC_MESSAGES, LANG (and AppleLanguages on macOS) with the app's rule: Chinese for zh*, English otherwise; --lang and MODELPLAN_LANG still override (D18).
-
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.80.
-
-- Kimi history upgrades preserve cached usage after a source log rotates. Independent turns with the same timing and token counts are counted separately, and a turn copied to Kimi Code counts once across both stores.
-
-- Gemini CLI token accounting keeps unexplained tokens in the recorded total without adding them to output or reasoning, and uses event time to date JSONL usage.
-
-- The cockpit no longer uses text under 10 px, option-key labels and countdowns are lighter, the quota-only cell says why and offers a link to the subscription, the empty record strip says what fills it, and lower-effort advice rows end with an action.
-
-- Cockpit Overview redesign (D536): a fixed 30 px alert slot ("No alerts" when empty), a one-baseline totals row, a full-width chart with a label under every day and a date under every 7th at 30 days, and one bottom key row on every page (range key always in the middle, also on Calendar, Models and Where).
-
-- The first run no longer keeps the Mac busy after its history import: the engine reuses the usage ledger it just read or wrote instead of decoding it again for every active session log, reads the grant once per row without copying the consent state, and works out local days once per day rather than once per record. The automatic import itself now runs as a low-priority background read that rests between logs. On a 30-day synthetic history the engine used 188 CPU-seconds in its first four minutes before and 14 after, and its busiest 10 seconds fell from 169 % to 26 % of a core.
-
-- `modelplan doctor shapes` now asks before sampling OpenCode's history database, and before sampling any tool's logs whose local-history reading is refused or off in ModelPlan. The subagent-spawn hook in Codex stays silent when Codex history reading is refused or readers are off, and never opens a Codex log after a refusal.
-
-- English cockpit copy fits its boxes: "Try = Now", wider line class for the reserve expiry, imported-part and 7-day use strings; a new check fails on Chinese UI text with no English counterpart.
-
-## CLI v0.5.80 (2026-12-01)
-
-- The cockpit's Auto size now fills the room up to 100 percent instead of stopping at 85 percent on laptop screens, so text is larger on a MacBook Air. The screen has to hold the cockpit body (hull, strip, panels and bells); only the flame under the bells may hang past the bottom edge of the visible area during a burn. A fixed size smaller than the room is drawn as chosen. Unselected subscription keys in the strip now keep their colour readable instead of fading to near black.
-
-- Settings now shows the size the cockpit is really drawn at next to a Cockpit size choice the screen cannot hold, for example "100 % (96 % on this screen)", so the control never claims a size that is not drawn. Exported diagnostics list the smallest visible screen frame and the chosen and drawn cockpit size.
-
-- Rows on the Where page whose days were recorded before token kinds now count their tokens from the same recorded responses that price them, so tokens, cost and share agree instead of showing 0 tokens and 0% next to a cost. The Overview dot grid draws a day without hourly data as the same small cells as an hourly day, and the calendar page has the Today, 7d and 30d range key at the bottom.
-
-- Kiro usage replies in the current shapes (no success flag, top-level payload, string numbers, unnamed pools) now read, and OpenCode Go found only in OpenCode's own key store now says no key was found instead of reading forever.
-
-- Model names now map the same way everywhere: a session, a tool's own model list and the usage history all resolve a raw model id through one shared catalog lookup, so ZCode's GLM-5.3-Flash and Antigravity's Gemini 4 Hydrogen show as their catalog models instead of unlisted names. A subscription's model levers show only the models that subscription offers plus what its own sessions ran, never another subscription's models. `modelplan doctor models` lists the model ids the catalog does not know yet.
-
-- The attached cockpit now opens on a display whose menu bar shows the ModelPlan icon: the one you acted on when it shows the icon, otherwise the one it was last attached to, otherwise the nearest one that shows it. When no menu bar shows the icon, it opens on the display you acted on, below the notch or just left of the leftmost menu bar icon, and it never hangs from a guessed icon position.
-
-- Cockpit Models page follows the designer's spec: one frame for List and Chart (title line, segmented control, website links), maker-coloured chips, a tooltip per row instead of the dropped effort and cost columns, a log-scale cost bar, a Today list, and a chart drawn at its measured size with nice axis marks, gridlines and labels that avoid the frontier.
-
-- Cockpit Models page: every row now shows its usage share and estimated cost (also inside a subscription scope, read from that subscription's own sources), its current effort, and ability and cost-per-task bars from its recommended effort; the chart view draws one thin ladder per model with scale marks, and the List and Chart switch is a visible segmented control.
-
-- The quota ring now turns while ZCode is working: its log records were being rejected because they carry a text "message" field.
-
-- Cockpit: the porthole's night plates go back to k=0.65 (the brightness before the window art change; the glass-edge pane stays at half strength and the HUD offset is kept), and each Resources screen panel now reads icon, name (11.5 pt bold white) and the reading on one line, with the peak/average and detail on the second line and a taller chart.
-
-- A subscription that was read no longer disappears after a timeout, a server error, a failed runtime call or a rejected sign-in: GLM by API key, MiniMax, OpenCode Go, Antigravity, Kiro and Copilot now keep their last reading, marked stale, until the next good read, its window resets, or the reading is more than 6 hours old. A reading the engine had but could no longer match is reported as a lost reading (doctor cause reading_lost) instead of "waiting for the first reading".
-
-- ZCode no longer flaps between its reading and "waiting for the first reading" when ZCode rewrites its provider file or the engine restarts: a sign-in route behind a provider file that selects no key is kept until a scan of the new file finds a key. Antigravity's quota groups are named: the Gemini group is the plan-wide 5-hour and weekly limit (so the widget ring shows it), Claude/GPT and Gemini 4 Argon show as C/GPT and Argon, and the cockpit key shows the Antigravity mark.
-
-- The cockpit's Calendar page is now an Apple-style day, week and month view that fills the whole screen. Today shows the day with the next 24 hours listed beside it, 7 days is the week view, and 30 days is the month view. Pointing at a mark opens a popover with its details, a click on a day opens that day's list, and the legend sits in the header.
-
-- CI: the cockpit webkit job may run for up to 60 minutes, because the grown suite (34-37 minutes) was being cancelled at the old 40-minute cap.
-
-- The Claude reader now shows model-scoped weekly windows such as Fable as their own extra rows, from both the flat seven_day_* fields and the newer scoped limits list; unknown future scopes appear under their own name.
-
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.79.
-
-- A weekly or monthly quota row that resets within 12 hours with at least 25 percent left and no run-out estimate now says "Resets soon · plenty left" (cockpit cells: "plenty") in teal instead of "lasts to reset", on the widget card and the cockpit. The live fader lamp is the pale white-cyan LCD ink again.
-
-- Desktop: the run-out estimate is now said once per surface, in one wording and one colour. A weekly row and the alert sentence say how long is left ("est. out in 20h35"), in red text (#ff5f5f); the calendar's clock form ("Tomorrow 09:00 est. run-out") is unchanged. The menu card says it once, in its quota row, and its Next block no longer repeats it; its bottom alert line is gone. A window that lasts to its reset has no second line (the "Resets soon, plenty left" hint stays). The older Chinese word for "estimated" is gone from every string, and a test guards against it coming back.
-
-- Added `modelplan doctor shapes [--tool NAME|all] [--out DIR] [--yes]`, a debugging tool: writes structure-only samples of what the readers consume (allow-listed key names, value types, model ids as written, relative times, vendor endpoint hosts; never values that identify the user, accounts, paths, prompts or credentials) into one folder, by default a new one on the Desktop, plus a zip of it and a manifest of exactly which fields were kept. It covers every reader (Codex, Claude Code, Gemini, Grok, Antigravity, ZCode, OpenCode, Kimi Code, Cursor, Copilot, MiniMax, OpenCode Go, Kiro). A banner explains it at start, and every source the app reads only after a consent or Keychain step is read only after an explicit yes at its own prompt (default No, `--yes` for scripted runs); declined sources are listed as skipped by user. Never run automatically.
-
-## CLI v0.5.79 (2026-11-29)
+- The Overview now caps its alert lines at two or three so the chart always keeps at least 55% of the page, with the rest behind one "+N" line that opens the full alert list, and the "On this Mac" tooltip no longer covers the totals headline.
 
 - The cockpit subscription card now lines every row (5 h, weekly, extra, today, reserve) up with its label, also when a cell is empty; its reserve line shows the reset count and credits in value ink. The resource card's CPU, memory and disk values use the height they are given (16 px and up at the default size) instead of staying tiny.
 
@@ -114,135 +62,167 @@ These ship with the next CLI release; its pin PR gives them a version heading.
 
 - The engine pager under All shows the whole page number in every language and theme; it was clipped to "1/" in Chinese.
 
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.78.
+- Keep the closed cockpit cap and header joined at fractional display scales.
 
-- Cockpit: the subscription band drops the Calendar key and column. Keys show the short name ("ZCode", "Codex") and add the plan only when two keys share a name. The Today row leads with tokens as the big figure, then the estimated cost, then speed, and the model cards above the faders show tokens large with the estimated cost on the small line. Each subscription column has a thin 24-hour strip at its right edge (now, peak hours, resets, run-out, timed official resets); hovering it lists what comes next and clicking it opens the new Calendar tab for that subscription. Calendar is now the fifth page of the big screen and follows the Today / 7d / 30d switch: a 24-hour agenda, a week grid with the picked day in words, and a dated list. Items that span several days are a single chip on the day that matters. The 24-hour strip is calm (nothing is drawn when nothing falls in the next day) and its hit area is the column's text margin. A band page holds 6 columns in Chinese, 5 in English, and the Today, 7-day and 30-day figures are total tokens. Every figure explains itself on hover or focus after 400 ms, and ⌘1–⌘5, ⌥←/→, the arrow keys and Tab walk the band.
+- Keep acknowledged cockpit alerts steady within a quota cycle, show the reported effort on unlisted model cards, and name Kiro's monthly Credit and Agent pools in the cockpit.
 
-- The widget now has one dot: blue for new reset news (hollow announced, solid confirmed). The amber forecast and reserve-expiry dots and the white credits dot are gone. A reset announcement fades 30 minutes after you look at it (hovering its card, or seeing it on the cockpit's visible page or in the alert list; showing the widget or opening the cockpit is not a look), after 3 hours you are at the Mac (idle, sleep and lock do not count), or 24 hours at most. A banked reset only adds to your reserve. A ring turns amber only when the estimate runs out before the reset, and red at the red line. An amber, red or used-up card ends with the alert sentence again, under a "Next" block (at most 3 lines; left out in an alert with nothing in 24 hours). The menu shows the worst alert in its short form. The menu-bar icon also shows its percentage when a quota is amber (the estimate runs out before the reset), and shows none when the menu bar is crowded. A subscription gets a ring only after its first good reading on this Mac. The ignition key's tooltip says what a press does: Open, Close or Show cockpit. The cockpit page follows the same news clock, and Calendar is no longer listed under Settings, Plugins (the calendar is a fixed tab).
+- The cockpit's Auto size now fills the room up to 100 percent instead of stopping at 85 percent on laptop screens, so text is larger on a MacBook Air. The screen has to hold the cockpit body (hull, strip, panels and bells); only the flame under the bells may hang past the bottom edge of the visible area during a burn. A fixed size smaller than the room is drawn as chosen. Unselected subscription keys in the strip now keep their colour readable instead of fading to near black.
 
-- The merge gate now fails a PR that deletes or retitles a test naming an approved decision (unless it says `Supersedes: D<n> by D<m>`) and a PR that claims `Decisions: D<n>` without adding a test that names it; this applies to PRs branched after this change.
+- Settings now shows the size the cockpit is really drawn at next to a Cockpit size choice the screen cannot hold, for example "100 % (96 % on this screen)", so the control never claims a size that is not drawn. Exported diagnostics list the smallest visible screen frame and the chosen and drawn cockpit size.
 
-- Dock regression baselines native-28 and native-29 now show the owner-approved widget changes: no amber reserve or forecast dots, and a quota ring is amber only when the estimate runs out before the reset (D466, D474).
+- Rows on the Where page whose days were recorded before token kinds now count their tokens from the same recorded responses that price them, so tokens, cost and share agree instead of showing 0 tokens and 0% next to a cost. The Overview dot grid draws a day without hourly data as the same small cells as an hourly day, and the calendar page has the Today, 7d and 30d range key at the bottom.
 
-- The S1 native regression check pins the new fixtures.json hash again, so the Official Dock geometry workflow passes after the native-28 and native-29 baseline refresh.
+- Doctor history rows now use each reader's own stores: Kimi with both session folders, Codex with only archived sessions, and Gemini without an Antigravity-only ~/.gemini all report detected correctly.
 
-- The Quota Widget now stays above the open cockpit instead of being covered by it.
+- Kimi Code usage history now appears: its per-session wire logs under ~/.kimi-code (or KIMI_DATA_DIR) are read like the legacy Kimi CLI logs, under the same local-history consent, and a request found in both stores is counted once.
 
-## CLI v0.5.78 (2026-11-28)
+- Kiro usage replies in the current shapes (no success flag, top-level payload, string numbers, unnamed pools) now read, and OpenCode Go found only in OpenCode's own key store now says no key was found instead of reading forever.
 
-- The cockpit overview and alert-list line for Antigravity when it is not running now says "not running" instead of "not installed", matching its card.
+- Model names now map the same way everywhere: a session, a tool's own model list and the usage history all resolve a raw model id through one shared catalog lookup, so ZCode's GLM-5.3-Flash and Antigravity's Gemini 4 Hydrogen show as their catalog models instead of unlisted names. A subscription's model levers show only the models that subscription offers plus what its own sessions ran, never another subscription's models. `modelplan doctor models` lists the model ids the catalog does not know yet.
 
-- Codex's background auto-review threads no longer show up as a session or a named model (their tokens stay in the Codex total). The session area keeps the most recent sessions, up to 5 within 24 hours, marked idle instead of going empty after 5 minutes. Antigravity "not running" is re-checked within a minute instead of backing off for up to an hour, Settings Retry skips the wait, and the process match accepts the language server under any Antigravity.app path (set MODELPLAN_DEBUG to log unmatched candidates).
+- The attached cockpit now opens on a display whose menu bar shows the ModelPlan icon: the one you acted on when it shows the icon, otherwise the one it was last attached to, otherwise the nearest one that shows it. When no menu bar shows the icon, it opens on the display you acted on, below the notch or just left of the leftmost menu bar icon, and it never hangs from a guessed icon position.
 
-- Cockpit on two displays: the widget's red button, the shortcut and reopening the app no longer open the cockpit just left of the notch on the built-in display when the menu bar icon is hidden there; it opens under the icon on the display that shows it, and a menu bar icon click opens on the display clicked.
+- Cockpit Models page follows the designer's spec: one frame for List and Chart (title line, segmented control, website links), maker-coloured chips, a tooltip per row instead of the dropped effort and cost columns, a log-scale cost bar, a Today list, and a chart drawn at its measured size with nice axis marks, gridlines and labels that avoid the frontier.
 
-- ModelPlan no longer runs any program inside another app's bundle (for example the Kiro, Kiro CLI or Codex app copies, or a CodexBar link into CodexBar.app), so macOS no longer lists ModelPlan under App Management for "updating or deleting other apps"; every tool it starts for a reading is stopped together with anything that tool started. Kiro without a standalone Kiro CLI now says to install it from kiro.dev/cli instead of "cannot parse the saved reading". ZCode readings no longer disappear while ZCode runs: the sign-in check follows only the files and fields that name the account, so ZCode rewriting its telemetry or other state keeps the last good reading.
+- Cockpit Models page: every row now shows its usage share and estimated cost (also inside a subscription scope, read from that subscription's own sources), its current effort, and ability and cost-per-task bars from its recommended effort; the chart view draws one thin ladder per model with scale marks, and the List and Chart switch is a visible segmented control.
 
-- The Overview now caps its alert lines at two or three so the chart always keeps at least 55% of the page, with the rest behind one "+N" line that opens the full alert list, and the "On this Mac" tooltip no longer covers the totals headline.
+- The quota ring now turns while ZCode is working: its log records were being rejected because they carry a text "message" field.
+
+- The CLI now keeps an approximate reset announcement that states a single time (an approximate schedule whose start and end are the same instant) instead of dropping it, so clients show it. It expires 24 hours after that time, like other timed announcements.
+
+- The CLI re-checks the publication pointer every 3 minutes (instead of 10) while the current publication holds an announced or upstream reset that has not ended (D530). To keep the site unloaded, a failed sync now backs off (min(30 min, 1 min x 2^failures) plus jitter, reset on success, never shortened by the pending-reset interval), honours Retry-After on 429/503, and a forced refresh runs at most once per 30 seconds per machine.
+
+- After the ALERT lamp is pressed, the alert list marks the pressed row in its own colour (red for a red alert, amber only for an amber one) instead of an amber box, and a pointer press leaves no focus ring on the lamp.
+
+- A ZCode user signed in by QR scan (no GLM key) now gets a reading: the first-run tick also sends the sign-in's Keychain choice, the tool's own tick and switch cover the sign-in when it is the only route, the Settings row's "Allow reading" grants it in one click (the key entry stays a second choice), and the row no longer says "No GLM key found" while the sign-in waits for permission.
+
+- The cockpit header plate now ends in one clean 2 pt groove: the old painted groove, bevel lines and stray white light bars under the keys are gone, the key row sits evenly between the plate edge and the groove, the ALERT glow is no longer cut off, and the left end of the deck ledge gets the same frame corner as the right end.
+
+- The cockpit's engine flames keep a lively, irregular motion while it attaches to or detaches from the menu bar: the frame sequence is no longer a short fixed loop, and the flame length, width and brightness vary unevenly.
+
+- Test the closed cockpit cap joint in the owner's attached open sequence at fractional Auto sizes on Retina and external displays.
+
+- The detached cockpit can be dragged down until the hull meets the bottom edge again, as in build 7; the bell row and flame may hang below it.
+
+- The cockpit Plans page for one subscription is redesigned: the limiting window leads with its state said once (used up, run-out, plenty), every window has one reset phrase and time-progress dots under its bar segments, reserve and credits are chips, and the usage block shows the total with its estimated cost, a split bar and a daily cost chart.
+
+- Time progress is shown only with dots: the cockpit quota bar and the widget ring mark the current time position with a slightly larger, brighter dot, the bar tooltip says time elapsed, used and pace, and the help map explains "Dots = time" (D535).
+
+- Cockpit Overview: the bar chart is drawn at its measured size (full width), and days after the record start without sessions keep the 3 px stub.
+
+- Antigravity quota no longer flips between the weekly row, the extra row and nothing: language servers are tried in Token Monitor's process-kind order (Antigravity.app, then the IDE) instead of taking whichever answers first.
+
+- Reset announcements reach the app within minutes again (b8-owner-62). The 3-minute pending-reset pointer check (D530) never fired: it matched the invented statuses "announced"/"upstream" instead of the published "upstream-announced". It now matches the real status, stays on until the announcement is confirmed (24 hours past its window, 48 hours for an undated one), and the app-server's own scheduler follows it too (it waited 15-30 minutes, or 6 hours without a tracked subscription, so a reset confirmed and a new one announced in the 2026-12-02 publication were missing from the cockpit, widget and calendar for up to that long).
+
+- The cockpit now lists sessions that went quiet earlier today (not only ones it saw working), keeps a busy Codex session in the strip when its model line is far back in the log, names unnamed Codex sessions by a short line from their first message when project labels are on, and the Destinations page hides zero rows, keeps the title and the running marker on one line and says why Auto Review has no cost.
+
+- An announced official reset now shows up where it matters (b8-owner-65). The widget card's Next block lists it as a timed fact ("By tomorrow 16:00 official reset, announced"), even when the same AIhot post also confirmed the previous reset; before, Next knew only the window resets and said nothing was due in the next 24 hours, 23.5 hours before the announced reset. The blue dot also returns in the 24 hours before the announced time: that day is a separate news-clock entry (`<id>~due`, shared by the app and the cockpit), because the first clock is usually spent long before the reset (a look in the cockpit calendar ends it after 30 minutes).
+
+- Keep the menu-bar docking boom compact and steady as the quota percentage changes.
+
+- Quota bars and rings warn at 50% remaining or when a forecast runs out before reset, and turn red at 25% remaining. Both thresholds are configurable. Early weekly forecasts cover a heavily used cycle, and stale readings keep neutral quota colours.
+
+- The Quota Widget card's reset block now reads as one clear message: the official wording with a hollow (announced) or solid (confirmed) dot, the deadline in plain words such as "tomorrow 16:00 by" with a countdown below, and, once confirmed, what this Mac actually shows. The cockpit calendar draws each reset message once, in whole words with the same dot, puts its legend on its own row, and the day and week views now run on a scrollable 24-hour axis with a line for every hour. One key dot follows the newest reset message, and a confirmation that names its announcement replaces it.
+
+- Antigravity: a Flash picker label such as "Gemini 3.8 Flash (High)" now also reports its effort variant, and the model aliases the app logs (gemini-pro-default, gemini-3-flash-agent, gemini-3.1-pro-high and similar) resolve to the models they name, as ccusage reads them.
+
+- The cockpit Models page now shows today's per-model use, and the fader cards and the Models page show the same share for the same model and window: a share is of the window's whole tokens, and a long cost on a card no longer hides its percent.
+
+- Show published peak hours in the cockpit calendar and in the Quota Widget's Next list.
+
+- Cockpit: the porthole's night plates go back to k=0.65 (the brightness before the window art change; the glass-edge pane stays at half strength and the HUD offset is kept), and each Resources screen panel now reads icon, name (11.5 pt bold white) and the reading on one line, with the peak/average and detail on the second line and a taller chart.
+
+- A subscription that was read no longer disappears after a timeout, a server error, a failed runtime call or a rejected sign-in: GLM by API key, MiniMax, OpenCode Go, Antigravity, Kiro and Copilot now keep their last reading, marked stale, until the next good read, its window resets, or the reading is more than 6 hours old. A reading the engine had but could no longer match is reported as a lost reading (doctor cause reading_lost) instead of "waiting for the first reading".
+
+- Four reader fixes from the D507 reference audit: Grok reads 0% (not "format not supported") when a running period omits its usage percentage, Gemini says Google ended Gemini CLI for individual, AI Pro and Ultra accounts and points to Antigravity, OpenCode Go shows a quiet "no subscription" state on a 403 EntitlementError, and a Kiro CLI that rejects the --agent-engine option is named as such instead of "too old".
+
+- The cockpit working light and recent-session strip now follow the same verified activity as the quota widget.
+
+- Restore vendor colours in the Quota Widget rings, retain white marks on cockpit and card surfaces, and show OpenCode as a square outline.
+
+- ZCode no longer flaps between its reading and "waiting for the first reading" when ZCode rewrites its provider file or the engine restarts: a sign-in route behind a provider file that selects no key is kept until a scan of the new file finds a key. Antigravity's quota groups are named: the Gemini group is the plan-wide 5-hour and weekly limit (so the widget ring shows it), Claude/GPT and Gemini 4 Argon show as C/GPT and Argon, and the cockpit key shows the Antigravity mark.
+
+- The lever cards follow the selected period (Today, 7 days or 30 days): pinned models first, then models by their use in that period, and a model with no use in that period last.
+
+- Codex readings no longer go stale when the Codex app's own CLI fails: like CodexBar, Pulse and Token Monitor, ModelPlan now reads Codex usage and banked resets with Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only, never refreshed or stored, sent only to chatgpt.com) and asks `codex app-server` only when that sign-in is missing, expired or refused. It is on by default (D564); existing installs see a one-time notice in Settings with Turn off.
+
+- The cockpit nozzle burns while Codex or any adapted tool works, from the same verified activity that spins the quota widget ring, with no bound session needed.
+
+- A cockpit just opened no longer says "Readings cleared" while it waits for its first readings; that line appears only when readings you were looking at are withdrawn.
+
+- Reopening the cockpit keeps showing the last readings (with their age) until fresh ones arrive; that kept copy is one snapshot in memory only, at most 1 MB, and is dropped on any consent or store change, an engine restart or quit.
+
+- Settings > Subscriptions is rebuilt on one column grid: every subscription row has its alias field, a display switch, a drag grip and up and down arrows on the same vertical lines (Cursor and Grok Build rows too), fix actions are blue words in the status line, the keyboard hint and Option-Up/Down reordering are added, and the separate alias block is gone. Plugins now follow My subscriptions on the same grid, each with a sampling interval and a Pin to cockpit page 1 switch that starts off; Read access, the tool plugins and the read paths are rows with their buttons on the right. The Quota Widget page uses one 230 pt control column with 150 pt dropdowns, lists the percentage window as indented per-subscription lines, and no longer shows the unavailable Hide from capture setting.
+
+- The cockpit's Calendar page is now an Apple-style day, week and month view that fills the whole screen. Today shows the day with the next 24 hours listed beside it, 7 days is the week view, and 30 days is the month view. Pointing at a mark opens a popover with its details, a click on a day opens that day's list, and the legend sits in the header.
+
+- The cockpit calendar week view shows a Codex banked-reset notice with no stated time as a +1 chip on the day it was published (as the website does), dashed while only announced, and a direct reset as a separate chip.
+
+- CI: the cockpit webkit job may run for up to 60 minutes, because the grown suite (34-37 minutes) was being cancelled at the old 40-minute cap.
+
+- The Claude reader now shows model-scoped weekly windows such as Fable as their own extra rows, from both the flat seven_day_* fields and the newer scoped limits list; unknown future scopes appear under their own name.
+
+- The modelplan CLI now picks its default language from LC_ALL, LC_MESSAGES, LANG (and AppleLanguages on macOS) with the app's rule: Chinese for zh*, English otherwise; --lang and MODELPLAN_LANG still override (D18).
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.82.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.73.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.74.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.76.
 
 - Pin the bundled CLI in the native app, plugins and skill copies to v0.5.77.
 
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.78.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.79.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.80.
+
+- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.81.
+
 - Closed cockpit (shutter closed): no see-through hairline between the cap's rim and the title bar at a fractional page zoom. The cap slab's last row now reaches under the wall top again, and a browser spec plus a walkthrough window-alpha check scan the closed silhouette for gaps.
 
+- Cockpit model and effort views now replace open plugin screens, the HUD follows subscription scope changes immediately, and the Calendar footer fits crowded columns.
+
+- Cockpit plugin key: right-click Remove now shows the same "Turn off?" confirmation as the widget before the plugin is turned off; Cancel changes nothing (D376).
+
+- Keep cockpit focus rings off pointer-focused controls while preserving keyboard navigation.
+
+- Reopening the cockpit after a close or a privacy clear shows its plugin columns again even when the plugin choices did not change.
+
+- Kimi history upgrades preserve cached usage after a source log rotates. Independent turns with the same timing and token counts are counted separately, and a turn copied to Kimi Code counts once across both stores.
+
 - A failed Codex quota read now names its real cause (expired sign-in, not signed in, provider outage, rate limit, or a Codex CLI too old for the plan) instead of a generic background-service error. Outages are retried after 5, 10 and 20 minutes before the half-hour wait, and a manual refresh may ask again one minute after one. The reader now prefers the Codex CLI that the ChatGPT or Codex desktop app carries, then the newest installed copy. If that CLI fails the protocol, it falls back to the next one once. `modelplan doctor readers` shows which CLI ran. The widget's reserve row no longer repeats its "Reserve" label.
+
+- The cockpit no longer keeps an always-on strip under the subscription table: the page control is now a small pager under the All key (shown only with two or more pages), and the update time with Refresh moved to the bottom line of the Overview screen, turning amber with Retry when reads keep failing, with an amber dot on the All key as a reminder on other pages.
+
+- Settings has a new Plugins pane right after Subscriptions, with the calendar and resource plugin rows on the same grid, a one-line note, and the resource plugin's sampling cadence under its interval control; the plugins are no longer listed on the Subscriptions pane. A plugin ring on the Quota Widget and its hover card now offer Turn Off <plugin>… on right-click, which asks for confirmation (Cancel is the default) and turns the plugin off the same way as its Settings switch.
 
 - Fix Automatic menu bar quota expiry, respect the switch interval on display changes, and show only one status dot while the menu is open.
 
 - GLM (ZCode QR-code sign-in): ModelPlan now recognises a ZCode 3.19+ sign-in whose store key is in the macOS Keychain and asks for its own Keychain permission (off by default) before opening anything in ZCode's sign-in folder. Settings explains the choice and asks you to choose Always Allow when macOS asks. Reading that Keychain-bound sign-in still needs the signed app's credential connection (U7), which is not in this build, so the row stays "Keychain confirmation needed" for now. ZCode 3.11–3.18 stores read again once the same choice is allowed, with no Keychain prompt. A denied GLM API-key permission is never bypassed by a saved pasted key. A store ModelPlan cannot read automatically now offers to paste a Zhipu / Z.ai API key instead of a bare "not supported", with a link to the region's key console.
 
-- The quota rings now put the weekly window on the outer ring and the 5-hour window on the inner ring (before, the other way round). A 5-hour window that is running low shows it by colour and a brighter ring on the inner ring, and the number in the middle still shows the window with the least left. A subscription with one window still shows one ring.
-
-- The Overview heatmap now fills for the 7-day and 30-day ranges: the engine keeps and sends hourly output buckets for 30 days (they were two), derived from the hourly counts it already records as requests are counted, with no extra file scanning, and the "only today and yesterday" note is gone. Needs a CLI release and pin.
-
-- Fix seven cockpit nitpicks from list 13 in the night panels and hull: session row height, left-wall speck, aft highlight seam, key row edge, Gemini key label, rule crossings and right wall edge alpha. Items 1, 2, 4 and 12 (hull corners, gutter bar ends, nozzle collar overlap, aft alpha row) are left to the hull art pass; item 5 (nozzle row offset) stays as it is by decision.
-
-- Give each full-thrust nozzle flame its own subtle motion: a small phase offset, a flip rate of 8.4-9.6 fps, a gentle length breath and brightness flicker; all of it stops when the cockpit is hidden, closed or Reduce Motion is on.
-
-- Cockpit D454/D468: the four engine flames now differ visibly at full thrust (own start frame, 7-11 fps, breath ±10% over 1.1-1.9 s, own brightness floor 80-95%), still calm; sprites unchanged.
-
-- The cockpit Resources column now sizes its radar by the column width instead of its height, so the radar fills the column, and its five rows (CPU, memory, disk, network, memory pressure) share the remaining height without cutting any name or value; side values drop first. In narrow English and Chinese columns (down to 91 pt) the pressure row keeps its value (Normal, Elevated, Critical) by shortening the name first, then showing the value alone; it is never cut.
-
-- Cockpit: every quota cell now has two short lines beside its number. The first is the real reset time ("resets in 4d14h", narrow "in 4d14h"), always in quiet grey; the second is our estimate ("est. out in 2d16h", narrow "out 2d16h"), amber or red only when it runs out before the reset, otherwise a faint "lasts to reset". Amber now means only that: a quota that will run out before it resets (the old "under 50 %" amber is gone). Forecasts say "est." in English and the Chinese word for estimate in Chinese; "about" is kept for the ≈$ cost only. The alert sentence has one long form (alert list, lamp tooltip, widget card) and one short form (single-line places), and both keep the reset time. A reading whose latest attempt failed keeps its numbers with "Fail·2h"; once its reset time has passed the cell shows "-- no reading" instead. The alert list counts only amber and red alerts; a banked reset expiring within 48 hours is a counted amber line that never lights the lamp, and news, peak times and reading problems are listed below, uncounted. Reset news (a blue dot on the key, a plain blue "+1" in the reserve) follows one news clock; an undated announcement that is never confirmed retires after 48 hours, and a confirmed direct reset clears once the reading shows the window restarted. The All key no longer carries a stale dot. When the app remembers which subscriptions it has read, a subscription gets a column only after its first good reading.
-
-- The cockpit no longer shows a "Sessions" heading above the session lamps over the effort faders. The live lamp is teal whatever the subscription; its hover title and accessible name count the running sessions ("Sol 6.2 · 2 sessions running", "· no session running"); the Option help map names the lamp; and an idle record strip shows "Nothing running · recent" over the last-seen sessions in ink-3.
-
-- After the cockpit is detached from the launch rack, the nozzles burn at full thrust for about 1.2 s and then fade out completely (about 0.4 s) instead of staying lit while it is parked; with the flame out there is no ember and no subscription glow, and nothing keeps animating, so an idle parked cockpit costs less energy. Returning to the rack still burns full thrust and then settles to the ember, and a cockpit at rest on the rack keeps its ember and glow.
-
-- Sessions and projects (D470): a session's project is now its git repository root with linked worktrees merged into it, else a workspace the tool names, else a bucket (independent Codex chat, home folder, no project), so home folder names, chat slugs and worktree IDs no longer appear as projects. Removed worktrees keep their repository through a mapping of keyed references only, which is not kept while project names are off and is deleted when they are turned off; sessions recorded under the older rule are re-attributed once. The cockpit data ranks every session and project by total tokens (input, output and cache) for today, 7 and 30 days, with share, estimated cost, first and last active and the tool's own session title, folds Codex Auto Review into one row, and lists the rest as "other" so the update stays within its size limit. The Breakdown page and the record tape show this ranking, with tokens first and the estimated cost small.
-
-- The open cockpit deck now lines up with the big screen: the session cards start at the big screen top, and the divider under the cards sits at half the big screen height.
-
-- With Quota Widget percentages turned off, the neutral Dock rows no longer draw or announce a percentage: the row text, the plugin-ring number and the accessibility value and help all omit it.
-
-- First run no longer ticks tools that have nothing to read (no plan, not signed in, a login type or local login data that cannot be read; a timeout or retry stays ticked, and a choice you made never changes), ZCode's QR-code sign-in is offered as its own opt-in (off until you tick it) instead of being called unsupported, and the cockpit's selected date key no longer shows the gold keyboard ring after the window loses and regains focus. The cockpit's subscription columns now show their usage row for the selected range (today, 7 days or 30 days: cost, tokens and speed) and say "No usage" for the range instead of "Quota only" when the history is read but nothing is recorded.
-
-- The gold frame on the selected date key no longer shows when the cockpit opens or the window is reactivated: the keyboard ring now appears only after a navigation key (Tab, arrows, Space, Enter) and disappears on any click.
-
-- A used-up quota's red dot in the menu bar now sits on the icon's bottom-right corner instead of the rocket's nose.
-
-- Opening the cockpit no longer flashes the "Waiting for readings" line before the first display arrives; the waiting and cleared lines now fade in only after a short grace.
-
-- The porthole HUD's vertical axis now starts lower in the tall chart, so it no longer touches the porthole's inner rim.
-
-- Fix the merge-gates PR GUI re-evaluation clause: it matched the workflow name "desktop", but desktop.yml's run-name makes the run name the title, so PR GUI completions never re-evaluated the gate. It now matches the workflow path.
-
-- The cockpit effort faders use the owner-approved hi-res level grip: matte charcoal with a ribbed band and thin metal end caps.
-
-- Lever console: with several banks the face now runs down to the big screen's bottom edge and the bank keys sit on it, instead of ending 21 px short with the keys hanging below.
-
-- Open cockpit hull: no see-through hairline at the canopy-to-body joint or above the aft plate at fractional page zoom (owner build 6 +j). The body now reaches 1 px under the canopy and the aft plate, and the silhouette spec scans the whole open and closed outline and its side profile.
-
-- Extend `scripts/preflight.mjs` to also check stale Skill copies, run the related cockpit WebKit specs (at most 8, the rest listed as CI will run) and run the GUI-map script tests when the diff touches them.
-
-- Add `scripts/preflight.mjs`, a local pre-push check that runs only the cheap checks relevant to the diff and writes a stamp for the push guard.
-
-- An expired running-session count or Today total now clears even when the first rebuild after it fails, and the cockpit's held usage history stops showing at its ten-minute limit without waiting for a new reply.
-
-- Cockpit: the official night skin now uses the owner's deep-graphite window pack (890 canopy, glass-edge pane, closed shell plates, title edge and the open-window button); `--mp-pane-opacity: 0` switches the glass-edge layer off.
-
-- The widget's working ring no longer hitches once per loop: its flames now play forward and back through their nine frames, so the loop never jumps from the last frame to the first, and the ring keeps turning at one steady turn every 2 seconds.
-
-- The cockpit reserve row and the widget card now show a ZCode (GLM) Coding Plan account's extra resets with their expiry, the same way Codex's banked resets show. It is read, with the saved-login consent, from ZCode's own reset status after the quota read; nothing is ever used or requested, and a failure leaves the quota as it was. Accounts without a verified subscription reference now get their reserve from their own reset-card facts.
-
-## CLI v0.5.77 (2026-11-26)
-
-- When Antigravity is not running, its row now says so and offers to open Antigravity, instead of asking for Node.js (its reader never uses Node.js). Node.js lookup for the readers that do need it skips runtimes bundled inside other apps (such as the ChatGPT app's own node) and also checks fnm, asdf and pnpm install folders.
-
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.76.
-
-- Show the cockpit's whole engine flame: the window now reserves room for the full blue flame and fits it on screen (the cockpit is slightly smaller on 13-inch laptops with the Dock), and clicks on the transparent flame area go to what is beneath.
-
-- Make the cockpit's engine flames its own thrust: an ember while docked, full thrust on launch and on the way home, a short flame while parked; a subscription with output shows a soft glow in its colour at the nozzle while docked.
-
-- Night lever console: neutral darker grey face with one front-lip highlight, its front edge flush with the big screen panel, and neutral light-grey unavailable effort names.
-
-- The cockpit's night window and closed shell now use the owner's own art (D451, D452, grey side-frame set): the 890 canopy layers, lower skin, taper, lower stage, aft and closed-shell plates, a thin title-edge lip on the header plate and a flush closed cap slab. The title edge sits just above the header row behind its controls, and the closed cap is placed 1 px higher to match the owner's previews.
-
-- Cockpit porthole: re-baked night plates with a softened Earth glow (Codex bake, no-earth halos), the scene fitted to the owner's grey window (drop .15 to .064, 3 px right) and the expand key moved to match.
-
-## CLI v0.5.76 (2026-11-26)
-
-- Cockpit shutter: the official canopy slides behind its own rounded outline during open and close, no longer a flat-topped box with cut-off shoulders (G3-214).
-
-## CLI v0.5.75 (2026-11-26)
-
-- Never ellipsize a percent on the widget card: the value column now grows to the widest percent (build 5 "99.…").
-
-- First run: the Claude Code Keychain instruction is shown once.
-
-- The cockpit calendar week view shows a Codex banked-reset notice with no stated time as a +1 chip on the day it was published (as the website does), dashed while only announced, and a direct reset as a separate chip.
-
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.74.
-
-- Cockpit plugin key: right-click Remove now shows the same "Turn off?" confirmation as the widget before the plugin is turned off; Cancel changes nothing (D376).
-
 - Cockpit: the lower panel shows one view at a time, so a Calendar or Resources screen no longer sits on top of the Overview's page and keys; the Calendar and Resources keys light and press like a subscription key while their screen is open; while a screen or the HUD's big chart is open the Overview tab becomes the switch "Overview | <screen>" (replacing "‹ Back" and the screen's Close button) (D387, G3-173, G3-174, G3-175).
+
+- The Dock quota card's header no longer reserves two text lines: a title that fits on one line shrinks the header to that line, and the two-line height stays only when the plan line wraps under the name. The card grid's label and percent columns now size to the card's own content (capped at the approved widths), so short rows like Weekly and Reserve no longer leave a wide empty gap before the bar; the ten-segment bar keeps its approved width.
+
+- The Overview's Bars | Grid key now works: Grid swaps the bars for a day-by-hour heatmap of the selected range (days as columns, four-hour bands as rows; Today is one row of 24 hours), the range key still applies, the stack key belongs to the bars only, and the key's hint follows the mode. The wire keeps hourly rows for today and yesterday only, so older days have no cell and a range without hourly rows says so.
+
+- The quota rings now put the weekly window on the outer ring and the 5-hour window on the inner ring (before, the other way round). A 5-hour window that is running low shows it by colour and a brighter ring on the inner ring, and the number in the middle still shows the window with the least left. A subscription with one window still shows one ring.
 
 - Cockpit: a HUD click and the Models tab now open the same Models page (the HUD click selects the model and keeps your list or chart choice; both return the same way); selecting Calendar or Resources deselects the subscription so only the plugin key is lit, and returning to the overview restores the previous selection, as with subscription keys (D400, D401, G3-211, G3-212).
 
+- The Overview heatmap now fills for the 7-day and 30-day ranges: the engine keeps and sends hourly output buckets for 30 days (they were two), derived from the hourly counts it already records as requests are counted, with no extra file scanning, and the "only today and yesterday" note is gone. Needs a CLI release and pin.
+
 - The cockpit's lever slots and their paired detent dashes are now drawn in code on one tilted lever face (D405 owner feedback): each slot is a thin dark line about 4 px wide (set by --slot-w) with a shaded upper end and inner edge and a faint lower lip, the outer slots converge slightly towards the top and the detents close up towards the top, and the effort names, ★, knob and trial ghost follow the same geometry; the plate bitmap is no longer drawn. The lever tier is its own lighter graphite panel with a lit top lip, brighter towards the pilot, and the bank keys sit below it (D419). The lever column now follows proportions measured on the approved prototype: cards .392 of the column height (the lamps and cards together about half), the slots inside the lever tier with the prototype's margins, and the detent rows on the prototype's rows.
 
+- The cockpit's lever area follows the owner-approved direction 06 (D405): the lamps and model cards sit on a slightly tilted upper tier and the levers on a flatter, brighter lower tier, drawn with light only; the effort names are printed twice, in the two gaps between the levers, instead of a scale column; the big screen is wider (about 61.6% of the deck) and stays upright (D408), its page keys read as one segmented control, and the Models list uses the width for aligned effort and ★ columns and a share bar; the card's token count is larger and bold; the effort view's bottom strip keeps only the fast key (no back key, a page key or Esc returns); the lever knob art is one swappable sprite whose frame count, size and position are set in its stylesheet.
+
 - The Resources plugin column now shows a half-circle radar: CPU, memory and disk are three concentric arcs in their status colours, each with a leader line down to its own row (name, value and a small history line), and network download and upload rates are a text row at the bottom. The radar has faint range rings, ticks, bearing marks and a still sweep glow; nothing animates while idle.
+
+- Fix seven cockpit nitpicks from list 13 in the night panels and hull: session row height, left-wall speck, aft highlight seam, key row edge, Gemini key label, rule crossings and right wall edge alpha. Items 1, 2, 4 and 12 (hull corners, gutter bar ends, nozzle collar overlap, aft alpha row) are left to the hull art pass; item 5 (nozzle row offset) stays as it is by decision.
 
 - The cockpit's big screen keeps its four page keys the same width while a screen is open: the Overview key itself becomes a compact "‹ Overview │ icon + short name" switch for the Calendar and Resources screens (Cal, Sys), with hover, pressed and keyboard states, and Escape or the left half returns. Screens no longer have a title row or a Close key. The Resources screen is now a four-card grid for CPU, memory, disk and network. Each card shows the current value, the peak and average, a detail line and a thin history line that turns amber above 80 % and red above 90 %. The centre bottom key switches between the last 10 minutes and the last hour; the hour is kept in memory only, as one-minute folds that keep the 5-second peaks.
 
@@ -252,7 +232,73 @@ These ship with the next CLI release; its pin PR gives them a version heading.
 
 - The cockpit has one layout. On a short display it no longer switches to the smaller 640 version: the full cockpit scales down to fit, to half size at the least, and below that it opens with the porthole closed. Detaching the cockpit never changes its layout.
 
+- Give each full-thrust nozzle flame its own subtle motion: a small phase offset, a flip rate of 8.4-9.6 fps, a gentle length breath and brightness flicker; all of it stops when the cockpit is hidden, closed or Reduce Motion is on.
+
+- Show the cockpit's whole engine flame: the window now reserves room for the full blue flame and fits it on screen (the cockpit is slightly smaller on 13-inch laptops with the Dock), and clicks on the transparent flame area go to what is beneath.
+
+- Cockpit D454/D468: the four engine flames now differ visibly at full thrust (own start frame, 7-11 fps, breath ±10% over 1.1-1.9 s, own brightness floor 80-95%), still calm; sprites unchanged.
+
+- Make the cockpit's engine flames its own thrust: an ember while docked, full thrust on launch and on the way home, a short flame while parked; a subscription with output shows a soft glow in its colour at the nozzle while docked.
+
+- The cockpit Resources column now sizes its radar by the column width instead of its height, so the radar fills the column, and its five rows (CPU, memory, disk, network, memory pressure) share the remaining height without cutting any name or value; side values drop first. In narrow English and Chinese columns (down to 91 pt) the pressure row keeps its value (Normal, Elevated, Critical) by shortening the name first, then showing the value alone; it is never cut.
+
+- Cockpit: the subscription band drops the Calendar key and column. Keys show the short name ("ZCode", "Codex") and add the plan only when two keys share a name. The Today row leads with tokens as the big figure, then the estimated cost, then speed, and the model cards above the faders show tokens large with the estimated cost on the small line. Each subscription column has a thin 24-hour strip at its right edge (now, peak hours, resets, run-out, timed official resets); hovering it lists what comes next and clicking it opens the new Calendar tab for that subscription. Calendar is now the fifth page of the big screen and follows the Today / 7d / 30d switch: a 24-hour agenda, a week grid with the picked day in words, and a dated list. Items that span several days are a single chip on the day that matters. The 24-hour strip is calm (nothing is drawn when nothing falls in the next day) and its hit area is the column's text margin. A band page holds 6 columns in Chinese, 5 in English, and the Today, 7-day and 30-day figures are total tokens. Every figure explains itself on hover or focus after 400 ms, and ⌘1–⌘5, ⌥←/→, the arrow keys and Tab walk the band.
+
+- Cockpit: every quota cell now has two short lines beside its number. The first is the real reset time ("resets in 4d14h", narrow "in 4d14h"), always in quiet grey; the second is our estimate ("est. out in 2d16h", narrow "out 2d16h"), amber or red only when it runs out before the reset, otherwise a faint "lasts to reset". Amber now means only that: a quota that will run out before it resets (the old "under 50 %" amber is gone). Forecasts say "est." in English and the Chinese word for estimate in Chinese; "about" is kept for the ≈$ cost only. The alert sentence has one long form (alert list, lamp tooltip, widget card) and one short form (single-line places), and both keep the reset time. A reading whose latest attempt failed keeps its numbers with "Fail·2h"; once its reset time has passed the cell shows "-- no reading" instead. The alert list counts only amber and red alerts; a banked reset expiring within 48 hours is a counted amber line that never lights the lamp, and news, peak times and reading problems are listed below, uncounted. Reset news (a blue dot on the key, a plain blue "+1" in the reserve) follows one news clock; an undated announcement that is never confirmed retires after 48 hours, and a confirmed direct reset clears once the reading shows the window restarted. The All key no longer carries a stale dot. When the app remembers which subscriptions it has read, a subscription gets a column only after its first good reading.
+
+- The widget now has one dot: blue for new reset news (hollow announced, solid confirmed). The amber forecast and reserve-expiry dots and the white credits dot are gone. A reset announcement fades 30 minutes after you look at it (hovering its card, or seeing it on the cockpit's visible page or in the alert list; showing the widget or opening the cockpit is not a look), after 3 hours you are at the Mac (idle, sleep and lock do not count), or 24 hours at most. A banked reset only adds to your reserve. A ring turns amber only when the estimate runs out before the reset, and red at the red line. An amber, red or used-up card ends with the alert sentence again, under a "Next" block (at most 3 lines; left out in an alert with nothing in 24 hours). The menu shows the worst alert in its short form. The menu-bar icon also shows its percentage when a quota is amber (the estimate runs out before the reset), and shows none when the menu bar is crowded. A subscription gets a ring only after its first good reading on this Mac. The ignition key's tooltip says what a press does: Open, Close or Show cockpit. The cockpit page follows the same news clock, and Calendar is no longer listed under Settings, Plugins (the calendar is a fixed tab).
+
+- The cockpit no longer shows a "Sessions" heading above the session lamps over the effort faders. The live lamp is teal whatever the subscription; its hover title and accessible name count the running sessions ("Sol 6.2 · 2 sessions running", "· no session running"); the Option help map names the lamp; and an idle record strip shows "Nothing running · recent" over the last-seen sessions in ink-3.
+
+- After the cockpit is detached from the launch rack, the nozzles burn at full thrust for about 1.2 s and then fade out completely (about 0.4 s) instead of staying lit while it is parked; with the flame out there is no ember and no subscription glow, and nothing keeps animating, so an idle parked cockpit costs less energy. Returning to the rack still burns full thrust and then settles to the ember, and a cockpit at rest on the rack keeps its ember and glow.
+
+- Sessions and projects (D470): a session's project is now its git repository root with linked worktrees merged into it, else a workspace the tool names, else a bucket (independent Codex chat, home folder, no project), so home folder names, chat slugs and worktree IDs no longer appear as projects. Removed worktrees keep their repository through a mapping of keyed references only, which is not kept while project names are off and is deleted when they are turned off; sessions recorded under the older rule are re-attributed once. The cockpit data ranks every session and project by total tokens (input, output and cache) for today, 7 and 30 days, with share, estimated cost, first and last active and the tool's own session title, folds Codex Auto Review into one row, and lists the rest as "other" so the update stays within its size limit. The Breakdown page and the record tape show this ranking, with tokens first and the estimated cost small.
+
+- The open cockpit deck now lines up with the big screen: the session cards start at the big screen top, and the divider under the cards sits at half the big screen height.
+
+- The merge gate now fails a PR that deletes or retitles a test naming an approved decision (unless it says `Supersedes: D<n> by D<m>`) and a PR that claims `Decisions: D<n>` without adding a test that names it; this applies to PRs branched after this change.
+
+- A weekly or monthly quota row that resets within 12 hours with at least 25 percent left and no run-out estimate now says "Resets soon · plenty left" (cockpit cells: "plenty") in teal instead of "lasts to reset", on the widget card and the cockpit. The live fader lamp is the pale white-cyan LCD ink again.
+
+- Antigravity quota now tries every running language server instead of reporting "not supported yet", and a Copilot limit that may run over reads "full" at 100% (a seat past its allowance shows the overrun, e.g. 100% + 50 over, not 117%).
+
+- Amp local usage reads older thread event ledgers, avoids counting their mirrored messages twice, and preserves reported token totals separately from output.
+
+- Claude Code usage now counts linked response blocks once, reads usage records with JSON whitespace or wrapped in progress messages, and retains restored transcripts with recent entries and older modification times.
+
+- Gemini CLI token accounting keeps unexplained tokens in the recorded total without adding them to output or reasoning, and uses event time to date JSONL usage.
+
+- OpenCode keeps unexplained tokens in usage totals without counting them as generated tokens or adding them to estimated cost.
+
+- Desktop: the run-out estimate is now said once per surface, in one wording and one colour. A weekly row and the alert sentence say how long is left ("est. out in 20h35"), in red text (#ff5f5f); the calendar's clock form ("Tomorrow 09:00 est. run-out") is unchanged. The menu card says it once, in its quota row, and its Next block no longer repeats it; its bottom alert line is gone. A window that lasts to its reset has no second line (the "Resets soon, plenty left" hint stays). The older Chinese word for "estimated" is gone from every string, and a test guards against it coming back.
+
+- Desktop: the cockpit and the menu card now use one glossary in Chinese and English (UI standard D516/D519). One reset phrase ("resets in 1d17h"), Today / 7d / 30d everywhere, the 5h and weekly windows named one way, the alert lamp is Alert and its list is Notices, official reset news says announced or confirmed, and the calendar legend marks the run-out estimate with a red dash. A glossary test guards the banned variants.
+
+- One colour token table (desktop/shared/ui-tokens.json) now feeds the cockpit CSS and TypeScript and the native apps. Status, notice and star colours no longer use macOS system colours, the three hint levels each take one token, and the subscription pages follow the Settings percent basis (left or used).
+
+- The cockpit no longer uses text under 10 px, option-key labels and countdowns are lighter, the quota-only cell says why and offers a link to the subscription, the empty record strip says what fills it, and lower-effort advice rows end with an action.
+
+- OpenCode Go can now be read with the key OpenCode itself saved, once you allow it: first run asks with its own tick, and an OpenCode Go row with no key offers "Read the key OpenCode saved…" (or "Don't read it", which is remembered, also in first run). The key is sent only to opencode.ai for the quota request and never stored; OpenCode's files are never changed. While this is allowed the OpenCode Go switch shows On and turning it off stops it; withdraw or forget it any time in Settings › Data & Privacy.
+
+- Cockpit Overview redesign (D536): a fixed 30 px alert slot ("No alerts" when empty), a one-baseline totals row, a full-width chart with a label under every day and a date under every 7th at 30 days, and one bottom key row on every page (range key always in the middle, also on Calendar, Models and Where).
+
+- An unrecognised model is now shown by its sanitised provider name (letters, digits, spaces, dots, hyphens, parentheses; at most 48 characters) instead of a reshaped or "unknown" name, and Antigravity keeps any such label rather than only gemini-, claude- or gpt- names. Tool-specific model ids (Antigravity enums and logged aliases) now live in one shared alias table in the model identity layer.
+
+- The Mac compile seed build gets a 180 minute cap so a cold seed can finish; PR compiles keep 70.
+
+- Night lever console: neutral darker grey face with one front-lip highlight, its front edge flush with the big screen panel, and neutral light-grey unavailable effort names.
+
+- With Quota Widget percentages turned off, the neutral Dock rows no longer draw or announce a percentage: the row text, the plugin-ring number and the accessibility value and help all omit it.
+
+- After a drag onto another edge, the widget no longer collapses or refuses the next drag when its other edge faces are released.
+
 - Replace the cockpit's telescoping launch rack with a one-piece docking boom: it slides out of the menu bar as wide as the widest status item seen, and its clamp closes on a lug on the canopy frame (night art only for now).
+
+- Added `modelplan doctor shapes [--tool NAME|all] [--out DIR] [--yes]`, a debugging tool: writes structure-only samples of what the readers consume (allow-listed key names, value types, model ids as written, relative times, vendor endpoint hosts; never values that identify the user, accounts, paths, prompts or credentials) into one folder, by default a new one on the Desktop, plus a zip of it and a manifest of exactly which fields were kept. It covers every reader (Codex, Claude Code, Gemini, Grok, Antigravity, ZCode, OpenCode, Kimi Code, Cursor, Copilot, MiniMax, OpenCode Go, Kiro). A banner explains it at start, and every source the app reads only after a consent or Keychain step is read only after an explicit yes at its own prompt (default No, `--yes` for scripted runs); declined sources are listed as skipped by user. Never run automatically.
+
+- The cockpit's effort screen is redesigned: it now shows how much cost and ability change when you try another effort (as a percentage of the current one), a compact gauge of each against the model's top effort, and one chart of ability and cost per task by effort. Hovering or focusing an effort key shows that effort's numbers without changing your trial; Esc puts the trial's numbers back.
+
+- The engine does almost no work while nothing changes. The app-server keeps one in-memory list of the Claude Code, Codex and ZCode session logs it may read and lists a folder again only when it changed, instead of walking every history folder every few seconds; a new session still appears within 6 seconds, and an older session that resumes within 30 seconds. The 30-second observation pass skips a log whose size and time are as its last pass left them, and it no longer rebuilds the widget's data when it wrote nothing. The observation log moved from `observed/observe-decisions.json` to `diagnostics/observe-decisions.json`, outside the folder the engine watches, and is rewritten only when an observer's outcome changes. Session paths the engine remembers are checked again against their history folder right before they are read, and an observation whose consent changed while it ran is dropped and redone.
 
 - An extra quota window is now named by what it is instead of "Other" in the widget card and the cockpit column: the ZCode MCP allowance reads "MCP" and a Claude model-only weekly window reads "Opus" or "Sonnet", at most six characters, always shown in full. The third row's heading in the cockpit reads that name when every column agrees and "Extra" when they differ; "Other" remains only for a window the engine cannot name.
 
@@ -260,77 +306,17 @@ These ship with the next CLI release; its pin PR gives them a version heading.
 
 - History reading uses much less CPU. The first-run import decodes only the fields it needs from each Claude Code transcript line (about 60% less CPU), and the live usage reader parses only what a session appended since the last refresh, instead of the whole transcript each time (about 85% less steady CPU on a 30 MB session). Recorded numbers are unchanged.
 
-- The engine uses less CPU at idle with a long Codex or Claude Code history. The once-a-second Codex session selection and the two-second activity check now reuse their last result until a history file actually changes, instead of copying and sorting the whole history every time. The Codex subagent check looks only at the 62 newest days again.
+- Before any subscription is read, the cockpit now shows a way forward instead of a doctor command: the Overview names a detected tool ("Codex detected, not connected") with one key that opens Settings › Subscriptions at that tool's row, highlighted (or the supported list when nothing is detected); the other pages say what they will show with the same link, and `modelplan doctor` appears only under the Overview's Details with a copy key.
 
-- The attached cockpit and its launch rack now hang from the status item the user clicked, on the display whose menu bar holds it. A status-item window that the menu bar has not laid out yet, or the item's copy on another display's menu bar, no longer places the cockpit at the display's left edge or on the other display.
+- The first run no longer keeps the Mac busy after its history import: the engine reuses the usage ledger it just read or wrote instead of decoding it again for every active session log, reads the grant once per row without copying the consent state, and works out local days once per day rather than once per record. The automatic import itself now runs as a low-priority background read that rests between logs. On a 30-day synthetic history the engine used 188 CPU-seconds in its first four minutes before and 14 after, and its busiest 10 seconds fell from 169 % to 26 % of a core.
 
-- Cockpit porthole: the whole scene sits about 15% of the window height lower, so only the top arc of the Earth glow shows above the header.
+- Dock regression baselines native-28 and native-29 now show the owner-approved widget changes: no amber reserve or forecast dots, and a quota ring is amber only when the estimate runs out before the reset (D466, D474).
 
-- Settings > Plugins: the resource sampling row now says it samples every 2, 5 or 10 seconds (5 by default) while the Resources column is shown, with a note that the Quota Widget ring alone samples every 10 seconds and neither surface every 60 seconds, instead of a bare "Sampling interval" row (D324).
+- The S1 native regression check pins the new fixtures.json hash again, so the Official Dock geometry workflow passes after the native-28 and native-29 baseline refresh.
 
-- The widget's working ring now turns smoothly at one turn every 2 seconds: a quota refresh no longer rebuilds the spinning ring, and a ring stays working through the short pause between two agent turns.
+- `modelplan doctor shapes` now asks before sampling OpenCode's history database, and before sampling any tool's logs whose local-history reading is refused or off in ModelPlan. The subagent-spawn hook in Codex stays silent when Codex history reading is refused or readers are off, and never opens a Codex log after a refusal.
 
-- An established ZCode subscription keeps its ring when its quota is temporarily unavailable. The ring shows no quota or activity until a verified reading returns.
-
-- Hiding the unavailable ZCode station now stays hidden when the account's readings return: a hide made before any account is known covers the first account from its first appearance, and a hide of a known account never moves to a different account.
-
-## CLI v0.5.74 (2026-11-25)
-
-- Pin the bundled CLI in the native app, plugins and skill copies to v0.5.73.
-
-- Reopening the cockpit after a close or a privacy clear shows its plugin columns again even when the plugin choices did not change.
-
-- After a drag onto another edge, the widget no longer collapses or refuses the next drag when its other edge faces are released.
-
-- Call the Codex banked-reset concept "banked resets" in the CLI and app (D428). The CLI advice now tells the user to use them in Codex. The phrase "reset card" stays banned (LBL-2.2-11).
-
-## CLI v0.5.73 (2026-11-24)
-
-- Keep cockpit focus rings off pointer-focused controls while preserving keyboard navigation.
-
-- The Overview's Bars | Grid key now works: Grid swaps the bars for a day-by-hour heatmap of the selected range (days as columns, four-hour bands as rows; Today is one row of 24 hours), the range key still applies, the stack key belongs to the bars only, and the key's hint follows the mode. The wire keeps hourly rows for today and yesterday only, so older days have no cell and a range without hourly rows says so.
-
-- The cockpit's lever area follows the owner-approved direction 06 (D405): the lamps and model cards sit on a slightly tilted upper tier and the levers on a flatter, brighter lower tier, drawn with light only; the effort names are printed twice, in the two gaps between the levers, instead of a scale column; the big screen is wider (about 61.6% of the deck) and stays upright (D408), its page keys read as one segmented control, and the Models list uses the width for aligned effort and ★ columns and a share bar; the card's token count is larger and bold; the effort view's bottom strip keeps only the fast key (no back key, a page key or Esc returns); the lever knob art is one swappable sprite whose frame count, size and position are set in its stylesheet.
-
-- The engine does almost no work while nothing changes. The app-server keeps one in-memory list of the Claude Code, Codex and ZCode session logs it may read and lists a folder again only when it changed, instead of walking every history folder every few seconds; a new session still appears within 6 seconds, and an older session that resumes within 30 seconds. The 30-second observation pass skips a log whose size and time are as its last pass left them, and it no longer rebuilds the widget's data when it wrote nothing. The observation log moved from `observed/observe-decisions.json` to `diagnostics/observe-decisions.json`, outside the folder the engine watches, and is rewritten only when an observer's outcome changes. Session paths the engine remembers are checked again against their history folder right before they are read, and an observation whose consent changed while it ran is dropped and redone.
-
-- A model with no live session now shows the effort of its latest recorded session from the last seven days instead of "unreported", so the effort trial can compare.
-
-- ModelPlan reuses the widget's layout and static face between readings and skips repainting identical readings.
-
-- The closed cockpit keeps one prepared page frozen out of view, and a covered cockpit stops drawing. The idle widget shares one coalesced placement and pointer sample, and off-screen rings stop animating.
-
-- Consent changes can no longer fill the consent store and block a later Deny or Forget, a Forget whose cleanup was held up by a running read now finishes without restarting the app, an unfinished Forget from before a consent reset can no longer erase data collected after it, and the read-only app-server no longer writes to the consent store.
-
-- A private reply that started writing before a consent revoke can no longer finish after it, a saved-login read stops before its next request once consent is withdrawn, and the Keychain Claude login is checked for its real expiry and scope before any request.
-
-## CLI v0.5.72 (2026-11-24)
-
-- Cockpit model and effort views now replace open plugin screens, the HUD follows subscription scope changes immediately, and the Calendar footer fits crowded columns.
-
-- The cockpit's engine range row now follows the header range: at 7d or 30d it sums that range's usage and estimated cost instead of repeating today's row, history read with nothing recorded in the range says so ("No usage in 7d") instead of "quota only", and a subscription card the range shows as unused no longer carries the coloured top edge, while a trial no longer prints the "effort not reported" line under the effort being tried.
-
-- Cockpit: apply saved subscription visibility to model views while keeping session records visible.
-
-- Cockpit: finish loading after an empty reply, keep unknown-tool history from adding unticked models, and align the Models chart and list with the HUD and active sessions.
-
-- The desktop helper reuses unchanged local accounting data and checks for new activity logs and Codex rollouts less often while idle.
-
-- The widget ignition now opens an attached cockpit from the menu-bar display’s launch rack, even when the widget is on another display.
-
-- ZCode keeps its last valid quota reading through temporary service failures, and idle log writes leave its activity spinner still.
-
-## CLI v0.5.71 (2026-11-24)
-
-- The menu-bar item now has an automatic display, the new default: just the icon normally; a compact number (about 42 pt wide, no pill) only while the tracked quota is below your alert line; the icon with a red dot when it is used up; and the icon alone again if macOS squeezes the item out of view. The accessibility label always carries the full reading, for example "ModelPlan · Codex 0%". "Icon only", "Tightest percentage" and "Two windows" stay in Settings.
-
-- Settings > Subscriptions is rebuilt on one column grid: every subscription row has its alias field, a display switch, a drag grip and up and down arrows on the same vertical lines (Cursor and Grok Build rows too), fix actions are blue words in the status line, the keyboard hint and Option-Up/Down reordering are added, and the separate alias block is gone. Plugins now follow My subscriptions on the same grid, each with a sampling interval and a Pin to cockpit page 1 switch that starts off; Read access, the tool plugins and the read paths are rows with their buttons on the right. The Quota Widget page uses one 230 pt control column with 150 pt dropdowns, lists the percentage window as indented per-subscription lines, and no longer shows the unavailable Hide from capture setting.
-
-- The cockpit no longer keeps an always-on strip under the subscription table: the page control is now a small pager under the All key (shown only with two or more pages), and the update time with Refresh moved to the bottom line of the Overview screen, turning amber with Retry when reads keep failing, with an amber dot on the All key as a reminder on other pages.
-
-- Settings has a new Plugins pane right after Subscriptions, with the calendar and resource plugin rows on the same grid, a one-line note, and the resource plugin's sampling cadence under its interval control; the plugins are no longer listed on the Subscriptions pane. A plugin ring on the Quota Widget and its hover card now offer Turn Off <plugin>… on right-click, which asks for confirmation (Cancel is the default) and turns the plugin off the same way as its Settings switch.
-
-- The Dock quota card's header no longer reserves two text lines: a title that fits on one line shrinks the header to that line, and the two-line height stays only when the plan line wraps under the name. The card grid's label and percent columns now size to the card's own content (capped at the approved widths), so short rows like Weekly and Reserve no longer leave a wide empty gap before the bar; the ten-segment bar keeps its approved width.
+- First run no longer ticks tools that have nothing to read (no plan, not signed in, a login type or local login data that cannot be read; a timeout or retry stays ticked, and a choice you made never changes), ZCode's QR-code sign-in is offered as its own opt-in (off until you tick it) instead of being called unsupported, and the cockpit's selected date key no longer shows the gold keyboard ring after the window loses and regains focus. The cockpit's subscription columns now show their usage row for the selected range (today, 7 days or 30 days: cost, tokens and speed) and say "No usage" for the range instead of "Quota only" when the history is read but nothing is recorded.
 
 - The cockpit's launch rack now always stays behind the cockpit, also while it detaches, flies back or opens and closes; before, a detaching or returning cockpit had the rack drawn over its canopy. With the menu bar icon hidden or squeezed off, the attached cockpit now hangs from the menu bar just right of the notch (or the same place on a display without one), with its rack, instead of opening at the top-right corner without one.
 
@@ -340,6 +326,10 @@ These ship with the next CLI release; its pin PR gives them a version heading.
 
 - The app uses less CPU while it sits idle. The Resources ring on the widget now repaints on its own instead of rebuilding the whole quota widget on every sample, and a Settings window that is closed no longer rebuilds itself (or its Plugins section) on every engine update.
 
+- The gold frame on the selected date key no longer shows when the cockpit opens or the window is reactivated: the keyboard ring now appears only after a navigation key (Tab, arrows, Space, Enter) and disappears on any click.
+
+- A used-up quota's red dot in the menu bar now sits on the icon's bottom-right corner instead of the rocket's nose.
+
 - The cockpit porthole HUD now lists only the ability-frontier models of the selected scope, best ability first, and drops the axis captions; the enlarged chart uses the same order.
 
 - Cockpit: the Subscriptions page always draws from the app's current range (the header's) and shows a Reading state, not an empty page, until the first reply arrives; the Overview's bottom Bars | Grid key always names the chart mode that is drawn (G3-171, G3-172).
@@ -348,15 +338,115 @@ These ship with the next CLI release; its pin PR gives them a version heading.
 
 - The calendar strip's peak label no longer clips its time in a six-column cockpit: the label drops the subscription abbreviation first, then the end time, before anything clips (the hover keeps the full window); the week view's zoomed time line does the same.
 
+- The cockpit's engine range row now follows the header range: at 7d or 30d it sums that range's usage and estimated cost instead of repeating today's row, history read with nothing recorded in the range says so ("No usage in 7d") instead of "quota only", and a subscription card the range shows as unused no longer carries the coloured top edge, while a trial no longer prints the "effort not reported" line under the effort being tried.
+
+- A model with no live session now shows the effort of its latest recorded session from the last seven days instead of "unreported", so the effort trial can compare.
+
+- Opening the cockpit no longer flashes the "Waiting for readings" line before the first display arrives; the waiting and cleared lines now fade in only after a short grace.
+
+- The porthole HUD's vertical axis now starts lower in the tall chart, so it no longer touches the porthole's inner rim.
+
+- Merge-group gate timeout counts only running time (85 min from each job's own start) and holds queued jobs to a separate 170-minute cap, so hosted macOS queue starvation no longer fails a group.
+
+- Fix the merge-gates PR GUI re-evaluation clause: it matched the workflow name "desktop", but desktop.yml's run-name makes the run name the title, so PR GUI completions never re-evaluated the gate. It now matches the workflow path.
+
+- Cockpit: apply saved subscription visibility to model views while keeping session records visible.
+
+- Cockpit: finish loading after an empty reply, keep unknown-tool history from adding unticked models, and align the Models chart and list with the HUD and active sessions.
+
+- The cockpit effort faders use the owner-approved hi-res level grip: matte charcoal with a ribbed band and thin metal end caps.
+
+- ModelPlan reuses the widget's layout and static face between readings and skips repainting identical readings.
+
+- The closed cockpit keeps one prepared page frozen out of view, and a covered cockpit stops drawing. The idle widget shares one coalesced placement and pointer sample, and off-screen rings stop animating.
+
+- The desktop helper reuses unchanged local accounting data and checks for new activity logs and Codex rollouts less often while idle.
+
+- The engine uses less CPU at idle with a long Codex or Claude Code history. The once-a-second Codex session selection and the two-second activity check now reuse their last result until a history file actually changes, instead of copying and sorting the whole history every time. The Codex subagent check looks only at the 62 newest days again.
+
+- Lever console: with several banks the face now runs down to the big screen's bottom edge and the bank keys sit on it, instead of ending 21 px short with the keys hanging below.
+
+- The attached cockpit and its launch rack now hang from the status item the user clicked, on the display whose menu bar holds it. A status-item window that the menu bar has not laid out yet, or the item's copy on another display's menu bar, no longer places the cockpit at the display's left edge or on the other display.
+
+- The widget ignition now opens an attached cockpit from the menu-bar display’s launch rack, even when the widget is on another display.
+
 - The cockpit hull’s inner joints stay covered at fractional zoom, removing the bright lines visible on the portrait display.
 
 - Dragging the widget on the same display and edge moves the existing panel without rebuilding its controls on each pointer update.
+
+- ZCode keeps its last valid quota reading through temporary service failures, and idle log writes leave its activity spinner still.
+
+- Open cockpit hull: no see-through hairline at the canopy-to-body joint or above the aft plate at fractional page zoom (owner build 6 +j). The body now reaches 1 px under the canopy and the aft plate, and the silhouette spec scans the whole open and closed outline and its side profile.
+
+- The cockpit's night window and closed shell now use the owner's own art (D451, D452, grey side-frame set): the 890 canopy layers, lower skin, taper, lower stage, aft and closed-shell plates, a thin title-edge lip on the header plate and a flush closed cap slab. The title edge sits just above the header row behind its controls, and the closed cap is placed 1 px higher to match the owner's previews.
+
+- Cockpit porthole: the whole scene sits about 15% of the window height lower, so only the top arc of the Earth glow shows above the header.
+
+- Cockpit porthole: re-baked night plates with a softened Earth glow (Codex bake, no-earth halos), the scene fitted to the owner's grey window (drop .15 to .064, 3 px right) and the expand key moved to match.
+
+- Extend `scripts/preflight.mjs` to also check stale Skill copies, run the related cockpit WebKit specs (at most 8, the rest listed as CI will run) and run the GUI-map script tests when the diff touches them.
+
+- Add `scripts/preflight.mjs`, a local pre-push check that runs only the cheap checks relevant to the diff and writes a stamp for the push guard.
+
+- Recognize enterprise-paid Amp workspaces and preserve any Free or subscription usage reported alongside them.
+
+- Count durable Copilot usage receipts and reconcile recorded credits and local OpenTelemetry exports without counting duplicate calls.
+
+- Use Cursor's reported monthly billing cycle to draw the quota clock and forecast when both cycle boundaries are available.
+
+- Recognize Grok Build model spellings when matching published model and cost records, including Grok 4.7 Fast.
+
+- Call the Codex banked-reset concept "banked resets" in the CLI and app (D428). The CLI advice now tells the user to use them in Codex. The phrase "reset card" stays banned (LBL-2.2-11).
 
 - Models chart labels stay inside the chart for crowded points and long model names, with the full name available on hover.
 
 - The calendar and subscription pager keep times and controls usable in crowded layouts. Codex retains newer weekly quota when a later session event only updates another window and rejects invalid recovered percentages. ZCode sign-ins remain selectable after a generic grant, do not expose an earlier login's cached quota, and are erased from both caches on Forget. Scoped refreshes use only the selected route, and temporary provider-file read errors are retried. Startup keeps retrying busy rows subscriptions and resumes when fresh rows arrive on the same engine session.
 
+- Settings > Plugins: the resource sampling row now says it samples every 2, 5 or 10 seconds (5 by default) while the Resources column is shown, with a note that the Quota Widget ring alone samples every 10 seconds and neither surface every 60 seconds, instead of a bare "Sampling interval" row (D324).
+
+- Settings › Subscriptions now shows each tool's Quota, Usage history and Sessions as three aligned columns. Only a tool with a problem gets a second line naming the part, the state and the cause, with at most one button (Retry quota, Allow reading, Check for updates); the row expands to details with a diagnosis code, Copy diagnostics and Report issue. Settings no longer uses amber for these lines.
+
+- A slow engine on a busy Mac no longer breaks the app: the cockpit stays open and its waiting line says the Mac is busy while it retries on its own, a notice appears only after a minute or after a real failure and names the actual cause instead of pointing at tool access, and the Quota Widget keeps the last readings while the engine reconnects under the same consent instead of falling back to the empty rocket.
+
 - Show the connected provider colour on unlisted model cards with active sessions.
+
+- Add "Send Feedback…" to the menu bar menu and Settings > About: it first shows the exact text it would fill into a new public GitHub issue (app, CLI and macOS versions, enabled readers, error codes; no paths, account ids or logs), and only after you confirm opens the prefilled issue form in your browser. GitHub receives those fields when the page opens; publishing the issue is a separate step. After an unexpected quit the app asks once: send feedback, export diagnostics locally, or not now.
+
+- English cockpit copy fits its boxes: "Try = Now", wider line class for the reserve expiry, imported-part and 7-day use strings; a new check fails on Chinese UI text with no English counterpart.
+
+- Consent changes can no longer fill the consent store and block a later Deny or Forget, a Forget whose cleanup was held up by a running read now finishes without restarting the app, an unfinished Forget from before a consent reset can no longer erase data collected after it, and the read-only app-server no longer writes to the consent store.
+
+- A private reply that started writing before a consent revoke can no longer finish after it, a saved-login read stops before its next request once consent is withdrawn, and the Keychain Claude login is checked for its real expiry and scope before any request.
+
+- An expired running-session count or Today total now clears even when the first rebuild after it fails, and the cockpit's held usage history stops showing at its ten-minute limit without waiting for a new reply.
+
+- The Quota Widget now stays above the open cockpit instead of being covered by it.
+
+- Quota rings in the widget no longer show a notch or tick at twelve o'clock: a 100 % ring is one closed circle.
+
+- Cockpit: the official night skin now uses the owner's deep-graphite window pack (890 canopy, glass-edge pane, closed shell plates, title edge and the open-window button); `--mp-pane-opacity: 0` switches the glass-edge layer off.
+
+- The widget's working ring now turns smoothly at one turn every 2 seconds: a quota refresh no longer rebuilds the spinning ring, and a ring stays working through the short pause between two agent turns.
+
+- The widget's working ring no longer hitches once per loop: its flames now play forward and back through their nine frames, so the loop never jumps from the last frame to the first, and the ring keeps turning at one steady turn every 2 seconds.
+
+- Not user-visible: CI fetches of pinned artifacts and released writers are cached per approved pin, and a refused GitHub read records its rate-limit headers.
+
+- ZCode in Settings: its local-history path is now titled "ZCode · local history", and a reading row (ZCode, for one) that never decided its local history offers "Also read its local history", which is what fills the ZCode tab and the 7/30-day views (b8-owner-30).
+
+- The cockpit reserve row and the widget card now show a ZCode (GLM) Coding Plan account's extra resets with their expiry, the same way Codex's banked resets show. It is read, with the saved-login consent, from ZCode's own reset status after the quota read; nothing is ever used or requested, and a failure leaves the quota as it was. Accounts without a verified subscription reference now get their reserve from their own reset-card facts.
+
+- An established ZCode subscription keeps its ring when its quota is temporarily unavailable. The ring shows no quota or activity until a verified reading returns.
+
+- Hiding the unavailable ZCode station now stays hidden when the account's readings return: a hide made before any account is known covers the first account from its first appearance, and a hide of a known account never moves to a different account.
+
+- ZCode usage history: the days before ModelPlan started recording are now imported from ZCode's own database (model_usage), so the ZCode tab shows the token totals and 7/30-day views you already have instead of "no usage record yet" (b8-owner-30).
+
+- ZCode usage: history saved before the cache was split out of input_tokens (live ledger, long daily ledger and imported history) is corrected in place, so stored totals stop counting cached input twice; nothing is dropped or read again.
+
+- ZCode usage: tokens and cache hit no longer double-count the cache (ZCode's input_tokens includes it, so it is split out), and only completed requests are counted, in both the live reader and the history import.
+
+- A ZCode subscription that was read before no longer disappears from the widget and the cockpit when its reading stops matching the current sign-in. When ZCode reseals its stored sign-in, the last reading now stays (marked stale, for up to 24 hours instead of 6) until a new read confirms the account, and that read is made at once instead of on the next schedule. When ZCode rewrites its provider file, the numbers stay hidden until the immediate re-read, but the ring, tab and column stay, with a grey line saying why. A sign-in route the engine skips (a missing sign-in file, a folder that is not local, no installation key yet) now gives a reason instead of nothing, and `modelplan doctor readers` names which branch decided ZCode's route (`zcodeLogin`). A proven switch to another account still drops the previous account's reading.
 
 ## CLI v0.5.70 (2026-11-22)
 

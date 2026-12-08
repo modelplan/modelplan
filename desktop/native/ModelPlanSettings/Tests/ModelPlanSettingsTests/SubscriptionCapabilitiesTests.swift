@@ -48,7 +48,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testChangedFormatChecksForUpdatesAndNotProvidedPartsSayWhy() throws {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
-        XCTAssertEqual(words(s), ["读不到", "— 不提供", "— 不提供"])
+        XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
         XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
@@ -115,7 +115,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
                                                isReading: { _ in true },
                                                capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
         let capability = model.added[0].capability
-        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "— 不提供"])
+        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "不提供"])
         XCTAssertEqual(capability?.cells[1].mark, .hollow)
         XCTAssertEqual(capability?.line?.chinese, "用量记录需要授权")
     }
@@ -129,6 +129,17 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(row.capability?.cells.count, 3)
         XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
         XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重试额度")
+    }
+
+    /// Main train red after #1462: an old reading whose cause only the row table knows (http_401) kept no cause in its line.
+    func testOldReadingKeepsACauseThatOnlyTheRowTableKnows() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .stale, causeCode: "http_401")
+        let tool = FirstRunTool(tool: "codex", scopes: [], routes: [], block: nil, promptsKeychain: false)
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let line = model.added[0].capability?.line?.english ?? ""
+        XCTAssertTrue(line.hasPrefix("Quota: reading is old"), line)
+        XCTAssertTrue(line.contains("The sign-in was rejected"), line)
     }
 
     func testCalmRowKeepsItsOwnFixAndNoSecondLine() {

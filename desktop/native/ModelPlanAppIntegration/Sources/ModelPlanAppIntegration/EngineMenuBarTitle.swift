@@ -43,7 +43,7 @@ enum EngineMenuBarTitle {
 
     /// D377: the tracked quota of the automatic display, the same tightest subscription the other displays read.
     /// `.none` without a shown subscription or an admitted value.
-    static func autoInput(inputs: [DockInstrumentInput], preferences: SettingsPreferences, now: Date) -> StatusAutoInput {
+    static func autoInput(inputs: [DockInstrumentInput], preferences: SettingsPreferences, now: Date, fullWindowIDs: [String: Set<String>] = [:]) -> StatusAutoInput {
         let ids = inputs.map(\.id)
         guard Set(ids).count == ids.count, let order = try? preferences.presentedSubscriptionIDs(ids) else { return .none }
         let byID = Dictionary(uniqueKeysWithValues: inputs.map { ($0.id, $0) })
@@ -54,7 +54,7 @@ enum EngineMenuBarTitle {
         // macrev2-1289-9: in automatic window selection every general window of every account is ranked on its own (the
         // ring's single-window rule picks the lowest number, which can hide an amber window). A window the user pinned
         // (Settings › percentage pin) is the only one that account offers.
-        var tightest: (input: DockInstrumentInput, remaining: Double, status: DockQuotaStatus)?
+        var tightest: (input: DockInstrumentInput, remaining: Double, status: DockQuotaStatus, full: Bool)?
         for id in order {
             guard let raw = byID[id] else { continue }
             let input = preferences.applying(to: raw)
@@ -68,12 +68,12 @@ enum EngineMenuBarTitle {
                     if rank(status) < rank(current.status) { continue }
                     if rank(status) == rank(current.status), remaining >= current.remaining { continue }
                 }
-                tightest = (input, remaining, status)
+                tightest = (input, remaining, status, remaining <= 0 && (fullWindowIDs[input.id]?.contains(window.id) ?? false))
             }
         }
         guard let tightest else { return .none }
         let shown = "\(Int((tightest.input.showUsedPercent ? 100 - tightest.remaining : tightest.remaining).rounded()))%"
         return .reading(.init(name: tightest.input.duplicateDisplayName, remaining: tightest.remaining, shown: shown,
-                              alertLine: line, amber: tightest.status == .warning))
+                              alertLine: line, amber: tightest.status == .warning, full: tightest.full))
     }
 }

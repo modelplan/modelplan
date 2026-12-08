@@ -4,7 +4,7 @@
 // stays null, never zero, and the page says nothing about days before the recording began.
 import {ht} from './host-text.js';
 import {costView,windowTokens} from './prototype-cost.js';
-import {cardUsage,cardTotal} from './model-card.js';
+import {cardUsage,cardTotal,type CardUse} from './model-card.js';
 import type {WireCockpitData,WireCockpitHistory,WireCockpitUsageWindow} from '../generated/wire.js';
 import {overviewCost,type OverviewCost} from './overview-cost.js';
 
@@ -115,14 +115,29 @@ export function historyView(data:WireCockpitData|null|undefined,ids:ReadonlyMap<
  const hc=h.cost,priced=!!hc&&hc.basis==='api-list-price'&&hc.currency==='USD';
  if(hc&&priced)for(const sub of h.subscriptions){
   const accountId=ids.get(sub.subscriptionRef);if(!accountId)continue;
-  const sources=new Set(sub.sources.map(s=>s.source)),mine=(rows:typeof hc.models.today)=>rows.filter(r=>sources.has(r.source));
-  const narrowed={...h,cost:{...hc,models:{today:mine(hc.models.today),recent7d:mine(hc.models.recent7d),recent30d:mine(hc.models.recent30d)}}};
+  const narrowed=narrowedTo(h,sub.sources.map(s=>s.source))!;
   const use=(range:'today'|'7d'|'30d'):ModelUse=>{const u=[...cardUsage(narrowed as Parameters<typeof cardUsage>[0],range)];const costs=u.flatMap(([n,x])=>x.cost!==undefined?[[n,x.cost] as const]:[]);
    return {top:u.sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,x])=>({name,tokens:x.tokens})),cost:Object.fromEntries(costs),total:costs.length?costs.reduce((n,[,c])=>n+c,0):null,tokens:wholeOf(range,sub.subscriptionRef,cardTotal(narrowed as Parameters<typeof cardTotal>[0],range))};};
   modelUseBySub[accountId]={recentToday:use('today'),recent7d:use('7d'),recent30d:use('30d')};
  }
  return {daily,hourly,hourlyLong,modelUseBySub,projectRanking:{recent7d:projects(h.projects.recent7d),recent30d:projects(h.projects.recent30d)},paceHistory,cost:overviewCost(data,ids,now),modelRanking:{recentToday:models('today'),recent7d:models('7d'),recent30d:models('30d')},
   modelCost:{recentToday:costOf('today'),recent7d:costOf('last7d'),recent30d:costOf('last30d'),total:{recentToday:cv?.total.today.cost?.usd??null,recent7d:cv?.total.last7d.cost?.usd??null,recent30d:cv?.total.last30d.cost?.usd??null}},usage:usageView(h.usage,ids)};
+}
+
+/** The history with its model cost rows narrowed to some sources (one subscription's own); null without published prices, where a scope has no attributable use. */
+function narrowedTo(h:WireCockpitHistory,sourceIds:readonly string[]):WireCockpitHistory|null{
+ const hc=h.cost;if(!hc||hc.basis!=='api-list-price'||hc.currency!=='USD')return null;
+ const sources=new Set(sourceIds),mine=(rows:typeof hc.models.today)=>rows.filter(r=>sources.has(r.source));
+ return {...h,cost:{...hc,models:{today:mine(hc.models.today),recent7d:mine(hc.models.recent7d),recent30d:mine(hc.models.recent30d)}}};
+}
+
+/** macrevc-1585-1: a lever card's use inside one subscription's scope. The same rows and the same whole (the subscription's complete tokens, unattributed use
+ *  included) as the Models page's modelUseBySub, so the fader and the page never disagree. Empty without attributable history, never the device-wide use. */
+export function scopedCardUsage(data:WireCockpitData|null|undefined,ref:string,range:'today'|'7d'|'30d',now:number):Map<string,CardUse>{
+ const h=data?.history,sub=h?.subscriptions.find(s=>s.subscriptionRef===ref),narrowed=h&&sub?narrowedTo(h,sub.sources.map(s=>s.source)):null;
+ if(!narrowed)return new Map();
+ const whole=windowTokens(costView(data,now),range,ref)||cardTotal(narrowed as Parameters<typeof cardTotal>[0],range);
+ return new Map([...cardUsage(narrowed as Parameters<typeof cardUsage>[0],range)].map(([name,x])=>[name,whole>0?{...x,share:Math.min(1,x.tokens/whole)}:x]));
 }
 
 /** The 7|30 usage block for one subscription: several linked tools add up; an unknown kind stays unknown. */

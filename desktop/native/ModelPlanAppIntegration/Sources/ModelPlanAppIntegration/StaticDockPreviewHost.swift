@@ -2308,7 +2308,7 @@ struct DockHelpInteraction: Equatable {
         func ink(_ role:DockQuotaStatus) -> DockInk {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
-            switch role { case .warning: fallback = .systemYellow; case .critical: fallback = .systemRed; case .normal,.unknown: fallback = .secondaryLabelColor }
+            switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
             guard let rgb=fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }
@@ -2575,7 +2575,7 @@ struct DockHelpInteraction: Equatable {
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
-        var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language)
+        var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language, full: row.fullWindowIDs)
         if unreadable {
             // DOCK-3.8-53: one cause sentence and the one step to fix it; the button is "重新读取" (below).
             if !row.reason.isEmpty { additional.append(.init(id: "cause", kind: .event, label: "", value: row.reason)) }
@@ -2585,7 +2585,7 @@ struct DockHelpInteraction: Equatable {
             additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
         }
         let footerAlert = loading || unreadable ? nil
-            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
+            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
         if footerAlert != nil {
             // DOCK-3.8-52: a reset the user can spend is the one thing to do now, so its reserve line brightens.
             if row.hasResetAvailable(at: now) {
@@ -2698,8 +2698,8 @@ struct DockHelpInteraction: Equatable {
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
     /// D65: one plain line per general window at 0 % (shown numbers only), under the readout.
-    static func usedUpRows(_ input: DockInstrumentInput, at now: Date, language: SettingsLanguage) -> [DockCardRow] {
-        input.windows.filter(\.isGeneral).compactMap { window in
+    static func usedUpRows(_ input: DockInstrumentInput, at now: Date, language: SettingsLanguage, full: Set<String> = []) -> [DockCardRow] {
+        input.windows.filter(\.isGeneral).filter { !full.contains($0.id) }.compactMap { window in
             guard DockInstrumentProjection.admittedRemaining(window, in: input, now: now) == 0 else { return nil }
             let minutes = window.resetsAt.flatMap { $0 > now ? Int(($0.timeIntervalSince(now) / 60).rounded(.up)) : nil }
             let text = EngineRowsText.quotaUsedUp(period: window.period, label: window.label, resetMinutes: minutes).value(language)

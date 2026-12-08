@@ -84,7 +84,7 @@ public enum SubscriptionCapabilities {
         case .cannotRead: return .init(capability: capability, mark: .hollow, word: .init("Can't read", "读不到"), isProblem: true)
         case .permission: return .init(capability: capability, mark: .hollow, word: .init("Needs permission", "需要授权"), isProblem: true)
         case .stale: return .init(capability: capability, mark: .half, word: .init("Reading is old", "读数过期"), isProblem: true)
-        case .unprovided: return .init(capability: capability, mark: .none, word: .init("— " + notProvided.english, "— " + notProvided.chinese), isProblem: false)
+        case .unprovided: return .init(capability: capability, mark: .none, word: notProvided, isProblem: false)
         case .unknown: return .init(capability: capability, mark: .none, word: .init("—", "—"), isProblem: false)
         }
     }
@@ -160,7 +160,7 @@ public enum SubscriptionCapabilities {
                 note(.quota, state: .init("needs permission", "需要授权"), cause: nil, code: canon, button: button)
             case .stale:
                 // An old reading: the cause stays in the line; antigravity just needs the app open.
-                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : cause
+                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
             case .ok, .off, .waiting, .unprovided, .unknown: break

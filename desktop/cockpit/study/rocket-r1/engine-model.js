@@ -61,9 +61,11 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const r = a.state === 'loading' || a.state === 'error' || gone ? null : w.remaining ?? null;
   const runOutMin = runOut !== null ? runOut : a.forecast && w.trend != null && w.trend < 0 && w.runOutMin != null && r != null && !grey && a.state !== 'stale' ? w.runOutMin : null;
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
-  const drawing = r === 0 && !grey && !!a.credits?.drawing, level = levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !GREY.has(a.state), yellowAt: ui.yellowAt});
+  // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
+  const full = r === 0 && !grey && w.full === true;
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, level = full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !GREY.has(a.state), yellowAt: ui.yellowAt});
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
-    drawing, noData: r == null && a.state === 'ok', lapsed: gone,
+    drawing, full, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,
     // D522: a window that lasts to its reset has no line 2 at all (silence means fine); D504's near-reset hint is the one positive exception.
     // D504: line 2 says "Resets soon · plenty left" (teal).
@@ -74,6 +76,14 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
 }
 // An extra quota (专项) as a cell: its own period and run-out time, and its name for the tag (Fable·周). `short` is the
 // narrow tag used next to +1: a name of up to three characters as it is, else its initial (which then takes the period).
+// G8: an unreviewed per-model quota is labelled "Other model" (numbered when an account has two or more). Its compact
+// English form keeps the number inside six characters: "Other", "Other2"; the Chinese label already fits and is shown
+// as a named scope. The native table (EngineDockContentProvider.otherModelShort) and
+// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+export function otherModelShort(name) {
+  const m = /^Other model(?: (\d+))?$/.exec(name || '');
+  return m ? 'Other' + (m[1] ?? '') : null;
+}
 function extraCell(a, w, ui, grey) {
   const period = PERIODS[w.period || w.kind] || w.kind;
   const own = w.trend != null && w.trend < 0 && w.runOutMin != null && w.remaining != null && !grey && a.state !== 'stale' && a.state !== 'error' && !lapsed(a, w) ? w.runOutMin : null;
@@ -81,6 +91,8 @@ function extraCell(a, w, ui, grey) {
   const name = w.name || w.scope?.label || '';
   // D417: only a window the engine names (a model scope or MCP) is shown in full, up to 6 characters; an unnamed
   // window's generic label ("Other limit", 其他限额) keeps the compact first-character fallback.
+  const other = otherModelShort(name);
+  if (other) return {...c, extra: true, named: true, period, name: other, label: w.label || name, tag: other, tagPeriod: false};
   const full = w.named ? [...name].length <= 6 : [...name].length <= 3;
   return {...c, extra: true, named: !!w.named, period, name, label: w.label || name, tag: full ? name : [...name][0], tagPeriod: !full};
 }
