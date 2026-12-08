@@ -48,7 +48,7 @@ private actor D238EntryClient: EngineClient {
 
 /// D238: a supported tool installed while ModelPlan runs reaches the app through the normal
 /// engine rows path as detected-not-enabled: a status-menu line that opens Settings, no values
-/// and no Quota Widget ring (G3-38, owner D76) until the user grants the tool's scope.
+/// and no Quota Gauges ring (G3-38, owner D76) until the user grants the tool's scope.
 @MainActor final class D238LaterInstalledToolTests: XCTestCase {
     // The engine's own output for Kiro installed after the first run (rows.Build, D238). Kiro is
     // read through its runtime, so it stays opt-in; local-log-only tools are allowed without an
@@ -77,7 +77,7 @@ private actor D238EntryClient: EngineClient {
         // The engine's next view after the install (its 30 s observation tick, Settings or wake).
         try await deliver(snapshot(2, rows: [Self.kiroOffered]), to: store)
         XCTAssertEqual(provider.dockContent.menuRows.map(\.id), ["kiro"])
-        XCTAssertTrue(provider.dockContent.dockRows.isEmpty, "an undecided tool has no Quota Widget ring")
+        XCTAssertTrue(provider.dockContent.dockRows.isEmpty, "an undecided tool has no Quota Gauges ring")
         XCTAssertTrue(EngineAccountMemberCatalogue(rows: provider.dockContent.menuRows).members.isEmpty, "no values before consent")
         XCTAssertEqual(DetectedToolOffer.offers(provider.dockContent.menuRows, english: true),
                        [.init(rowID: "kiro", title: "Kiro: Detected · Enable…")])
@@ -125,7 +125,7 @@ private actor D238EntryClient: EngineClient {
         XCTAssertEqual(after.filter { $0 == "Kiro: Detected · Enable…" }.count, 1, "the opt-in tool gets one line: \(after)")
         XCTAssertFalse(after.contains { $0.hasPrefix("Gemini CLI") }, "a local-log tool is read without an offer (D240): \(after)")
         XCTAssertEqual(after.filter { $0 != "Kiro: Detected · Enable…" }, before, "nothing else in the menu changes")
-        XCTAssertTrue(app.composition.provider.dockContent.dockRows.isEmpty, "no Quota Widget ring for an unread tool (G3-38)")
+        XCTAssertTrue(app.composition.provider.dockContent.dockRows.isEmpty, "no Quota Gauges ring for an unread tool (G3-38)")
 
         let menu = try XCTUnwrap(app.liveStatusMenu)
         let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Kiro: Detected · Enable…" })

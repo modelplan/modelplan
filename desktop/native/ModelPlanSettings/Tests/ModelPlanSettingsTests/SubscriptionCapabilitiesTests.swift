@@ -48,7 +48,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testChangedFormatChecksForUpdatesAndNotProvidedPartsSayWhy() throws {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
-        XCTAssertEqual(words(s), ["读不到", "— 不提供", "— 不提供"])
+        XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
         XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
@@ -115,7 +115,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
                                                isReading: { _ in true },
                                                capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
         let capability = model.added[0].capability
-        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "— 不提供"])
+        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "不提供"])
         XCTAssertEqual(capability?.cells[1].mark, .hollow)
         XCTAssertEqual(capability?.line?.chinese, "用量记录需要授权")
     }

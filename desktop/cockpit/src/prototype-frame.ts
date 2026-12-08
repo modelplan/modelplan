@@ -5,7 +5,7 @@
 import {headerRangeMarkup} from './header-range.js';
 export function prototypeFrame(root:HTMLElement) {
   root.className='ck private-content';
-  const t=(key:string):string=>({'port.shutterAria':'Porthole shutter','ck.settingsAria':'Settings','ck.detachAria':'Detach','ck.closeAria':'Close','ck.tapeAria':'Record strip'}[key]??'');
+  const t=(key:string):string=>({'port.shutterAria':'Porthole shutter','ck.settingsAria':'Settings','ck.detachAria':'Float as window','ck.closeAria':'Close','ck.tapeAria':'Record strip'}[key]??'');
   root.innerHTML=`<div class="ck-shell" aria-hidden="true"><i class="hull-crown"></i><i class="hull-upper"></i><i class="hull-cone"></i><i class="hull-lower"></i><i class="hull-record"></i><i class="ck-booster l"></i><i class="ck-booster r"></i></div>
   <header class="ck-head">
     <i class="mp-title-edge" aria-hidden="true"></i>

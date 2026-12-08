@@ -174,6 +174,9 @@ type Window struct {
 	ObservedAt       *time.Time    `json:"observedAt" null:"coalesced"`
 	Current          bool          `json:"current"`
 	ValidUntil       *time.Time    `json:"validUntil" null:"coalesced"`
+	// Full marks a limit that may run over (Copilot overage): 100% used is full, not used up (D507). It rides on the window
+	// because an unbound reading has no subscription ref for the per-subscription forecast list to key on. Absent otherwise.
+	Full bool `json:"full,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
 }
