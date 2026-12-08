@@ -236,22 +236,33 @@ func (r *Resolver) ChildEnv(env []string) []string {
 	return out
 }
 
-// plainBypass is true when every entry is a host name or a domain suffix (a leading dot allowed). CIDR blocks, IP
-// ranges, wildcards and ports are read by the app but not by every tool, so a list holding one is not exported.
+// plainBypass is true when every entry is a host name or a domain suffix (a leading dot allowed). IP literals, IP
+// ranges, CIDR blocks, wildcards and ports are read by the app but not by every tool, so a list holding one is not
+// exported. No range is parsed: anything that is not a plain host is declined.
 func plainBypass(list string) bool {
 	for _, e := range strings.Split(list, ",") {
-		e = strings.TrimPrefix(strings.TrimSpace(e), ".")
-		for _, c := range e {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
-				return false
-			}
+		if !plainHost(strings.TrimSpace(e)) {
+			return false
 		}
 	}
 	return true
 }
 
+// plainHost accepts a host name or domain suffix (a leading dot allowed) and an empty entry. A name whose last label
+// is all digits is an IPv4 literal, partial address or range, never a host.
+func plainHost(e string) bool {
+	e = strings.TrimPrefix(e, ".")
+	for _, c := range e {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	last := e[strings.LastIndex(e, ".")+1:]
+	return last == "" || strings.Trim(last, "0123456789") != "" || e == ""
+}
+
 // childExceptions spells the macOS exceptions the way every NO_PROXY reader understands: *.suffix becomes .suffix and
-// abbreviated blocks (169.254/16) are written in full. An entry with no such spelling makes the list unusable.
+// a plain host stays as is. Any other entry (IP literal, range, CIDR block, other wildcard) makes the list unusable.
 func childExceptions(entries []string) ([]string, bool) {
 	var out []string
 	for _, raw := range entries {
@@ -259,18 +270,12 @@ func childExceptions(entries []string) ([]string, bool) {
 		switch {
 		case e == "":
 			continue
-		case strings.Contains(e, "/"):
-			full := fullBlock(e)
-			if _, _, err := net.ParseCIDR(full); err != nil {
-				return nil, false
-			}
-			out = append(out, full)
 		case strings.HasPrefix(e, "*."):
-			if strings.Contains(e[2:], "*") {
+			if !plainHost(e[1:]) || strings.HasPrefix(e[2:], ".") {
 				return nil, false
 			}
 			out = append(out, e[1:])
-		case strings.Contains(e, "*"):
+		case !plainHost(e):
 			return nil, false
 		default:
 			out = append(out, e)

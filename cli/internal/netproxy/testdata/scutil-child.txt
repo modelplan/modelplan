@@ -1,7 +1,7 @@
 <dictionary> {
   ExceptionsList : <array> {
     0 : *.local
-    1 : 169.254/16
+    1 : printer.corp
     2 : intranet.example.com
   }
   ExcludeSimpleHostnames : 0

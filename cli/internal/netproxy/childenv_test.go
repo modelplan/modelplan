@@ -49,9 +49,9 @@ func childRoutes(t *testing.T, env []string, targets ...string) map[string]strin
 func TestChildSelectorFollowsTheSystemExceptions(t *testing.T) {
 	env := resolver(nil, fixture(t, "scutil-child.txt")).ChildEnv([]string{"PATH=/usr/bin"})
 	routes := childRoutes(t, env, "https://intranet.example.com/", "https://a.intranet.example.com/", "https://printer.local/",
-		"http://169.254.1.2/", "http://127.0.0.1:9/", "https://api.example.org/")
+		"http://printer.corp/", "http://127.0.0.1:9/", "https://api.example.org/")
 	want := map[string]string{"https://intranet.example.com/": "direct", "https://a.intranet.example.com/": "direct", "https://printer.local/": "direct",
-		"http://169.254.1.2/": "direct", "http://127.0.0.1:9/": "direct", "https://api.example.org/": "proxy"}
+		"http://printer.corp/": "direct", "http://127.0.0.1:9/": "direct", "https://api.example.org/": "proxy"}
 	for target, route := range want {
 		if routes[target] != route {
 			t.Fatalf("%s: child routes %q, want %q (env %v)", target, routes[target], route, env)
@@ -74,7 +74,11 @@ func TestChildEnvDeclinesWhatItCannotRepresent(t *testing.T) {
 		"pac with manual":           strings.Replace(fixture(t, "scutil-child.txt"), "ProxyAutoConfigEnable : 0", "ProxyAutoConfigEnable : 1", 1),
 		"discovery with manual":     strings.Replace(fixture(t, "scutil-child.txt"), "ProxyAutoDiscoveryEnable : 0", "ProxyAutoDiscoveryEnable : 1", 1),
 		"wildcard in the middle":    strings.Replace(fixture(t, "scutil-child.txt"), "intranet.example.com", "in*.example.com", 1),
-		"broken block":              strings.Replace(fixture(t, "scutil-child.txt"), "169.254/16", "169.254/99", 1),
+		"cidr block":                strings.Replace(fixture(t, "scutil-child.txt"), "printer.corp", "169.254/16", 1),
+		"ipv4 literal":              strings.Replace(fixture(t, "scutil-child.txt"), "printer.corp", "10.0.0.1", 1),
+		"ipv4 range":                strings.Replace(fixture(t, "scutil-child.txt"), "printer.corp", "10.0.0.1-10.0.0.10", 1),
+		"ipv6 literal":              strings.Replace(fixture(t, "scutil-child.txt"), "printer.corp", "fe80::1", 1),
+		"local keyword":             strings.Replace(fixture(t, "scutil-child.txt"), "printer.corp", "<local>", 1),
 	}
 	for name, text := range cases {
 		in := []string{"PATH=/usr/bin"}
@@ -100,7 +104,7 @@ func TestChildEnvAddsTheSystemProxyWhenNoProxyVariableIsSet(t *testing.T) {
 		t.Fatalf("proxy variables: %v", got)
 	}
 	no := strings.Split(envValue(got, "NO_PROXY"), ",")
-	for _, want := range []string{"localhost", "127.0.0.1", "::1", ".local", "169.254.0.0/16", "intranet.example.com"} {
+	for _, want := range []string{"localhost", "127.0.0.1", "::1", ".local", "printer.corp", "intranet.example.com"} {
 		found := false
 		for _, n := range no {
 			found = found || n == want
@@ -214,7 +218,7 @@ func TestChildEnvExportsWhereTheSelectorsAgree(t *testing.T) {
 // Entries only the app understands (abbreviated CIDR, ranges, wildcards, ports) make the inherited list unexportable.
 func TestChildEnvDeclinesAnInheritedBypassWithNonHostEntries(t *testing.T) {
 	child := fixture(t, "scutil-child.txt")
-	for _, no := range []string{"10.1/16", "10.0.0.0/8", "*.corp", "corp.*", "a.corp:8080", "[::1]:80", "::1", "a.corp,10.1/16"} {
+	for _, no := range []string{"10.1/16", "10.0.0.0/8", "*.corp", "corp.*", "a.corp:8080", "[::1]:80", "::1", "a.corp,10.1/16", "10.0.0.1", "10.0.0.1-10.0.0.10", "a.corp,10.0.0.1-10.0.0.10", "fe80::1", "<local>", "192.168.1"} {
 		in := []string{"PATH=/usr/bin", "NO_PROXY=" + no}
 		if got := resolver(nil, child).ChildEnv(in); strings.Join(got, "\n") != strings.Join(in, "\n") {
 			t.Fatalf("%s: export not declined: %v", no, got)
@@ -223,6 +227,31 @@ func TestChildEnvDeclinesAnInheritedBypassWithNonHostEntries(t *testing.T) {
 	got := resolver(nil, child).ChildEnv([]string{"NO_PROXY=a.corp,.b.corp,c.example.org"})
 	routes := childRoutes(t, got, "https://a.corp/", "https://x.b.corp/", "https://api.example.net/")
 	if routes["https://a.corp/"] != "direct" || routes["https://x.b.corp/"] != "direct" || routes["https://api.example.net/"] != "proxy" {
+		t.Fatalf("routes: %v", routes)
+	}
+}
+
+// COORD-RULING 693: a bypass entry that is not a plain host or domain suffix (literal, range, CIDR, other wildcard)
+// leaves the child environment byte for byte unchanged. No range is parsed.
+func TestReview693DeclinesLiteralIPv4Ranges(t *testing.T) {
+	child := fixture(t, "scutil-child.txt")
+	for _, no := range []string{"10.0.0.1-10.0.0.10", "a.corp,10.0.0.1-10.0.0.10", "10.0.0.1,a.corp"} {
+		in := []string{"PATH=/usr/bin", "NO_PROXY=" + no}
+		if got := resolver(nil, child).ChildEnv(in); strings.Join(got, "\n") != strings.Join(in, "\n") {
+			t.Fatalf("inherited %q: export not declined: %v", no, got)
+		}
+	}
+	for _, entry := range []string{"10.0.0.1-10.0.0.10", "10.0.0.1"} {
+		in := []string{"PATH=/usr/bin"}
+		system := strings.Replace(child, "printer.corp", entry, 1)
+		if got := resolver(nil, system).ChildEnv(in); strings.Join(got, "\n") != strings.Join(in, "\n") {
+			t.Fatalf("system %q: export not declined: %v", entry, got)
+		}
+	}
+	// positive control: plain hosts and suffixes are exported and a real child routes them direct
+	got := resolver(nil, child).ChildEnv([]string{"NO_PROXY=a.corp,.b.corp"})
+	routes := childRoutes(t, got, "https://a.corp/", "https://x.b.corp/", "https://printer.corp/", "https://api.example.org/")
+	if routes["https://a.corp/"] != "direct" || routes["https://x.b.corp/"] != "direct" || routes["https://printer.corp/"] != "direct" || routes["https://api.example.org/"] != "proxy" {
 		t.Fatalf("routes: %v", routes)
 	}
 }
