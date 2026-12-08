@@ -66,7 +66,7 @@ type Span struct {
 	// each of these files is read again, alone, on the next import (HIST-IMP-12).
 	Retry []RetryFile `json:"retry,omitempty"`
 	// DB: the database the span's rows were read from (a database source), the provenance a repair of
-	// them needs (reconcile.go). nil: not known (an earlier build, or reads not proven to be one database).
+	// them needs (perf_reconcile.go). nil: not known (an earlier build, or reads not proven to be one database).
 	DB *DBMark `json:"db,omitempty"`
 	// Archived: the Codex span also covers archived threads (archived_sessions). An older span
 	// without it is imported again from both folders, replacing its rows (glm-967-2).
@@ -156,7 +156,7 @@ type ImportLedger struct {
 	// import of it starts again under that grant (macrevd-967-4).
 	Cancelled map[string]*GrantMark `json:"cancelled,omitempty"`
 	Coverage  map[string]Span       `json:"coverage,omitempty"`
-	// Reconciled: the repairs of imported usage against the source rows that have finished (reconcile.go). An older
+	// Reconciled: the repairs of imported usage against the source rows that have finished (perf_reconcile.go). An older
 	// build that rewrites the file drops it, and the repair runs again.
 	Reconciled map[string]bool `json:"reconciled,omitempty"`
 	Rows       []PerfRow       `json:"rows"`

@@ -26,7 +26,7 @@ import (
 // opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
 // counted as generated output (#1433). Rows saved by the earlier definition keep their /1 stamp, so the two
 // definitions never merge into one row; they are replaced from the database's own rows only where it still
-// vouches for them (reconcile.go).
+// vouches for them (perf_reconcile.go).
 const ParserOpenCode = "opencode-db/2"
 
 // parserOpenCodeV1 is the earlier definition's stamp.

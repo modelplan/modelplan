@@ -99,7 +99,7 @@
     "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_claude_quota_history|erase_quota_history|erase_scope|forget_identity|identity|manualkey[a-z_]*|member_refresh|production|quota|quota_native|reader_client|reader_errors|readerattempt|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
     "^cli/internal/quota/(codexbar-pin|routes\\.registry)\\.json$",
     "^cli/internal/quota/antigravity_state\\.go$",
-    "^cli/internal/speed/(accounting[a-z_]*|admission|cleared|cost|daily|day_memo|fileid_[a-z]+|history|hourly|jsonreduce|live|lock[a-z_]*|perf[a-z_]*|project|projectid|rankview|reconcile|speed|sqlite|summary|tokens)\\.go$"
+    "^cli/internal/speed/(accounting[a-z_]*|admission|cleared|cost|daily|day_memo|fileid_[a-z]+|history|hourly|jsonreduce|live|lock[a-z_]*|perf[a-z_]*|project|projectid|rankview|speed|sqlite|summary|tokens)\\.go$"
   ],
   "tools": [
     {
