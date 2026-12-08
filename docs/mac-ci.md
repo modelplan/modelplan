@@ -219,9 +219,12 @@ verified commit, and builds use only that commit or hold.
 
 ## Test build walkthrough
 
-`test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. It walks a packaged owner test app with synthetic
-data and uploads screenshots and a manifest. See
+`test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
+pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
+app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
+scheduled run of its own). Either way `build-check` accepts only a green main run titled with exactly the build's sha; a
+scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
+data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
 
 ## Cockpit perf measurement
