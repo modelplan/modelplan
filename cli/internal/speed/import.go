@@ -421,6 +421,9 @@ type importJob struct {
 	epoch     *GrantEpoch
 	live      func() consent.Admission
 	withdrawn bool
+	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
+	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
+	unreadable bool
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
 	// is read, and a clear during the run withdraws the source as a grant change does.
 	cleared time.Time
@@ -588,7 +591,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	committed := false
 	for _, j := range active {
 		j := j
-		if j.withdrawn {
+		if j.withdrawn || j.unreadable {
 			continue
 		}
 		write := func() error {
@@ -833,14 +836,16 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
 	db, err := openRO(j.root.Dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // no database: nothing to import
+		j.unreadable = true
+		return nil // no database: nothing to import, and nothing covered
 	}
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
-		return nil // another layout: the live reader reads it as it can
+		j.unreadable = true
+		return nil // another layout: the live reader reads it as it can; the span stays owed
 	}
 	tmp := &PerfLedger{}
 	var after int64

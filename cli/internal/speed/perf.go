@@ -167,7 +167,7 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return PerfLedger{SchemaVersion: 1}, true
+		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
 	if err == nil {
 		idlework.Open()
@@ -177,10 +177,15 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 		return PerfLedger{}, false
 	}
 	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
-		return PerfLedger{}, false
+	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
+		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
-	l.zsplit = l.splitZCodeV1() // readers see it at once; the next write keeps it
+	if l.SchemaVersion == 1 {
+		// The one migration of a v1 ledger: the non-idempotent ZCode split runs here and only here. The next write
+		// stamps schema 2, which a v1-only build refuses to write, so it can never append unsplit rows to a split ledger.
+		l.splitZCodeV1()
+		l.SchemaVersion, l.zsplit = LedgerSchema, true // readers see it at once; the next write keeps it
+	}
 	return l, true
 }
 
@@ -629,6 +634,11 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 		return append(b, '\n')
 	}
 }
+
+// LedgerSchema is the schema of perf.json and daily-long.json. 1 was written before the ZCode cache split and the source-row
+// reconciliation, which are not idempotent: a build that only knows 1 refuses to read or write 2, so it cannot mix
+// unsplit rows into a ledger that already was migrated. A v1 file is migrated once, on load, and written as 2.
+const LedgerSchema = 2
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2

@@ -45,7 +45,6 @@ const (
 	reconStampZCode    = "zcode-input/1"
 	reconStampOpenCode = "opencode-output/1"
 	reconUnverified    = ":unverified"
-	parserOpenCodeV1   = "opencode-db/1"
 )
 
 // reconFig: what a writer stores for one request.

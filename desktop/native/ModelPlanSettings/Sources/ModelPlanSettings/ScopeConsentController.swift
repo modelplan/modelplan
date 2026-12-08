@@ -549,7 +549,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// local login data that cannot be read. A timeout, a network error or a pending read is not in this set: it may
     /// succeed on a retry, so its tool stays ticked.
     static let definitiveNothingToRead: Set<String> = [
-        "no_plan", "not_signed_in", "login_expired", "unsupported_login", "team_unsupported", "codex_custom_provider",
+        "no_plan", "not_signed_in", "login_expired", "unsupported_login", "unsupported_client", "team_unsupported", "codex_custom_provider",
         "file_missing", "file_unreadable", "region_refused",
     ]
     /// True when the engine's row for this tool is a definitive "nothing to read" answer.
