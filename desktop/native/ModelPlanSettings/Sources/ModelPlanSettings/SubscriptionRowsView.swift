@@ -192,7 +192,8 @@ import AppKit
             plan.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             titleViews.append(plan)
         }
-        let title = NSStackView(views: titleViews); title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 8
+        // The plan sits under the name: beside it, the three reading-part columns left it too little width and it was truncated.
+        let title = NSStackView(views: titleViews); title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
         // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming

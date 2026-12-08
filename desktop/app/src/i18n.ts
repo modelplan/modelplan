@@ -8,7 +8,7 @@ const zh = {
   kinds: { five_hour: '5小时', weekly: '每周', monthly: '每月', spend: '限额', full: '完整', unknown: '窗口' } as Record<string, string>,
   weekNarrow: '周',
   headroom: {
-    spend: '额度富余：重置前用不完，可以升档', normal: '额度正常：按 ★ 推荐档用', conserve: '额度偏紧：保持 ★ 或降一档',
+    spend: '额度有余量：按现在的速度重置前用不完，可以升档或换更强的模型，直到用量追上时间', normal: '额度正常：按 ★ 推荐档用，不必节省', conserve: '额度偏紧：保持 ★ 或降一档',
     exhausted: '额度已用完：等重置或换用其他套餐', unknown: '额度未知',
   } as Record<string, string>,
   pace: { surplus: '富余', on_track: '正常', tight: '偏紧', exhausted: '用完', full: '已满', reset_passed: '已过重置，等待读数', unknown: '—' } as Record<string, string>,
@@ -46,7 +46,7 @@ const en: Words = {
   kinds: { five_hour: '5h', weekly: 'week', monthly: 'month', spend: 'spend', full: 'full', unknown: 'window' },
   weekNarrow: 'wk',
   headroom: {
-    spend: 'Surplus: it resets unused, worth stepping up', normal: 'On track: use the ★ effort', conserve: 'Tight: stay at ★ or step down',
+    spend: 'Room to spare: at this pace it resets unused; step up the effort or use the stronger model until usage catches up', normal: 'On pace: use the ★ effort, no need to save', conserve: 'Tight: stay at ★ or step down',
     exhausted: 'Exhausted: wait for the reset or use another plan', unknown: 'Quota unknown',
   },
   pace: { surplus: 'surplus', on_track: 'on track', tight: 'tight', exhausted: 'exhausted', full: 'full', reset_passed: 'reset passed; awaiting reading', unknown: '—' },

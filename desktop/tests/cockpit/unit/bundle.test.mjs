@@ -84,13 +84,16 @@ test('both editions have reproducible bounded manifests; community excludes rese
     for(const name of Object.keys(manifest.files)){
       assert.doesNotMatch(name,/workbench-data|three[.]/i);
       const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi'].map(mark=>`assets/brands/${mark}.svg`);
-      if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/detach.svg','assets/put-back.svg','assets/hull/cap-slab.svg','assets/logo.svg',...brands].includes(name),`unapproved SVG: ${name}`);
+      if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/detach.svg','assets/put-back.svg','assets/hull/cap-slab.svg','assets/hull/grey/cap-slab.svg','assets/logo.svg',...brands].includes(name),`unapproved SVG: ${name}`);
       // Published U12 PNGs may join the verified pack; no runtime scene code but the component's script and its stylesheet.
       if(name.startsWith('runtime/')&&name!==scene&&name!=='runtime/field-scene/launch-field.css')assert.match(name,/(?:\.(png|json|md|txt)|\/SHA256SUMS)$/i);
       if(name.endsWith('.webp'))assert.ok(edition==='official'&&name.startsWith('assets/art/rockets/'),`unapproved WebP: ${name}`);
     }
     execFileSync(process.execPath,[project+'build.mjs',...(edition==='official'?['--official']:[])],{stdio:'pipe',env:buildEnv});
     assert.deepEqual(JSON.parse(readFileSync(root+'bundle-manifest.json')),manifest);
+    // D604: both colourways' skin files ship in the official edition only, and every skin.css url points at a shipped file.
+    for(const name of ['assets/hull/grey/title-edge-1x.png','assets/hull/grey/cap-slab.svg','assets/hull/grey/canopy-890-2x.png','assets/porthole-switch-open-grey@3x.png'])assert.equal(name in manifest.files,edition==='official',name);
+    if(edition==='official')for(const m of readFileSync(root+'cockpit.css','utf8').matchAll(/url\("(\/assets\/(?:hull\/grey\/|porthole-switch-open-grey)[^"]+)"\)/g))assert.ok(manifest.files[m[1].slice(1)],m[1]);
     // Porthole still placement: null without the reserved pack; the official edition carries exactly the
     // default fleet's night/day projections at 890 (D444: one layout), and every layer they name is a bundled file.
     const stills=readFileSync(root+'src/porthole-stills-data.js','utf8');

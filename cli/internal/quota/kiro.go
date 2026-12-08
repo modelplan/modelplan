@@ -105,7 +105,8 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		case <-time.After(500 * time.Millisecond):
 		}
 		if stderr.rejectedEngineFlag() {
-			return codeError("rpc_error", kiroEngineRejected)
+			// A24: its own code, so the cause survives the common refresh (which keeps only the code).
+			return codeError("option_rejected", kiroEngineRejected)
 		}
 		return codeError("closed", "kiro-cli closed")
 	}
@@ -387,7 +388,9 @@ func kiroMessageCode(message string) string {
 	case "Kiro CLI is too old for its usage call; update it":
 		return "schema_changed"
 	case kiroEngineRejected:
-		return "rpc_error"
+		// A24: its own code, so the cause (an option this kiro-cli does not accept) survives the common refresh,
+		// which keeps only the code; rpc_error would read as a transient background-service error.
+		return "option_rejected"
 	default:
 		return "other"
 	}

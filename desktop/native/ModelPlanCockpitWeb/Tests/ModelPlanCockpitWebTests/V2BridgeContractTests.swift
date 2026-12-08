@@ -13,7 +13,7 @@ final class V2BridgeContractTests: XCTestCase {
     }
     func receipt(_ load: String, version: Int? = 2, capabilities: [String]? = ["appearanceUpdates", "shellState", "shellActions"]) throws -> [String: Any] {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
-        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["yellowBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["type"] = "ready"; object["sequence"] = "1"
+        object["shell"] = nil; object["appearance"] = nil; object["redBelow"] = nil; object["yellowBelow"] = nil; object["showUsedPercent"] = nil; object["showAllModels"] = nil; object["skin"] = nil; object["type"] = "ready"; object["sequence"] = "1"
         object["appearanceVersion"] = version; object["capabilities"] = capabilities
         return object
     }
@@ -61,6 +61,24 @@ final class V2BridgeContractTests: XCTestCase {
             XCTAssertEqual(message["showAllModels"] as? Bool, !all)
         }
         XCTAssertFalse(CockpitAppearance(theme: .night, locale: .en, profile: .full).showAllModels, "Default is the own-plan set")
+    }
+    /// D604: graphite is the page's default, so the wire names only grey; an absent field means graphite and is never sent inside the strict appearance object.
+    func testSkinIsNamedOnLoadAndEachAppearanceUpdateOnlyForGrey() throws {
+        XCTAssertEqual(CockpitAppearance(theme: .night, locale: .en, profile: .full).skin, .graphite)
+        for skin in [CockpitAppearance.Skin.graphite, .grey] {
+            let value = try state()
+            let load = try value.load(.init(theme: .night, locale: .en, profile: .full, skin: skin), shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
+            XCTAssertEqual(body["skin"] as? String, skin == .grey ? "grey" : nil)
+            XCTAssertNil((body["appearance"] as? [String: Any])?["skin"], "The colourway is not part of the strict appearance object")
+            _ = try value.accept(encode(receipt(load)), source: source)
+            for next in [CockpitAppearance.Skin.grey, .graphite] {
+                let update = try value.setAppearance(.init(theme: .night, locale: .en, profile: .full, skin: next))
+                let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(update.utf8)) as? [String: Any])
+                XCTAssertEqual(message["skin"] as? String, next == .grey ? "grey" : nil)
+                XCTAssertEqual(message["theme"] as? String, "night")
+            }
+        }
     }
     func testCommittedThresholdIsEncodedOnLoadAndEachAppearanceUpdate() throws {
         for threshold in [10, 15, 20, 25, 30, 40] {

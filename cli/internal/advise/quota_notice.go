@@ -28,12 +28,36 @@ type QuotaMark struct {
 	Level   int       `json:"level,omitempty"` // the lowest threshold sent: 20, 10 or 5
 	Pace    bool      `json:"pace,omitempty"`  // the run-out notice was sent
 	Surplus bool      `json:"surplus,omitempty"`
+	// Tier: the pace levels the thread was told for this cycle, comma-separated (surplus,
+	// on_track, tight, wait); each level goes out once per window cycle.
+	Tier string `json:"tier,omitempty"`
 	// WasLow: the previous cycle had a low or run-out notice, so its reset is worth a line.
 	WasLow    bool `json:"wasLow,omitempty"`
 	Recovered bool `json:"recovered,omitempty"`
 	// LowResetAt: CLI 0.5.49 and earlier marked one low line (below 15%) per thread, with the
 	// reset of its cycle; read once into ResetAt and the 20% level so it is not repeated.
 	LowResetAt time.Time `json:"lowResetAt,omitempty"`
+}
+
+// hasTold: the thread was told this pace level in this cycle.
+func (m QuotaMark) hasTold(level string) bool {
+	for _, t := range strings.Split(m.Tier, ",") {
+		if t == level {
+			return true
+		}
+	}
+	return false
+}
+
+// told is Tier with level added.
+func (m QuotaMark) told(level string) string {
+	if level == "" || m.hasTold(level) {
+		return m.Tier
+	}
+	if m.Tier == "" {
+		return level
+	}
+	return m.Tier + "," + level
 }
 
 // current is the mark in this schema.
@@ -44,16 +68,22 @@ func (m QuotaMark) current() QuotaMark {
 	if m.Recovered {
 		return QuotaMark{ResetAt: m.LowResetAt} // that cycle's reset line went out already
 	}
-	return QuotaMark{ResetAt: m.LowResetAt, Level: 20}
+	return QuotaMark{ResetAt: m.LowResetAt, Level: 20, Tier: "tight"}
 }
 
 // QuotaNotice is a fresh local fact. Down and Cheaper are filled by NoticeSteps for low
 // notices only.
 type QuotaNotice struct {
-	Kind      string // low | reset | surplus
+	Kind      string // low | reset | pace | wait
 	Window    string
 	Remaining float64
 	ResetsIn  int
+	// WindowMinutes: the window's length, so a notice can say how much of it is still to go.
+	WindowMinutes int
+	// Verdict (pace): surplus | on_track | tight, the account's level. Low notices are tight.
+	Verdict string
+	// Longer (wait): the longer window that is relaxed while this one refills.
+	Longer string
 	// RunsOutIn: minutes until the window runs out at the rate RateOver names, when that is
 	// before its reset.
 	RunsOutIn *int
@@ -62,6 +92,25 @@ type QuotaNotice struct {
 	Cheaper   *Step
 	// Other: another connected plan with room, named beside a low notice (OtherPlan).
 	Other *OtherPlan
+}
+
+// paceLevel is the account's level as the notice names it; exhausted and unknown have their own lines.
+func paceLevel(a *quota.Account) string {
+	return map[string]string{"spend": "surplus", "normal": "on_track", "conserve": "tight"}[a.Headroom]
+}
+
+// LevelNotice is the one line of the account's level for a thread that starts, whatever it was
+// told before; it marks nothing. Nil when the deciding window has no fresh reading.
+func LevelNotice(a *quota.Account, now time.Time) *QuotaNotice {
+	if a == nil || (a.Source != "claude-code" && a.Source != "codex") || a.Stale {
+		return nil
+	}
+	lvl := paceLevel(a)
+	w, left := noticeWindow(a, a.Deciding, now)
+	if lvl == "" || w == nil {
+		return nil
+	}
+	return &QuotaNotice{Kind: "pace", Verdict: lvl, Window: a.Deciding, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
 }
 
 // Low notices fire once per threshold and cycle, for the lowest one reached.
@@ -203,22 +252,36 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, low
 		} else if w.ResetsAt.After(mark.ResetAt.Add(cycleJitter)) {
 			mark = QuotaMark{ResetAt: w.ResetsAt.UTC(), WasLow: mark.Level > 0 || mark.Pace}
 		}
-		n := QuotaNotice{Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes}
+		n := QuotaNotice{Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
 		level := lowLevel(left)
 		lower := level > 0 && (mark.Level == 0 || level < mark.Level)
 		runout, over := Runout(w, now)
+		lvl := paceLevel(a)
+		deciding := kind == a.Deciding
+		// A tight short window under a relaxed longer one is a wait for the refill, never a reason
+		// to cut work.
+		relaxedShort := w.Pace == "tight" && !deciding && (a.Headroom == "spend" || a.Headroom == "normal")
 		switch {
-		case lower || runout != nil && !mark.Pace:
-			n.Kind, n.RunsOutIn, n.RateOver = "low", runout, over
-			if lower {
+		case lowOnly && relaxedShort:
+		case (lower && (w.Pace == "tight" || w.Pace == "exhausted")) || runout != nil && !mark.Pace:
+			n.Kind, n.RunsOutIn, n.RateOver, n.Verdict = "low", runout, over, "tight"
+			if relaxedShort {
+				n.Kind, n.Longer, n.RunsOutIn, n.RateOver = "wait", a.Deciding, nil, ""
+				mark.Tier = mark.told("wait")
+			} else if deciding {
+				mark.Tier = mark.told(lvl)
+			}
+			if lower && (w.Pace == "tight" || w.Pace == "exhausted") {
 				mark.Level = level
 			}
 			mark.Pace = mark.Pace || runout != nil
 		case lowOnly:
 		case mark.WasLow && !mark.Recovered && mark.Level == 0 && !mark.Pace && left > 50:
 			n.Kind, mark.Recovered = "reset", true
-		case level == 0 && !mark.Surplus && a.Headroom == "spend" && resetSoonSurplus(a, w):
-			n.Kind, mark.Surplus = "surplus", true
+		case relaxedShort && !mark.hasTold("wait"):
+			n.Kind, n.Longer, mark.Tier = "wait", a.Deciding, mark.told("wait")
+		case deciding && lvl != "" && !mark.hasTold(lvl) && !relaxedShort:
+			n.Kind, n.Verdict, mark.Tier = "pace", lvl, mark.told(lvl)
 		}
 		if n.Kind != "" {
 			out = append(out, n)
@@ -245,7 +308,7 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, low
 
 // QuotaResend is the low or run-out notice sent to this thread that still holds, for a context
 // that lost it (compacted or resumed): the window's current figures, the lowest share left
-// first. It marks nothing.
+// first. It marks nothing. A wait stays a wait, and a window that is no longer tight resends nothing.
 func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) *QuotaNotice {
 	if !noticeAccount(thread, a) {
 		return nil
@@ -262,11 +325,22 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) *Quo
 			continue
 		}
 		runout, over := Runout(w, now)
-		if !(mark.Level > 0 && left <= float64(mark.Level)) && !(mark.Pace && runout != nil) {
+		if !(mark.Level > 0 && left <= float64(mark.Level)) && !(mark.Pace && runout != nil) && !mark.hasTold("wait") {
 			continue
 		}
+		// Rebuilt from the window's pace now, as a fresh notice would be: a mark only says the
+		// thread was told something, not that it still holds.
+		n := &QuotaNotice{Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
+		switch {
+		case w.Pace == "tight" && kind != a.Deciding && (a.Headroom == "spend" || a.Headroom == "normal"):
+			n.Kind, n.Longer = "wait", a.Deciding
+		case w.Pace == "tight" || w.Pace == "exhausted" || runout != nil:
+			n.Kind, n.Verdict, n.RunsOutIn, n.RateOver = "low", "tight", runout, over
+		default:
+			continue // no longer tight: the level line says where it stands now
+		}
 		if best == nil || left < best.Remaining {
-			best = &QuotaNotice{Kind: "low", Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes, RunsOutIn: runout, RateOver: over}
+			best = n
 		}
 	}
 	return best

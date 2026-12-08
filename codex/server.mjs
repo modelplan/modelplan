@@ -42,18 +42,26 @@ const readHtml = async (preview = false, surface = "widget") => {
 };
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const inputSchema = { modelIds: z.array(z.string().max(180)).max(32).optional(), refresh: z.boolean().optional(),
-  lang: z.enum(["zh", "en"]).optional(), view: z.enum(["lineup", "effort"]).optional(), modelId: z.string().max(180).optional() };
-async function result(args) {
+  lang: z.enum(["zh", "en"]).optional(), include_my_usage: z.boolean().optional(), view: z.enum(["lineup", "effort"]).optional(), modelId: z.string().max(180).optional() };
+// get_model_dashboard returns publication data only unless include_my_usage is true: the user's own
+// quota, other providers' quota, hints and measured efforts would otherwise enter the conversation.
+// The card and the user-opened panels show the user's own usage by default (see their descriptions).
+const NO_USAGE = { quota: { status: "not_requested", reason: "include_my_usage not set", reader: null, account: null, others: [] },
+  advice: { status: "not_requested", events: [] }, measured: { status: "not_requested", rows: [] } };
+const handler = (usageByDefault, d) => async function result(args) {
   try {
-    const [published, quota, advice, state, measured] = await Promise.all([reader({ refresh: args.refresh }), readQuota(), readAdvice(), setupStatus().then(async st => ({ ...st, pluginUpdate: await pluginUpdate({ version }) })), readMeasured()]);
+    const mine = args.include_my_usage ?? usageByDefault;
+    const [published, quota, advice, state, measured] = await Promise.all([d.reader({ refresh: args.refresh }),
+      mine ? d.readQuota() : NO_USAGE.quota, mine ? d.readAdvice() : NO_USAGE.advice,
+      setupStatus().then(async st => ({ ...st, pluginUpdate: await pluginUpdate({ version }) })), mine ? d.readMeasured() : NO_USAGE.measured]);
     const data = filterDashboard(published, args.modelIds);
     const model = args.modelId ? data.models.find(m => m.id === args.modelId) : null;
     if (args.modelId && !model) throw Error("unknown_model_id");
     if (args.view === "effort" && !model) throw Error("effort_view_requires_modelId");
     return {
-      structuredContent: { ...data, quota, advice, measured, setup: setup(quota, advice, state), focusModelId: model?.id ?? null, language: args.lang ?? "zh" },
+      structuredContent: { ...data, quota, advice, measured, setup: setup(quota, advice, state), focusModelId: model?.id ?? null, language: args.lang ?? "zh", includesMyUsage: !!mine },
       content: [{ type: "text", text: args.view === "effort" ? renderEffort(model, args.lang, data.speedTiers, measured.rows) : renderLineup(data, args.lang) },
-        { type: "text", text: renderQuota(quota, args.lang, advice, setup(quota, advice, state)) },
+        ...(mine ? [{ type: "text", text: renderQuota(quota, args.lang, advice, setup(quota, advice, state)) }] : []),
         { type: "text", text: `Publication ${data.publicationId}${data.stale ? " (last-good: " + data.error + ")" : ""}.\n` +
           "Codex public reset notices · not your own meter\n" + (data.resetFeed.events.slice(0,3).map(e =>
             `${e.publishedAt} · ${e.scope ?? "scope unknown"} · ${e.status} · ${e.url}`).join("\n") || data.resetFeed.status) }],
@@ -62,7 +70,10 @@ async function result(args) {
     return { isError: true, content: [{ type: "text", text: `ModelPlan data unavailable: ${error.message}. No value was invented.` }] };
   }
 }
-export function makeServer() {
+// `deps` lets tests inject the readers; the plugin always runs with the real ones.
+export function makeServer(deps = {}) {
+  const d = { reader, readQuota, readAdvice, readMeasured, ...deps };
+  const result = handler(true, d), publicResult = handler(false, d);
   const s = new McpServer({ name: "modelplans-dashboard", version });
   for (const [surface, { uri, modes, preferred }] of Object.entries(SURFACES))
     s.registerResource(`model-${surface}`, uri, { mimeType: "text/html;profile=mcp-app" }, async () => ({ contents: [{
@@ -71,11 +82,11 @@ export function makeServer() {
     }] }));
   s.registerTool("get_model_dashboard", {
     title: "Read model capability, cost and recommended efforts", inputSchema, annotations,
-    description: "Read the verified OpenAI lineup at recommended efforts (view=lineup), or one model's ladder relative to its recommendation (view=effort, modelId required). Text uses the modelplan CLI wording and order; structured values match the website. Includes public reset notices and the user's own Codex usage windows (used %, reset countdown, headroom), read locally from Codex's session logs and never sent anywhere. No host settings change.",
-  }, result);
+    description: "Read the verified OpenAI lineup at recommended efforts (view=lineup), or one model's ladder relative to its recommendation (view=effort, modelId required). Text uses the modelplan CLI wording and order; structured values match the website. Returns public publication data only (lineup, ladders, public reset notices). The user's own quota is NOT included unless you pass include_my_usage: true; doing so reads the user's Codex usage windows, other plans' quota, hints and measured efforts from this machine and puts them into this conversation, so the model sees them. Pass it only when the user asked for their own quota. No host settings change.",
+  }, publicResult);
   s.registerTool("open_model_dashboard", {
     title: "Codex models & resets", inputSchema, annotations,
-    description: "Show the compact ModelPlan card in the conversation: the thread's model, effort and speed against the recommendation, the user's own Codex quota (read locally), effort comparisons and public reset notices. Accepts empty input. To keep it beside the conversation instead, the user opens the \"Effort & quota\" panel from the conversation's side panel; a tool call cannot open that panel.",
+    description: "Show the compact ModelPlan card in the conversation: the thread's model, effort and speed against the recommendation, the user's own Codex quota (read locally), effort comparisons and public reset notices. Calling it puts the user's own quota into the conversation, so the model sees it; use it when the user asked for the card or their quota. Accepts empty input. To keep it beside the conversation instead, the user opens the \"Effort & quota\" panel from the conversation's side panel; a tool call cannot open that panel.",
     _meta: { ui: { resourceUri: SURFACES.widget.uri } },
   }, result);
   // User-opened entrypoints. Hidden from the model: called by the model they would render in the thread.
@@ -101,7 +112,9 @@ export function makeServer() {
   return s;
 }
 
-if (!process.argv.includes("--http")) {
+if (process.env.MODELPLAN_SERVER_NO_MAIN === "1") {
+  // Imported by tests that build the server with injected readers: do not start a transport.
+} else if (!process.argv.includes("--http")) {
   // Codex starts this server with each session: fetch the plugin's pinned CLI in the background
   // when it is missing (after an install or a plugin update), so hints need no separate install.
   fetchInBackground();

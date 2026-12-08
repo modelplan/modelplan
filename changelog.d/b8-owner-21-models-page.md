@@ -1,1 +1,0 @@
-Cockpit Models page: every row now shows its usage share and estimated cost (also inside a subscription scope, read from that subscription's own sources), its current effort, and ability and cost-per-task bars from its recommended effort; the chart view draws one thin ladder per model with scale marks, and the List and Chart switch is a visible segmented control.

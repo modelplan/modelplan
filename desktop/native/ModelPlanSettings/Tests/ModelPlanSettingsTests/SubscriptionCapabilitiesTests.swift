@@ -48,7 +48,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testChangedFormatChecksForUpdatesAndNotProvidedPartsSayWhy() throws {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
-        XCTAssertEqual(words(s), ["读不到", "— 不提供", "— 不提供"])
+        XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
         XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
@@ -90,7 +90,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
             XCTAssertEqual(s.cells[2].mark, .filled, tool)
         }
         // A tool the engine reads no sessions from keeps an honest "not provided".
-        XCTAssertEqual(words(status("kiro", scopes: ["kiro.local_history"]))[2], "— 不提供")
+        XCTAssertEqual(words(status("kiro", scopes: ["kiro.local_history"]))[2], "不提供")
     }
 
     func testDeniedLocalHistoryNamesBothHistoryAndSessions() {

@@ -84,7 +84,7 @@ public enum SubscriptionCapabilities {
         case .cannotRead: return .init(capability: capability, mark: .hollow, word: .init("Can't read", "读不到"), isProblem: true)
         case .permission: return .init(capability: capability, mark: .hollow, word: .init("Needs permission", "需要授权"), isProblem: true)
         case .stale: return .init(capability: capability, mark: .half, word: .init("Reading is old", "读数过期"), isProblem: true)
-        case .unprovided: return .init(capability: capability, mark: .none, word: .init("— " + notProvided.english, "— " + notProvided.chinese), isProblem: false)
+        case .unprovided: return .init(capability: capability, mark: .none, word: notProvided, isProblem: false)
         case .unknown: return .init(capability: capability, mark: .none, word: .init("—", "—"), isProblem: false)
         }
     }
