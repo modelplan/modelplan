@@ -2987,19 +2987,122 @@ test("WP4b codexReview: completion at the exact head, by the real app, with no o
   assert.equal(review({ comments: [cxState(H), cxState(OLD)] }).state, "pending");
 });
 
-test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do not; unreadable findings are pending", () => {
+test("V3-4 switch: the qualified-resolver rule is armed only with the review loop (CODEX_LOOP_MODE on); unarmed is the legacy rule", async () => {
+  for (const [v, want] of [[undefined, "any"], ["", "any"], ["off", "any"], ["shadow", "any"], ["On ", "qualified"], ["on", "qualified"], ["onn", "any"]]) assert.equal(C.resolverRule(v), want, String(v));
+  const p1 = cxFinding("P1"), author = { login: "guanbear", databaseId: 1 };
+  const review = (rule, threads, reviewComments = [p1]) => C.codexReview({ head: H, comments: [cxState(H)], reviewComments, threads, rule }).state;
+  // Unarmed: exactly the rule before H1 (an author-resolved thread counts; unreadable threads are pending; an open P1 blocks).
+  assert.equal(review("any", [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "pass");
+  assert.equal(review("any", [{ resolved: true, firstCommentId: p1.id }]), "pass");
+  assert.equal(review("any", null), "pending");
+  assert.equal(review("any", []), "block");
+  // Armed (and the default): H1.
+  assert.equal(review("qualified", [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block");
+  assert.equal(review(undefined, [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block", "the default is the armed rule");
+  // The evaluator reads the switch, and merge-gates.yml passes it.
+  const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
+  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, log \}\)/);
+  assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
+  const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
+  assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
+  assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "qualified" })).state, "block");
+});
+
+test("V3-4 clearing path: the reviewer App's CODEX-CLEARED reply in the finding's own thread clears a P0/P1, nothing that looks like it does", () => {
+  const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
+  const p1 = cxFinding("P1"), other = cxFinding("P1"), noSev = cxFinding(null);
+  const reply = (f, user, body = C.clearedBody(f.id, "slot 2 answer cleared it"), extra = {}) => ({ id: ++cxId, user, in_reply_to_id: f.id, body, ...extra });
+  const review = (findings, replies, threads = findings.map((f) => ({ resolved: false, resolvedBy: null, firstCommentId: f.id }))) =>
+    C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [...findings, ...replies], threads }).state;
+  assert.equal(C.clearedBody(42, "x").split("\n")[0], "CODEX-CLEARED: 42");
+  for (const k of ["login", "id", "type"]) assert.equal(C.REVIEWER_APP_BOT[k], R.REVIEWER_APP[k], "one pinned App identity: " + k);
+  assert.equal(review([p1], [reply(p1, APP)]), "pass", "open thread, null resolver: the App's reply clears it");
+  assert.equal(review([p1], [reply(p1, APP)], null), "pass", "thread state unreadable: the REST-read App reply still clears it");
+  assert.equal(review([noSev], [reply(noSev, APP)]), "pass", "unreadable severity too");
+  assert.equal(review([p1], [reply(p1, APP)], [{ resolved: true, resolvedBy: null, firstCommentId: p1.id }]), "pass", "resolved by the App with a null resolvedBy");
+  // Fail closed: the author's copy, look-alikes, the wrong id, the wrong thread, a body that only mentions it.
+  for (const [why, r] of [
+    ["author", reply(p1, { login: "guanbear", id: R.TRUSTED?.id ?? 1, type: "User" })],
+    ["look-alike id", reply(p1, { ...APP, id: 1 })],
+    ["look-alike type", reply(p1, { ...APP, type: "User" })],
+    ["look-alike login", reply(p1, { ...APP, login: "modelplan-reviewer-x[bot]" })],
+    ["names another finding", reply(p1, APP, C.clearedBody(other.id, "x"))],
+    ["in another thread", reply(other, APP, C.clearedBody(p1.id, "x"))],
+    ["not the first line", reply(p1, APP, "note\n" + C.clearedBody(p1.id, "x"))],
+    ["a top-level App comment", { id: ++cxId, user: APP, body: C.clearedBody(p1.id, "x") }],
+  ]) assert.equal(review([p1, other], [r, reply(other, APP)]), "block", why);
+  // Clearing one finding leaves the others; under the unarmed rule the reply changes nothing (the App resolves the thread too).
+  assert.equal(review([p1, other], [reply(p1, APP)]), "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1, reply(p1, APP)], threads: [{ resolved: false, firstCommentId: p1.id }], rule: "any" }).state, "block");
+});
+
+test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do not; unreadable findings are pending", async () => {
   const review = (o) => C.codexReview({ head: H, comments: [cxState(H, { unresolved: true })], threads: [], ...o });
   const p1 = cxFinding("P1");
   assert.equal(review({ reviewComments: [p1] }).state, "block");
   assert.equal(review({ reviewComments: [cxFinding("P0")] }).state, "block");
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding(null), body: "[P1] input X gives Y" }], threads: [] }).state, "block", "the AGENTS.md [P1] form");
-  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
-  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pass");
+  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector", __typename: "Bot", databaseId: 199175422 }, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector", __typename: "Bot", databaseId: 199175422 }, firstCommentId: p1.id }] }).state, "pass");
+  // H1 (WP4 canary 3): the author (or any other account) resolving a P0/P1 thread does not clear it.
+  const byAuthor = (f, who) => ({ resolved: true, resolvedBy: who, firstCommentId: f.id });
+  const bot = (login, databaseId, __typename) => ({ login, databaseId, ...(__typename ? { __typename } : {}) });
+  for (const who of [{ login: "guanbear", __typename: "User", databaseId: 1 }, { login: "someone-else" }, null, undefined, { login: "chatgpt-codex-connector-fake" },
+    { login: "chatgpt-codex-connector" }, bot("chatgpt-codex-connector", 1), bot("modelplan-reviewer", 199175422),
+    bot("modelplan-reviewer", undefined), bot("modelplan-reviewer[bot]", 1), { login: "modelplan-reviewer", databaseId: null }]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "block", "unqualified resolver: " + JSON.stringify(who));
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "block", "resolver unknown fails closed");
+  for (const who of [bot("chatgpt-codex-connector", 199175422), bot("chatgpt-codex-connector[bot]", 199175422), bot("modelplan-reviewer", 364608488), bot("modelplan-reviewer[bot]", 364608488)]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "pass", "qualified: " + who.login);
+  }
+  // Round 3: the production query is valid against live GitHub (resolvedBy is a User: no Bot fragment) and a thread-query error fails closed.
+  {
+    const src = readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8");
+    assert.match(src, /resolvedBy\{login databaseId\}/);
+    assert.doesNotMatch(src, /\.\.\. on Bot|__typename/);
+    const gh = (graphql) => ({ all: async () => [p1], graphql });
+    const read = (g) => C.readCodex({ gh: gh(g), repo: "o/r", number: 7, comments: [cxState(H)], head: H });
+    assert.equal((await read(async () => { throw new Error("boom"); })).state, "block", "a thread-query error does not fall through to pending");
+    const node = (resolvedBy) => async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy, comments: { nodes: [{ databaseId: p1.id }] } }] } } } });
+    assert.equal((await read(node({ login: "guanbear", databaseId: 1 }))).state, "block");
+    assert.equal((await read(node(null))).state, "block", "null resolvedBy");
+    assert.equal((await read(node({ login: "modelplan-reviewer" }))).state, "block", "missing databaseId");
+    assert.equal((await read(node({ login: "modelplan-reviewer", databaseId: 364608488 }))).state, "pass");
+  }
+  // macrevb-1545-2: an unreadable-severity finding resolved by an unqualified account blocks like a readable P1; a qualified resolution clears it.
+  const noSev = cxFinding(null);
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, { login: "guanbear", __typename: "User", databaseId: 1 })] }).state, "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, bot("modelplan-reviewer", 364608488))] }).state, "pass");
+  {
+    const ev = (finding, who) => { const cr = C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [finding], threads: [byAuthor(finding, who)] });
+      return R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex: cr }).state; };
+    const author = { login: "guanbear", __typename: "User", databaseId: 1 };
+    assert.equal(ev(cxFinding("P1"), author), R.FAILURE);
+    assert.equal(ev(cxFinding(null), author), R.FAILURE, "unreadable severity, author-resolved, fallback GLM merge: still blocked");
+    assert.equal(ev(cxFinding(null), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
+    assert.equal(ev(cxFinding("P1"), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
+    assert.equal(ev(cxFinding("P2"), author), R.SUCCESS);
+  }
+  // macrevb-1545-2 (round 4): a successful thread read where the unreadable-severity finding's thread is still OPEN with no resolver blocks too.
+  {
+    const open = (f) => ({ resolved: false, resolvedBy: null, firstCommentId: f.id });
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }).state, "block", "open thread, null resolver, unreadable severity");
+    const ev2 = R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf,
+      codex: C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }) });
+    assert.equal(ev2.state, R.FAILURE, "through the gate with a counting GLM merge");
+    const gh = { all: async () => [noSev], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
+    assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [open(cxFinding("P2"))] }).state, "pass", "an open P2 still never blocks");
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: "guanbear" })] }).state, "pass", "P2 may be resolved by anyone");
   assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
   assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
   assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");
   assert.equal(review({ reviewComments: [] }).state, "pending", "unresolved findings reported but none readable");
-  assert.equal(review({ reviewComments: [p1], threads: null }).state, "pending", "thread state unreadable");
+  assert.equal(review({ reviewComments: [p1], threads: null }).state, "block", "thread state unreadable: a P1 stays open");
+  assert.equal(review({ reviewComments: [cxFinding(null)], threads: null }).state, "block", "thread state unreadable: unreadable severity blocks too");
   // An old head's open P1 stays a blocker (known blockers are preserved until resolved).
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P1", { commit: OLD })], threads: [] }).state, "block");
   // Replies and other authors' comments are not findings.
@@ -3174,7 +3277,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, log \}\)/);
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
