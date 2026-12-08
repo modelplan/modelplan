@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {accountWorkingUntil,nextSessionActivityDeadline,workingLampFaders,workingLampFadersForDeck,workingSignature} from '../../../cockpit/.tmp/compiled/src/session-activity.js';
 import {visualFixture} from '../visual-fixture.mjs';
 
-// b9-owner-80: the nozzle burns from the same verified account activity that spins the Quota Widget ring, with
+// b9-owner-80: the nozzle burns from the same verified account activity that spins the Quota Gauges ring, with
 // no bound session needed (#1377 made the cockpit wait for a bound, consent-fenced session row).
 const NOW=Date.parse('2026-12-04T10:00:00Z'),iso=ms=>new Date(ms).toISOString();
 function account(activity,over={}){

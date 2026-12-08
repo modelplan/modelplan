@@ -100,13 +100,14 @@ struct StatusNoticePresentation {
     private var showSettingsObserver: UUID?
     private var showRequestInFlight = false
     private var helpRevealTask: Task<Void, Never>?
-    /// D56 Find Quota Widget: one spotlight for the status menu, the shortcut and the end of first run.
+    /// D56 Find Quota Gauges: one spotlight for the status menu, the shortcut and the end of first run.
     let spotlight = QuotaWidgetSpotlight()
     private var showFeedback: ShowQuotaWidgetOutcome?, hideFeedback: ShowQuotaWidgetOutcome?
     private var autoCollapseFailed = false
     /// True only for a sealed owner-test package; a release package never offers or applies these.
     private var memberRefreshInFlight = Set<String>()
     private var unavailableMemberRefreshes = Set<String>()
+    private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -149,12 +150,12 @@ struct StatusNoticePresentation {
     private var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// First run v1 (owner OK 2026-11-12, D216). Setup is "active" from launch until Done saves it: the guide window is
-    /// up, the menu bar icon says "setting up", and the Quota Widget and the cockpit prewarm wait.
+    /// up, the menu bar icon says "setting up", and the Quota Gauges and the cockpit prewarm wait.
     /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the guide are unchanged.
     var setupActive: Bool { setupLaunched && settings.editor.snapshot?.preferences.onboarding.completed == false }
     private(set) var setupLaunched = false
     /// The launch's setup: if the saved mark says setup is not finished, the guide window, the "setting up" menu bar
-    /// state and the held Quota Widget and prewarm all start here, before the reader is asked for anything.
+    /// state and the held Quota Gauges and prewarm all start here, before the reader is asked for anything.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
         setupLaunched = true; renderMenu()
@@ -176,7 +177,7 @@ struct StatusNoticePresentation {
     var cockpitDetection: CockpitDetectionBridge?
     private var prewarmReleased = false
     private var setupScanObserver: UUID?
-    /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Widget runs once.
+    /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Gauges runs once.
     private(set) var pendingFirstWidget: Bool?
     /// Injection point for the OS login service; the normal entry supplies the live adapter.
     public var loginServiceAdapter: CommunityLoginServiceAdapter?
@@ -291,7 +292,11 @@ struct StatusNoticePresentation {
         #endif
         composition.menuDidChange = { [weak self] in
             guard let self else { return }
-            if self.composition.provider.dockContent.status == .cleared { self.unavailableMemberRefreshes.removeAll() }
+            if self.composition.provider.dockContent.status == .cleared {
+                self.unavailableMemberRefreshes.removeAll(); self.providerReadHistory.reset()
+            }
+            let delivered = self.composition.provider.dockContent
+            self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
             self.updateForecastProducerCapability()
             self.updateReaderKeyCapability()
@@ -867,7 +872,7 @@ struct StatusNoticePresentation {
     }
 
     func allowDockPresentation() {
-        // Owner 11-12: no Quota Widget until Done; Done reveals it (`.revealDock`).
+        // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
         guard !terminating, !setupActive else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
@@ -970,7 +975,7 @@ struct StatusNoticePresentation {
         guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
         switch action {
         case .openCockpit: showConsole()
-        // D56: the SET-9-05 widget slot is the Find Quota Widget shortcut.
+        // D56: the SET-9-05 widget slot is the Find Quota Gauges shortcut.
         case .toggleDock: findQuotaWidget()
         }
     }
@@ -1498,7 +1503,7 @@ struct StatusNoticePresentation {
         MainThreadActivityBreadcrumb.push("renderMenu"); defer { MainThreadActivityBreadcrumb.pop() }
         let menu = component.menu
         let canRetry = lifecyclePaused && (lifecycleController?.canRetry ?? false)
-        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Widget is visible.", "说明暂不可用，请在额度挂件可见时重试。").value(language) : nil
+        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Gauges are visible.", "说明暂不可用，请在额度仪表可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         if composition.provider.dockContent.status == .cleared { LivePrivateMenus.scrub(menu) }
@@ -1547,7 +1552,8 @@ struct StatusNoticePresentation {
         // Some reader failures publish an admitted provider row without any
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
-            guard row.state == .failed, row.accounts.isEmpty else { return nil }
+            // D636: never read on this Mac -> Settings only.
+            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
@@ -1562,7 +1568,7 @@ struct StatusNoticePresentation {
                 if member.row.consent == .denied || member.row.consent == .unset || member.row.state == .needsConsent || member.row.state == .needsKeychain {
                     condition = .permission
                 } else if member.row.state == .failed {
-                    condition = .failed
+                    condition = providerReadHistory.hasRead(member.rowID) ? .failed : .normal
                 } else { condition = .normal }
             }
             let provider = english ? member.row.name.en : member.row.name.zh
@@ -1807,7 +1813,7 @@ struct StatusNoticePresentation {
         statusHelpRequestID = requestID
         if requestHelpMap?() == true { helpMapUnavailable = false; renderMenu(); return }
         // G3-12: the map is drawn over the visible widget. When the widget is hidden or
-        // collapsed and presentation is allowed, show it as Show Quota Widget does, then retry.
+        // collapsed and presentation is allowed, show it as Show Quota Gauges does, then retry.
         guard composition.dock.canPresentForHelp, settings.editor.snapshot != nil else {
             helpMapUnavailable = true; statusHelpRequestID = nil; renderMenu(); return
         }
@@ -1843,7 +1849,7 @@ struct StatusNoticePresentation {
         composition.dock.revealForUser(highlight: highlight)
         return true
     }
-    /// D56 Find Quota Widget, from the status menu, the shortcut or the end of first run. The
+    /// D56 Find Quota Gauges, from the status menu, the shortcut or the end of first run. The
     /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
     /// display dims. Afterwards the normal auto-collapse rules apply again.
     func findQuotaWidget() {
@@ -1864,13 +1870,13 @@ struct StatusNoticePresentation {
     func showFeedbackText(_ language: SettingsLanguage) -> String? {
         if autoCollapseFailed { return SettingsText("Could not change Auto-Collapse. Check Settings and try again.", "无法更改自动收起，请检查设置后重试。").value(language) }
         switch hideFeedback {
-        case .changed: return SettingsText("Settings changed. Hide Quota Widget again if you still want it hidden.", "设置已更改；如仍要隐藏额度挂件，请再次选择隐藏。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not hide Quota Widget. Check Settings and try again.", "无法隐藏额度挂件，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Hide Quota Gauges again if you still want it hidden.", "设置已更改；如仍要隐藏额度仪表，请再次选择隐藏。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not hide Quota Gauges. Check Settings and try again.", "无法隐藏额度仪表，请检查设置后重试。").value(language)
         case .ready, nil: break
         }
         switch showFeedback {
-        case .changed: return SettingsText("Settings changed. Choose Show Quota Widget again.", "设置已更改，请再次选择「显示额度挂件」。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not change Show Quota Widget. Check Settings and try again.", "无法更改「显示额度挂件」，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Choose Show Quota Gauges again.", "设置已更改，请再次选择「显示额度仪表」。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not change Show Quota Gauges. Check Settings and try again.", "无法更改「显示额度仪表」，请检查设置后重试。").value(language)
         case .ready, nil: return nil
         }
     }
@@ -1882,7 +1888,7 @@ struct StatusNoticePresentation {
         autoCollapseFailed = outcome != .ready
         renderMenu()
     }
-    /// The status menu's checkable Show Quota Widget item (G3-18): unchecking turns the widget
+    /// The status menu's checkable Show Quota Gauges item (G3-18): unchecking turns the widget
     /// off, checking turns it on and reveals it. The app keeps running either way.
     func setDockShown(_ shown: Bool, commit: (@MainActor (SettingsEditor) async throws -> SettingsSnapshot)? = nil) async {
         guard ShowQuotaWidgetRequest.availability(paused: terminating,
@@ -1910,7 +1916,7 @@ struct StatusNoticePresentation {
             await self.commitBounded(.dockPosition(SettingsPreferences().dockAlongFraction))
         }
     }
-    /// The cockpit menu's Quota Widget Size choice: the same stored setting as Settings.
+    /// The cockpit menu's Quota Gauges Size choice: the same stored setting as Settings.
     func setWidgetSize(_ size: SettingsSize) async {
         guard !terminating, !lifecyclePaused else { return }
         await commitBounded(size)
