@@ -341,7 +341,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: Reason{Code: latch.Code, Text: latch.Text}, NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
 	}
 	if row.Kind == KindTool && freeGrok(row) {
 		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
@@ -435,7 +435,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = Reason{Code: outcome.Code, Text: outcome.Text}
+	row.Reason = reasonForTool(c.id, outcome)
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line

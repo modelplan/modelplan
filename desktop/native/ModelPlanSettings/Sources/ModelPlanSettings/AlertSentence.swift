@@ -68,25 +68,61 @@ public enum AlertSentence {
 
     /// The short cause after "no reading"; nil for any other failure code.
     public static func cause(_ code: String, tool: String? = nil) -> SettingsText? {
-        // G3-218: Antigravity's reader reads the running app (no install step, no Node.js): runtime_missing = not running.
-        if code == "runtime_missing", (tool ?? "").lowercased() == "antigravity" { return .init("not running", "未运行") }
+        causeKey(code, tool: tool).flatMap { causeWords[$0] }
+    }
+
+    /// The reason key a failure code shows (`causeSignIn`, ...), the same key as the cockpit's `unreadableCauseKey`;
+    /// `desktop/tests/shared/reader-causes.json` holds both to one table. nil when the code has no short cause.
+    public static func causeKey(_ code: String, tool: String? = nil) -> String? {
+        let id = (tool ?? "").lowercased()
+        // G3-218: Antigravity's reader reads the running app (no install step, no Node.js): runtime_missing = not running,
+        // and unsupported_login = its local service could not be verified (G8). G8 (owner 50): Gemini's retired consumer
+        // tier names its replacement; Copilot and Cursor report a signed-out tool as unsupported_login.
+        switch (id, code) {
+        case ("antigravity", "runtime_missing"): return "causeNotRunning"
+        case ("antigravity", "unsupported_login"): return "causeRestart"
+        case ("gemini", "unsupported_client"): return "causeMigrate"
+        case ("copilot", "unsupported_login"), ("cursor", "unsupported_login"): return "causeSignIn"
+        default: break
+        }
         switch code {
-        case "not_signed_in", "login_expired", "http_401", "unsupported_login": return .init("not signed in", "未登录")
-        case "key_missing": return .init("key missing", "缺少密钥")
+        // G8 (owner 50): only a signed-out code says "not signed in".
+        case "not_signed_in", "login_expired", "http_401": return "causeSignIn"
+        case "unsupported_login": return "causeUnsupported"
+        case "unsupported_client": return "causeRetired"
+        case "option_rejected": return "causeIncompatible"
+        case "key_missing": return "causeKey"
         case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_not_found", "keychain_unavailable",
-             "keychain_confirmation_needed": return .init("Keychain access needed", "需要钥匙串权限")
+             "keychain_confirmation_needed": return "causeKeychain"
         case "consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent",
-             "browser_session_consent_required", "privacy_blocked": return .init("needs permission", "需要授权")
-        case "tool_not_found", "runtime_missing", "file_missing": return .init("not installed", "未安装")
-        case "update_required", "schema_changed": return .init("update needed", "需要更新")
-        case "network", "timeout", "http_5xx", "http_429", "http_403": return .init("network problem", "网络问题")
+             "browser_session_consent_required", "privacy_blocked": return "causePermission"
+        case "tool_not_found", "runtime_missing", "file_missing": return "causeInstall"
+        case "update_required", "schema_changed": return "causeUpdate"
+        case "network", "timeout", "http_5xx", "http_429", "http_403": return "causeNetwork"
         default: return nil
         }
     }
 
+    /// The words of each reason key; the cockpit's `strings/common.js` (`alert.cause*`) holds the same.
+    static let causeWords: [String: SettingsText] = [
+        "causeSignIn": .init("not signed in", "未登录"),
+        "causeUnsupported": .init("sign-in type not supported", "不支持此登录方式"),
+        "causeRestart": .init("restart needed", "需要重启"),
+        "causeRetired": .init("no longer supported", "已停止支持"),
+        "causeMigrate": .init("use Antigravity", "请改用 Antigravity"),
+        "causeIncompatible": .init("incompatible version", "版本不兼容"),
+        "causeKey": .init("key missing", "缺少密钥"),
+        "causeKeychain": .init("Keychain access needed", "需要钥匙串权限"),
+        "causePermission": .init("needs permission", "需要授权"),
+        "causeInstall": .init("not installed", "未安装"),
+        "causeNotRunning": .init("not running", "未运行"),
+        "causeUpdate": .init("update needed", "需要更新"),
+        "causeNetwork": .init("network problem", "网络问题"),
+    ]
+
     /// Failure codes that mean "still reading" or "nothing to read": never an unreadable (grey) alert.
     public static let notUnreadable: Set<String> = ["ok", "estimated", "not_read_yet", "reader_busy", "usage_not_reported",
-        "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending"]
+        "no_plan", "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending"]
     public static func isUnreadable(_ code: String?) -> Bool { guard let code, !code.isEmpty else { return false }; return !notUnreadable.contains(code) }
 
     private static func join(_ parts: [SettingsText?]) -> SettingsText {

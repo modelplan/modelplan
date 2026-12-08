@@ -16,6 +16,14 @@ enum WidgetEmptyReason {
                 return name + " · " + entry.reason.value(language)
             }
         }
+        // G8 (owner 58, macrevb-1407-1): a row that cannot be read says its cause, the same sentence as the cockpit
+        // overview and the menu line (AlertSentence, desktop/tests/shared/reader-causes.json), never a generic line.
+        for row in rows {
+            let code = row.accounts.compactMap { $0.lastFailure?.code.rawValue }.first ?? row.reason.code.rawValue
+            guard AlertSentence.isUnreadable(code), AlertSentence.causeKey(code, tool: row.id) != nil else { continue }
+            let line = AlertSentence.unreadable(subscription: SettingsText(row.name.en, row.name.zh), cause: code, tool: row.id)
+            return line.text.value(language)
+        }
         // Master spec §3.4: subscriptions are there, but none has given a good reading yet.
         if !rows.isEmpty { return WidgetCardText.noReadingYet.value(language) }
         return WidgetCardText.noSubscriptions.value(language)

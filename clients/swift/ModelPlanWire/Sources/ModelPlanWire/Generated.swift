@@ -507,6 +507,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `codexCustomProvider`
     case `teamUnsupported`
     case `noPlan`
+    case `unsupportedClient`
+    case `optionRejected`
     case `other`
     case `readersOff`
     case `noConsent`
@@ -568,6 +570,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "codex_custom_provider": self = .`codexCustomProvider`
         case "team_unsupported": self = .`teamUnsupported`
         case "no_plan": self = .`noPlan`
+        case "unsupported_client": self = .`unsupportedClient`
+        case "option_rejected": self = .`optionRejected`
         case "other": self = .`other`
         case "readers_off": self = .`readersOff`
         case "no_consent": self = .`noConsent`
@@ -631,6 +635,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`codexCustomProvider`: return "codex_custom_provider"
         case .`teamUnsupported`: return "team_unsupported"
         case .`noPlan`: return "no_plan"
+        case .`unsupportedClient`: return "unsupported_client"
+        case .`optionRejected`: return "option_rejected"
         case .`other`: return "other"
         case .`readersOff`: return "readers_off"
         case .`noConsent`: return "no_consent"
@@ -1884,6 +1890,7 @@ public struct RowsWindow: Codable, Sendable {
     public let `observedAt`: WireTimestamp?
     public let `current`: Bool
     public let `validUntil`: WireTimestamp?
+    public let `full`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `source`
         case `modelScope`
@@ -1899,8 +1906,9 @@ public struct RowsWindow: Codable, Sendable {
         case `observedAt`
         case `current`
         case `validUntil`
+        case `full`
     }
-    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil) throws {
+    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil, `full`: Bool? = nil) throws {
         self.`source` = `source`
         self.`modelScope` = `modelScope`
         self.`id` = `id`
@@ -1915,6 +1923,7 @@ public struct RowsWindow: Codable, Sendable {
         self.`observedAt` = `observedAt`
         self.`current` = `current`
         self.`validUntil` = `validUntil`
+        self.`full` = `full`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -1936,6 +1945,8 @@ public struct RowsWindow: Codable, Sendable {
         self.`observedAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`observedAt`)
         self.`current` = try c.decode(Bool.self, forKey: .`current`)
         self.`validUntil` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`validUntil`)
+        if c.contains(.`full`), try c.decodeNil(forKey: .`full`) { throw WireDecodeError.invalidIdentity }
+        self.`full` = try? c.decodeIfPresent(Bool.self, forKey: .`full`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -1955,6 +1966,7 @@ public struct RowsWindow: Codable, Sendable {
         try c.encode(`observedAt`, forKey: .`observedAt`)
         try c.encode(`current`, forKey: .`current`)
         try c.encode(`validUntil`, forKey: .`validUntil`)
+        try c.encodeIfPresent(`full`, forKey: .`full`)
     }
     private func validate() throws {
         try WireValidation.identity(`id`)
