@@ -33,7 +33,8 @@ for(const sheet of SHEETS)test(`${sheet}: no text under 10px`,()=>{
 const lum=hex=>{const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2];};
 const ratio=(a,b)=>{const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+.05)/(y+.05);};
 const theme=readFileSync(new URL('prototype/prototype-theme.css',root),'utf8');
-const token=name=>theme.match(new RegExp('--'+name+':(#[0-9a-f]{6})'))?.[1];
+const tokensCss=readFileSync(new URL('prototype/prototype-tokens.css',root),'utf8');
+const token=name=>(tokensCss+theme).match(new RegExp('--'+name+':(#[0-9a-f]{6})'))?.[1];
 test('B1 the option-key text token reads 4.5:1 on both metal keys',()=>{
  for(const key of ['#202124','#2c2e31'])assert.ok(ratio(token('ink-key'),key)>=4.5,key);
  assert.match(readFileSync(new URL('prototype/prototype-mfd.css',root),'utf8'),/\.ok-l b\{[^}]*color:var\(--ink-key\)/);
@@ -45,6 +46,8 @@ test('B3 the countdown uses ink.2, not the muted label colour',()=>{
  assert.match(readFileSync(new URL('web/cockpit.css',root),'utf8'),/\.ck-eng \.qlines \.ql1,\.ck-eng \.qlines \.ql1\.warn,\.ck-eng \.qlines \.ql1\.crit\{color:var\(--lcd-ink-2\)\}/);
 });
 test('B4 the resource plugin tick labels are at least 3:1 on the plugin glass',()=>{
- const tick=readFileSync(new URL('src/resource-plugin.ts',root),'utf8').match(/TICK='(#[0-9a-f]{6})'/)[1];
+ const src=readFileSync(new URL('src/resource-plugin.ts',root),'utf8');
+ const named=src.match(/TICK=UI_TOKEN\.(\w+)/)?.[1];
+ const tick=named?readFileSync(new URL('src/ui-tokens.ts',root),'utf8').match(new RegExp(named+":'(#[0-9a-f]{6})'"))[1]:src.match(/TICK='(#[0-9a-f]{6})'/)[1];
  assert.ok(ratio(tick,'#04070c')>=4.5,tick);
 });

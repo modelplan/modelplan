@@ -240,7 +240,8 @@
       "last": "unknown",
       "provider": "zai",
       "state": "unavailable:not_admitted",
-      "windows": 0
+      "windows": 0,
+      "zcodeLogin": "no_login"
     }
   ]
 }

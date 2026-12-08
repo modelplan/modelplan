@@ -106,7 +106,7 @@ const L = (workflow, entries) => entries.map(([key, gate, name = key]) => ({ wor
 export const TRAIN_LINUX = Object.freeze([
   ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")], ["checks", gated("queue-reuse")]]),
   ...L(DESKTOP, [["queue-scope", ALWAYS], ["app", gated("queue-scope")], ["shell", gated("queue-scope")], ["native-partition", gated("queue-scope")], ["cockpit-pins", gated("queue-scope")]]),
-  ...L(".github/workflows/u11-cockpit.yml", [["queue-scope", ALWAYS], ["webkit", gated("queue-scope")], ["visual", gated("queue-scope", "visual")]]),
+  ...L(".github/workflows/u11-cockpit.yml", [["queue-scope", ALWAYS], ["webkit-shard", gated("queue-scope")], ["webkit", gated("queue-scope")], ["visual", gated("queue-scope", "visual")]]),
   ...L(".github/workflows/official-visuals.yml", [["queue-scope", ALWAYS], ["integrity", gated("queue-scope")]]),
   ...L(".github/workflows/u11a-aggregate.yml", [["queue-scope", ALWAYS], ["synthetic-samples", gated("queue-scope")]]),
   ...L(".github/workflows/u14-harness.yml", [["queue-scope", ALWAYS], ["engine", gated("queue-scope")]]),

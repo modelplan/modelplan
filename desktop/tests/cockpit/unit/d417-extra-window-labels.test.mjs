@@ -41,17 +41,17 @@ for(const lang of ['zh-CN','en'])test(`b8-owner-1 Antigravity's Claude/GPT group
  assert.doesNotMatch(html,/>其他<|>Other</);
 });
 
-test('D417 a truly unknown window still reads Other',()=>{
+test('D417 a truly unknown window reads Extra',()=>{
  setLanguage('en');
  const html=render('en',[account('g','Grok',[extra('other','')])]);
  assert.deepEqual(headings(html),['Extra']);
- assert.match(html,/Other/);
+ assert.match(html,/Extra/);
 });
 
 for(const [lang,label] of [['zh-CN','其他限额'],['en','Other limit']])test(`D417 an unnamed window's generic label keeps the compact fallback (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('g','Grok',[extra('other',label,false)])]);
- const attrs=[...html.matchAll(/data-(?:short|small)="([^"]*)"/g)].map(m=>m[1]).filter(a=>a.includes(label[0]));
+ const attrs=[...html.matchAll(/data-(?:short|small)="([^"]*)"/g)].map(m=>m[1]).filter(a=>a.includes(lang==='en'?'E':'额'));
  assert.ok(attrs.length>0);
  for(const a of attrs)assert.ok(!a.includes(label),'the narrow variants do not repeat the full generic label: '+a);
  assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外']);

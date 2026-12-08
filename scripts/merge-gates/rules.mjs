@@ -13,7 +13,7 @@
 import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
-import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
+import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
@@ -719,7 +719,7 @@ const PORTED_LINE = /^\s*\*{0,2}Ported from(?::\*{0,2}|\*{0,2}:)\s*/i;
 const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
-const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(.+?)\s*->\s*([^\s:]+):(\S.*)$/;
 // "original -> <our path>: <reason>" marks one destination file as ModelPlan-original (no reference app to port from); the reason must be 20+ characters.
 const ORIGINAL_ENTRY = /^original\s*->\s*([^\s:]+):\s*(.*)$/i;
 const ORIGINAL_REASON_MIN = 20;
@@ -762,7 +762,7 @@ export function parsePorted(body) {
     }
     const m = PORTED_ENTRY.exec(l);
     const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
-    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
+    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app) || !symbolsDeclared(m[4]))
       return { declared: true, entries: [], originals: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>, or original -> <our path>: <reason>)` };
     entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
   }
@@ -783,7 +783,10 @@ export function parseDeviations(body) {
 // Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
 export function portCitations(body) {
   const out = new Map();
-  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  for (const e of parsePorted(body).entries) {
+    const prev = out.get(e.key);
+    out.set(e.key, { ...(prev ?? e), fns: [...(prev?.fns ?? []), e.fn] });
+  }
   const ref = parseReference(body);
   for (const r of ref.refs) {
     const repo = repoOf(r.app);
@@ -899,6 +902,8 @@ export function portProblem(pr, paths, refs = null) {
   const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const missing = cites.filter((c) => get(c.key) === "missing");
   if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const nosym = cites.filter((c) => String(get(c.key) ?? "").startsWith("symbol-missing:"));
+  if (nosym.length) return fail(`cited symbol not found: ${nosym.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}: ${String(get(c.key)).slice("symbol-missing:".length)}`).join("; ")} (D507)`);
   const unknown = cites.filter((c) => get(c.key) !== "ok");
   return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }

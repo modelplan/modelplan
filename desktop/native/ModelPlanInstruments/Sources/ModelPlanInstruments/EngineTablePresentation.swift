@@ -81,7 +81,7 @@ public struct EngineTablePresentation: Equatable, Sendable {
         self.scope = scope; self.language = language
         self.membershipKnowledge = membershipKnowledge
         let reserves = model.columns.contains { $0?.reserve != nil }
-        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今日" : "Today"]
+        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今天" : "Today"]
             + (reserves ? [chinese ? "储备" : "Reserve"] : [])
         let all = chinese ? "全部" : "All"
         allLabel = all
@@ -112,10 +112,10 @@ public struct EngineTablePresentation: Equatable, Sendable {
                 let duration = format.duration(minutes: minutes)
                 let short: String = minutes.map { m in
                     m >= 1440 ? "\(Int(m / 1440))d" : m >= 60 ? "\(Int(m / 60))h" : "\(Int(m))m"
-                } ?? (chinese ? "未知" : "?")
-                var note = !valid ? (chinese ? "读数过期" : "No read") : remaining == nil ? (chinese ? "无数据" : "No data")
+                } ?? "—"
+                var note = !valid ? (chinese ? "读数过期" : "No reading") : remaining == nil ? (chinese ? "无数据" : "No data")
                     : remaining == 0 && column.reserve?.drawingCredits == true ? (chinese ? "扣点中" : "credits")
-                    : minutes == nil ? (chinese ? "重置未知" : "reset ?") : duration
+                    : minutes == nil ? (chinese ? "重置时间未知" : "reset time unknown") : duration
                 var noteTone: EngineNoteTone = remaining == 0 && column.reserve?.drawingCredits == true ? .critical : .normal
                 var specialBrief: String?
                 if !valid, column.evidence.freshness == .stale, let at = column.evidence.observedAt, at <= now {
@@ -135,9 +135,9 @@ public struct EngineTablePresentation: Equatable, Sendable {
                             let t = format.future(at, now: now, compact: true)
                             let relative = abs(at.timeIntervalSince(now)) < 30 ? (chinese ? "现在" : "now")
                                 : at > now ? (chinese ? t + "后" : "in " + t) : format.age(at, now: now)
-                            note = chinese ? "预告 \(relative) 重置" : "Reset \(relative) announced"
-                            specialBrief = chinese ? "预告\(relative)" : "Due \(relative)"
-                        } else { note = chinese ? "预告待定" : "Reset TBA"; specialBrief = note }
+                            note = chinese ? "已公告 \(relative) 重置" : "Reset \(relative) announced"
+                            specialBrief = chinese ? "已公告\(relative)" : "Due \(relative)"
+                        } else { note = chinese ? "时间待定" : "Reset TBA"; specialBrief = note }
                     }
                 } else if valid, remaining != nil, let runout = value.runsOutAt {
                     let m = runout.timeIntervalSince(now) / 60
@@ -169,8 +169,8 @@ public struct EngineTablePresentation: Equatable, Sendable {
                                     let time = format.future(date, now: now, compact: true)
                                     let relative = abs(date.timeIntervalSince(now)) < 30 ? (chinese ? "现在" : "now")
                                         : date > now ? (chinese ? time + "后" : "in " + time) : format.age(date, now: now)
-                                    detail = chinese ? "预告 \(relative) 重置" : "Reset \(relative) announced"
-                                } else { detail = chinese ? "预告待定" : "Reset TBA" }
+                                    detail = chinese ? "已公告 \(relative) 重置" : "Reset \(relative) announced"
+                                } else { detail = chinese ? "时间待定" : "Reset TBA" }
                             }
                             facts[index] += " · " + detail
                         } else if extra.remaining != nil, let runout = extra.runsOutAt {

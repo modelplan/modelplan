@@ -60,6 +60,14 @@ export function cardUsage(h:History,range:CardRange):Map<string,CardUse>{
  return out;
 }
 
+/** b8-owner-77/78 (D515): the card's use with its share re-based on the window's whole tokens (prototype-cost.ts windowTokens), the Models page's denominator.
+ *  Without a whole (0: no day buckets) the shares stay the rows' own. */
+export function cardUsageIn(h:History,range:CardRange,whole:number):Map<string,CardUse>{
+ const u=cardUsage(h,range);
+ if(!(whole>0))return u;
+ return new Map([...u].map(([name,x])=>[name,{...x,share:Math.min(1,x.tokens/whole)}]));
+}
+
 /** The whole of the range's tokens a card's share is a share of (macrevb-1364-3): every cost row including the `unknown` one the publication cannot
  *  name, else the ranking's total. A share on the Models page divides by this, never by the models it happens to list. */
 export function cardTotal(h:History,range:CardRange):number{

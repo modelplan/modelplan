@@ -21,6 +21,7 @@ type HistoryCounts struct {
 	Total      *int64 `json:"totalTokens,omitempty"`
 }
 type historyDatum struct {
+	Copilot     *copilotRecord
 	ID, Model   string
 	At          time.Time
 	Counts      HistoryCounts
@@ -101,6 +102,19 @@ func historyModel(s string) string {
 	s = cleanModel(s)
 	return s
 }
+
+// ccusage@56b9a7b6 (Grok parser) recognizes the xAI routing prefixes. The
+// remaining reported ID still identifies the exact model variant.
+func historyGrokModel(s string) string {
+	if prefix, tail, ok := strings.Cut(s, "/"); ok {
+		switch strings.ToLower(prefix) {
+		case "xai", "x-ai":
+			s = tail
+		}
+	}
+	return historyModel(s)
+}
+
 func historyAllowed(tool, rel string) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
@@ -118,6 +132,8 @@ func historyAllowed(tool, rel string) bool {
 		return name == "wire.jsonl" && (len(p) == 3 || (len(p) == 5 && p[2] == "agents"))
 	case "copilot":
 		return len(p) == 2 && name == "events.jsonl"
+	case "copilot-otel":
+		return strings.HasSuffix(name, ".jsonl")
 	case "grok":
 		return (len(p) == 2 || len(p) == 3) && (name == "usage.json" || name == "summary.json")
 	case "qwen":
@@ -197,33 +213,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		return out, nil
 	case "amp":
-		var r struct {
-			Messages []struct {
-				Role  string          `json:"role"`
-				ID    json.RawMessage `json:"messageId"`
-				Usage *struct {
-					Model      string `json:"model"`
-					At         string `json:"timestamp"`
-					Input      *int64 `json:"inputTokens"`
-					Output     *int64 `json:"outputTokens"`
-					CacheRead  *int64 `json:"cacheReadInputTokens"`
-					CacheWrite *int64 `json:"cacheCreationInputTokens"`
-				} `json:"usage"`
-			} `json:"messages"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Messages) > 50000 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for _, m := range r.Messages {
-			if m.Role != "assistant" || m.Usage == nil || len(m.ID) == 0 {
-				continue
-			}
-			u := m.Usage
-			at, _ := time.Parse(time.RFC3339Nano, u.At)
-			out = append(out, historyDatum{ID: string(m.ID), Model: historyModel(u.Model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}})
-		}
-		return out, nil
+		return decodeAmpHistory(b)
 	case "droid":
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
@@ -326,49 +316,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		// StatusUpdate has no model: do not splice session settings into old steps.
 		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
 	case "copilot":
-		var r struct {
-			Type string          `json:"type"`
-			At   json.RawMessage `json:"timestamp"`
-			Data struct {
-				Models map[string]struct {
-					Usage struct {
-						Input     *int64 `json:"inputTokens"`
-						Output    *int64 `json:"outputTokens"`
-						Read      *int64 `json:"cacheReadTokens"`
-						Write     *int64 `json:"cacheWriteTokens"`
-						Reasoning *int64 `json:"reasoningTokens"`
-					} `json:"usage"`
-				} `json:"modelMetrics"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(b, &r) != nil {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		at := historyStamp(r.At)
-		if r.Type == "session.start" {
-			if !at.IsZero() {
-				state.StartDay = at.Format("2006-01-02")
-			}
-			return nil, nil
-		}
-		// assistant.usage is ephemeral in the pinned first-party schema. Only durable
-		// shutdown totals are admitted; cumulative checkpoints aren't added to them.
-		if r.Type != "session.shutdown" {
-			return nil, nil
-		}
-		if len(r.Data.Models) > 256 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for id, m := range r.Data.Models {
-			d := historyDatum{ID: "shutdown/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: m.Usage.Input, Output: m.Usage.Output, CacheRead: m.Usage.Read, CacheWrite: m.Usage.Write, Reasoning: m.Usage.Reasoning}}
-			if at.IsZero() || state.StartDay == "" || state.StartDay != at.Format("2006-01-02") {
-				d.At = time.Time{}
-				d.Unallocated = "session_spans_unknown_or_multiple_days"
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return decodeCopilotEvent(b, state, "")
 	case "grok":
 		var summary struct {
 			Info     json.RawMessage `json:"info"`
@@ -446,7 +394,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				if only != nil {
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -454,7 +402,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				continue
 			}
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -469,6 +417,9 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 // Projection discovery visits only projects/<encoded-project>, never other
 // Claude stores. Existing count-reader path rules retain their own bounds.
 func historyDescend(tool, rel string, depth int) bool {
+	if tool == "copilot-otel" {
+		return depth < 4
+	}
 	if tool == projectionTool && depth == 0 {
 		return rel == "projects"
 	}

@@ -122,7 +122,7 @@ test('CKP-PLG-50/51 plugin contract: cells in the Other-cell grammar, history ke
  let state;for(const value of [10,40,25])state=placeholderPlugin.accept({value},state);
  const cell=placeholderPlugin.column(state,context('zh-CN')).cells[0];
  assert.equal(cell.value,25);assert.equal(cell.unit,'%');assert.equal(cell.bar,.25);assert.deepEqual(cell.trend,[.1,.4,.25]);
- assert.deepEqual(cell.tag,{full:'最近读数',short:'读数'});
+ assert.deepEqual(cell.tag,{full:'最新值',short:'读数'});
  for(const bad of [{value:101},{value:-1},{value:1.5},{value:'1'},{value:1,extra:1},null])assert.equal(placeholderPlugin.accept(bad,state),undefined,JSON.stringify(bad));
  assert.equal(placeholderPlugin.accept({value:1},Array.from({length:24},()=>0)).length,24,'history is bounded');
  // Colours: only the V1-FINAL instrument white and grey, the D293 resource silver and the D327 resource orchid.

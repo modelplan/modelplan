@@ -9,6 +9,7 @@ runner; the owner's Macs keep the booked sequence in SKILL.md.
 import argparse
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -32,6 +33,9 @@ DISPLAY_CANDIDATES = ((1920, 1200), (1920, 1080), (1680, 1050), (1600, 1200), (1
 PARK = (0.42, 0.62)  # A screen fraction clear of the widget's edges, the menu bar and the Dock.
 TREE_TIMEOUT = 30  # The helper budgets a tree read at 20 s itself; this only catches a hung helper.
 WINDOW_ONLY_CHECKS = {"newWindow", "noNewWindow", "windowClosed", "noGaps"}  # Checks that read windows, not the tree.
+# D500: CockpitShellLayout.baseReserve (128) less bellRow (46), the flame-only strip under the body, and the page width.
+FLAME_ONLY = 82
+PAGE_WIDTH = 636
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 QUIT_SECONDS = 15
@@ -693,6 +697,17 @@ class Walkthrough:
             area = visible_area(self.facts or self.host.helper("host"))
             if node is None or not inside(node["frame"], area):
                 raise WalkthroughError("%s at %s is not inside the visible area %s" % (value, node and node["frame"], area))
+            record.setdefault("measures", {})["frame:" + value] = node["frame"]
+        if kind == "bodyFits":
+            # D500 (2026-11-30): the cockpit window may run its flame-only part (page px FLAME_ONLY at the page scale) past
+            # the bottom of the visible area; the hull, the panels and the bell row stay inside it.
+            node = resolve(tree, value)
+            area = visible_area(self.facts or self.host.helper("host"))
+            if node is not None:
+                frame = node["frame"]
+                body = [frame[0], frame[1], frame[2], frame[3] - math.ceil(FLAME_ONLY * frame[2] / PAGE_WIDTH)]
+            if node is None or not inside(body, area):
+                raise WalkthroughError("%s at %s has its body (flame-only part left out) outside the visible area %s" % (value, node and node["frame"], area))
             record.setdefault("measures", {})["frame:" + value] = node["frame"]
         if kind == "newWindow" and not window_ids(self.windows()) - self.window_baseline:
             raise WalkthroughError("no new window opened")

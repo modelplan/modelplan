@@ -205,6 +205,9 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 // AttachRecent gives a Claude Code account read from status-line input the earlier readings the
 // snapshot keeps, so the status line sees the same recent rate as the hook and `quota`.
 func AttachRecent(cache string, a *Account) {
+	if a.Source != "claude-code" {
+		return // the snapshot holds Claude Code readings only; another provider's windows must not borrow them
+	}
 	b, status := readBounded(snapshotPath(cache), 64<<10)
 	var s ccSnapshot
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {

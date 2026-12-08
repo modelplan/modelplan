@@ -81,6 +81,24 @@
               "covers": "quota/limit windows"
             }
           ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/UsageCache.swift",
+              "lines": "20-30",
+              "covers": "last good reading kept, marked stale, up to 24 h; a window past its reset drops (b8-owner-61 retention, ours zcodeKeep)"
+            },
+            {
+              "path": "Sources/Pulse/App/AppSettings+Accounts.swift",
+              "lines": "270-272",
+              "covers": "an enabled account keeps its slot whatever its reading (b8-owner-61 established placeholder)"
+            }
+          ]
         }
       ],
       "custom": [
@@ -95,17 +113,22 @@
           "gap": "privacy",
           "reason": "docs/readers/zai.md:35: mere environment or config presence does not grant access",
           "ours": "cli/internal/quota/zaiconfig.go:138"
-        }
-      ],
-      "openDeviations": [
+        },
         {
-          "behaviour": "last good reading kept 6 h and only on timeout/network/429/5xx (Pulse 24 h on any non-login refusal)",
-          "where": "cli/internal/quota/quota_native.go:755",
-          "decide": "D507 step 4 (one Go policy: 24 h ceiling bounded by the window reset)"
+          "behaviour": "after a provider-file rewrite the kept reading is hidden until a read checks the key; a failed read whose key looks up to the same verified subscription keeps it stale under the new generation, any other key never borrows it (b8-owner-61)",
+          "gap": "privacy",
+          "reason": "Pulse keys its cache by account and never re-checks a rewritten key file; G3-21 / macrev2-1284-2: a rewritten file may name another account, so numbers wait for the key check",
+          "ours": "cli/internal/quota/zaiconfig_state.go:322"
+        },
+        {
+          "behaviour": "a moved route generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike (b8-owner-61, macrevb-1413-1)",
+          "gap": "no_coverage",
+          "reason": "no reference app has a provider-file generation; Pulse re-reads on its own timer only",
+          "ours": "cli/internal/quota/quota_native.go:1233"
         }
       ],
       "replay": {
-        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.provider_file_key/' -count=1",
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.provider_file_key/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/0|TestReview1413GenerationRetryReachesTheExecutor/provider_file' -count=1",
         "cases": [
           "testdata/replay/zcode.provider_file_key/g3-21-zcode-provider-key.json"
         ]
@@ -182,6 +205,24 @@
               "covers": "usage history only (no quota)"
             }
           ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/UsageCache.swift",
+              "lines": "20-30",
+              "covers": "last good reading kept, marked stale, up to 24 h; a window past its reset drops (b8-owner-61 retention, ours zcodeKeep)"
+            },
+            {
+              "path": "Sources/Pulse/App/AppSettings+Accounts.swift",
+              "lines": "270-272",
+              "covers": "an enabled account keeps its slot whatever its reading (b8-owner-61 established placeholder)"
+            }
+          ]
         }
       ],
       "custom": [
@@ -202,6 +243,18 @@
           "gap": "privacy",
           "reason": "docs/readers/zai.md:117 one request per read; the pinned request set (cli/internal/readers/request_set.go)",
           "ours": "cli/internal/quota/zcode_login.go:595"
+        },
+        {
+          "behaviour": "after a reseal the last reading stays stale only while the sealed store's account is unresolved (including a settling read that fails at the Keychain before it opens the store); a resolved other account, a withdrawn scope or the 24 h keep ends it (b8-owner-61, macrevb-1413-2)",
+          "gap": "privacy",
+          "reason": "Pulse and Token Monitor key their caches by the account they already know; ZCode reseals values the projection cannot open, so nothing may be shown once another account is proven (macrev2-1284-2)",
+          "ours": "cli/internal/quota/quota_native.go:1183"
+        },
+        {
+          "behaviour": "a moved sign-in generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike; the settling read counts for the generation it resolves (macrevb-1413-1, -6)",
+          "gap": "no_coverage",
+          "reason": "no reference app has a sealed-store generation; Pulse re-reads on its own timer only",
+          "ours": "cli/internal/quota/quota_native.go:1233"
         }
       ],
       "openDeviations": [
@@ -209,15 +262,10 @@
           "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it); two docs contradict",
           "where": "cli/internal/quota/zcode_login.go:52",
           "decide": "docs fix or port, owner of #295"
-        },
-        {
-          "behaviour": "last good reading kept 6 h, transient codes only (Pulse 24 h, Token Monitor in-memory lastGood limits/runtime.js:355-362)",
-          "where": "cli/internal/quota/quota_native.go:711",
-          "decide": "D507 step 4"
         }
       ],
       "replay": {
-        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1",
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile|TestReview1413OldLoginReappearsAfterNewAccountReseal|TestReview1413ProjectionShowsOnlyItsOwnAccount' -count=1",
         "cases": [
           "testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"
         ]
@@ -234,7 +282,7 @@
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
-      "summary": "Antigravity 2.34 hub mode: language_server found by ps, port and token from ~/.gemini/antigravity/daemon/hub_<port>.json, socket owner checked, RetrieveUserQuotaSummary then GetUserStatus",
+      "summary": "Antigravity 2.34 hub mode: language_server found by ps, port and token from ~/.gemini/antigravity/daemon/hub_<port>.json, socket owner checked, RetrieveUserQuotaSummary with GetUserStatus fallback before any grouped reading",
       "ours": [
         {
           "path": "cli/internal/quota/antigravity_hub.go",
@@ -244,7 +292,7 @@
         {
           "path": "cli/internal/quota/antigravity.go",
           "lines": "177-316",
-          "covers": "fetch: summary first, GetUserStatus fallback"
+          "covers": "fetch: summary first, keep grouped readings through transient failures"
         },
         {
           "path": "cli/internal/quota/antigravity.go",
@@ -342,11 +390,6 @@
           "behaviour": "first failure waits 10 min (references retry in seconds to minutes; CodexBar hides the first failure)",
           "where": "cli/internal/quota/antigravity_state.go:318",
           "decide": "D507 step 4"
-        },
-        {
-          "behaviour": "keep the last valid grouped reading through a transient failure",
-          "where": "cli/internal/quota/antigravity_state.go:189",
-          "decide": "todo ref-tokenmonitor-antigravity-0afcf6f, D507 step 4"
         }
       ],
       "replay": {
@@ -446,7 +489,7 @@
       ],
       "openDeviations": [
         {
-          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is Other limit",
+          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is labelled by its reviewed model slug (A22), not Other limit",
           "where": "cli/internal/quota/antigravity.go:475",
           "decide": "D99 review against Token Monitor collapsePools (two rows labelled Other limit remain after #1348 and #1352)"
         },
@@ -459,7 +502,9 @@
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/antigravity.language_server/' -count=1",
         "cases": [
-          "testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json"
+          "testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-a.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-b.json"
         ]
       },
       "reuse": {
@@ -730,6 +775,18 @@
           }
         ]
       }
+    },
+    {
+      "id": "opencodego.opencode_store",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.opencode_store",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
     },
     {
       "id": "kiro.runtime",

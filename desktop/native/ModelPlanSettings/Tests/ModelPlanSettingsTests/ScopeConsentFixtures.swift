@@ -8,7 +8,7 @@ enum ScopeConsentFixtures {
     static let local = "gemini.local_history"
     static let gemini = "gemini.account_usage.saved_login"
     static let cursor = "cursor.account_usage.saved_login"
-    static func facts(grantedGemini: Bool = false, cursorDefault: Bool = false, retiredGemini: Bool = false, unknownGeminiRoute: Bool = false) throws -> WireConsentFacts {
+    static func facts(grantedGemini: Bool = false, cursorDefault: Bool = false, retiredGemini: Bool = false, unknownGeminiRoute: Bool = false, deniedLocal: Bool = false) throws -> WireConsentFacts {
         var root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
         while root.path != "/", !FileManager.default.fileExists(atPath: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json").path) { root.deleteLastPathComponent() }
         let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json"))
@@ -20,7 +20,7 @@ enum ScopeConsentFixtures {
             value["scope"] = id; value["tool"] = tool; value["route"] = route
             if id == gemini && unknownGeminiRoute { value["route"] = "future-route-canary" }
             value["detected"] = id == gemini ? !retiredGemini : true; value["retired"] = id == gemini && retiredGemini
-            value["state"] = id == gemini && grantedGemini ? "allowed" : "unset"
+            value["state"] = id == gemini && grantedGemini ? "allowed" : id == local && deniedLocal ? "denied" : "unset"
             value["defaultCheck"] = checked; value["cleanupPending"] = false
             value.removeValue(forKey: "keychain"); value.removeValue(forKey: "disabledReason")
             return value

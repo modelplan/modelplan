@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
+// D587 WP2: the main train (train.yml on main, push or dispatch) reaches the owner Macs through this first clause only:
+// non-GUI legs on modelplan-mac-nongui, the GUI share and the cockpit measurement on the GUI Mac while MAC_CI_GUI is on.
+// Main's own reviewed code is all it runs; no pull request or merge group matches github.workflow_ref below.
+export const TRAIN_MAC_CLAUSE = "(github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && inputs.os == 'macos-latest' && (inputs.task == 'native-headless' || inputs.task == 'u11-native' || ((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled'))) && fromJSON((inputs.task == 'native' || inputs.task == 'perf') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]')";
+export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && inputs.os == 'macos-latest' && (inputs.task == 'native-headless' || inputs.task == 'u11-native' || ((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled'))) && fromJSON((inputs.task == 'native' || inputs.task == 'perf') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
 // SPDX-License-Identifier: MIT
 // Runner and trigger rules for public workflows. Defence in depth only: the enforced boundaries
 // are the immutable reusable workflow selected by the runner group and the owner-only pre-job gate.
@@ -222,11 +226,26 @@ export function requiresMainGate(cond) {
   if (c.length === 1 && c[0] === "false") return true;
   return MAIN_GATE.split(" && ").every((part) => c.includes(part));
 }
+// D587 WP2: the train publisher's one App token. Every create-github-app-token use is the pinned action with exactly the
+// gates App's two secrets, in a job bound to the merge-gates environment (main only), and no other secret is named.
+export const TRAIN_OK_WORKFLOW_PATH = ".github/workflows/train-ok.yml";
+export function trainOkAppProblems(text) {
+  const problems = [];
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.some((n) => !["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"].includes(n)) || named.length !== 2) problems.push("train-ok.yml may name only the gates App's two secrets, once each");
+  const uses = [...text.matchAll(/uses:\s*(\S*create-github-app-token\S*)/gi)].map((m) => m[1]);
+  if (uses.length !== 1 || !GATES_APP_ACTION.test(uses[0])) problems.push("train-ok.yml mints one gates App token with the pinned create-github-app-token");
+  const jobs = jobBlocks(text).filter((j) => j.lines.some((l) => /create-github-app-token|secrets\./i.test(l)));
+  if (jobs.some((j) => !j.lines.includes("    environment: merge-gates"))) problems.push("train-ok.yml mints the gates App token only in the merge-gates environment");
+  return problems;
+}
 export function reviewerCredentialProblems(text, path = "") {
   const problems = new Set();
   const dec = decodedVariant(text);
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
-  const credRe = path === MERGE_GATES_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
+  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
   if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => credRe.test(t)))
     problems.add("the reviewer App credentials outside pr-review-sol.yml");
   let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
@@ -652,6 +671,73 @@ export function reviewLabelProblems(text) {
   return problems;
 }
 
+// D594: the macos-release environment holds the Developer ID certificate and the notary key. Only the sign job of
+// macos-release.yml may request it, that workflow starts only from workflow_dispatch, and the protected keys are read only
+// in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
+// boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
+// the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
+export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
+export const RELEASE_ENVIRONMENTS = {
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"] },
+};
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
+const SECRET_REF = /\bsecrets\b/;
+const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
+const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
+function secretUses(node, path = [], out = []) {
+  if (typeof node === "string") { if (SECRET_REF.test(node)) out.push({ path, value: node }); }
+  else if (Array.isArray(node)) node.forEach((x, i) => secretUses(x, [...path, i], out));
+  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (SECRET_REF.test(k)) out.push({ path: [...path, k], value: k }); secretUses(v, [...path, k], out); }
+  return out;
+}
+export function macosReleaseProblems(text, path = "") {
+  const problems = [];
+  const live = [text, decodedVariant(text)].flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  const mentioned = RELEASE_ENV_WORD().test(live);
+  if (path !== MACOS_RELEASE_PATH) {
+    // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
+    if (mentioned) problems.push("only macos-release.yml may use the release environments");
+    return problems;
+  }
+  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
+  if (parsed.doc) {
+    const doc = parsed.doc, jobs = doc.jobs && typeof doc.jobs === "object" ? doc.jobs : {};
+    for (const [key, value] of Object.entries(doc)) if (key !== "jobs" && secretUses(value).length) problems.push(`macos-release.yml reads secrets outside a job (${key})`);
+    const holders = {};
+    for (const [id, job] of Object.entries(jobs)) {
+      const env = environmentName(job?.environment);
+      if (env !== null) {
+        if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[env] ??= []).push(id);
+      }
+      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      for (const use of secretUses(job)) {
+        const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
+        const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
+        const whole = use.value.replace(SECRET_NAMES, "").match(SECRET_REF);
+        if (!stepEnv || whole || !names.length) problems.push(`macos-release.yml: job ${id} reads secrets outside a step env binding`);
+        for (const n of names) if (!allowed.has(n)) problems.push(`macos-release.yml: job ${id} may not read secret ${n}`);
+      }
+    }
+    for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
+      if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+    return [...new Set(problems)];
+  }
+  // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
+  const jobs = jobBlocks(text);
+  for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`).test(l)));
+    if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+  }
+  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
+  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
+  if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
+  return problems;
+}
+
 // GitHub runs top-level .yml and .yaml files under .github/workflows/.
 export function isWorkflowFile(path) {
   return /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
@@ -712,6 +798,7 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
@@ -822,11 +909,22 @@ function runsMacos(text) {
   return /macos/i.test(text);
 }
 
+// D587 WP2: the main train (train.yml) coalesces on purpose: one group, never cancelled, so GitHub keeps one pending run
+// and replaces it with the newest push. Allowed only in exactly this form and only for a workflow started by a push to main
+// or a dispatch (no pull_request, no other branch), whose replaced runs are the commits the next train covers.
+// Only main's own (protected) ref joins the coalescing group: a dispatch from any other ref, or a case variant of main,
+// gets a group of its own and cannot replace the pending main train (macrevb-1543-5); its plan job then refuses it.
+export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  cancel-in-progress: false";
+export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
 export function macConcurrencyProblems(text) {
   const problems = [];
   const on = topLevelBlock(text, "on");
   if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   const conc = topLevelBlock(text, "concurrency");
+  if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
+    if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
+    return problems;
+  }
   if (!conc || !/^\s+group:/m.test(conc)) {
     problems.push('macOS workflow has no concurrency group (group: <workflow>-${{ github.event.pull_request.number && format(\'pr-{0}\', github.event.pull_request.number) || github.run_id }})');
     return problems;

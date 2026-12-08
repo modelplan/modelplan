@@ -1,1 +1,0 @@
-Honor server retry deadlines in the app without repeatedly waking during backoff. The status line, prompt hook, and desktop snapshot now check for publication updates on the three-minute cadence while a reset is pending.

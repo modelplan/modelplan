@@ -30,6 +30,8 @@ public struct DockContentRow: Sendable {
     public let cardReadingState: DockCardReadingState
     /// WP-15: a window's admitted run-out forecast (WP-03), before its reset; the card row says "约40m用完" instead.
     public let runOutTimes: [String: Date]
+    /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.
+    public let fullWindowIDs: Set<String>
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
@@ -38,8 +40,8 @@ public struct DockContentRow: Sendable {
     /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
     public var officialResets: [DockNextFact] = []
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
-                plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:]) {
-        self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes
+                plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:],fullWindowIDs:Set<String>=[]) {
+        self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes; self.fullWindowIDs = fullWindowIDs
         self.originalObservedAt = originalObservedAt
         self.plan=plan;self.sourceName=sourceName;self.resetTimes=resetTimes;self.windowDescriptions=windowDescriptions;self.additionalRows=additionalRows;self.resetCountExpiry=resetCountExpiry;self.links=links
         self.windowObservations = windowObservations
@@ -115,7 +117,9 @@ public struct DockContentRow: Sendable {
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return }
             let resetDate = resetTimes[window.id] ?? window.resetsAt
             let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
-            if remaining <= 0 {
+            if remaining <= 0 && fullWindowIDs.contains(window.id) {
+                return // D522: a full window (may run over) has no second line; the ring at 100% in the normal ink says it
+            } else if remaining <= 0 {
                 result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
             } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {
                 result[window.id] = .init(kind: .plenty, text: WidgetCardText.plentyHint.value(language))
@@ -203,7 +207,7 @@ public struct DockContentRow: Sendable {
         var parts = [String]()
         if let resets {
             let number = String(resets.drop { $0 == "↺" })
-            parts.append((english ? "Resets " : "重置次数 ") + (number.isEmpty ? "--" : number))
+            parts.append((english ? "Banked resets " : "额外重置 ") + (number.isEmpty ? "--" : number))
         }
         if let credits {
             switch creditsClass {
@@ -242,7 +246,7 @@ public struct DockContentRow: Sendable {
         // "5d20h 后重置" / "resets 5d20h". Prototype: opus-r7/src/rocket-r1/window-time.js:6
         // (duration, imported as dhm by card.js:46) and strings/card.js:13 (card.resetIn).
         let minutes=Int(ceil(seconds/60))
-        return english ? "resets "+compactDuration(minutes):compactDuration(minutes)+" 后重置"
+        return english ? "resets in "+compactDuration(minutes):compactDuration(minutes)+" 后重置"
     }
     /// card.js expiryDuration: an expiry under two days stays in hours, "30h", "30h05".
     static func expiryDuration(_ minutes:Int) -> String {
@@ -323,7 +327,7 @@ enum CommunityUnboundDockRows {
             // A bare `timeout` or `runtime_missing` reason string (no engine errorCode) stays the generic line; the
             // specific cause above comes from the engine's errorCode.
             case "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
-            default: return (both("No current reading", "暂无当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
+            default: return (both("No current reading", "还没有当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
             }
         }
         var result: [CommunityUnboundDockRow] = [], represented = Set<String>(), emitted = Set<String>()
