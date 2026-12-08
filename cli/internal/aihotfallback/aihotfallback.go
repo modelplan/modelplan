@@ -64,6 +64,38 @@ func Needed(d *digest.Digest, st store.State, loadErr error, now time.Time) bool
 	return loadErr != nil || d == nil || Stale(st, now)
 }
 
+// OwnState is the part of the cached publication state that belongs to the publication source
+// this app is configured for (base). The shared state also carries another source's last failure
+// in the displayed LastError (publication mergeState): that diagnostic never counts against this
+// source, whose own failures are always recorded in Failures as well (A09).
+func OwnState(st store.State, base string) store.State {
+	if st.Base == "" { // a state written before sources were named: it is this source's
+		st.Sources, st.OtherBase, st.OtherAttemptAt, st.OtherNextCheckAt, st.OtherFailures = nil, "", time.Time{}, time.Time{}, 0
+		return st
+	}
+	own := publication.StateFor(st, base)
+	if st.Base == publication.NormalizeBase(base) {
+		own.LastError = ""
+	}
+	return own
+}
+
+// StaleAt is the first instant Stale turns true by age alone for a state that is not already
+// stale by failure; ok is false when no such instant exists.
+func StaleAt(st store.State) (time.Time, bool) {
+	if st.LastError != "" || st.Failures > 0 {
+		return time.Time{}, false
+	}
+	last := st.CheckedAt
+	if last.IsZero() {
+		last = st.VerifiedAt
+	}
+	if last.IsZero() {
+		return time.Time{}, false
+	}
+	return last.Add(StaleAfter + time.Nanosecond), true
+}
+
 func neverSynced(st store.State) bool {
 	return st.PublicationID == "" && st.ComponentHash == "" && st.CheckedAt.IsZero() && st.VerifiedAt.IsZero() &&
 		st.LastAttemptAt.IsZero() && st.LastError == "" && st.Failures == 0
@@ -149,6 +181,33 @@ func (f *Fallback) Records(stale bool, has func(row string) bool) []json.RawMess
 		out = append(out, s.records...)
 	}
 	return out
+}
+
+// NextDue is when a stale engine next has a request to make, so an idle engine can be woken for
+// it: the earliest nextAt (or block end) among the feeds already asked about. Before any feed was
+// asked it is due at once (the zero time). ok is false while every known feed is in flight.
+func (f *Fallback) NextDue() (at time.Time, ok bool) {
+	if f == nil {
+		return time.Time{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.feeds) == 0 {
+		return time.Time{}, true
+	}
+	for _, s := range f.feeds {
+		if s.running {
+			continue
+		}
+		t := s.nextAt
+		if f.blockedUntil.After(t) {
+			t = f.blockedUntil
+		}
+		if !ok || t.Before(at) {
+			at, ok = t, true
+		}
+	}
+	return at, ok
 }
 
 func (f *Fallback) fetch(feed Feed, s *feedState) {
