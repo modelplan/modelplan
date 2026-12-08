@@ -6,7 +6,8 @@
 // hour drops it, the next burst brings it back with another ETA). Its window still has a real reading meanwhile, so the
 // G3-56 clear rule took the pause for a clear and the return for a recurrence. An amber acknowledgement therefore keeps
 // the window cycle it was given in (`CautionItem.cycle`, the reset moment) and ends only when that window is read in a
-// new cycle. A red caution keeps the G3-56 rule: its reading itself must rise above the red line.
+// new cycle. A red caution keeps the G3-56 rule: a reading above the red line clears it within the cycle.
+// A red window that remains exhausted across a reset also starts a new condition.
 // G3-135: blinking itself marks the caution seen (no press needed), so it also reaches the host.
 // The acknowledged identities are opaque (no readings). The host keeps them in the app's own preferences: the page
 // reports every change through `onChange` and gets them back in the `load` message, so they outlive a restart. The
@@ -16,7 +17,8 @@ import type {CautionItem,ReadWindow} from './caution.js';
 
 // ALR-51: only red and amber are lit; blue and grey are list-only, so they never blink and are never acknowledged.
 // (The same rule as caution.ts `lights`, kept here so this module loads without the page's string tables.)
-const lights=(x:CautionItem)=>x.level==='red'||x.level==='amber';
+// D474 §4.1: only quota conditions light (a reserve item expiring soon is amber but list-only).
+const lights=(x:CautionItem)=>(x.level==='red'||x.level==='amber')&&(x.topic===undefined||x.topic==='quota');
 
 const MAX=64;
 /** The host bounds an identity in UTF-8 bytes (BridgeState.swift), so the page counts bytes too. */
@@ -78,9 +80,15 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    for(const set of [acked,shown])for(const [id,cycle] of [...set]){
     const w=window_(id),r=w===null?undefined:read.get(w);if(!r)continue;
     let over:boolean;
-    if(cycle===null&&amberStable(id))over=refilled.has(id);
-    else if(cycle===null)over=!litIds.includes(id);
-    else{const now=lit.find(x=>x.stable===id)?.cycle??r.resetAt;over=now!==null&&now!==undefined&&!sameCycle(cycle,now,r.span);}
+    const condition=lit.find(x=>x.stable===id),reset=condition?.cycle??r.resetAt;
+    if(!amberStable(id)&&!condition)over=true;
+    else if(cycle===null)over=refilled.has(id);
+    else over=reset!==null&&!sameCycle(cycle,reset,r.span);
+    // Upgrade an older red acknowledgement on its first current reading after load.
+    if(!over&&!amberStable(id)&&cycle===null&&reset!==null){
+     set.set(id,reset);
+     if(set===acked&&keepable(persisted(id,reset)))changed=true;
+    }
     if(over){set.delete(id);if(set===acked&&keepable(persisted(id,cycle)))changed=true;}
    }
    if(changed)report();
@@ -89,6 +97,9 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    const fresh=canBlink?lit.filter(x=>!acked.has(x.stable)&&!shown.has(x.stable)):[];
    const before=durable().join('|');
    for(const x of fresh){shown.set(x.stable,x.cycle??null);acked.set(x.stable,x.cycle??null);newest=x.stable;const w=window_(x.stable),rem=w===null?undefined:read.get(w)?.remaining;if(typeof rem==='number'&&x.cycle===undefined)floor.set(x.stable,rem);}
+   // The baseline is the lowest reading while the forecast is lit, also when it cannot blink yet: a press before the first
+   // blink, or a refill straight after, would otherwise make the refill reading itself the baseline (#1045 MP1045-2).
+   for(const x of lit){if(x.cycle!==undefined||!amberStable(x.stable)||floor.has(x.stable))continue;const w=window_(x.stable),rem=w===null?undefined:read.get(w)?.remaining;if(typeof rem==='number')floor.set(x.stable,rem);}
    if(durable().join('|')!==before)report();
    current=lit;if(newest!==null&&!litIds.includes(newest))newest=litIds.find(id=>!acked.has(id))??litIds[0]??null;
    return fresh.length>0;

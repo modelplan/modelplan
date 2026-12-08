@@ -5,11 +5,14 @@
 // Uses the framework's placeholder plugin; the real plugins bring their own specs.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,sample,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {usePerPage} from '../pseudo-long.mjs';
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 
-// The calendar plugin is default-on (D121); these framework specs keep it off so only the placeholder is laid out.
+// The calendar (D121) and resource (D324) plugins are default on; these framework specs keep them off so only the
+// placeholder is laid out.
 const calendarOff={id:'calendar',enabled:false,pinned:false};
-const on=(pinned=false,settings={})=>({version:1,entries:[{id:'placeholder',enabled:true,pinned},calendarOff],settings:{placeholder:settings}});
+const RES_OFF={id:'resources',enabled:false,pinned:false};
+const on=(pinned=false,settings={})=>({version:1,entries:[{id:'placeholder',enabled:true,pinned},calendarOff,RES_OFF],settings:{placeholder:settings}});
 /** `count` connected subscriptions, plus tools found but not connected. */
 function dataWith(count,unconnected=[]) {
  const data=sample(),seed=data.projection.rows[1];
@@ -18,6 +21,7 @@ function dataWith(count,unconnected=[]) {
  return data;
 }
 async function open(page,data,plugins) {
+ await usePerPage(page,6);// these specs are about the plugin layout rules; columns per page by language have their own spec (master-band)
  await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
  await page.addInitScript(()=>{window.__events=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__events.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -29,6 +33,7 @@ async function open(page,data,plugins) {
  return {send,receive};
 }
 const pluginEdits=page=>page.evaluate(()=>window.__events.filter(e=>e.type==='action'&&e.action==='pluginsEdit').map(e=>e.plugins));
+const closeRequests=page=>page.evaluate(()=>window.__events.filter(e=>e.type==='action'&&e.action==='pluginClose').map(e=>e.id));
 const running=page=>page.evaluate(()=>window.__events.filter(e=>e.type==='action'&&e.action==='pluginsRunning').map(e=>e.ids));
 const column=page=>page.locator('.eng-cols .pl-col[data-plugin="placeholder"]');
 const key=page=>page.locator('.eng-keys .pl-key[data-plugin="placeholder"]');
@@ -46,7 +51,7 @@ test('CKP-PLG-52 columns = subscriptions + plugins, at least 3, at most 6 a page
   if(shown)expect(await page.evaluate(()=>{const cols=[...document.querySelectorAll('.eng-cols > *')];const i=cols.findIndex(c=>c.classList.contains('pl-col'));return cols.slice(0,i).every(c=>c.matches('.ec[data-col]'))&&cols.slice(i+1).every(c=>c.matches('.ec-bay'));})).toBe(true);
  }
  // Off (turned off by the host): the v1 table, with "+" on the empty slots.
- expect(await receive(send('plugins',{plugins:{version:1,entries:[calendarOff],settings:{}}}))).toBe(true);
+ expect(await receive(send('plugins',{plugins:{version:1,entries:[calendarOff,RES_OFF],settings:{}}}))).toBe(true);
  expect(await receive(send('display',{data:dataWith(2)}))).toBe(true);
  await expect(page.locator('.eng-keys')).toHaveAttribute('data-slots','3');
  await expect(page.locator('.eng-keys .ek-bay')).toHaveCount(1);
@@ -85,8 +90,10 @@ test('CKP-PLG-50 the plugin key is a subscription key: same box and white name, 
  await page.keyboard.press('Escape');await expect(menu).toHaveCount(0);
  await key(page).focus();await page.keyboard.press('Shift+F10');await expect(menu).toBeVisible();
  await menu.getByRole('menuitem').click();
- await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
- expect(await pluginEdits(page)).toEqual([{version:1,entries:[{id:'placeholder',enabled:false,pinned:false},calendarOff],settings:{placeholder:{}}}]);
+ // D376: the keyboard Remove asks the host too; the page keeps the column until the host sends the new state.
+ expect(await closeRequests(page)).toEqual(['placeholder']);
+ await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
+ expect(await pluginEdits(page)).toEqual([]);
 });
 
 test('CKP-PLG-51 the plugin column has no inner frame; its cells use the Other-cell grammar and align with subscription rows',async({page})=>{
@@ -101,7 +108,7 @@ test('CKP-PLG-51 the plugin column has no inner frame; its cells use the Other-c
  await expect(column(page).locator('.pl-foot')).toHaveText('Framework');
  const shape=await page.evaluate(()=>{
   const sub=document.querySelector('.eng-cols .ec[data-col]'),plug=document.querySelector('.eng-cols .pl-col');
-  const tops=c=>[...c.children].map(e=>Math.round(e.getBoundingClientRect().top));
+  const tops=c=>[...c.children].filter(e=>!e.classList.contains('ec-strip')).map(e=>Math.round(e.getBoundingClientRect().top));
   const frames=[plug,...plug.querySelectorAll('*')].filter(e=>{const s=getComputedStyle(e);return s.boxShadow!=='none'||['Top','Right','Bottom','Left'].some(side=>s['border'+side+'Style']!=='none'&&parseFloat(s['border'+side+'Width'])>0&&!e.classList.contains('qrow-t'));}).map(e=>e.className);
   const sizes=(c,sel)=>{const e=c.querySelector(sel);if(!e)return null;const s=getComputedStyle(e);return {size:s.fontSize,family:s.fontFamily};};
   const bar=plug.querySelector('.pl-bar').getBoundingClientRect(),fill=plug.querySelector('.pl-bar i').getBoundingClientRect();
@@ -110,7 +117,9 @@ test('CKP-PLG-51 the plugin column has no inner frame; its cells use the Other-c
  // Rows line up with the subscription column (three cells, the bottom line), and nothing draws a frame inside it.
  expect(shape.plug).toEqual(shape.sub);
  expect(shape.frames).toEqual([]);
- expect(shape.num[1]).toEqual(shape.num[0]);expect(shape.side[1]).toEqual(shape.side[0]);
+ // D474 §2.2: the cell's two lines are 10.5–11.5 px (line 1 a half step larger when wide); the plugin's side text sits in that range.
+ expect(shape.num[1]).toEqual(shape.num[0]);expect(shape.side[1].family).toEqual(shape.side[0].family);
+ expect(parseFloat(shape.side[1].size)).toBeGreaterThanOrEqual(10.5);expect(parseFloat(shape.side[1].size)).toBeLessThanOrEqual(11.5);
  // The bar is continuous (one fill), not the quota's ten segments.
  expect(shape.fill).toBe(61);expect(shape.segments).toBe(1);
 });
@@ -121,15 +130,14 @@ test('CKP-PLG-52 pin keeps the plugin on page 1 with many subscriptions; unpinne
  expect(await receive(send('plugins',{plugins:on(true)}))).toBe(true);
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(5);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
- await page.getByRole('button',{name:'Page 2'}).click();
+ await page.getByRole('button',{name:'Next subscriptions'}).click();
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
  // Seven subscriptions, unpinned: the plugin takes a free slot on the last page.
  expect(await receive(send('plugins',{plugins:on(false)}))).toBe(true);
  expect(await receive(send('display',{data:dataWith(7)}))).toBe(true);
- await page.getByRole('button',{name:'Page 1'}).click();
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
- await page.getByRole('button',{name:'Page 2'}).click();
+ await page.getByRole('button',{name:'Next subscriptions'}).click();
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
  // A shortcut digit still selects subscriptions only.
@@ -148,7 +156,8 @@ test('CKP-PLG-53 clicking the plugin key opens its big screen inside the big-scr
   const r=e=>e.getBoundingClientRect(),s=r(document.querySelector('.pl-screen')),well=r(document.querySelector('.mfd-screen'));
   const overlaps=b=>!(b.right<=s.left||b.left>=s.right||b.bottom<=s.top||b.top>=s.bottom);
   const blockers=[...document.querySelectorAll('.dk-fad,.mfd-pk,.mfd-pk .pk')].filter(e=>overlaps(r(e))).map(e=>e.className);
-  const keys=[...document.querySelectorAll('.mfd-pk .pk')].map(k=>{const b=r(k);return document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('.pk')===k;});
+  // D387: the Overview key is the switch while a screen is open (its tabs stand in for it); the other page keys must stay uncovered.
+  const keys=[...document.querySelectorAll('.mfd-pk .pk:not([hidden]),.mfd-pk .pk-seg:not([hidden]) [role=tab]')].map(k=>{const b=r(k);return document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)===k||k.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));});
   const fader=document.querySelector('.dk-fad'),fb=r(fader),hit=document.elementFromPoint(fb.left+fb.width/2,fb.top+fb.height/2);
   return {inside:s.left>=well.left-0.5&&s.right<=well.right+0.5&&s.top>=well.top-0.5&&s.bottom<=well.bottom+0.5,blockers,keys,fader:!!hit&&fader.contains(hit)};
  });
@@ -179,23 +188,23 @@ test('CKP-PLG-53 a page key activated from the keyboard (Enter or Space) also cl
  }
 });
 
-test('CKP-PLG-53 a reading updates the open plugin screen in place: the focused Close button stays mounted and focused',async({page})=>{
+test('CKP-PLG-53 a reading updates the open plugin screen in place: the focused screen tab stays mounted and focused',async({page})=>{
  const {send,receive}=await open(page,dataWith(2),on());
  expect(await receive(send('pluginData',{id:'placeholder',data:{value:10}}))).toBe(true);
  await key(page).click();
- const close=page.locator('.pl-screen .pl-screen-x');await close.focus();await expect(close).toBeFocused();
- await page.evaluate(()=>{window.__close=document.querySelector('.pl-screen .pl-screen-x');});
+ const close=page.locator('.mfd-pk .pk-seg [role=tab][aria-selected=true]');await close.focus();await expect(close).toBeFocused();
+ await page.evaluate(()=>{window.__close=document.querySelector('.mfd-pk .pk-seg [role=tab][aria-selected=true]');});
  expect(await receive(send('pluginData',{id:'placeholder',data:{value:11}}))).toBe(true);
  await expect(page.locator('.pl-screen dd').first()).toHaveText('11%');
  await expect(close).toBeFocused();
- expect(await page.evaluate(()=>window.__close===document.querySelector('.pl-screen .pl-screen-x')&&window.__close.isConnected)).toBe(true);
+ expect(await page.evaluate(()=>window.__close===document.querySelector('.mfd-pk .pk-seg [role=tab][aria-selected=true]')&&window.__close.isConnected)).toBe(true);
  // A repaint (new display) and a host settings change redraw the screen in place too.
  expect(await receive(send('display',{data:dataWith(2)}))).toBe(true);
  expect(await receive(send('plugins',{plugins:on(false,{intervalSeconds:4})}))).toBe(true);
  await expect(page.locator('.pl-screen dd').last()).toHaveText('every 4 s');
  await expect(close).toBeFocused();
  // Removal in Settings (host state turns it off) closes the screen.
- expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'placeholder',enabled:false,pinned:false},calendarOff],settings:{}}}))).toBe(true);
+ expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'placeholder',enabled:false,pinned:false},calendarOff,RES_OFF],settings:{}}}))).toBe(true);
  await expect(page.locator('.pl-screen')).toHaveCount(0);
 });
 
@@ -205,7 +214,7 @@ test('lifecycle: the plugin runs only while the cockpit is open and its column i
  // Page 1 has no room: not shown, never started, and host readings are refused.
  await expect(column(page)).toHaveCount(0);
  expect(await receive(reading(1))).toBe(false);
- await page.getByRole('button',{name:'Page 2'}).click();
+ await page.getByRole('button',{name:'Next subscriptions'}).click();
  await expect(column(page)).toHaveAttribute('data-running','true');
  expect(await receive(reading(7))).toBe(true);
  await expect(column(page).locator('.qvalue')).toHaveText('7');
@@ -223,19 +232,22 @@ test('lifecycle: the plugin runs only while the cockpit is open and its column i
  await expect(column(page).locator('.qvalue')).toHaveText('7');
  await expect(column(page)).toHaveAttribute('data-running','true');
  // Page away: stopped.
- await page.getByRole('button',{name:'Page 1'}).click();
+ await page.getByRole('button',{name:'Previous subscriptions'}).click();
  await expect(page.locator('.pl-col')).toHaveCount(0);
  expect(await receive(reading(9))).toBe(false);
- await page.getByRole('button',{name:'Page 2'}).click();
+ await page.getByRole('button',{name:'Next subscriptions'}).click();
  await expect(column(page).locator('.qvalue')).toHaveText('7');
  // A settings change from the host redraws the column.
  expect(await receive(send('plugins',{plugins:on(false,{intervalSeconds:3})}))).toBe(true);
  await expect(column(page).locator('.qtxt')).toHaveText('every 3 s');
- // Removed from the right-click menu: stopped, the column turns back into a "+" slot and the host gets the edit.
+ // Removed from the right-click menu (D376): the page asks the host (which confirms), then the host's new state stops it
+ // and turns the column back into a "+" slot. The page itself removes nothing and sends no edit.
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  await key(page).click({button:'right'});await page.getByRole('menuitem',{name:'Remove from the cockpit'}).click();
+ expect(await closeRequests(page)).toEqual(['placeholder']);
+ expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'placeholder',enabled:false,pinned:false},calendarOff,RES_OFF],settings:{placeholder:{intervalSeconds:3}}}}))).toBe(true);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
- expect(await pluginEdits(page)).toEqual([{version:1,entries:[{id:'placeholder',enabled:false,pinned:false},calendarOff],settings:{placeholder:{intervalSeconds:3}}}]);
+ expect(await pluginEdits(page)).toEqual([]);
  // Cleared readings stop everything.
  expect(await receive(send('plugins',{plugins:on(false)}))).toBe(true);
  await expect(column(page)).toHaveAttribute('data-running','true');
@@ -245,7 +257,42 @@ test('lifecycle: the plugin runs only while the cockpit is open and its column i
  expect(await running(page)).toEqual([[],['placeholder'],[],['placeholder'],[],['placeholder'],[],['placeholder'],[]]);
 });
 
-test('"+" menu: detected tools first, then all subscriptions; plugins below; Add places the plugin',async({page})=>{
+test('macrev2-1104-2 a privacy clear drops host readings: the next generation shows no old value until a fresh reading',async({page})=>{
+ const {send,receive}=await open(page,dataWith(1),on(true));
+ expect(await receive(send('pluginData',{id:'placeholder',data:{value:42}}))).toBe(true);
+ await expect(column(page).locator('.qvalue')).toHaveText('42');
+ expect(await receive(send('clear',{viewRevision:'4'}))).toBe(true);
+ await expect(page.locator('.pl-col')).toHaveCount(0);
+ // The native host re-sends its state after the clear, then the new generation renders before any reading.
+ expect(await receive(send('plugins',{viewRevision:'4',plugins:on(true)}))).toBe(true);
+ expect(await receive(send('display',{viewRevision:'4',data:dataWith(1)}))).toBe(true);
+ await expect(column(page)).toHaveAttribute('data-running','true');
+ await expect(column(page).locator('.qvalue')).toHaveCount(0);
+ expect(await receive(send('pluginData',{viewRevision:'4',id:'placeholder',data:{value:7}}))).toBe(true);
+ await expect(column(page).locator('.qvalue')).toHaveText('7');
+ // A reading kept from before the clear would have made a trend of two points; only the fresh one is there.
+ await expect(column(page).locator('.pl-trend')).toHaveCount(0);
+});
+
+test('#1104 a host pluginScreen message opens an enabled plugin\'s big screen and leaves an open one open',async({page})=>{
+ const {send,receive}=await open(page,dataWith(1));
+ const screen=page.locator('.dk-mfd .mfd-screen .pl-screen[data-plugin="placeholder"]');
+ expect(await receive(send('pluginScreen',{id:'placeholder'}))).toBe(false);
+ expect(await page.evaluate(()=>window.modelPlanCockpit.reject())).toBe('pluginScreen.refused');
+ expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'placeholder',enabled:false,pinned:false}],settings:{}}}))).toBe(true);
+ expect(await receive(send('pluginScreen',{id:'placeholder'}))).toBe(false);
+ await expect(screen).toHaveCount(0);
+ expect(await receive(send('plugins',{plugins:on(true)}))).toBe(true);
+ expect(await receive(send('pluginScreen',{id:'placeholder'}))).toBe(true);
+ await expect(screen).toHaveCount(1);
+ expect(await receive(send('pluginScreen',{id:'placeholder'}))).toBe(true);
+ await expect(screen).toHaveCount(1);
+ expect(await receive(send('pluginScreen',{id:'Bad id'}))).toBe(false);
+ expect(await receive(send('pluginScreen',{id:'placeholder',extra:1}))).toBe(false);
+ await expect(screen).toHaveCount(1);
+});
+
+test('"+" menu: detected tools first, then all subscriptions; plugins below (never the framework placeholder); Add places the plugin',async({page})=>{
  const {send,receive}=await open(page,dataWith(1,[['grok','off'],['gemini-cli','needs_consent']]));
  const plus=page.locator('.eng-keys .ek-bay').first();
  await expect(plus).toHaveAttribute('aria-label','＋ Add a subscription');
@@ -255,26 +302,30 @@ test('"+" menu: detected tools first, then all subscriptions; plugins below; Add
  await expect(menu.locator('.pm-connect .pm-n')).toHaveText(['gemini-cli','grok']);
  await expect(menu.locator('.pm-connect .pm-st')).toHaveText(['Detected','Not connected']);
  await expect(menu.locator('[data-pm-all]')).toHaveText('All subscriptions…');
- await expect(menu.locator('[data-pm-plugin="placeholder"]')).toContainText('Add');
+ // Owner 11-21: the placeholder is a framework fixture; no user-facing list offers it. The shipped plugins are offered.
+ await expect(menu.locator('[data-pm-plugin="placeholder"]')).toHaveCount(0);
+ // D466: the calendar is the fixed 日历 page, so the menu offers the resource plugin alone.
+ await expect(menu.locator('[data-pm-plugin]')).toHaveCount(1);
+ await expect(menu.locator('[data-pm-plugin="calendar"]')).toHaveCount(0);
+ await expect(menu.locator('[data-pm-plugin="resources"]')).toContainText('Add');
  // Escape closes and returns focus; a connect item asks the host for Settings > Subscriptions (CKP-ENG-24).
  await page.keyboard.press('Escape');await expect(menu).toHaveCount(0);await expect(plus).toBeFocused();
  await plus.click();await menu.locator('[data-pm-row="gemini-cli"]').click();
  expect(await page.evaluate(()=>window.__events.filter(e=>e.type==='action').map(e=>e.action))).toEqual(['openSettingsSubscriptions']);
- await plus.click();await menu.locator('[data-pm-plugin="placeholder"]').click();
+ await plus.click();await menu.locator('[data-pm-plugin="resources"]').click();
  await expect(menu).toHaveCount(0);
- await expect(column(page)).toHaveCount(1);
- await expect(column(page)).toHaveAttribute('data-running','true');
+ // The resource plugin is host-sampled: with a host that never sent plugin state it is kept but not laid out.
  // This host never sent plugin state, so the page keeps the edit to itself (an older host would reject the action).
  expect(await pluginEdits(page)).toEqual([]);expect(await running(page)).toEqual([]);
  await page.locator('.eng-keys .ek-bay').first().click();
- await expect(menu.locator('[data-pm-plugin="placeholder"]')).toBeDisabled();
- await expect(menu.locator('[data-pm-plugin="placeholder"]')).toContainText('✓ Added');
+ await expect(menu.locator('[data-pm-plugin="resources"]')).toBeDisabled();
+ await expect(menu.locator('[data-pm-plugin="resources"]')).toContainText('✓ Added');
  // Chinese labels.
  await page.keyboard.press('Escape');
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN',redBelow:25}))).toBe(true);
  await page.locator('.eng-keys .ek-bay').first().click();
  await expect(page.locator('.pl-menu .pm-h')).toHaveText(['连接一个订阅','添加一个插件']);
- await expect(key(page).locator('.ek-name')).toHaveText('占位插件');
+ await expect(page.locator('.pl-menu [data-pm-plugin="resources"] .pm-n')).toHaveText('资源占用');
 });
 
 test('host plugin state is validated: a bad message is refused and changes nothing',async({page})=>{
@@ -284,4 +335,14 @@ test('host plugin state is validated: a bad message is refused and changes nothi
   expect(await receive(send('plugins',{plugins}))).toBe(false);
  expect(await receive(send('plugins',{plugins:on(),extra:1}))).toBe(false);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
+});
+
+test('CKP-PLG-54 D376 right-click Remove on the plugin key asks the host to confirm; the page removes nothing itself',async({page})=>{
+ await open(page,dataWith(1),on(true));
+ await expect(column(page)).toHaveCount(1);
+ await key(page).click({button:'right'});await page.getByRole('menuitem',{name:'Remove from the cockpit'}).click();
+ expect(await closeRequests(page)).toEqual(['placeholder']);
+ await expect(column(page),'still there until the host confirms and sends the new state').toHaveCount(1);
+ await expect(key(page)).toHaveCount(1);
+ expect(await pluginEdits(page)).toEqual([]);
 });

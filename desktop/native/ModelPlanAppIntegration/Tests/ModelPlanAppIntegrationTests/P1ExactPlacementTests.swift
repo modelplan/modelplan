@@ -802,7 +802,8 @@ extension P1ExactPlacementTests {
             }
             return count
         }
-        // The default threshold (25) makes 20% red; 15 makes the same reading amber; back to red.
+        // The default threshold (25) makes 20% red; 15 makes the same reading amber, not normal: since D539 (#1424) the
+        // warning threshold is shared and never below 40, so 20% stays inside the warning band (red 15 < 20 <= 40). Then back to red.
         XCTAssertEqual(try reading().status, .critical)
         XCTAssertEqual(try reading().outer?.status, .critical)
         let red = try ringRedPixels()

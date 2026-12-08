@@ -4,6 +4,7 @@ import ModelPlanSettings
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanEngineClient
+import ModelPlanResources
 
 /// The exact construction route called by the community executable and synthetic-profile checks.
 @MainActor public enum EngineRowsEntry {
@@ -15,10 +16,12 @@ import ModelPlanEngineClient
 
     /// One foundation document backs the normal Settings and Core entry.
     public static func makeSettingsStore(applicationSupport: URL, rowIDMap: [String: String] = [:],
-                                         preferredLanguages: [String] = Locale.preferredLanguages) throws -> SettingsStore {
+                                         preferredLanguages: [String] = Locale.preferredLanguages,
+                                         defaultOpenAtLogin: Bool? = nil) throws -> SettingsStore {
         let language = SettingsLanguage.resolve(preferredLanguages: preferredLanguages)
         return try SettingsStore(foundationAt: applicationSupport, product: .community,
-                                 rowIDMap: rowIDMap, defaultLanguage: language, preferredLanguages: preferredLanguages)
+                                 rowIDMap: rowIDMap, defaultLanguage: language, preferredLanguages: preferredLanguages,
+                                 defaultOpenAtLogin: defaultOpenAtLogin)
     }
     public static func make(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                             createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
@@ -30,8 +33,10 @@ import ModelPlanEngineClient
                             makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil,
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
                             isolatedResetNotificationLedger: URL? = nil,
+                            installsResourcePlugin: Bool = false,
+                            resourceReader: (() -> ResourceReader)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
-        let app=CommunityCockpitApplicationFactory.make(configuration: configuration, settingsStore: settingsStore, createsNativePanels: createsNativePanels, bundleURL: bundleURL, cockpitEntryEnabled: cockpitEntryEnabled, dockEnvironment: dockEnvironment, edition: edition, deadlineNow: deadlineNow, deadlineElapsed: deadlineElapsed, deadlineScheduling: deadlineScheduling, makeClient: makeClient, makeSettingsSurface: makeSettingsSurface, makeConsole: makeConsole, activateSettings: activateSettings)
+        let app=CommunityCockpitApplicationFactory.make(configuration: configuration, settingsStore: settingsStore, createsNativePanels: createsNativePanels, bundleURL: bundleURL, cockpitEntryEnabled: cockpitEntryEnabled, dockEnvironment: dockEnvironment, edition: edition, deadlineNow: deadlineNow, deadlineElapsed: deadlineElapsed, deadlineScheduling: deadlineScheduling, makeClient: makeClient, makeSettingsSurface: makeSettingsSurface, makeConsole: makeConsole, installsResourcePlugin: installsResourcePlugin, resourceReader: resourceReader, activateSettings: activateSettings)
         #if MODELPLAN_DOCK_NATIVE_JOURNEY
         let ledger = isolatedResetNotificationLedger ?? nativeJourneyProfile?.appendingPathComponent("reset-notifications.json")
         #else

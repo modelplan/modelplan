@@ -38,7 +38,7 @@ type record struct {
 	ConfirmedAt    *time.Time `json:"confirmedAt"`
 }
 
-// Kinds on the wire. A reset credit ("extra resets issued") is news about
+// Kinds on the wire. A reset credit ("banked resets issued") is news about
 // redeemable resets, never evidence that a quota window restarted.
 const (
 	KindResetCredit = "reset_credit"
@@ -352,7 +352,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 				continue
 			}
 			if r.Schedule.Through.Before(r.Schedule.From) ||
-				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline") {
+				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline" && r.Schedule.Precision != "approximate") {
 				continue
 			}
 			if !r.Schedule.Through.After(r.PublishedAt) {

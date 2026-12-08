@@ -21,10 +21,13 @@ import ModelPlanSettings
     var isDetached: Bool { get }
     /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
+    /// The menu bar menu's "Attach to Menu Bar": the same switch as the detach / put-back key (true = attached).
+    func setAttached(_ attached: Bool)
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
     var isDetached: Bool { false }
+    func setAttached(_ attached: Bool) {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     func applySettings(_ value: SettingsApplication) {}
     var isShowing: Bool { false }

@@ -12,7 +12,8 @@
 import type {WireCockpitData} from '../generated/wire.js';
 export type PluginLocale='en'|'zh-CN';
 /** One per-plugin setting. `seconds` is a whole number of seconds inside [min, max] (e.g. sampling 3–30 s, D124). */
-export interface PluginSettingSpec {readonly key:string;readonly kind:'seconds';readonly min:number;readonly max:number;readonly default:number}
+/** `choices`, when given, are the only values a user can pick (Settings shows them as one segmented control). */
+export interface PluginSettingSpec {readonly key:string;readonly kind:'seconds';readonly min:number;readonly max:number;readonly default:number;readonly choices?:readonly number[]}
 /** A drawn string in its two forms (long first; the short one is used when the long one does not fit). */
 export interface PluginWords {readonly full:string;readonly short:string}
 export interface PluginContext {
@@ -32,12 +33,19 @@ export interface PluginCell {
   /** Small unit after the number, e.g. "%". */
   readonly unit?:string;
   readonly side?:PluginWords|null;
+  /** D375: the large text (a time such as "14:10"), drawn where `value` would be; `value` wins when both are given. */
+  readonly big?:string|null;
+  /** D375: a line under the number: the subscription's colour mark and its name (a colour is never alone). `text.full` is
+   *  name + window + day; `text.short` is the name alone, taken when the long one does not fit. */
+  readonly subline?:{readonly colour:string;readonly text:PluginWords}|null;
   /** Continuous bar fill, 0–1; absent draws no bar. */
   readonly bar?:number|null;
   /** Thin trend line under the bar, oldest first, each 0–1; fewer than two points draws none. */
   readonly trend?:readonly number[]|null;
   /** Past a warning line only the number turns amber (mid) or red (low). */
   readonly level?:'mid'|'low'|null;
+  /** D371: the bar and trend line take the status colour of `level` (normal / amber / red) instead of the plugin ink. */
+  readonly tone?:boolean;
 }
 export interface PluginColumn {
   /** Up to three cells, top row first; rows without a cell stay empty. Also the fallback when `draw` fails. */
@@ -47,15 +55,23 @@ export interface PluginColumn {
   /** D323 custom draw: when present, the host gives the plugin the column's cell area (every cell row, above the bottom
    *  line) and calls this instead of drawing `cells`. If it throws, the host draws `cells` instead. */
   readonly draw?:((context:PluginDrawContext)=>void)|null;
+  /** D465: the draw area also covers the bottom-line row (the draw paints its own last row), so the host adds no framework
+   *  bottom line. Only honoured together with `draw`; if the draw fails the cells and the bottom line come back. */
+  readonly drawFoot?:boolean;
 }
 export interface PluginScreen {
   /** Label/value lines; also the fallback when `draw` fails. */
   readonly lines:readonly {readonly label:string;readonly value:string}[];
-  /** D323 custom draw: the big screen's body below the framework's title bar. If it throws, `lines` are shown. */
+  /** D323 custom draw: the big screen's whole body (D413: no title bar; the Overview key names the screen). If it throws,
+   *  `lines` are shown. */
   readonly draw?:((context:PluginDrawContext)=>void)|null;
+  /** D413: one two-way choice the screen puts on the centre bottom key (e.g. 10 min | 1 h). The host keeps the pick in
+   *  the plugin's view memory under `key` (memory only) and draws the screen again. */
+  readonly toggle?:{readonly key:string;readonly value:string;readonly options:readonly {readonly value:string;readonly label:PluginWords}[]}|null;
 }
-/** D293 colours: only these instrument inks (V1-FINAL §0 white / grey, resource silver #b9c7d6). */
-export const PLUGIN_INKS:readonly string[]=Object.freeze(['#87939e','#e9edf0','#b9c7d6']);
+/** D293 colours: only these instrument inks (V1-FINAL §0 white / grey, resource silver #b9c7d6) and the D327 resource
+ *  plugin's orchid #da66c2 (it replaces the silver for the resource plugin; the silver stays allowed for other plugins). */
+export const PLUGIN_INKS:readonly string[]=Object.freeze(['#87939e','#e9edf0','#b9c7d6','#da66c2']);
 /** D323: the cockpit tokens a custom draw paints with (CSS values; the variables are defined by the cockpit sheets). */
 export const PLUGIN_TOKENS=Object.freeze({
   ink:'var(--lcd-ink)',muted:'var(--lcd-muted)',ghost:'var(--lcd-ghost)',rule:'var(--lcd-rule)',
@@ -86,6 +102,10 @@ export interface CockpitPlugin {
   /** `plugin.*` string-table keys: the key name (with a Short form) and the one-sentence summary for Settings. */
   readonly title:string;
   readonly summary:string;
+  /** D413: the `plugin.*` key of the screen's short name on the Overview | screen switch: two characters in Chinese, at
+   *  most four letters in English. Absent or too long, the switch shows the icon alone (the full name stays in the
+   *  tooltip and the accessible name). */
+  readonly screenShort?:string;
   /** Trusted, bundled SVG markup: white line art at the vendor-mark size (16 px, 1.3 px stroke, currentColor). */
   readonly icon:string;
   /** The key's dashed underline colour, declared by the plugin (one of PLUGIN_INKS). */
@@ -94,6 +114,17 @@ export interface CockpitPlugin {
   readonly ink?:string;
   /** D121: plugins are default on once they ship; the framework placeholder is not. */
   readonly defaultEnabled:boolean;
+  /** Owner 11-21: a framework fixture (the placeholder). It stays registered for tests and saved states, but no user-facing
+   *  list offers it (the empty-slot "+" menu here). Settings › Plugins hides it natively through CockpitPluginDefinition
+   *  frameworkOnly, which lands with #1134 (ghglm-1135-3). */
+  readonly frameworkOnly?:boolean;
+  /** D466: the plugin is drawn as a fixed big-screen page (the calendar's 日历 tab), so it has no column, no key and no
+   *  place in the "+" menu; a request to open its screen opens that page. It stays registered for saved states and the
+   *  Settings mirror. */
+  readonly pageOnly?:boolean;
+  /** The host samples this plugin's readings (e.g. the resource plugin). Such a plugin is drawn only for a host that sent
+   *  its plugin state, so a host that cannot sample never shows an empty column. */
+  readonly hostSampled?:boolean;
   readonly settings:readonly PluginSettingSpec[];
   /** Folds a host reading (`pluginData`) into the plugin's state; `undefined` refuses it. The state survives repaints. */
   accept(data:unknown,previous:unknown):unknown;
@@ -108,6 +139,12 @@ export interface CockpitPlugin {
    *  The page reports the earliest to the host with its own deadlines; the host's tick then redraws it. No page timers. */
   nextDeadline?(state:unknown,now:number):number|null;
 }
+/** D413: a screen's short name as the switch shows it, or null (icon only): exactly two CJK characters in Chinese, one to
+ *  four Latin letters in English. Never ellipsized. */
+export function screenShortText(text:string|null|undefined,locale:PluginLocale):string|null {
+  if(typeof text!=='string')return null;
+  return locale==='zh-CN'?(/^[\u4e00-\u9fff]{2}$/.test(text)?text:null):(/^[A-Za-z]{1,4}$/.test(text)?text:null);
+}
 export const PLUGIN_ID=/^[a-z][a-z0-9-]{0,31}$/;
 const SETTING_KEY=/^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
 export class PluginRegistry {
@@ -116,11 +153,11 @@ export class PluginRegistry {
     if(plugins.length>16)throw TypeError('Too many cockpit plugins');
     for(const plugin of plugins){
       if(!PLUGIN_ID.test(plugin.id)||this.#plugins.has(plugin.id))throw TypeError('Invalid cockpit plugin id');
-      if(!/^plugin\.\w+$/.test(plugin.title)||!/^plugin\.\w+$/.test(plugin.summary)||typeof plugin.column!=='function'||typeof plugin.screen!=='function'||typeof plugin.accept!=='function'||plugin.derive!==undefined&&typeof plugin.derive!=='function'||plugin.nextDeadline!==undefined&&typeof plugin.nextDeadline!=='function')throw TypeError('Invalid cockpit plugin');
+      if(!/^plugin\.\w+$/.test(plugin.title)||plugin.screenShort!==undefined&&!/^plugin\.\w+$/.test(plugin.screenShort)||!/^plugin\.\w+$/.test(plugin.summary)||typeof plugin.column!=='function'||typeof plugin.screen!=='function'||typeof plugin.accept!=='function'||plugin.derive!==undefined&&typeof plugin.derive!=='function'||plugin.nextDeadline!==undefined&&typeof plugin.nextDeadline!=='function')throw TypeError('Invalid cockpit plugin');
       if(!PLUGIN_INKS.includes(plugin.underline)||plugin.ink!==undefined&&!PLUGIN_INKS.includes(plugin.ink))throw TypeError('Invalid cockpit plugin colour');
       const keys=new Set<string>();
       for(const s of plugin.settings){
-        if(!SETTING_KEY.test(s.key)||keys.has(s.key)||!Number.isSafeInteger(s.min)||!Number.isSafeInteger(s.max)||!Number.isSafeInteger(s.default)||s.min<1||s.min>s.default||s.default>s.max||s.max>86400)throw TypeError('Invalid cockpit plugin setting');
+        if(!SETTING_KEY.test(s.key)||keys.has(s.key)||!Number.isSafeInteger(s.min)||!Number.isSafeInteger(s.max)||!Number.isSafeInteger(s.default)||s.min<1||s.min>s.default||s.default>s.max||s.max>86400||s.choices!==undefined&&(!s.choices.length||!s.choices.includes(s.default)||s.choices.some(c=>!Number.isSafeInteger(c)||c<s.min||c>s.max)))throw TypeError('Invalid cockpit plugin setting');
         keys.add(s.key);
       }
       this.#plugins.set(plugin.id,plugin);
@@ -138,6 +175,7 @@ export const placeholderPlugin:CockpitPlugin=Object.freeze({
   summary:'plugin.placeholderSummary',
   icon:`<svg viewBox="0 0 16 16" aria-hidden="true">${PLUGIN_ICON_FRAME}<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`,
   underline:'#87939e',
+  frameworkOnly:true,
   defaultEnabled:false,
   settings:Object.freeze([Object.freeze({key:'intervalSeconds',kind:'seconds' as const,min:3,max:30,default:10})]),
   accept(data:unknown,previous:unknown){
@@ -157,4 +195,4 @@ export const placeholderPlugin:CockpitPlugin=Object.freeze({
       {label:context.words('plugin.placeholderScreenEvery').full,value:context.words('plugin.placeholderEvery',{n:context.settings.intervalSeconds}).full}]};
   },
 });
-// The bundled list (placeholder, calendar) is in plugin-builtins.ts, so this module stays free of plugin drawing code.
+// The bundled list (placeholder, calendar, resources) is in plugin-builtins.ts, so this module stays free of plugin drawing code.

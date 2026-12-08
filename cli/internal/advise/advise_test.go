@@ -352,7 +352,7 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 		"beyond a day":          {withResets(ann("r-far", "upstream-announced", 30*time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
 		"withdrawn":             {withResets(ann("r-w", "withdrawn", 6*time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
 		"announced time passed": {withResets(ann("r-past", "upstream-announced", -time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
-		// D166: extra resets issued are redeemable credits, not a window restart; never spend ahead for them.
+		// D166: banked resets issued are redeemable credits, not a window restart; never spend ahead for them.
 		"reset credit": {withResets(json.RawMessage(`{"id":"r-card","provider":"openai","eventType":"reset_credit_issued","status":"upstream-announced","publishedAt":"` +
 			now.Add(-time.Hour).Format(time.RFC3339) + `","url":"https://x.com/r","schedule":{"precision":"window","from":"` + now.Add(time.Hour).Format(time.RFC3339) +
 			`","through":"` + now.Add(6*time.Hour).Format(time.RFC3339) + `","label":"today"}}`)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
@@ -493,6 +493,25 @@ func TestDefaultFloorFollowsPublicationScale(t *testing.T) {
 		d.Lineups[0].Members[1].Ability = d.Lineups[0].Members[0].Ability - c.gap
 		if b := TaskStart(&sonnet, quota.Report{}, d, now); b.DefaultReason != c.want {
 			t.Fatalf("tie %v gap %v: default = %s, want %s", c.tie, c.gap, b.DefaultReason, c.want)
+		}
+	}
+}
+
+// A published gap of exactly 2.445 (21.960 - 19.515, which floating point gives as 2.4450000000000003) is on the
+// floor, so the best value keeps the default; 2.446 switches to the strongest.
+func TestDefaultFloorBoundaryIgnoresFloatingPointNoise(t *testing.T) {
+	for _, c := range []struct {
+		strong, best float64
+		want         string
+	}{{21.960, 19.515, "best_value"}, {21.961, 19.515, "strongest"}} {
+		d := fixtureDigest()
+		sonnet := claude("high", 30, 3*time.Hour, 300)
+		sonnet.Harness.Model = "claude-sonnet-5-5"
+		d.Lineups[0].Tie = 0.815
+		d.Lineups[0].Members[0].Ability = c.strong
+		d.Lineups[0].Members[1].Ability = c.best
+		if b := TaskStart(&sonnet, quota.Report{}, d, now); b.DefaultReason != c.want {
+			t.Fatalf("%v vs %v: default = %s, want %s", c.strong, c.best, b.DefaultReason, c.want)
 		}
 	}
 }

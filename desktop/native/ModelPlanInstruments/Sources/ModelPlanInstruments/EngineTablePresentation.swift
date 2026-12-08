@@ -81,7 +81,7 @@ public struct EngineTablePresentation: Equatable, Sendable {
         self.scope = scope; self.language = language
         self.membershipKnowledge = membershipKnowledge
         let reserves = model.columns.contains { $0?.reserve != nil }
-        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今日" : "Today"]
+        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今天" : "Today"]
             + (reserves ? [chinese ? "储备" : "Reserve"] : [])
         let all = chinese ? "全部" : "All"
         allLabel = all
@@ -112,10 +112,10 @@ public struct EngineTablePresentation: Equatable, Sendable {
                 let duration = format.duration(minutes: minutes)
                 let short: String = minutes.map { m in
                     m >= 1440 ? "\(Int(m / 1440))d" : m >= 60 ? "\(Int(m / 60))h" : "\(Int(m))m"
-                } ?? (chinese ? "未知" : "?")
-                var note = !valid ? (chinese ? "读数过期" : "No read") : remaining == nil ? (chinese ? "无数据" : "No data")
+                } ?? "—"
+                var note = !valid ? (chinese ? "读数过期" : "No reading") : remaining == nil ? (chinese ? "无数据" : "No data")
                     : remaining == 0 && column.reserve?.drawingCredits == true ? (chinese ? "扣点中" : "credits")
-                    : minutes == nil ? (chinese ? "重置未知" : "reset ?") : duration
+                    : minutes == nil ? (chinese ? "重置时间未知" : "reset time unknown") : duration
                 var noteTone: EngineNoteTone = remaining == 0 && column.reserve?.drawingCredits == true ? .critical : .normal
                 var specialBrief: String?
                 if !valid, column.evidence.freshness == .stale, let at = column.evidence.observedAt, at <= now {
@@ -126,27 +126,25 @@ public struct EngineTablePresentation: Equatable, Sendable {
                         specialBrief = "−" + shortAge
                     }
                 }
-                if valid, let event = value.publicReset {
+                // D466: a confirmed reset is never shown in a cell (a banked reset is not a window reset; a limit reset shows
+                // as the reading itself), so only an announcement takes the note here.
+                if valid, case .announced(let at)? = value.publicReset {
                     noteTone = .publicReset
-                    switch event {
-                    case .confirmedAwaitingReading:
-                        note = chinese ? "已重置 · 等读数" : "Reset · awaiting reading"
-                        specialBrief = chinese ? "已重置" : "Reset"
-                    case .announced(let at):
+                    do {
                         if let at {
                             let t = format.future(at, now: now, compact: true)
                             let relative = abs(at.timeIntervalSince(now)) < 30 ? (chinese ? "现在" : "now")
                                 : at > now ? (chinese ? t + "后" : "in " + t) : format.age(at, now: now)
-                            note = chinese ? "预告 \(relative) 重置" : "Reset \(relative) announced"
-                            specialBrief = chinese ? "预告\(relative)" : "Due \(relative)"
-                        } else { note = chinese ? "预告待定" : "Reset TBA"; specialBrief = note }
+                            note = chinese ? "已公告 \(relative) 重置" : "Reset \(relative) announced"
+                            specialBrief = chinese ? "已公告\(relative)" : "Due \(relative)"
+                        } else { note = chinese ? "时间待定" : "Reset TBA"; specialBrief = note }
                     }
                 } else if valid, remaining != nil, let runout = value.runsOutAt {
                     let m = runout.timeIntervalSince(now) / 60
-                    noteTone = .warning
-                    note = chinese ? "约\(format.duration(minutes: m))用完" : "out ~\(format.duration(minutes: m))"
-                    let shortRun = m >= 1440 ? "\(Int(m / 1440))d" : m >= 60 ? "\(Int(m / 60))h" : "\(Int(m))m"
-                    specialBrief = chinese ? "约\(shortRun)" : "~\(shortRun)"
+                    // D514: the one run-out wording and colour (`RunOutWording`); the narrow form is the time plus a one-word cue.
+                    noteTone = .critical
+                    note = RunOutWording.relative(format.duration(minutes: m), english: !chinese)
+                    specialBrief = RunOutWording.narrow(format.duration(minutes: m), english: !chinese)
                 }
                 let more = row == 2 && column.quotas.otherOverflow > 0 ? "+\(column.quotas.otherOverflow)" : ""
                 let full = [tag, note, more].filter { !$0.isEmpty }.joined(separator: " ")
@@ -160,26 +158,24 @@ public struct EngineTablePresentation: Equatable, Sendable {
                         + " · " + format.reset(valid ? cell.resetsAt : nil, now: now)
                 }
                 var facts = row == 2 ? column.quotas.other.map(quotaFact) : [quotaFact(value)]
-                if value.publicReset != nil || value.runsOutAt != nil { facts[0] += " · " + note }
+                if noteTone == .publicReset || value.runsOutAt != nil { facts[0] += " · " + note }
                 if row == 2, valid {
                     for index in column.quotas.other.indices.dropFirst() {
                         let extra = column.quotas.other[index]
-                        if let reset = extra.publicReset {
+                        if case .announced(let date)? = extra.publicReset {
                             let detail: String
-                            switch reset {
-                            case .confirmedAwaitingReading: detail = chinese ? "已重置 · 等读数" : "Reset · awaiting reading"
-                            case .announced(let date):
+                            do {
                                 if let date {
                                     let time = format.future(date, now: now, compact: true)
                                     let relative = abs(date.timeIntervalSince(now)) < 30 ? (chinese ? "现在" : "now")
                                         : date > now ? (chinese ? time + "后" : "in " + time) : format.age(date, now: now)
-                                    detail = chinese ? "预告 \(relative) 重置" : "Reset \(relative) announced"
-                                } else { detail = chinese ? "预告待定" : "Reset TBA" }
+                                    detail = chinese ? "已公告 \(relative) 重置" : "Reset \(relative) announced"
+                                } else { detail = chinese ? "时间待定" : "Reset TBA" }
                             }
                             facts[index] += " · " + detail
                         } else if extra.remaining != nil, let runout = extra.runsOutAt {
                             let time = format.duration(minutes: runout.timeIntervalSince(now) / 60)
-                            facts[index] += " · " + (chinese ? "约\(time)用完" : "out ~\(time)")
+                            facts[index] += " · " + RunOutWording.relative(time, english: !chinese)
                         }
                     }
                 }
@@ -189,7 +185,7 @@ public struct EngineTablePresentation: Equatable, Sendable {
                 return EngineQuotaDisplay(amount: amount, suffix: remaining == nil ? "" : "%", accessibilityLabel: label, notes: [full, brief, small],
                                           level: valid ? value.level : .unknown, litSegments: valid ? value.litSegments : nil,
                                           timeDots: valid ? value.timeDots : nil, noteTone: noteTone,
-                                          help: help.explanation(valid && value.publicReset != nil ? .publicReset : .quota, context: .init(fact: fact)))
+                                          help: help.explanation(valid && noteTone == .publicReset ? .publicReset : .quota, context: .init(fact: fact)))
             }
             let attributed = valid && column.todayAttribution == .verifiedSubscription
             let tokens = attributed ? column.todayTokens.map(compactTokens) : nil

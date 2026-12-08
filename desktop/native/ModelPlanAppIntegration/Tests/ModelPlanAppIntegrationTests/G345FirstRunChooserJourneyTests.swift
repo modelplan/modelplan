@@ -178,7 +178,8 @@ private actor G345Engine: EngineClient {
         await app.restoreFirstRunIfNeeded()
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
         addTeardownBlock { @MainActor in window.close() }
-        window.contentView?.layoutSubtreeIfNeeded()
+        // The consent view re-measures wrapping labels in layout() and invalidates them, so a second pass settles the heights.
+        window.contentView?.layoutSubtreeIfNeeded(); window.contentView?.layoutSubtreeIfNeeded()
         return window
     }
     private func find<T: NSView>(_ id: String, in window: NSWindow, as type: T.Type) throws -> T {
@@ -233,7 +234,7 @@ private actor G345Engine: EngineClient {
         }
         let box = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.tool.codex" } as? NSButton)
         XCTAssertEqual(box.state, .on, "a default-on tool the engine reads shows on")
-        XCTAssertTrue(try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.status.zai" } as? NSTextField).stringValue.contains("nothing is read"))
+        XCTAssertTrue(try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.status.zai" } as? NSTextField).stringValue.contains("Paste a Zhipu / Z.ai API key"), "owner 11-22: ZCode offers the pasted key")
         // G3-59: a supported tool that is not installed is listed with the reason and cannot be switched on.
         let gemini = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.tool.gemini" } as? NSButton)
         XCTAssertEqual(gemini.state, .off); XCTAssertFalse(gemini.isEnabled)
@@ -277,7 +278,7 @@ private actor G345Engine: EngineClient {
         XCTAssertFalse(keyed.contains { $0.hasPrefix("没有找到 OpenCode Go 订阅密钥") })
         // #910-2: the reader takes the key only from OPENCODE_API_KEY, so with the engine's key_missing row the
         // found subscription still says why no quota is shown (D230: the saved key is never read).
-        XCTAssertTrue(keyed.contains { $0.hasPrefix("找到了 OpenCode Go 登录") }, "\(keyed)")
+        XCTAssertTrue(keyed.contains { $0.hasPrefix("在 OpenCode 里找到了 OpenCode Go 密钥") }, "\(keyed)")
         // Other detected tools keep the plain tag.
         XCTAssertTrue(views(try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.row.codex" })).compactMap { ($0 as? NSTextField)?.stringValue }.contains("本机已检测到"))
     }
@@ -333,10 +334,10 @@ private actor G345Engine: EngineClient {
             orderedIDs: ["codex", "grok1"], hiddenIDs: ["grok1"], canSave: true, canResetOrder: true))
         func button(_ id: String) throws -> NSButton { try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == id } as? NSButton, "Missing \(id)") }
         func label(_ id: String) throws -> String { try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == id } as? NSTextField, "Missing \(id)").stringValue }
-        XCTAssertEqual(try label("subscriptions.status.codex"), "Reading works")
+        XCTAssertNil(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.status.codex" }, "b8-owner-56: a row whose parts all read fine says nothing")
         XCTAssertEqual(try label("subscriptions.plan.codex"), "Pro")
-        XCTAssertEqual(try label("subscriptions.status.grok1"), "The reading timed out; it will retry on its own", "one reason from the shared table")
-        XCTAssertEqual(try button("subscriptions.fix.grok1").title, "Retry now", "and one fix action")
+        XCTAssertEqual(try label("subscriptions.status.grok1"), "Quota: temporarily unavailable · The reading timed out; it will retry on its own", "the part, its state and one reason from the shared table")
+        XCTAssertEqual(try button("subscriptions.fix.grok1").title, "Retry quota", "and one fix action, for the broken part")
         XCTAssertNil(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.codex" }, "a working row has no fix")
         // Visibility is a display switch; order is up and down over the shared order.
         XCTAssertEqual(try button("subscriptions.visible.codex").state, .on); XCTAssertEqual(try button("subscriptions.visible.grok1").state, .off)
@@ -388,7 +389,7 @@ private actor G345Engine: EngineClient {
             subscriptions: [SettingsSubscription(id: "grok1", name: .init("Grok", "Grok"), vendor: "grok", source: .unavailable, causeCode: "timeout")],
             orderedIDs: ["grok1"], hiddenIDs: [], canSave: true))
         let retry = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.grok1" } as? NSButton, "Retry is offered")
-        XCTAssertEqual(retry.title, "Retry now"); XCTAssertTrue(retry.isEnabled)
+        XCTAssertEqual(retry.title, "Retry quota"); XCTAssertTrue(retry.isEnabled)
         let before = await engine.refreshCount()
         press(retry)
         var after = before
@@ -405,7 +406,8 @@ private actor G345Engine: EngineClient {
             subscriptions: [SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .unavailable, causeCode: "not_found")],
             orderedIDs: ["codex"], hiddenIDs: [], canSave: true))
         let status = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.status.codex" } as? NSTextField)
-        XCTAssertEqual(status.stringValue, "Can't find the Codex command")
+        // b8-owner-56 (#1462): an added subscription names the part, its state and the shared table's cause.
+        XCTAssertEqual(status.stringValue, "Quota: can't read · Can't find the Codex command")
         let fix = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.codex" } as? NSButton)
         XCTAssertEqual(fix.title, "Open install page"); XCTAssertTrue(fix.isEnabled, "the link is live, not a disabled button")
     }
@@ -428,7 +430,7 @@ private actor G345Engine: EngineClient {
         XCTAssertTrue(try text("scope.firstRun.reads.claude", in: window).contains("Keychain"), "Claude Code says macOS may ask for the Keychain")
         XCTAssertEqual(try text("scope.firstRun.reads.codex", in: window), FirstRunCopy.detected.english)
         XCTAssertEqual(try text("scope.firstRun.status.claude", in: window), "Not signed in to Claude Code. ModelPlan reads it after you sign in.", "G3-38: signed-out Claude Code says so, in the one shared sentence")
-        XCTAssertTrue(try text("scope.firstRun.status.zai", in: window).contains("nothing is read"), "D52: ZCode with an account login is listed, not read")
+        XCTAssertTrue(try text("scope.firstRun.status.zai", in: window).contains("Paste a Zhipu / Z.ai API key"), "D52: listed, not read; owner 11-22: the pasted key is offered")
         let byTool = Dictionary(uniqueKeysWithValues: boxes.map { ($0.accessibilityIdentifier().replacingOccurrences(of: "scope.firstRun.tool.", with: ""), $0) })
         XCTAssertEqual(byTool["codex"]?.state, .on); XCTAssertEqual(byTool["cursor"]?.state, .on)
         XCTAssertEqual(byTool["claude"]?.state, .off); XCTAssertEqual(byTool["zai"]?.state, .off)

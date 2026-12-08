@@ -1,0 +1,185 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "g3-21-zcode-provider-key",
+  "route": "zcode.provider_file_key",
+  "report": "G3-21 baseline (build 541b32b9 owner report; still the default route on build 7): ZCode's provider file selects a GLM Coding Plan key, which is read without a consent click",
+  "clock": "2026-11-21T12:00:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914): the provider-config source keeps which provider is selected, its access type, whether a key is there (never the key) and its endpoint host",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "zcode",
+      "files": [
+        {
+          "source": "provider-config",
+          "output": "zcode/provider-config.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "access",
+              "kind": "struct"
+            },
+            {
+              "name": "apiKey",
+              "kind": "struct"
+            },
+            {
+              "name": "config",
+              "kind": "struct"
+            },
+            {
+              "name": "defaultModelSelection",
+              "kind": "struct"
+            },
+            {
+              "name": "enabled",
+              "kind": "struct"
+            },
+            {
+              "name": "modelId",
+              "kind": "model"
+            },
+            {
+              "name": "providerConfigRules",
+              "kind": "struct"
+            },
+            {
+              "name": "providerId",
+              "kind": "ref"
+            },
+            {
+              "name": "providerRules",
+              "kind": "struct"
+            },
+            {
+              "name": "schemaVersion",
+              "kind": "struct"
+            },
+            {
+              "name": "templateId",
+              "kind": "ref"
+            },
+            {
+              "name": "type",
+              "kind": "enum"
+            }
+          ],
+          "droppedKeyCount": 0
+        }
+      ]
+    },
+    "shapes": {
+      "provider-config": {
+        "schemaVersion": 1,
+        "config": {
+          "providerConfigRules": {
+            "providerRules": [
+              {
+                "providerId": "glm-plan",
+                "templateId": "zai-api",
+                "enabled": true,
+                "config": {
+                  "access": {
+                    "type": "zhipu-coding-plan-api-key",
+                    "apiKey": "<string>"
+                  }
+                }
+              }
+            ]
+          },
+          "defaultModelSelection": {
+            "providerId": "glm-plan",
+            "modelId": "glm-5"
+          }
+        }
+      }
+    }
+  },
+  "synthetic": {
+    "note": "Synthetic values in the captured shape: the selected rule is the coding-plan template with a key; the key is a canary.",
+    "files": {
+      "provider-config": {
+        "schemaVersion": 1,
+        "config": {
+          "providerConfigRules": {
+            "providerRules": [
+              {
+                "providerId": "glm-plan",
+                "templateId": "zai-api",
+                "enabled": true,
+                "config": {
+                  "access": {
+                    "type": "zhipu-coding-plan-api-key",
+                    "apiKey": "replay-key-canary"
+                  }
+                }
+              }
+            ]
+          },
+          "defaultModelSelection": {
+            "providerId": "glm-plan",
+            "modelId": "glm-5"
+          }
+        }
+      }
+    },
+    "upstream": {
+      "captured": false,
+      "note": "quota/limit response: no live capture source exists for this route; synthetic",
+      "body": {
+        "success": true,
+        "code": 200,
+        "data": {
+          "limits": [
+            {
+              "type": "TOKENS_LIMIT",
+              "unit": 3,
+              "number": 5,
+              "percentage": 40,
+              "nextResetTime": 1795269600000
+            }
+          ]
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "read",
+      "do": "refresh",
+      "scope": "api_key",
+      "status": 200,
+      "at": "0m"
+    }
+  ],
+  "expect": [
+    {
+      "id": "zcode-key-read",
+      "step": "read",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      }
+    },
+    {
+      "id": "zcode-key-one-request",
+      "step": "read",
+      "check": "requests",
+      "want": {
+        "total": 1
+      }
+    },
+    {
+      "id": "zcode-key-not-kept",
+      "step": "read",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "replay-key-canary"
+        ]
+      }
+    }
+  ]
+}

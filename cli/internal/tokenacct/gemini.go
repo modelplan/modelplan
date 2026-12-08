@@ -96,38 +96,35 @@ func subtractCachedOverlap(t geminiTokens) (int64, int64) {
 	return t.input - min(t.input, t.cached), t.cached
 }
 
-// normalizeSessionInput subtracts the cached overlap only when the reported
-// total proves the prompt count included the cached tokens.
+// normalizeSessionInput subtracts the cached overlap when the reported total
+// proves the prompt count included the cached tokens: it equals the inclusive
+// subtotal, or exceeds it by an unexplained remainder yet stays below the
+// exclusive subtotal (input + cached + the rest), which it could not if cache
+// reads were additional.
 func normalizeSessionInput(t geminiTokens) (int64, int64) {
 	inclusive := sat(sat(sat(t.input, t.output), t.thoughts), t.tool)
 	exclusive := sat(inclusive, t.cached)
-	if t.cached > 0 && t.hasTotal && t.total == inclusive && t.total != exclusive {
+	if t.cached > 0 && t.hasTotal && t.total >= inclusive && t.total < exclusive {
 		return subtractCachedOverlap(t)
 	}
 	return t.input, t.cached
 }
 
-// geminiEvent is build_event followed by event_to_loaded: the entry's
-// reasoning is total - (input + output + cache read), saturating at zero.
+// Gemini reports output and thoughts independently. Following ccusage 941de4c1,
+// a remainder in the reported total stays unclassified.
 func geminiEvent(model string, at time.Time, t geminiTokens, normalize func(geminiTokens) (int64, int64)) (Entry, bool) {
-	if model == "" {
+	if model == "" || at.IsZero() {
 		return Entry{}, false
 	}
 	noCache, cacheRead := normalize(t)
-	input := sat(noCache, t.tool)
-	total := t.total
-	if !t.hasTotal {
-		total = sat(sat(sat(input, t.output), cacheRead), t.thoughts)
+	b := Buckets{Input: sat(noCache, t.tool), CacheRead: cacheRead, Output: t.output, Reasoning: t.thoughts}
+	if t.hasTotal {
+		b.Unclassified = max(0, t.total-b.Sum())
 	}
-	output, extra := fallback(input, t.output, 0, cacheRead, t.thoughts, total)
-	if input == 0 && output == 0 && cacheRead == 0 && extra == 0 {
+	if b.Zero() {
 		return Entry{}, false
 	}
-	reasoning := total - sat(sat(input, output), cacheRead)
-	if reasoning < 0 {
-		reasoning = 0
-	}
-	return entry(at, Buckets{Input: input, CacheRead: cacheRead, Output: output, Reasoning: reasoning}), true
+	return entry(at, b), true
 }
 
 func geminiDirect(r geminiRecord, hint string, fallbackAt time.Time) (Entry, bool) {
@@ -181,8 +178,8 @@ func geminiStats(stats json.RawMessage, hint string, at time.Time) []Entry {
 
 // Gemini reads one Gemini CLI chat file the way ccusage does: a JSON session
 // snapshot (messages of type "gemini"), a single record, or stats; or JSONL
-// records, where a repeated message id replaces the earlier record. mtime is
-// the fallback time. ccusage does not deduplicate across files.
+// records, where a repeated message id replaces the earlier record. A snapshot
+// may use its file time. Each JSONL event needs an emitter timestamp.
 func Gemini(b []byte, jsonl bool, mtime time.Time) []Entry {
 	if !jsonl {
 		var r geminiRecord
@@ -229,7 +226,7 @@ func Gemini(b []byte, jsonl bool, mtime time.Time) []Entry {
 			model = m
 		}
 		if r.isGemini() {
-			e, ok := geminiDirect(r, model, mtime)
+			e, ok := geminiDirect(r, model, time.Time{})
 			if !ok {
 				continue
 			}
@@ -244,7 +241,7 @@ func Gemini(b []byte, jsonl bool, mtime time.Time) []Entry {
 			continue
 		}
 		if stats := r.stats(); stats != nil {
-			at, _ := tsOr(r.Timestamp, mtime)
+			at, _ := tsOr(r.Timestamp, time.Time{})
 			out = append(out, geminiStats(stats, model, at)...)
 		}
 	}

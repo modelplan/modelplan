@@ -41,7 +41,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         let targets = model.added.map { $0.fix?.target }
         XCTAssertEqual(targets, [.allowKeychain, .installTool, .addKey, .installTool, .addKey])
         XCTAssertEqual(model.added[1].fix?.action.english, "Open install page", "a hint and the install page, not a path chooser")
-        XCTAssertEqual(model.added[1].status.chinese, "找不到 Codex 命令")
+        XCTAssertEqual(model.added[1].status.chinese, "读不到 · 需要安装 Codex CLI", "master spec §3.4: the card's rung")
         XCTAssertEqual(model.added[3].fix?.action.english, "Install kiro-cli")
         XCTAssertTrue(model.added.allSatisfy(\.needsAttention))
         // Without the key area the GLM row falls back to opening ZCode.
@@ -64,7 +64,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     func testWP16RowReasonEqualsCardReasonForEveryCause() throws {
         let codes = ["not_found", "runtime_missing", "timeout", "rpc_error", "closed", "not_signed_in", "login_expired",
                      "keychain_unset", "keychain_denied", "key_missing", "region_refused", "no_plan", "usage_not_reported", "consent_required"]
-        for tool in ["claude", "codex", "zai", "opencodego", "kiro"] {
+        for tool in ["claude", "codex", "zai", "opencodego", "kiro", "antigravity"] {
             for keys in [false, true] {
                 for code in codes {
                     let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, tool: tool, toolName: tool.capitalized), code)
@@ -88,6 +88,22 @@ final class SubscriptionRowModelTests: XCTestCase {
         let p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(p.redBelow, 25); XCTAssertEqual(p.effectiveRedBelow, 25)
         XCTAssertFalse(p.showAllModels); XCTAssertEqual(p.cockpitSize, .automatic)
+    }
+
+    /// b8-owner-25: "Show all models" is a cockpit model filter only. On then off leaves the subscriptions (order, hidden set,
+    /// per-subscription settings) exactly as they were; nothing writes an enabled flag for a detected tool.
+    func testShowAllModelsRoundTripLeavesSubscriptionsUnchanged() throws {
+        var p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
+        p.subscriptions = .init(order: ["a", "b"], hiddenIDs: ["b"])
+        p.subscriptionSettings["a"] = .init()
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let before = try encoder.encode(p)
+        try SettingsB20Edit.showAllModels(true).apply(to: &p)
+        XCTAssertTrue(p.showAllModels)
+        XCTAssertEqual(p.subscriptions.order, ["a", "b"]); XCTAssertEqual(p.subscriptions.hiddenIDs, ["b"])
+        XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
+        try SettingsB20Edit.showAllModels(false).apply(to: &p)
+        XCTAssertEqual(try encoder.encode(p), before, "the whole document is unchanged after on then off")
     }
 
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
@@ -137,12 +153,36 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertNil(calm.added[0].fix)
     }
 
+    /// b7-owner-11g: ZCode's saved-login scope is off by default; the engine reports consent_required and has no row.
+    /// The row says so and needs attention instead of "Reading..." forever.
+    func testConsentRequiredWithNoEngineRowShowsThePermissionReason() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_required")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "consent_required", tool: "zai", toolName: "Zai"))
+        XCTAssertEqual(row.status, entry.reason)
+        XCTAssertEqual(row.status.english, "ZCode sign-in found; reading it needs your permission")
+        XCTAssertEqual(row.fix?.action, entry.action)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: the button grants the sign-in, it does not just open Settings")
+        XCTAssertTrue(row.needsAttention)
+    }
+
+    func testConsentDeniedWithNoEngineRowIsNotShownAsReading() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_denied")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        XCTAssertNotEqual(row.status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertTrue(row.needsAttention)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: allowing it again is one click")
+    }
+
     func testDetectedNotAddedAndNotInstalledSections() {
         let tools = [tool("claude"), tool("codex"), tool("cursor"), tool("grok", block: .notSignedIn, readable: false), tool("gemini", detected: false)]
         let model = build([sub("claude", vendor: "claude")], order: ["claude"], tools: tools, reading: ["codex"])
         XCTAssertEqual(model.detected.map(\.id), ["cursor", "grok"], "a tool already added or already read is not offered again")
         XCTAssertEqual(model.added.map(\.id), ["claude", "codex"], "a tool that reads by default but has no row yet is listed as added")
         XCTAssertEqual(model.added[1].status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertFalse(model.added[1].visible, "b8-owner-25: a reading tool with no subscription yet is never auto-ticked")
         XCTAssertTrue(model.added[1].isPending); XCTAssertFalse(model.added[1].canMoveUp); XCTAssertFalse(model.added[1].canMoveDown)
         XCTAssertEqual(model.detected.map(\.canAdd), [true, false], "a signed-out tool cannot be added yet")
         XCTAssertEqual(model.detected[1].fix?.target, .openTool)
@@ -179,12 +219,33 @@ final class SubscriptionRowModelTests: XCTestCase {
     /// Found-by post-merge sampling 2026-11-19 S1: Kiro's runtime_missing is a missing kiro-cli, never Node.js (row and card).
     func testKiroRuntimeMissingNamesKiroCliNotNodeJS() {
         let row = ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "kiro", toolName: "Kiro")
-        XCTAssertEqual(row?.reason.english, "kiro-cli was not found")
-        XCTAssertEqual(row?.action.english, "Install kiro-cli")
+        XCTAssertEqual(row?.reason.english, "kiro-cli was not found or could not start")
         let card = ReaderCauseTable.entry(code: "runtime_missing", tool: "kiro", toolName: "Kiro")
-        XCTAssertEqual(card?.reason.english, "kiro-cli was not found")
+        XCTAssertEqual(card?.reason.english, "kiro-cli was not found or could not start")
         XCTAssertFalse(card?.action.english.contains("Node") ?? true)
+        // S10 (#1081): a missing command keeps install guidance; a configured override that cannot start (the same
+        // runtime_missing cause) also points at the configured path.
+        for guidance in [row?.action.english, card?.action.english] {
+            XCTAssertTrue(guidance?.contains("Install kiro-cli") ?? false)
+            XCTAssertTrue(guidance?.contains("path you configured") ?? false)
+        }
+        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "not_found", tool: "kiro", toolName: "Kiro")?.action.english, "Install kiro-cli")
         // Other tools keep the Node.js cause.
+        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex")?.reason.english, "Node.js is required")
+    }
+
+    /// G3 owner report 2026-11-26: Antigravity reads the running app's language server, never Node.js, so its
+    /// runtime_missing says the app is not open, and the row's button opens Antigravity (row and card).
+    func testAntigravityRuntimeMissingSaysTheAppIsNotRunningNotNodeJS() {
+        let row = ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
+        let card = ReaderCauseTable.entry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
+        XCTAssertEqual(row?.reason, SettingsText("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"))
+        XCTAssertEqual(card?.reason, row?.reason)
+        XCTAssertEqual(row?.target, .openTool)
+        XCTAssertEqual(card?.action, SettingsText("Open or restart Antigravity, then refresh", "打开或重启 Antigravity 后刷新"))
+        for text in [row?.reason, row?.action, card?.reason, card?.action].compactMap({ $0 }) {
+            XCTAssertFalse(text.english.contains("Node") || text.chinese.contains("Node") || text.chinese.contains("运行环境"))
+        }
         XCTAssertEqual(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex")?.reason.english, "Node.js is required")
     }
 

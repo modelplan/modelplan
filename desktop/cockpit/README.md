@@ -22,6 +22,12 @@ PLAYWRIGHT_BROWSERS_PATH=/path/to/ms-playwright npm run test:webkit --prefix des
 
 Builds are in `desktop/cockpit/.tmp/{community,official}/`, with a SHA-256 file
 inventory, edition, MIT notice and (for official) reserved-visual/OFL notices.
+
+The click walk runs its short version in the WebKit suite. Set `COCKPIT_WALK_LONG=1`
+for 200 seeded steps per fixture and the complete reachable top-level control-pair walk.
+To replay a failure, set `COCKPIT_WALK_REPLAY` to its JSON file under
+`desktop/tests/cockpit/.tmp/walk/` and run `click-walk.spec.mjs` with the cockpit
+Playwright config. That directory also holds state and failure screenshots; it is not committed.
 The default community build never reads reserved artwork. The explicit official
 build uses the already-public c01 canopy and local OFL fonts. The public A5
 pack remains available in the official runtime directory. It loads no remote content. No third-party UI/animation
@@ -45,6 +51,22 @@ allow-list. The web library's source metadata check is not proof of WK frameInfo
 Native navigation/new-window delegates must refuse remote navigation and files
 outside the verified local bundle. CSP additionally forbids connections, frames,
 objects, workers, base changes and form submission.
+
+D466 news clock (#1289): a host that keeps the shared news clock (`DockNewsClock`)
+sends `{type:'news', items:[{id, status, untilUnixMs}]}` (at most 64; `untilUnixMs`
+null = no longer news) whenever an answer changes. Its answers then decide every cockpit
+surface for those announcements, and the page posts `{action:'newsLook', events:[{id,
+status}]}` the first time the open cockpit draws one, for `recordNewsLook`. Without the
+message the page applies the same rule in its own memory.
+
+D474 decision 3 (#1289): a subscription gets a column only after its first good reading on
+this Mac. A host that keeps that memory (`seen-subscriptions.json`; cleared on Forget and a
+privacy clear) sends `{type:'seen', ids:[...]}`: at most 64 member keys (a verified
+subscription ref or a session fallback key, never `all`, no repeats; `[]` is valid). With it,
+a member has a column when its key is in the set or its reading is good now (current or
+retained); a never-read member lives in Settings and the alert list's grey line only. Without
+the message (older app, tests) every member shows. Both sides are held to
+`desktop/tests/shared/seen-subscriptions.json`.
 
 ```ts
 import { CockpitBridge, type BridgeSource, type HostMessage } from './src/bridge.js';
@@ -89,9 +111,9 @@ UTF-16 units. These bridge limits do not change the Go transport's 8 MiB cap.
 
 | Type | Additional fields and effect |
 | --- | --- |
-| `load` | Version 2; exact `appearance: {theme, locale, reduceMotion, reduceTransparency}` and `shell: {profile, attached, forcedClosed, tier, scope}`. Optional top-level `redBelow` is 10, 15, 20, 25, 30 or 40; absent or invalid values use 25 with a fixed warning. Once per page; clears first and applies both before `ready`. |
-| `appearance` | Flat `theme`, `locale`, `reduceMotion`, `reduceTransparency` and optional top-level `redBelow`, applied without clearing data. Both day and night are supported by the web renderer. |
-| `shell` | `profile` is `open` or `closed`, `attached` and `forcedClosed` are booleans, `tier` is `tall` or `compact`, and `scope` is `all` or a member key. Native chooses tier; forced closure disables user shutter actions. |
+| `load` | Version 2; exact `appearance: {theme, locale, reduceMotion, reduceTransparency}` and `shell: {profile, attached, forcedClosed, tier, scope}`. Optional top-level `redBelow` and `yellowBelow` use the D539 percentage choices and default to 25 and 50. The warning threshold is always above the critical threshold. Once per page; clears first and applies both before `ready`. |
+| `appearance` | Flat `theme`, `locale`, `reduceMotion`, `reduceTransparency` and optional top-level `redBelow` and `yellowBelow`, applied without clearing data. Both day and night are supported by the web renderer. |
+| `shell` | `profile` is `open` or `closed`, `attached` and `forcedClosed` are booleans, `tier` is always `tall` (D444: one layout; `compact` is refused), and `scope` is `all` or a member key. Native scales the one layout to fit and forces the shutter closed below the 0.5 floor; forced closure disables user shutter actions. |
 | `tick` | `nowUnixMs` is a bounded canonical decimal timestamp; `reason` is `deadline`, `show`, `wake`, `unlock` or `clockChange`. Only a visible page with a current display accepts it. |
 | `display` | `data: WireCockpitData`. Context must match exactly; no context is adopted from data. Render is synchronous; the current displayed data supports deadline refresh and is removed on clear or unload. |
 | `visibility` | `visible`, `occluded`, `key`: booleans. Defaults are inactive. Active requires DOM readiness, visible, unoccluded, key and `!document.hidden`. |
@@ -115,7 +137,7 @@ consent mutation or plugin-install message exists in this protocol.
 
 Plugins are bundled modules in `src/plugin-registry.ts`: id, string-table keys for the title (long and short) and the
 one-sentence Settings summary, a trusted white line-art icon at the vendor-mark size, the dashed underline colour and
-bar ink (only `#87939e`, `#e9edf0` or `#b9c7d6`), settings specs, and three pure functions: `accept` folds a host reading
+bar ink (only `#87939e`, `#e9edf0`, `#b9c7d6` or the resource orchid `#da66c2`), settings specs, and three pure functions: `accept` folds a host reading
 into the plugin's state (kept across repaints), `column` describes up to three cells in the subscription columns'
 Other-cell grammar (small tag · large number · side value · continuous bar with a thin trend line) plus a bottom line,
 and `screen` gives the lines of its big screen. Custom draw (D323): when cells cannot express a plugin (a day strip, a
@@ -139,8 +161,18 @@ page. The page has no timers; the host samples. Messages, all with the common he
   the saved choices (Settings, `CockpitPluginPreferences.swift`). Sending it also tells the page the host accepts the
   two actions below; without it the page posts neither and keeps page edits to itself.
 - host → page `{"type":"pluginData","id":…,"data":…}`: a reading for a running plugin; refused otherwise.
-- page → host action `pluginsEdit` with `plugins` (same shape): an edit made with a key's right-click Remove or the "+" menu.
+- host → page `{"type":"pluginScreen","id":…}`: open that enabled plugin's big screen (a native action such as the
+  widget card's); an open one stays open. Refused before `plugins` or for a plugin that is off.
+- page → host action `pluginClose` with `id`: right-click Remove on a key. The host asks for confirmation (the widget's NSAlert) and turns the plugin off; the page keeps it until the host sends the new state.
+- page → host action `pluginsEdit` with `plugins` (same shape): an edit made with the "+" menu.
 - page → host action `pluginsRunning` with `ids`: the plugins now running, sent on every change; sample exactly these.
+
+Native host (macrevc-844-1): `CockpitPluginWire.canonical` applies `parsePluginState`'s rules in both directions;
+`plugins` is the one nested reply value (at most 4 levels, 64 unique keys per object, 32 items per array, 64 KiB).
+The window sends `plugins` on ready, after every clear and on change (never a state the page confirmed twice; a failed or lost call is sent again, and a change made while another state is in flight is sent once that one is answered); a `pluginScreen` request waits until the page confirmed a plugin state;
+`pluginsRunning` is accepted without focus, `pluginsEdit` and `pluginClose` only from the active page. The running set drops to `[]`
+when the page goes or is cleared. `CockpitPluginBridge` (ModelPlanAppIntegration) keeps the durable copy in
+`cockpit-plugins.json` and drives `CockpitPluginSampler`, which reads registered plugins at their interval.
 
 Defaults: a default-on plugin (D121) is on only once the host has sent `plugins`; a page whose host never did draws the
 v1 table.
@@ -157,11 +189,25 @@ Framework additions for the calendar (v1.1, all generic):
 
 Calendar (`src/calendar-plugin.ts`, `src/calendar-data.ts`, `src/calendar-time.ts`; CKP-PLG-06/07; D323): default on, no
 settings. The day strip (column) and the 7-day week grid (its big screen, opened from the key) are custom draws; the
-bottom line shows the time now, and a failed draw falls back to next reset / next peak / reset cards cells and plain
+bottom line shows the time now, and a failed draw falls back to next reset / next peak / banked resets cells and plain
 lines. Its accept refuses data over 16 KiB as JSON, then runs the strict parser. Its data (`version`, optional `peakRules` `yes`/`no`/`unknown` (missing is unknown), `subs` ≤16, `peaks` ≤64, `resets` ≤64, `spans` ≤16, epoch-ms times, ≤16 KiB) is shaped
 from `display`: published peak windows (`details.peaks`, cockpitPeaksV1), the user's own 5 h (`session`) and weekly
-window resets, reset cards (verified subscriptions only) and announced/confirmed reset events, for the user's own rows
+window resets, banked resets (verified subscriptions only) and announced/confirmed reset events, for the user's own rows
 only. A reset-card list the producer marks partial or truncated has no exact count and no expiry beyond the one it states; "No rules" is shown only when the peak feed is present and the user has no declared plan. The privacy barrier (clear) drops the plugin readings and the host takeover. All times are local; day boundaries are local midnights (DST days have 23/25 hours).
+
+A plugin marked `hostSampled` (the resource plugin) is laid out only after the host has sent its plugin state, so a
+host that cannot sample never shows an empty column.
+
+### Resource plugin (D324, D327)
+
+`src/resource-plugin.ts`: CPU · Memory · Disk cells, the bottom line is memory pressure, orchid `#da66c2` for the key's
+dashed underline, bars and trend lines; only the numbers turn amber or red (CPU ≥ 70 % / ≥ 90 %, memory by macOS
+memory pressure, disk ≥ 90 %). Default on; setting `intervalSeconds` 2 / 5 / 10 (default 5). The host
+(`native/ModelPlanResources`, `ResourceSampler`) samples with system calls only and pushes
+`{"samples":[{"t","cpuUser","cpuSystem","load","memTotal","memApp","memWired","memCompressed","memCached","memFree","swapUsed","pressure","diskTotal","diskFree"}]}`
+(percentages 0–100, bytes, `t` in Unix ms, `pressure` normal / warn / critical): the whole ten-minute window when the
+column starts running (at most 360 samples), then only newer samples. The page keeps the same ten minutes in memory.
+The big screen is drawn as lines until the D323 draw hook lands; then its charts move to `draw(ctx)`.
 
 ## Animation budget and evidence
 
@@ -183,7 +229,7 @@ visible-again, cleared and unloaded states. `document.hidden` is controlled in
 headless tests, not presented as real OS window occlusion. The WebKit report
 attaches per-state counts; visual comparisons also enforce finite iteration counts.
 
-Visual comparisons cover full 636×890 and compact 636×640, both themes and both
+Visual comparisons cover the full 636×890 layout (the only one since D444), both themes and both
 languages, using synthetic Go captures. Ubuntu 24.04 arm64/WebKit 2203 is the
 pinned baseline profile. Reference images stay under the reserved visual license;
 regeneration requires review. They are implementation references, **not**
@@ -214,7 +260,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | --- | --- | --- |
 | OpenAI / Codex | `#6aa8ff` | `#1352a1` |
 | Anthropic / Claude | `#ff9a6a` | `#a0440a` |
-| Zhipu / Z.ai / GLM | `#8f7dff` | `#4422a0` |
+| Zhipu / Z.ai / GLM | `#0096ae` | `#003f4b` |
 | Copilot | `#c08cff` | `#6c35a1` |
 | Kimi | `#ff8fcf` | `#a03878` |
 | OpenCode | `#b5d65a` | `#647c04` |
@@ -224,7 +270,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | MiniMax | `#f16f7e` | `#900d30` |
 | Meta | `#a6dcff` | `#5084a4` |
 | Alibaba | `#4ab89a` | `#025e4b` |
-| DeepSeek | `#00aad6` | `#0e5166` |
+| DeepSeek | `#576fff` | `#1d0899` |
 | Xiaomi | `#e89700` | `#794e08` |
 
 Alts are the same hue, lightness lowered by 0.28 in OKLab (`deriveAlt`), so they separate from the main colours. Antigravity `#68d7a1`, Kiro `#f8d376`

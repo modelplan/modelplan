@@ -98,7 +98,7 @@ func TestHourlyMidnightDSTAndCap(t *testing.T) {
 		l.addHourly("codex", request{cfg: cfg, end: at.Add(time.Minute), out: 1}, at)
 	}
 	l.pruneHourly(now)
-	if len(l.Hourly) != 48 {
+	if len(l.Hourly) != 49 { // both local days in full: the repeated DST hour makes 25 + 24
 		t.Fatalf("%d", len(l.Hourly))
 	}
 	seen := map[string]bool{}
@@ -171,8 +171,14 @@ func TestConcurrentLiveSessionsAndShortRate(t *testing.T) {
 		}
 	}
 	v.Now = now.Add(LiveWithin)
+	for _, s := range v.LiveSessions() {
+		if s.Status != "idle" || s.InProgress {
+			t.Fatal("past the live window a session is idle", s)
+		}
+	}
+	v.Now = now.Add(LiveIdleKeep)
 	if len(v.LiveSessions()) != 0 {
-		t.Fatal("stale sessions retained")
+		t.Fatal("sessions past the idle horizon retained")
 	}
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	empty := t.TempDir()
@@ -211,8 +217,8 @@ func TestDatabaseTokenKindsAndLiveUnknownRate(t *testing.T) {
 	if len(v.Ledger.Rows) != 1 {
 		t.Fatal(v.Ledger)
 	}
-	k := v.Ledger.Rows[0].TokenKinds
-	if k.InputTokens == nil || *k.InputTokens != 100 || *k.CacheReadTokens != 30 || *k.CacheWriteTokens != 10 {
+	k := v.Ledger.Rows[0].TokenKinds // ZCode's input_tokens (100) includes the cache: 100 - 30 - 10 uncached
+	if k.InputTokens == nil || *k.InputTokens != 60 || *k.CacheReadTokens != 30 || *k.CacheWriteTokens != 10 {
 		t.Fatal(k)
 	}
 	live := v.LiveSessions()

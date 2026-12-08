@@ -37,9 +37,17 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
     /// True when the status line is a problem to fix rather than a plain fact.
     public let needsAttention: Bool
     /// The one fix action, from the shared ReaderCauseTable.
-    public let fix: RowFixEntry?
+    public var fix: RowFixEntry?
     /// Detected rows only: the tool can be added now (readable, with at least one standard path).
     public let canAdd: Bool
+    /// b8-owner-56: the row's three reading parts (quota / usage history / sessions) and, for a tool with a problem, the one
+    /// second line with its one button. Added subscriptions only; nil on every other row.
+    public var capability: CapabilityStatus? = nil
+    /// The row with the button its capability line names, which is what the host's fix handlers should see.
+    public var withCapabilityFix: SubscriptionRow {
+        guard let capability, capability.hasProblem else { return self }
+        var copy = self; copy.fix = capability.fix; return copy
+    }
     /// A row for a tool that is reading but has no subscription yet: no visibility switch or order controls.
     public var isPending: Bool { section == .added && position == nil }
     public var canMoveUp: Bool { section == .added && (position.map { $0 > 0 } ?? false) }
@@ -85,6 +93,11 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         return code
     }
 
+    /// The consent codes a reading-by-default tool with no engine row must show instead of "Reading…".
+    static func consentCode(_ code: String?) -> String? {
+        code == "consent_required" || code == "consent_denied" ? code : nil
+    }
+
     /// D87 slice 8: one prerequisite line per tool on the first-run list, from the same table as the rows.
     /// What it says: a problem to fix first (not signed in, command missing, ...), else that a Keychain
     /// prompt will appear, else that nothing more is needed.
@@ -95,6 +108,10 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             case .notSignedIn:
                 return (SettingsText("Not signed in to \(name). Sign in first.", "尚未登录 \(name)，请先登录。"), true)
             case .unsupportedLogin:
+                // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); "no readable sign-in", never "unsupported".
+                if tool.tool == "zai" {
+                    return (SettingsText("No readable GLM sign-in found in ZCode.", "没有在 ZCode 里找到可读取的 GLM 登录。"), true)
+                }
                 return (SettingsText("This sign-in type cannot be read yet.", "这种登录方式暂不支持读取。"), true)
             }
         }
@@ -106,17 +123,20 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             return (entry.reason, true)
         }
         if tool.promptsKeychain {
-            return (SettingsText("A Keychain prompt will appear once; choose Always Allow.", "会弹出一次钥匙串授权，请选“始终允许”。"), false)
+            return (keychainPromptLine, false)
         }
         return (SettingsText("Ready: nothing else is needed.", "已就绪，无需其他操作。"), false)
     }
+
+    public static let keychainPromptLine = SettingsText("A Keychain prompt will appear once; choose Always Allow.", "会弹出一次钥匙串授权，请选“始终允许”。")
 
     /// Merge the engine's consent facts, row status, cause code and visibility into one row per subscription.
     /// - subscriptions/orderedIDs: the shared order (hidden ones keep their place);
     /// - tools: `ScopeConsentController.settingsTools` (detected tools, then supported absent ones).
     public static func build(subscriptions: [SettingsSubscription], orderedIDs: [String], hiddenIDs: Set<String>,
                              tools: [FirstRunTool], facts: [String: ToolRowFacts], isReading: (String) -> Bool,
-                             keyEntryAvailable: Bool = false, name: (String) -> SettingsText) -> SubscriptionRowModel {
+                             keyEntryAvailable: Bool = false, capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] = [:],
+                             name: (String) -> SettingsText) -> SubscriptionRowModel {
         let byID = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = orderedIDs.filter { byID[$0] != nil }
         let addedTools = Set(ordered.compactMap { byID[$0]?.tool.lowercased() })
@@ -140,8 +160,11 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             if let fix, stale {
                 status = .init("The last reading is old · cause: \(fix.reason.english)",
                                "上次读数已过期 · 原因：\(fix.reason.chinese)")
-            } else if let fix { status = fix.reason }
-            else {
+            } else if let fix {
+                // Master spec §3.4 (D474): the same rung of the one reading ladder as the widget card ("读不到 · 需要登录");
+                // the fix button beside it is the one step. A cause without a rung keeps the shared table's sentence.
+                status = code.flatMap { ReadingLadder.entry(code: $0, tool: tool, toolName: displayName.value(english))?.title } ?? fix.reason
+            } else {
                 switch sub.source {
                 case .fresh: status = SettingsText("Reading works", "读取正常")
                 case .stale: status = SettingsText("The last reading is old", "上次读数已过期")
@@ -150,10 +173,15 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 case .unavailable: status = SettingsText("Waiting for the first reading", "等待首次读取")
                 }
             }
+            let capability = SubscriptionCapabilities.status(
+                tool: tool, toolName: displayName, scopes: tools.first { $0.tool.lowercased() == tool }?.scopes ?? [],
+                consent: toolFacts?.consent, quotaCode: code ?? (!stale && sub.source == .denied ? "consent_denied" : nil), quotaStale: stale,
+                quotaWaiting: code == nil && !stale && sub.source == .unavailable, quotaOff: sub.source == .readerDisabled, existingFix: fix, extra: capabilityFacts[tool] ?? [:])
             return SubscriptionRow(id: id, tool: tool, name: displayName, plan: sub.plan, section: .added,
                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: code,
                                    visible: !hiddenIDs.contains(id), position: index, addedCount: ordered.count,
-                                   status: status, needsAttention: fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false)
+                                   status: status, needsAttention: fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false,
+                                   capability: capability)
         }
 
         var detected: [SubscriptionRow] = [], absent: [SubscriptionRow] = [], pending: [SubscriptionRow] = []
@@ -162,12 +190,16 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let displayName = name(tool.tool)
             if tool.detected {
                 if tool.canRead && isReading(tool.tool) {
+                    // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: the switch reads off
+                    // (it used to read on while disabled, and could not be unticked). It appears on once the account exists.
                     // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
                     // D322: a reader that failed before any account exists says why, with the table's cause and next step.
-                    let failCode = actionableCode(toolFacts?.code)
+                    // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
+                    // keeps dropping these codes through actionableCode, only this no-engine-row case keeps them.
+                    let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
                     let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
                     pending.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .added,
-                                                   consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: true,
+                                                   consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
                                                    position: nil, addedCount: ordered.count,
                                                    status: failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
                                                    needsAttention: failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false))

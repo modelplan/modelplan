@@ -71,11 +71,17 @@ private actor LifecycleEngine: EngineClient {
     func holdNextSubscribe() { holdSubscribe = true }
     func isSubscribeHeld() -> Bool { subscribeHeld }
     func releaseSubscribe() { subscribeGate?.resume(); subscribeGate = nil }
+    private var busySubscribe = false
+    func makeNextSubscribeBusy() { busySubscribe = true }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
         if holdSubscribe {
             holdSubscribe = false; subscribeHeld = true
             await withCheckedContinuation { subscribeGate = $0 }
             subscribeHeld = false
+        }
+        if busySubscribe, let current {
+            busySubscribe = false
+            throw EngineClientError.rpc(code: WireErrorCode.busy, context: try .init(sessionId: current.sessionID))
         }
         if starts == 1, let current { try await publish(current) }
         return .init(requestID: .string("synthetic-subscribe-\(starts)"))
@@ -155,6 +161,32 @@ private actor LifecycleEngine: EngineClient {
         await app.stopLifecycle()
     }
 
+    /// Native-shell spec item 2 (tail): the cockpit page is usually prewarmed before the lifecycle exists. It still
+    /// subscribes to the app's one source then (before, it got nil and kept its own observers for its whole life), and
+    /// from the start of the lifecycle on it gets one `.wake` per system wake (didWake and screensDidWake together).
+    func testAPageSubscribedBeforeTheLifecycleGetsTheAppsSignals() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-signals-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: {})
+        await app.prepare()
+        let source = try XCTUnwrap(app.cockpitSystemSignals, "the app's source exists before the lifecycle starts")
+        var received: [CockpitSystemSignal] = []
+        let cancel = source { received.append($0) }
+        let workspace = NotificationCenter(), local = NotificationCenter(), lockEvents = NotificationCenter()
+        app.startLifecycle(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        lockEvents.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertEqual(received, [.wake, .unlock, .displaysChanged], "the early page is fed by the lifecycle; one wake per system wake")
+        cancel()
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertEqual(received.count, 3, "a closed page gets nothing")
+        await app.stopLifecycle()
+    }
+
     /// G3-116 (build 14f): the engine crashed past its restart budget, so the client accepts only an explicit retry.
     /// Each later wake or unlock resumed the lifecycle with start(), which failed at once ("Engine restart or consent
     /// failed" at 20:48 and 20:50), and the widget kept "?" until the app was quit. A resume retries instead.
@@ -173,6 +205,26 @@ private actor LifecycleEngine: EngineClient {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         return try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
     }
+    func testBusySubscriptionWaitsForRecoveredRowsOnTheSameSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-busy-rows-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        await engine.makeNextSubscribeBusy()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        for _ in 0..<200 { if await engine.consentCount() > 0 { break }; try await Task.sleep(for: .milliseconds(5)) }
+        let consentCalls = await engine.consentCount()
+        XCTAssertEqual(consentCalls, 1, "the busy rows reply still allows consent reconciliation")
+        XCTAssertTrue(app.lifecyclePaused, "the gate still waits for accepted rows")
+
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "accepted rows restore readiness on the original session")
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
+        let (starts, stops) = await engine.counts()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+    }
+
     /// Recovery step 6: the resume's own start failed (a child that crashed during its handshake), so the readings are
     /// withdrawn. The supervisor then brings a fresh session up by itself: the lifecycle adopts it and the readings come
     /// back without Refresh, without another start, and without showing the failed session's data.

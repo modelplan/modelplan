@@ -111,10 +111,10 @@ import XCTest
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Time range", "Open Cockpit", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Open Cockpit", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
-        XCTAssertEqual(chinese, ["时间段", "打开驾驶舱", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "退出 ModelPlan"])
+        XCTAssertEqual(chinese, ["时间段", "打开驾驶舱", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
 
         // Backdate the synthetic fixture and reservation to exercise a second
         // real reader call without changing the production refresh interval.
@@ -147,11 +147,11 @@ import XCTest
         XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
         let menu = try XCTUnwrap(app.liveStatusMenu)
         let index = try XCTUnwrap(menu.items.firstIndex { $0.title == enProblem })
-        let shown = expectation(description: "The problem opens Settings Diagnostics")
+        let shown = expectation(description: "The problem opens Settings › Subscriptions")
         surface.onShow = { shown.fulfill() }
         menu.performActionForItem(at: index)
         await fulfillment(of: [shown], timeout: 2)
-        XCTAssertEqual(surface.shown, ["diagnostics"])
+        XCTAssertEqual(surface.shown, ["subscriptions"])
 
         try makeDue(failure, seconds: 3_600)
         try FileManager.default.removeItem(at: failed)

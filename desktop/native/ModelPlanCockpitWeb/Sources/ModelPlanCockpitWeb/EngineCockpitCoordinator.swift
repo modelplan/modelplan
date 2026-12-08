@@ -8,6 +8,7 @@ import ModelPlanWire
   var onReady: (() -> Void)? { get set }
   var onIntent: ((CockpitIntent) -> Void)? { get set }
   var onClosed: (() -> Void)? { get set }
+  var onFrozenClose: (() -> Void)? { get set }
   /// CKP-SHELL-20: once per open, when the page is first confirmed visible.
   var onShown: (() -> Void)? { get set }
   /// G3-42: the page admitted the rendered receipt of a display it was sent.
@@ -38,15 +39,39 @@ import ModelPlanWire
   func selectModel(_ id:String?)
   /// Owner 11-19 (#1062): the enlarged field closed.
   func fieldClosed()
+  /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
+  func setAttached(_ attached: Bool)
   /// G3-56: the acknowledged caution identities to restore; applied before the page loads.
   func setAckedCautions(_ ids:[String])
   /// D136: the favourite model ids to restore; applied before the page loads.
   func setPinnedModels(_ ids:[String])
+  /// Plugin columns (macrevc-844-1): the saved plugin choices (sent on ready and on change) and one reading for a
+  /// running plugin.
+  func setPlugins(_ json: Data)
+  func sendPluginData(id: String, data: [String: Any])
+  /// Open this plugin's big screen once the page can (after its plugin state).
+  func openPluginScreen(_ id: String)
+  /// D466: the shared news clock's answers for the page (sent on load, with each display, and on change).
+  func setNews(_ items: [CockpitNewsItem])
+  /// D474 decision 3 (C45): the member keys that had a good reading on this Mac (sent on load, with each display, and
+  /// on change); the page draws a column only for these or a good reading now.
+  func setSeen(_ ids: [String])
+  /// b8-owner-55 (D549): the tools this Mac has, from the engine's consent facts (sent on load and on change), so the
+  /// empty cockpit can name a detected tool and open its Settings row.
+  func setDetected(_ tools: [CockpitDetectedTool])
+  /// macrevb-1463-1: true while no reading path is allowed (the engine refuses the cockpit query); sent with the detection list.
+  func setDetectedIdle(_ idle: Bool)
+  /// macrevb-1104-8: a screen request the page holds and has not delivered yet.
+  var heldPluginScreen: String? { get }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
+  /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
+  func setEngineBusy(_ busy: Bool)
 }
 public extension CockpitPageSurface {
+  func setEngineBusy(_ busy: Bool) {}
+  var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
   var onDataRendered: (() -> Void)? { get { nil } set {} }
   var reportsDataRendered: Bool { false }
@@ -63,8 +88,17 @@ public extension CockpitPageSurface {
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
+  func setAttached(_ attached: Bool) {}
   func setAckedCautions(_ ids:[String]) {}
   func setPinnedModels(_ ids:[String]) {}
+  func setPlugins(_ json: Data) {}
+  func sendPluginData(id: String, data: [String: Any]) {}
+  func openPluginScreen(_ id: String) {}
+  func setNews(_ items: [CockpitNewsItem]) {}
+  func setSeen(_ ids: [String]) {}
+  func setDetected(_ tools: [CockpitDetectedTool]) {}
+  func setDetectedIdle(_ idle: Bool) {}
+  var heldPluginScreen: String? { nil }
 }
 extension CockpitWindowController: CockpitPageSurface {}
 
@@ -104,7 +138,71 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private weak var borrowedClient: (any EngineClient)?
   private var client: (any EngineClient)? { ownedClient ?? borrowedClient }
   private var delivery: EngineDeliveryContext?
-  private var page: (any CockpitPageSurface)?
+  private var page: (any CockpitPageSurface)? {
+    // A page that goes away (close, failure, replacement) runs no plugin any more.
+    didSet { if oldValue != nil, page !== oldValue { reportPluginsRunning([]) } }
+  }
+  /// Plugin columns (macrevc-844-1): the saved choices for every page, handed to a new page before it loads and to the
+  /// current page on change. Only a state that passes the page's own rules is kept.
+  public var pluginsJSON: Data? {
+    didSet {
+      if let json = pluginsJSON, CockpitPluginWire.canonical(json: json) == nil { pluginsJSON = oldValue; return }
+      if let pluginsJSON { page?.setPlugins(pluginsJSON) }
+    }
+  }
+  /// The plugins the page runs now ([] without a shown page); the app samples exactly these.
+  public var onPluginsRunning: (([String]) -> Void)?
+  /// A page edit (right-click Remove or the + menu) as canonical JSON; the app saves it like a Settings edit.
+  public var onPluginsEdit: ((Data) -> Void)?
+  /// D376: the page's right-click Remove on a plugin key (a valid plugin id); the app confirms before it turns the plugin off.
+  public var onPluginClose: ((String) -> Void)?
+  public private(set) var pluginsRunning: [String] = []
+  /// D466: the app's shared news clock answers (`DockNewsClock`); handed to every page and re-sent when they change.
+  public var newsItems: [CockpitNewsItem] = [] {
+    didSet { if newsItems != oldValue { page?.setNews(newsItems) } }
+  }
+  /// D474 decision 3 (C45): the app's seen-subscriptions memory; handed to every page and re-sent when it changes.
+  /// Nil (an app without the store) sends nothing, so the page keeps every member.
+  public var seenIDs: [String]? {
+    didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs) } }
+  }
+  /// b8-owner-55 (D549): the engine's detection list for the empty state; handed to every page and re-sent when it changes.
+  /// Nil (no consent facts yet) sends nothing.
+  public var detectedTools: [CockpitDetectedTool]? {
+    didSet { if detectedTools != oldValue, let detectedTools { page?.setDetected(detectedTools) } }
+  }
+  /// macrevb-1463-1: no reading path is allowed on this Mac, so the cockpit query is refused and no display will come.
+  public var detectedIdle = false {
+    didSet { if detectedIdle != oldValue { page?.setDetectedIdle(detectedIdle) } }
+  }
+  /// D466: announcements the open cockpit drew for the first time; the app records them (`recordNewsLook`).
+  public var onNewsLook: (([CockpitNewsLookEvent]) -> Void)?
+  private func reportPluginsRunning(_ ids: [String]) {
+    guard ids != pluginsRunning else { return }
+    pluginsRunning = ids; onPluginsRunning?(ids)
+  }
+  /// A request to open a plugin's big screen (the widget card's action) that no page has taken yet.
+  public private(set) var pluginScreenRequest: String?
+  /// Opens this plugin's big screen on the current page, or on the next page made (the app shows the cockpit itself).
+  public func openPluginScreen(_ id: String) {
+    guard CockpitPluginWire.validID(id) else { return }
+    if let page { page.openPluginScreen(id); pluginScreenRequest = nil } else { pluginScreenRequest = id }
+  }
+  /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription: its tab lights and the engine
+  /// table turns to it (the same state as a tab click). `key` is the member's scope key (its Dock ID). A key that is
+  /// not a current member is ignored once a reply is known; before the first reply it is held, and `showLastReply`
+  /// resets it to All if the reply has no such member. A cockpit that is already open only switches.
+  public func selectScope(_ key: String) {
+    guard CockpitMemberScopes.isValidKey(key), !CockpitMemberScopes.isIndexedFallback(key), !hiddenMembers.contains(key),
+      scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
+    selectedScope = key; page?.updateScope(key)
+    scopeMemory?.save(Self.persistable(key) ? key : nil)
+  }
+  /// One reading for a running plugin, to the current page only.
+  public func sendPluginData(id: String, data: [String: Any]) {
+    guard pluginsRunning.contains(id) else { return }
+    page?.sendPluginData(id: id, data: data)
+  }
   private var pageGeneration: UUID?
   public private(set) var selectedScope = "all"
   /// The app clock. Kept for the hosts that set it; since CKP-SHELL-50 the scope no longer depends on the day.
@@ -143,6 +241,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     key != "all" && CockpitMemberScopes.isValidKey(key) && !CockpitMemberScopes.isIndexedFallback(key)
   }
   private var scopeMembers = Set<String>()
+  private var hiddenMembers = Set<String>()
   private var request: Task<Void, Never>?
   private var requestToken: UUID?
   private var requestTicket: CockpitQueryTicket?
@@ -153,8 +252,28 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// at the next open before the fresh query returns, and dropped with every private-view clear,
   /// delivery change, feature failure and shutdown. The page applies the same freshness rules to it as
   /// to any data, against the clock at display time.
+  ///
+  /// b9-owner-97 (owner 12-04): this is the reading cache across a close. It is one snapshot (each accepted reply
+  /// replaces it), in memory only (never written to disk, gone when the app quits), tagged by the exact delivery
+  /// (session, store epoch, consent generation, delivery revision; any scope consent change advances the generation),
+  /// and kept across a close only while its JSON form fits `replyCacheLimit`.
   private var lastReply: (delivery: EngineDeliveryContext, data: WireCockpitData)? {
-    didSet { if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
+    didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
+  }
+  /// b9-owner-97: the most a reply kept across a close (or for a hidden page) may weigh as JSON; a larger one is dropped
+  /// and the next open waits for its fresh reply.
+  public var replyCacheLimit = 1 << 20
+  /// b9-owner-97: the JSON size of the kept reply when it was last measured; nil when none is kept or not yet measured.
+  public private(set) var cachedReplyBytes: Int?
+  /// The delivery whose hidden reply was too large to keep: a hidden page does not ask again for it on every row change.
+  private var uncachedDelivery: EngineDeliveryContext?
+  /// b9-owner-97: measure the kept reply and drop it when it is over the cap. Sizes only reach the timing log.
+  private func capCachedReply() {
+    guard let last = lastReply else { return }
+    let bytes = (try? JSONEncoder().encode(last.data).count) ?? Int.max
+    CockpitTimingLog.record("prewarm cache bytes=\(bytes) limit=\(replyCacheLimit)")
+    guard bytes <= replyCacheLimit else { uncachedDelivery = last.delivery; lastReply = nil; return }
+    cachedReplyBytes = bytes
   }
   // A warm open holds the reply present at the click until onShown; a faster fresh query waits behind it.
   private var openingReply: (delivery: EngineDeliveryContext, data: WireCockpitData)?
@@ -173,7 +292,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       else { stopWatchingMemoryPressure(); releaseWarmPage() }
     }
   }
-  public var prewarmDelay: Duration = .milliseconds(500)
+  /// WP-17: one speculative load once the engine admits the page.
+  public var prewarmDelay: Duration = .zero
+  private var attemptedPrewarm = false
   private var prewarmTask: Task<Void, Never>?
   /// Hidden pages that ended on their own (a failure, not a release or a clear) since the last open.
   /// Three stop prewarming until the next open, so a page that cannot load is not rebuilt in a loop.
@@ -227,6 +348,30 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var readRetry: (() -> Void)?
   private var readRetryAttempt = 0
   private func cancelReadRetry() { readRetry?(); readRetry = nil }
+  /// b8-owner-63 (Pulse UsageStore: a slow pass keeps what is shown and the window opens at once): a read on the
+  /// presented page that has not answered after this long marks the page busy ("reading; your Mac is busy"); the
+  /// answer, a close or a clear ends it. Never an alert by itself.
+  public var busyAfter: Duration = .seconds(3)
+  private var busyTimer: Task<Void, Never>?
+  private func armBusy() {
+    busyTimer?.cancel()
+    guard presented else { return }
+    let wait = busyAfter
+    busyTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: wait)
+      guard !Task.isCancelled, let self, self.presented, self.request != nil || self.readRetry != nil else { return }
+      self.page?.setEngineBusy(true)
+    }
+  }
+  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(false) }
+  /// b8-owner-63: a read that timed out or lost its engine connection says the engine is slow or restarting, not that
+  /// the cockpit is broken. The page keeps waiting (busy) and the read is retried; the console waits its long deadline.
+  static func isTransient(_ error: Error) -> Bool {
+    switch error as? EngineClientError {
+    case .deadlineExceeded?, .interrupted?, .notReady?, .localBusy?: return true
+    default: return false
+    }
+  }
   private func scheduleReadRetry(_ cause: String) {
     guard presented, readRetry == nil else { return }
     let delay = UInt64(min(30_000, 1_000 << min(readRetryAttempt, 5)))
@@ -295,6 +440,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard let delivery else { pendingOpen = true; onUnavailable?(.noDelivery); return }
     guard let context = try? Self.bridgeContext(delivery) else { onUnavailable?(.invalidContext); return }
     prewarmTask?.cancel(); prewarmTask = nil
+    attemptedPrewarm = true
     warmFailures = 0
     if let page {
       if !presented {
@@ -331,8 +477,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// One page and its callbacks; the same for a prewarmed page and one made by a click.
   private func makeWiredPage(_ context: CockpitEngineContext) throws -> any CockpitPageSurface {
     let newPage = try makePage(context)
+    newPage.setNews(newsItems)
+    if let seenIDs { newPage.setSeen(seenIDs) }
+    if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)
+    if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
+    if let id = pluginScreenRequest { newPage.openPluginScreen(id); pluginScreenRequest = nil }
     newPage.updateRange(selectedRange)
     let generation = UUID()
     pageGeneration = generation
@@ -375,21 +526,32 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     newPage.onIntent = { [weak self] intent in
       guard self?.pageGeneration == generation else { return }; self?.receiveIntent(intent)
     }
+    newPage.onFrozenClose = { [weak self] in
+      guard let self, self.pageGeneration == generation, self.presented else { return }
+      self.cancelQuery()
+      self.scopeMembers.removeAll()
+      self.presented = false; self.presentedPageRendered = false
+      self.openingReply = nil; self.openingFreshPending = false; self.openingShown = false
+      self.capCachedReply()
+      self.reportPluginsRunning([])
+      self.onClosed?()
+    }
     newPage.onClosed = { [weak self] in
       guard let self, self.pageGeneration == generation else { return }
       self.pageGeneration = nil
       self.scopeMembers.removeAll()
       self.cancelQuery()
-      self.page = nil
       let wasPresented = self.presented
+      // macrevb-1104-8: a hidden page that goes before it could open a requested screen hands it to the next page.
+      if !wasPresented, let held = self.page?.heldPluginScreen { self.pluginScreenRequest = held }
+      self.page = nil
       self.presented = false; self.presentedPageRendered = false
       self.openingReply = nil; self.openingFreshPending = false; self.openingShown = false
-      if wasPresented { self.onClosed?() }
+      if wasPresented { self.capCachedReply(); self.onClosed?() }
       else if !self.releasingWarmPage {
         self.warmFailures += 1
         CockpitTimingLog.record("prewarm ended failures=\(self.warmFailures)")
       }
-      self.schedulePrewarm()
     }
     return newPage
   }
@@ -432,19 +594,20 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     refresh()
   }
   private func schedulePrewarm() {
-    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, prewarmTask == nil,
+    guard prewarmEnabled, !memoryPressured, !attemptedPrewarm, warmFailures < 3, page == nil, prewarmTask == nil,
       client != nil, delivery != nil else { return }
     let delay = prewarmDelay
     prewarmTask = Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: delay) } catch { return }
+      if delay > .zero { do { try await Task.sleep(for: delay) } catch { return } }
       guard let self, !Task.isCancelled else { return }
       self.prewarmTask = nil
       self.prewarmNow()
     }
   }
   private func prewarmNow() {
-    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, client != nil,
+    guard prewarmEnabled, !memoryPressured, !attemptedPrewarm, warmFailures < 3, page == nil, client != nil,
       let delivery, let context = try? Self.bridgeContext(delivery) else { return }
+    attemptedPrewarm = true
     do {
       let warm = try makeWiredPage(context)
       page = warm
@@ -462,6 +625,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private func clearKeepingWarmCount(_ page: any CockpitPageSurface, adopting context: CockpitEngineContext?) async {
     let hidden = !presented
     if hidden { releasingWarmPage = true }
+    // D124 (macrev2-1104-6): sampling stops when the clear starts (the page is hidden at once), not when its receipt
+    // arrives; the page's own [] report carries the old view revision and is refused.
+    reportPluginsRunning([])
     await page.clearPrivateViews(adopting: context)
     if hidden { releasingWarmPage = false }
   }
@@ -470,6 +636,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     prewarmTask?.cancel(); prewarmTask = nil
     guard let warm = page, !presented else { return }
     cancelQuery()
+    if let held = warm.heldPluginScreen { pluginScreenRequest = held }
     page = nil; pageGeneration = nil; scopeMembers.removeAll()
     warm.discard()
     CockpitTimingLog.record("prewarm released")
@@ -494,6 +661,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func stopWatchingMemoryPressure() { memorySource?.cancel(); memorySource = nil }
   private func receiveIntent(_ intent:CockpitIntent) {
+    if case .pluginsRunning(let ids) = intent {
+      guard CockpitPluginWire.validRunning(ids) else { return }
+      reportPluginsRunning(ids); return
+    }
+    if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
+    if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
+    if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
     if case .cautionAck(let ids)=intent {
       guard CockpitCautionIdentities.valid(ids) else { return }
       ackedCautions=ids; cautionMemory?.save(CockpitCautionIdentities.durable(ids)); return
@@ -503,7 +677,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       pinnedModels=ids; pinMemory?.save(ids); return
     }
     if case .scopeSelect(let key)=intent {
-      guard delivery != nil,scopeMembers.contains(key) else { return }
+      guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
       selectedScope=key; page?.updateScope(key)
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
@@ -513,11 +687,19 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     onIntent?(intent)
   }
-  public func updateAppearance(_ appearance: CockpitAppearance) { page?.updateAppearance(appearance) }
+  public func updateAppearance(_ appearance: CockpitAppearance) {
+    hiddenMembers = Set(appearance.hiddenMembers)
+    if hiddenMembers.contains(selectedScope) {
+      selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
+    }
+    page?.updateAppearance(appearance)
+  }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
   public func selectModel(_ id: String?) { page?.selectModel(id) }
   /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
   public func fieldClosed() { page?.fieldClosed() }
+  /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
+  public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {
@@ -531,13 +713,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let previous = page, wasPresented = presented
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
     openingReply = nil; openingFreshPending = false; openingShown = false
+    if wasPresented { capCachedReply() }
     previous?.discard()
     if previous != nil, wasPresented { onClosed?() }
-    schedulePrewarm()
   }
   private func cancelQuery() {
     lastRenderHold?.task.cancel(); lastRenderHold = nil
-    cancelReadRetry()
+    cancelReadRetry(); endBusy()
     request?.cancel()
     request = nil
     requestToken = nil
@@ -547,7 +729,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func refresh() {
     guard let client, let ticket = page?.queryTicket, let delivery else { return }
     // A hidden page asks only to fill an empty last reply; while it stays hidden, row changes wait for the open.
-    guard presented || lastReply?.delivery != delivery else { return }
+    guard presented || (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
     guard request == nil else {
       refreshAgain = true
       return
@@ -558,6 +740,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestToken = token
     requestTicket = ticket
     trace("query.start")
+    if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
       do { _ = try await client.cockpit(timeout: .seconds(10)) }
       catch EngineClientError.featureDecode(.cockpit) {
@@ -569,6 +752,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           // Recovery step 4: a page with verified data keeps it; the read is retried. Only a page with nothing to show
           // reports the failure (the console's notice grace decides from there).
           if self.presentedPageRendered { self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error)) }
+          else if Self.isTransient(error) {
+            // b8-owner-63: nothing shown yet and the engine is only slow: keep the page open, busy, and ask again.
+            self.page?.setEngineBusy(true)
+            self.scheduleReadRetry("query." + CockpitFailureLog.errorName(error))
+            self.onUnavailable?(.query(CockpitFailureLog.errorName(error)))
+          }
           else { self.onUnavailable?(.query(CockpitFailureLog.errorName(error))) }
         }
       }
@@ -636,9 +825,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.consentGeneration == delivery.floor.generation
       {
         lastReply = (delivery, reply.envelope.data); readRetryAttempt = 0
+        if presented { endBusy() }
         LaunchTimingLog.shared.mark("first-cockpit-reply", detail: "presented=\(presented)")
         trace(presented ? "query.reply" : "warm.reply")
-        if !presented { CockpitTimingLog.record("prewarm last-reply buildMs=\(warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)") }
+        if !presented { CockpitTimingLog.record("prewarm last-reply buildMs=\(warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)"); capCachedReply() }
         else if !freshLogged { freshLogged = true; CockpitTimingLog.record("open display=fresh clickMs=\(CockpitTimingLog.sinceClick())") }
         if presented, openingReply != nil {
           openingFreshPending = true

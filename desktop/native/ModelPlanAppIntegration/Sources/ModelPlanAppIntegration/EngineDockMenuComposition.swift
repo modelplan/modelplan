@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import OSLog
+import CoreGraphics
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
 import ModelPlanCommunityHost
 import ModelPlanSettings
 import ModelPlanDock
+import ModelPlanCockpitWeb
+import ModelPlanResources
 
 @MainActor private final class EngineDockClock {
     var now: @MainActor () -> Date = { Date() }
@@ -23,10 +26,38 @@ public struct EngineMenuRefreshResult {
     public let provider: EngineDockMenuProvider
     public let dock: StaticDockPreviewHost
     private let adapter: EngineDockContentProvider
+    /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
+    var contentProvider: EngineDockContentProvider { adapter }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
     private var pendingProjectionReplacement = false
     private var cardReplacementMembers: Set<String> = []
+    /// WP-17: what the Dock projection reads from one accepted delivery. Every store event (health, a consent or
+    /// cockpit reply, a context) used to clear and redraw the Dock, four official-face passes, on the main actor while
+    /// the engine client's ordered delivery waited: about 0.6 s per event on a hosted Mac, before the cockpit saw its
+    /// reply. An event that leaves these unchanged changes no Dock pixel, so it only refreshes the menu.
+    struct DockInputs: Equatable {
+        let status: DockContentStatus
+        let connection: EngineConnectionState
+        let delivery: EngineDeliveryContext?
+        let current: Bool
+        let rowsSequence: UInt64?
+        let invalidRowCount: Int
+        let language: String
+    }
+    /// The inputs of the last completed replacement; nil after a clear, so the next delivery always redraws.
+    private var replacedInputs: DockInputs?
+    /// The inputs of the last full withdrawal with no admitted content since; a second clear of the same empty state
+    /// (the fence withdraws again when a recompute finds no admitted rows) only drops the cache.
+    private var emptyClearInputs: DockInputs?
+    /// G3-161: an in-place replacement kept the painted face; the driver step's install releases it, `settled` retires it.
+    private var faceAwaitingReinstall = false
+    func dockInputs() -> DockInputs {
+        let snapshot = store.snapshot
+        return DockInputs(status: provider.dockContent.status, connection: snapshot.connection, delivery: snapshot.delivery,
+                          current: snapshot.delivery.map { client.isCurrent($0) } ?? false, rowsSequence: snapshot.rows?.sequence,
+                          invalidRowCount: snapshot.invalidRowCount, language: adapter.language)
+    }
     private lazy var pairedProjection = HostPairedProjection(store: store, source: provider, provider: adapter, client: client)
     private let deadlineWall: @MainActor () -> Date
     private let deadlineElapsed: () -> TimeInterval
@@ -35,15 +66,31 @@ public struct EngineMenuRefreshResult {
         HostDeadlineDriver(wallNow: deadlineWall, elapsed: deadlineElapsed, scheduler: deadlineScheduler,
             clear: { [weak self] in
                 guard let self else { return }
+                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its readings; the
+                // driver's withdrawals (a stale source, a timer) leave the face, and the resume after the hold reinstalls.
+                if self.provider.holdsLastReading, self.admittedCache.hasAdmittedContent { return }
                 self.admittedCache.clear()
-                let keepCard = self.dock.withdrawAdmittedContent(privacy: self.provider.dockContent.status == .cleared,
-                                                                 keepingCardFor: self.cardReplacementMembers)
+                // WP-17: the same empty state was withdrawn already and nothing was installed since; withdrawing and
+                // redrawing it again changes nothing (a kept card is never skipped: its replacement decides it).
+                let inputs = self.dockInputs()
+                if self.cardReplacementMembers.isEmpty, self.emptyClearInputs == inputs { return }
+                let privacy = self.provider.dockContent.status == .cleared
+                // G3-161: a replacement (clear, then recompute and install in the same driver step) with no card open
+                // keeps the painted face; the reinstall repaints only changed readings, and `settled` retires the face
+                // if nothing was reinstalled. Withdrawals, pauses, privacy and open cards retire it here as before.
+                let inPlace = !privacy && self.deadlineDriver.clearReinstalls && self.dock.canReplaceInPlace
+                let keepCard = self.dock.withdrawAdmittedContent(privacy: privacy, keepingCardFor: self.cardReplacementMembers,
+                                                                 retainingFace: inPlace)
+                self.faceAwaitingReinstall = inPlace
+                // No intermediate empty face: the install (or `settled`) refreshes the Dock and menu once.
+                if inPlace { self.emptyClearInputs = nil; return }
                 // On withdrawal or a failed replacement the empty cache still
                 // supplies the localized menu next step.
                 if !keepCard {
                     self.dock.refreshDockContent()
                     self.menuDidChange?()
                 }
+                self.emptyClearInputs = keepCard ? nil : inputs
             }, recompute: { [weak self] now in
                 guard let self else { return nil }
                 defer {
@@ -56,11 +103,21 @@ public struct EngineMenuRefreshResult {
             }, install: { [weak self] content in
                 guard let self else { return }
                 guard let evaluatedAt = self.pairedProjection.evaluatedAt else { return }
+                self.emptyClearInputs = nil
+                self.faceAwaitingReinstall = false
                 self.admittedCache.install(content, evaluatedAt: evaluatedAt)
                 self.dock.refreshDockContent(); self.menuDidChange?()
                 self.armActivityExpiry()
             }, sourceIsCurrent: { [weak self] token in self?.pairedProjection.isCurrent(token) == true },
-            installValidatedUnknown: true, presentationInterval: 60, refreshPresentation: { [weak self] now in
+            installValidatedUnknown: true, presentationInterval: 60, settled: { [weak self] in
+                guard let self, self.faceAwaitingReinstall else { return }
+                // The replacement installed nothing: finish the withdrawal it deferred.
+                self.faceAwaitingReinstall = false
+                self.dock.completeDeferredWithdrawal()
+                self.dock.refreshDockContent()
+                self.menuDidChange?()
+                self.emptyClearInputs = self.dockInputs()
+            }, refreshPresentation: { [weak self] now in
                 guard let self else { return }
                 if !self.refreshCurrentPresentation(at:now) {
                     self.pairedProjection.invalidate()
@@ -69,6 +126,22 @@ public struct EngineMenuRefreshResult {
             })
     }()
     private var activityExpiryTask: Task<Void, Never>?
+    /// b8-owner-63: how long the widget may keep its readings while the engine is away; after that the hold ends and the
+    /// widget shows what the engine has (nothing yet), as before. Tests shorten it.
+    var readingHoldLimitDuration: Duration = .seconds(300)
+    private var readingHoldLimit: Task<Void, Never>?
+    private func armReadingHoldLimit() {
+        guard readingHoldLimit == nil else { return }
+        let wait = readingHoldLimitDuration
+        DiagnosticsLog.shared.info("widget", "reading-hold start limitS=\(Int(wait.components.seconds))")
+        readingHoldLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self else { return }
+            self.readingHoldLimit = nil
+            DiagnosticsLog.shared.info("widget", "reading-hold limit reached")
+            self.provider.releaseHold()
+        }
+    }
     private let clock: EngineDockClock
     // Internal injection seam: the production entry retains the system clock.
     var currentDate: @MainActor () -> Date {
@@ -78,6 +151,10 @@ public struct EngineMenuRefreshResult {
     private var resetNotifier:EngineResetNotifier?
     private var forecastNotifier:EngineForecastNotifier?
     private var resetScratch:URL?
+    private var newsPresence: NewsPresenceMonitor?
+    private var seenBinding: SeenSubscriptionsBinding?
+    /// Decision 3 (D474): the seen-subscriptions memory, for the cockpit's `seen` message. Nil unless the live app installed it.
+    public private(set) var seenSubscriptions: DockSeenSubscriptionsStore?
     public var menuDidChange: (() -> Void)?
     public private(set) var latestSettings: SettingsApplication?
     public var settingsDidChange: ((SettingsApplication) -> Void)?
@@ -113,6 +190,12 @@ public struct EngineMenuRefreshResult {
         adapter = EngineDockContentProvider(source: provider)
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
+        // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.
+        adapter.todayFigures = { [weak store] ref in
+            guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
+            return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
+        }
+        dock.newsClock = adapter.newsClock
         _ = pairedProjection
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
@@ -127,6 +210,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.isHeld = { [weak self] in self?.provider.holdsLastReading == true }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -140,6 +224,25 @@ public struct EngineMenuRefreshResult {
         dock.setDockContentProvider(admittedCache)
         provider.dockContentDidChange = { [weak self] in
             guard let self else { return }
+            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the painted
+            // readings (no withdrawal, no redraw) and refresh only the menu; the hold ends with the engine's next rows,
+            // a privacy clear, or the hold limit.
+            if self.provider.holdsLastReading {
+                self.armReadingHoldLimit()
+                self.menuDidChange?()
+                return
+            }
+            self.readingHoldLimit?.cancel(); self.readingHoldLimit = nil
+            let inputs = self.dockInputs()
+            if inputs.status == .cleared { self.replacedInputs = nil; self.emptyClearInputs = nil }
+            // WP-17: nothing the Dock projects changed (a health, consent or cockpit reply). The admitted content
+            // stays exactly as valid as it was; only the menu, which also shows those replies, is refreshed.
+            else if inputs == self.replacedInputs, !self.pairedProjection.isProjecting, !self.deadlineLifecycleSuspended,
+                    inputs.rowsSequence == nil || self.pairedProjection.isCurrent(self.pairedProjection.generation) {
+                self.menuDidChange?()
+                return
+            }
+            self.replacedInputs = nil
             self.adapter.scrubInvalidatedMenus()
             let previous = self.pairedProjection.acceptedDelivery
             self.pairedProjection.invalidate()
@@ -166,7 +269,25 @@ public struct EngineMenuRefreshResult {
                 }
             }
             self.deadlineDriver.replace()
+            if !self.pendingProjectionReplacement { self.replacedInputs = inputs }
         }
+    }
+    /// D324/D327: puts the resource ring after the admitted subscription rings (B4, the cockpit's order) and keeps it current from the
+    /// one ResourceSampler. The caller reports visibility (plugin on, cockpit column, widget shown) on the binding.
+    public func installResourceWidget(sampler: ResourceSampler, language: @escaping () -> ResourceLanguage) -> ResourceWidgetBinding {
+        let provider = ResourceDockContentProvider(base: admittedCache)
+        // B9: the ring is added only to admitted content, never to the empty gap of a replacement.
+        provider.baseAdmitted = { [weak cache = admittedCache] in cache?.hasAdmittedContent == true }
+        dock.setDockContentProvider(provider)
+        let binding = ResourceWidgetBinding(sampler: sampler, provider: provider, language: language,
+                                            refreshCard: { [weak self] in self?.dock.refreshPluginCard() },
+                                            refreshRing: { [weak self] input in
+                                                guard let self, self.admittedCache.isAdmissible(at: self.deadlineWall()) else { return false }
+                                                return self.dock.refreshPluginRing(input)
+                                            }) { [weak self] in self?.dock.refreshDockContent() }
+        // macrevb-1096-4: the hover card reads the latest sample, not the rows captured at the last ring redraw.
+        dock.livePluginCard = { [weak binding] id in id == ResourceDockBridge.subscriptionID ? binding?.liveCard() : nil }
+        return binding
     }
     #if DEBUG
     func installDockVisibilityTimingForChecks(clock: @escaping () -> TimeInterval, scheduler: any DockEdgeScheduling) {
@@ -234,6 +355,28 @@ public struct EngineMenuRefreshResult {
         } else if live {
             base=ProfileRoot.current.modelPlanSupport
         } else { base=FileManager.default.temporaryDirectory.appendingPathComponent("modelplan-s4-"+UUID().uuidString,isDirectory:true);resetScratch=base }
+        // D466: the news clock survives a restart (one small JSON beside the notification ledger); the content provider
+        // ticks it and the Dock host records looks on the same instance.
+        if live, isolatedLedger == nil {
+            let clock = DockNewsClockStore(url: base.appendingPathComponent("news-clock.json"))
+            adapter.newsClock = clock; dock.newsClock = clock
+            // Master spec §5.3: present = awake, unlocked, in the console session and not idle (read at the refresh
+            // tick); sleep, screen sleep and lock close the span through their notifications.
+            adapter.isPresent = { NewsPresenceMonitor.isPresentNow() }
+            newsPresence?.stop(); newsPresence = NewsPresenceMonitor(clock: clock)
+            // Decision 3 / C45 (D474): rings and cockpit columns only after a first good reading on this Mac. Member
+            // keys only, 0600, cleared with Forget and a privacy clear.
+            let seen = DockSeenSubscriptionsStore(url: base.appendingPathComponent("seen-subscriptions.json"))
+            adapter.seenSubscriptions = seen; seenSubscriptions = seen
+            // macrev2-1289-5: once the first delivery names the consent scope, the widget projects again with (or without)
+            // the saved memory.
+            seen.onScopeChange = { [weak self] in
+                guard let self else { return }
+                self.pairedProjection.invalidate()
+                if !self.deadlineLifecycleSuspended { self.deadlineDriver.replace() }
+            }
+            seenBinding?.stop(); seenBinding = SeenSubscriptionsBinding(store: store, seen: seen)
+        }
         do {
             let notifier=try EngineResetNotifier.recovering(composition:self,settings:settings,cacheURL:isolatedLedger ?? base.appendingPathComponent("reset-notifications.json"),deliverToSystem:live && isolatedLedger == nil)
             resetNotifier=notifier;notifier.start()
@@ -276,7 +419,7 @@ public struct EngineMenuRefreshResult {
         case .loading:
             fallback = english ? "Loading readings. If this persists, check Settings." : "正在读取；若持续无响应，请检查设置。"
         case .empty:
-            fallback = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+            fallback = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed:
             fallback = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared:
@@ -292,11 +435,20 @@ public struct EngineMenuRefreshResult {
     /// engine delivery, a withdrawn or suspended projection).
     var menuTitleReading: StatusTitleReading {
         guard let settings = latestSettings else { return .unavailable }
-        guard settings.snapshot.preferences.menuDisplay != .icon else { return .none }
+        guard settings.snapshot.preferences.menuDisplay != .icon, settings.snapshot.preferences.menuDisplay != .automatic else { return .none }
         if provider.dockContent.status == .cleared || provider.dockContent.status == .empty { return .none }
         let now = deadlineWall()
         guard let content = admittedCache.admittedContent(.init(snapshot: nil, diagnostics: .init(), now: now)) else { return .unavailable }
         return EngineMenuBarTitle.reading(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now)
+    }
+    /// D377: the tracked quota for the automatic display, with the same gap rules as `menuTitleReading`.
+    var menuAutoInput: StatusAutoInput {
+        guard let settings = latestSettings else { return .unavailable }
+        if provider.dockContent.status == .cleared || provider.dockContent.status == .empty { return .none }
+        let now = deadlineWall()
+        guard let content = admittedCache.admittedContent(.init(snapshot: nil, diagnostics: .init(), now: now)) else { return .unavailable }
+        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now,
+                                            fullWindowIDs: content.snapshot.presentationRows.mapValues(\.fullWindowIDs))
     }
     public var menuPresentation: CommunityMenuBarPresentation {
         let now = deadlineWall()
@@ -333,5 +485,5 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

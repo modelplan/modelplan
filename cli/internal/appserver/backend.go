@@ -28,12 +28,14 @@ type View struct {
 	PublicSpeedTiers          []digest.SpeedTier // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
+	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
 	ResetEvents               *[]rows.ResetEvent
 	DroppedResetConfirmations int
 	Scopes                    []string
 	Consent                   wire.ConsentFacts
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
+	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
 }
 
 type GrantResult struct {
@@ -72,6 +74,13 @@ type CredentialReceiver interface {
 type Capabilities interface{ Capabilities() []string }
 
 type ProtocolError struct{ Code int }
+
+// StampReader is a backend that can tell its current consent fence without building a view
+// (WP-17). Every committed consent change moves the fence, so a request that read under one
+// stamp can confirm it still holds without reading everything again.
+type StampReader interface {
+	CurrentStamp(context.Context) (Stamp, error)
+}
 
 func (e ProtocolError) Error() string { return wire.ErrorName(e.Code) }
 func errorCode(err error) int {
@@ -198,6 +207,15 @@ func CockpitSessionsEnabled(ctx context.Context) bool {
 const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
+
+const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
+
+type cockpitPeakCalendarContextKey struct{}
+
+func CockpitPeakCalendarEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
 
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)

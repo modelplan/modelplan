@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -67,6 +69,32 @@ type subscriptionItem struct {
 	LastAt time.Time `json:"lastAt"`
 }
 
+func subscriptionID(key []byte, basis, identity string) string {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(basis + "\x00" + identity))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// readSubscriptionMap reads the map as it is, without the lock. Writers replace it
+// atomically, so a reader sees one whole version. ok is false when it is missing or invalid.
+func readSubscriptionMap(cache string) (subscriptionMap, bool) {
+	var m subscriptionMap
+	b, status := readBounded(subscriptionsPath(cache), 256<<10)
+	if status != "" || json.Unmarshal(b, &m) != nil || m.SchemaVersion != 1 || m.Refs == nil {
+		return subscriptionMap{}, false
+	}
+	return m, true
+}
+
+// installationKey is the existing 32-byte key, or nil when none has been made yet.
+func (m subscriptionMap) installationKey() []byte {
+	key, err := hex.DecodeString(m.Key)
+	if err != nil || len(key) != 32 {
+		return nil
+	}
+	return key
+}
+
 func subscriptionsPath(cache string) string {
 	return filepath.Join(cache, "observed", "subscriptions.json")
 }
@@ -77,6 +105,14 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	identity = strings.TrimSpace(identity)
 	if cache == "" || identity == "" {
 		return ""
+	}
+	// A fresh reference needs no write, so it is answered without the lock (G3-147).
+	if m, ok := readSubscriptionMap(cache); ok {
+		if key := m.installationKey(); key != nil {
+			if it, seen := m.Refs[subscriptionID(key, basis, identity)]; seen && now.Sub(it.LastAt) < time.Hour {
+				return it.Ref
+			}
+		}
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
 	if !ok {
@@ -105,9 +141,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 		}
 		m.Key = hex.EncodeToString(key)
 	}
-	h := hmac.New(sha256.New, key)
-	h.Write([]byte(basis + "\x00" + identity))
-	id := hex.EncodeToString(h.Sum(nil))
+	id := subscriptionID(key, basis, identity)
 	it, seen := m.Refs[id]
 	if !seen {
 		r := randomBytes(8)
@@ -180,31 +214,41 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 
 // CodexSubscription: the reference of the account in the recent Codex account reading, "" when
 // unknown. ClaudeSubscription: the one the status line recorded for Claude Code.
+// Both read their cache file only when its metadata moved (cache_memo.go).
 func CodexSubscription(cache string, now time.Time) string {
-	s := loadAccount(cache)
-	if s == nil || s.Status != "ok" || now.Sub(s.ObservedAt) > accountKeep || IdentityOff() {
+	s, ok := codexAccountBinding(cache)
+	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
 		return ""
 	}
-	return s.SubscriptionRef
+	return s.ref
 }
 
-// ZCodeSubscription: the account of the Coding Plan key ZCode is configured with, as the last
-// successful reading recorded it. Cache only; "" when ZCode has no such reading.
-func ZCodeSubscription(cache string) string {
+// ZCodeSubscription returns the recorded reference only while the same provider
+// file and consent scope are current. It reads metadata and sanitized cache only.
+func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
+	if IdentityOff() {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	g, ok := defaultZCodeGrant(home, admission.State(), admission.Mode(), false)
+	if !ok || !g.StillValid() {
+		return ""
+	}
 	s := loadZaiConfigState(cache)
-	if s.Good == nil || IdentityOff() {
+	generation := readerGenerationID(g.Generation)
+	if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
+		!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
 		return ""
 	}
 	return s.Good.SubscriptionRef
 }
 
 func ClaudeSubscription(cache string) string {
-	b, status := readBounded(snapshotPath(cache), 64<<10)
-	var s ccSnapshot
-	if status != "" || json.Unmarshal(b, &s) != nil || s.Identity == nil || IdentityOff() {
+	if IdentityOff() {
 		return ""
 	}
-	return s.Identity.Ref
+	return claudeSnapshotRef(cache)
 }
 
 // ---- Claude Code: the account metadata Claude Code keeps beside its settings. Only

@@ -7,6 +7,9 @@ public enum SettingsError: Error, Equatable {
     case unsupportedSchema, invalidPreference, tooLarge, invalidCatalogue, staleRevision, invalidTime
 }
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
+/// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
+/// Settings > Appearance; the quota widget is unchanged by it.
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey }
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -18,10 +21,10 @@ public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { c
 public enum PercentageMode: String, Codable, CaseIterable, Sendable { case remaining, used }
 public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, fiveHour = "5h", week }
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
-public enum MenuDisplay: String, Codable, CaseIterable, Sendable { case icon, tightest, twoWindows }
+public enum MenuDisplay: String, Codable, CaseIterable, Sendable { case icon, tightest, twoWindows, automatic }
 public enum OpeningPreference: String, Codable, CaseIterable, Sendable { case hold, quick }
-/// Cockpit size (CKP-SHELL-07, owner D51, D60, D66): Auto by default (85 % on laptop-width screens, 100 % on wider
-/// ones); a screen too short for the choice draws it smaller.
+/// Cockpit size (CKP-SHELL-07, owner D51, D60, D66): Auto by default (D500: 100 %, drawn as large as the screen
+/// allows); a screen too short for the choice draws it smaller.
 public enum SettingsCockpitSize: String, Codable, CaseIterable, Sendable { case automatic, percent100 = "100", percent90 = "90", percent85 = "85", percent80 = "80" }
 public enum SettingsLanguage: String, Codable, CaseIterable, Sendable { case chinese = "zh-CN", english = "en" }
 extension SettingsLanguage {
@@ -96,13 +99,17 @@ public struct SettingsPreferences: Codable, Sendable {
     public var transparency: AccessibilityPreference = .system
     public var percentageMode: PercentageMode = .remaining
     public var showPercentages = true
-    public var redBelow = 25
-    /// D22: the choices, highest first. An older saved 16 stays readable, is not rewritten, and acts as the default.
-    public static let redBelowChoices = [40, 30, 25, 20, 15, 10]
-    public var effectiveRedBelow: Int { Self.redBelowChoices.contains(redBelow) ? redBelow : 25 }
+    public var redBelow = QuotaColour.defaultRed
+    public var yellowBelow = QuotaColour.defaultYellow
+    public static let redBelowChoices = QuotaColour.redChoices
+    public var yellowBelowChoices: [Int] { QuotaColour.yellowChoices.filter { $0 > effectiveRedBelow } }
+    public var effectiveRedBelow: Int { QuotaColour.red(redBelow) }
+    public var effectiveYellowBelow: Int { QuotaColour.yellow(yellowBelow, above: effectiveRedBelow) }
     public var sliverAlert = true
     /// D135: the cockpit deck lifts the own-plans filter and the 12-fader cap. Off by default.
     public var showAllModels = false
+    /// D604: the cockpit colourway; a missing key in a saved file means graphite.
+    public var skin: SettingsSkin = .graphite
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -122,7 +129,8 @@ public struct SettingsPreferences: Codable, Sendable {
     public var openAtLogin = true
     /// Saved preference only; observing/performing update checks belongs to the application service.
     public var automaticUpdates = true
-    public var menuDisplay: MenuDisplay = .tightest
+    /// D377: automatic is the default: the icon alone, a compact number below the alert line, a red dot when used up.
+    public var menuDisplay: MenuDisplay = .automatic
     public var openShortcut = ShortcutChord.unassigned
     public var dockShortcut = ShortcutChord.unassigned
     public var language: SettingsLanguage = .fallback
@@ -141,7 +149,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, sliverAlert, showAllModels
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
@@ -156,8 +164,9 @@ public struct SettingsPreferences: Codable, Sendable {
         theme = try value(.theme, theme); size = try value(.size, size)
         motion = try value(.motion, motion); transparency = try value(.transparency, transparency)
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
-        redBelow = try value(.redBelow, redBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
+        redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
+        skin = try value(.skin, skin)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
@@ -181,7 +190,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
         guard dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
-              (Self.redBelowChoices + [16]).contains(redBelow), [100, 150, 300].contains(revealMilliseconds),
+              (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,
               openShortcut.isUnassigned || dockShortcut.isUnassigned || openShortcut != dockShortcut,
@@ -261,10 +270,11 @@ public actor SettingsStore {
     /// corrupt targets never trigger legacy migration or automatic replacement.
     public init(foundationAt applicationSupport: URL, product: FoundationSettingsMigration.ProductIdentity,
                 rowIDMap: [String: String] = [:], defaultLanguage: SettingsLanguage? = nil,
-                preferredLanguages: [String]? = nil,
+                preferredLanguages: [String]? = nil, defaultOpenAtLogin: Bool? = nil,
                 onboardingDefinition: OnboardingDefinition = .task65) throws {
         let location = try FoundationPreferenceLocation(applicationSupport: applicationSupport, product: product)
-        let opened = try FoundationPreferenceFile.open(location, rowIDMap: rowIDMap, defaultLanguage: defaultLanguage)
+        let opened = try FoundationPreferenceFile.open(location, rowIDMap: rowIDMap, defaultLanguage: defaultLanguage,
+                                                   defaultOpenAtLogin: defaultOpenAtLogin)
         self.url = location.target; self.onboardingDefinition = onboardingDefinition
         self.current = opened.document.settings; self.foundationBacking = opened
         if let preferredLanguages, current.followsSystemLanguage {

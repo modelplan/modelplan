@@ -49,6 +49,11 @@ func Validate(in Input, out Projection) error {
 			refs[*p.AccountLocator] = true
 		}
 	}
+	for _, e := range in.Established {
+		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
+			refs[*e.SubscriptionRef] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, row := range out.Rows {
 		if seen[row.ID] {
@@ -179,6 +184,9 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 	}
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
+	}
+	if own, ok := toolStepText(tool, reason.Code); ok {
+		text = own
 	}
 	if step.Text != text {
 		return fmt.Errorf("invalid rows field: action message table")
@@ -315,9 +323,16 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		_, expectedLabel := role(string(w.Role))
-		if w.LimitKey == "other" {
-			expectedLabel = Text{EN: "Other limit", ZH: "其他限额"}
+		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope, "")
+		if expectedLabel != w.Label && w.ModelScope != nil {
+			// A named unknown scope: the label must be the safe form of a name some input window carried.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
+					}
+				}
+			}
 		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:
@@ -395,6 +410,14 @@ func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
 	}
 	return until.Equal(at.Add(grace))
 }
+
+// WorkingAt uses the Dock's two-second hold across adjacent turns. The
+// timestamp still describes the original log record and is never extended.
+func (a AccountActivity) WorkingAt(now time.Time) bool {
+	return validActivityWindow(a.Phase, a.RecordAt, a.ExpiresAt, now) &&
+		(a.Phase != ActivityPhaseFinished || now.Before(a.RecordAt.Add(2*time.Second)))
+}
+
 func validTime(value *time.Time) bool {
 	return value != nil && !value.IsZero() && value.Year() > 1 && value.Year() <= 9999
 }

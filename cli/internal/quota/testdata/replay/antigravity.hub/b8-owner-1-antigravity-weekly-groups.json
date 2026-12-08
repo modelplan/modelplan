@@ -1,0 +1,171 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "b8-owner-1-antigravity-weekly-groups",
+  "route": "antigravity.hub",
+  "report": "b8-owner-1 (build 7, main 3eb0c168): Antigravity 2.34 hub, weekly-only quota summary with a Gemini and a Claude/GPT group; two rows headed 每周 (Weekly), ring --",
+  "clock": "2026-11-30T12:00:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914): the quota-summary source is the reader's own in-memory RetrieveUserQuotaSummary response (Format live), shaped with the antigravitySummary allow-list",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "antigravity",
+      "files": [
+        {
+          "source": "quota-summary",
+          "output": "antigravity/quota-summary.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "bucketId",
+              "kind": "ref"
+            },
+            {
+              "name": "buckets",
+              "kind": "struct"
+            },
+            {
+              "name": "displayName",
+              "kind": "label"
+            },
+            {
+              "name": "groups",
+              "kind": "struct"
+            },
+            {
+              "name": "remaining",
+              "kind": "struct"
+            },
+            {
+              "name": "remainingFraction",
+              "kind": "struct"
+            },
+            {
+              "name": "resetTime",
+              "kind": "time"
+            },
+            {
+              "name": "response",
+              "kind": "struct"
+            }
+          ],
+          "droppedKeyCount": 0
+        }
+      ]
+    },
+    "shapes": {
+      "quota-summary": {
+        "response": {
+          "groups": [
+            {
+              "displayName": "Claude and GPT models",
+              "buckets": [
+                {
+                  "bucketId": "3p-weekly",
+                  "displayName": "Weekly Limit",
+                  "remaining": {
+                    "remainingFraction": 1
+                  },
+                  "resetTime": "601200s"
+                }
+              ]
+            },
+            {
+              "displayName": "Gemini Models",
+              "buckets": [
+                {
+                  "bucketId": "gemini-weekly",
+                  "displayName": "Weekly Limit",
+                  "remainingFraction": 0.5,
+                  "resetTime": "288000s"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "synthetic": {
+    "note": "Synthetic values in the captured shape: Gemini is the nearly full main pool (reset in 80 h), Claude/GPT is untouched (fraction 1, reset in 167 h); no 5-hour buckets, as Antigravity 2.34 sent them.",
+    "responses": {
+      "RetrieveUserQuotaSummary": {
+        "response": {
+          "groups": [
+            {
+              "displayName": "Claude and GPT models",
+              "buckets": [
+                {
+                  "bucketId": "3p-weekly",
+                  "displayName": "Weekly Limit",
+                  "remaining": {
+                    "remainingFraction": 1
+                  },
+                  "resetTime": "2026-12-07T11:00:00Z"
+                }
+              ]
+            },
+            {
+              "displayName": "Gemini Models",
+              "buckets": [
+                {
+                  "bucketId": "gemini-weekly",
+                  "displayName": "Weekly Limit",
+                  "remainingFraction": 0.992,
+                  "resetTime": "2026-12-03T20:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "read",
+      "do": "refresh",
+      "at": "0m",
+      "show": "1m"
+    }
+  ],
+  "expect": [
+    {
+      "id": "ag-hub-groups-kept",
+      "step": "read",
+      "check": "windows",
+      "want": {
+        "count": 2,
+        "kinds": [
+          "weekly"
+        ]
+      }
+    },
+    {
+      "id": "ag-hub-plan-wide",
+      "step": "read",
+      "check": "plan_wide_window",
+      "want": {
+        "role": "weekly"
+      },
+      "why": "every summary group reaches rows as limit key other, so no window is plan-wide and the ring shows --"
+    },
+    {
+      "id": "ag-hub-distinct-labels",
+      "step": "read",
+      "check": "distinct_labels",
+      "why": "both groups reach rows as limit key other with the same label (Other limit); the widget card labels such windows by role, hence two rows headed 每周 (Weekly)"
+    },
+    {
+      "id": "ag-hub-named-pools",
+      "step": "read",
+      "check": "limit_keys",
+      "want": {
+        "keys": [
+          "claude_gpt",
+          "main"
+        ]
+      },
+      "why": "the reviewed group name Claude/GPT collapses to other"
+    }
+  ]
+}

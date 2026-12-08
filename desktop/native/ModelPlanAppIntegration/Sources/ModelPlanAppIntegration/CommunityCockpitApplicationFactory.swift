@@ -8,6 +8,7 @@ import ModelPlanSettings
 import ModelPlanWire
 import ModelPlanDock
 import ModelPlanShell
+import ModelPlanResources
 
 /// Keep #332's single showConsole route and one protocol client/store.
 /// Clear the existing synchronous sinks first, then await WK clear/disposal,
@@ -28,6 +29,8 @@ import ModelPlanShell
     /// the editions and runs check-bundle-pins.py, which writes CockpitBundlePins.generated.swift from those exact
     /// bytes. Without that file the App has no pins and admits no cockpit page.
     public static let manifestPins = CockpitBuildPins.manifest
+    /// The widget's "Turn Off <plugin>…" confirmation, answered without the modal alert (true = Turn Off).
+    static var verificationClosePresenter: ((CockpitPluginClosePrompt) -> Bool)?
     #if MODELPLAN_TEST_ONLY_SPI
     public static var verificationPage: ((CockpitWindowController) -> Void)?
     static var verificationPageFactory: EngineCockpitCoordinator.PageFactory?
@@ -40,6 +43,10 @@ import ModelPlanShell
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
+    /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
+    static var verificationResourcePlugin = false
+    /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
+    static var verificationResourceReader: (() -> ResourceReader)?
     #endif
     public static func make(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                             createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
@@ -50,6 +57,8 @@ import ModelPlanShell
                             makeClient: (@MainActor (EngineClientConfiguration, EngineStore) -> any EngineClient)? = nil,
                             makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil,
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
+                            installsResourcePlugin: Bool = false,
+                            resourceReader: (() -> ResourceReader)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
         // Preserve the existing injected-client/console seam used by its callers.
         if let makeClient {
@@ -90,6 +99,7 @@ import ModelPlanShell
                 if let verificationNotice {
                     return SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{ true },activate:{},requestNotice:verificationNotice,
                                                      noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultNoticeGrace,
+                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultSlowDeadline,
                                                      now:CommunityCockpitApplicationFactory.verificationConsoleNow ?? { CockpitMonotonicClock.nowMs() },
                                                      schedule:CommunityCockpitApplicationFactory.verificationConsoleSchedule ?? { CockpitScheduling.task($0, $1) })
                 }
@@ -101,12 +111,24 @@ import ModelPlanShell
             },activateSettings:activateSettings)
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
         owner.coordinator?.rangeState = application.cockpitRange
+        // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
+        if let coordinator = owner.coordinator {
+            let composition = application.composition
+            application.cockpitNews = CockpitNewsBridge(coordinator: coordinator, provider: composition.contentProvider,
+                events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
+                now: { composition.currentDate() })
+            application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
+            // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
+            application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+        }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
+        owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
         owner.ignitionFrame = { [weak application] in application?.composition.dock.ignitionScreenFrame }
+        owner.widgetFrame = { [weak application] in application?.composition.dock.widgetScreenFrame }
         if application.cockpitEntryEnabled {
             owner.prepare()
             // CKP-SHELL-20: a synthetic page from a test factory is made only by a click.
@@ -122,11 +144,87 @@ import ModelPlanShell
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
         application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
+        // macrevb-1096-9 (D324/D327): only the installed app samples this Mac. It asks for the resource plugin
+        // (`installsResourcePlugin`, ModelPlanCommunityApp); every test or fixture app, with or without the SPI flag and
+        // with or without native panels, leaves it out (no SystemResourceReader, no ring in the Dock), unless an SPI test
+        // asks for the synthetic resource journey.
+        #if MODELPLAN_TEST_ONLY_SPI
+        let installsResources = installsResourcePlugin || verificationResourcePlugin
+        #else
+        let installsResources = installsResourcePlugin
+        #endif
+        installCockpitPlugins(application: application, owner: owner, settingsStore: settingsStore,
+                              installsResources: installsResources, resourceReader: resourceReader)
         return application
+    }
+    /// macrevc-844-1: the saved plugin choices reach every cockpit page, page edits are saved, and the page's running
+    /// plugins drive the sampler. Until the file is read, pages wait without plugin state (plugin-host.ts keeps the
+    /// default-on plugins off and posts nothing until it arrives).
+    /// D324: with `installsResources`, one ResourceSampler for the app. Its cadence follows the plugin choices (Settings
+    /// or a page edit), the cockpit page's running plugins and the widget's visibility; its samples feed the widget ring
+    /// and the page. It observes the one bridge (the bridge owns the coordinator's plugin callbacks), never replaces them.
+    static func installCockpitPlugins(application: EngineDockMenuApplication, owner: CockpitConsoleOwner, settingsStore: SettingsStore,
+                                      installsResources: Bool = false, resourceReader: (() -> ResourceReader)? = nil) {
+        let directory = settingsStore.directory
+        Task { @MainActor [weak application, weak owner] in
+            let bridge = await CockpitPluginBridge.load(directory: directory, coordinator: owner?.coordinator)
+            bridge.showCockpit = { [weak application] in application?.showConsole() }
+            guard let application else { return }
+            // D376: the cockpit key's right-click Remove asks through the same closer (same NSAlert) as the widget ring, for every
+            // plugin and whether or not resource sampling is installed. The widget ring's "Turn Off <plugin>…" below uses it too.
+            let closer = CockpitPluginCloser(model: bridge.model, language: { [weak application] in
+                application?.composition.latestSettings?.snapshot.preferences.language ?? .fallback
+            })
+            if let presenter = verificationClosePresenter { closer.presenter = presenter }
+            bridge.closer = closer
+            application.cockpitPlugins = bridge
+            // D371 B4e: a subscription card's footer row ("在驾驶舱查看 <name> ›") opens the cockpit on that subscription:
+            // select its scope, then show the cockpit (an already open one only switches).
+            application.composition.dock.subscriptionCockpitRequested = { [weak owner, weak application] dockID in
+                owner?.coordinator?.selectScope(dockID)
+                application?.showConsole()
+            }
+            if installsResources {
+                #if MODELPLAN_TEST_ONLY_SPI
+                let reader: ResourceReader = resourceReader?() ?? verificationResourceReader?() ?? SystemResourceReader()
+                #else
+                let reader: ResourceReader = resourceReader?() ?? SystemResourceReader()
+                #endif
+                let sampler = ResourceSampler(reader: reader,
+                                              reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion })
+                let language: () -> ResourceLanguage = { [weak application] in
+                    application?.composition.latestSettings?.snapshot.preferences.language == .english ? .english : .chinese
+                }
+                let widget = application.composition.installResourceWidget(sampler: sampler, language: language)
+                let host = ResourcePluginHost(sampler: sampler, widget: widget)
+                host.sendData = { [weak owner] id, data in owner?.coordinator?.sendPluginData(id: id, data: data) }
+                bridge.observeRunning { [weak host] ids in host?.pageRunning(ids) }
+                bridge.observeChoices { [weak host] preferences in host?.apply(preferences) }
+                let dock = application.composition.dock
+                // Sample S17 (macrevb-1096-6): the card sends its ring's Dock ID ("plugin:resources"); the cockpit takes the
+                // plugin ID. Every route to the card action (pointer click, keyboard, VoiceOver press) passes here.
+                dock.pluginScreenRequested = { [weak bridge, weak application] dockID in
+                    guard let id = ResourceDockBridge.pluginID(dockID: dockID) else { application?.showConsole(); return }
+                    bridge?.openScreen(id)
+                }
+                dock.pluginCloseTitle = { dockID in ResourceDockBridge.pluginID(dockID: dockID).flatMap { closer.prompt($0)?.menuTitle } }
+                dock.pluginCloseRequested = { dockID in
+                    guard let id = ResourceDockBridge.pluginID(dockID: dockID) else { return }
+                    Task { @MainActor in await closer.requestClose(id) }
+                }
+                dock.widgetShownChanged = { [weak host] shown in host?.setWidgetShown(shown) }
+                // macrevb-1096-3: the expanded widget, not the ordered-in auto-hide sliver.
+                host.setWidgetShown(dock.isWidgetShown)
+                application.settingsHost.attachCockpitPlugins(bridge)
+                application.resourcePlugin = host; application.cockpitPluginModel = bridge.model
+            }
+            application.cockpitPluginsReady?(bridge)
+        }
     }
 }
 
@@ -143,6 +241,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
+    /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
+    var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -170,18 +270,21 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var openWebsite: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
+    var statusScreen: (() -> CGRect?)?
     /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (G3-128: attached is always
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
     var ignitionFrame: (() -> CGRect?)?
+    var widgetFrame: (() -> CGRect?)?
     var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
     var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
     init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
-    /// A click before this finishes checks on the spot, and a failure here is reported by that click.
+    /// WP-17 (CKP-SHELL-54): a click or the prewarm before this finishes waits for it (`awaitPreparedBundle`) instead of
+    /// checking again on the main thread; only a failed check is repeated by the click, which then reports it.
     func prepare() {
         guard verifiedBundle == nil, preparation == nil else { return }
         let bundle=self.bundle,pins=CommunityCockpitApplicationFactory.manifestPins
@@ -195,6 +298,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         }
     }
     private var preparation: Task<VerifiedCockpitBundle?,Never>?
+    /// WP-17: waits for the launch check if it is still running, so the page that follows is made from its result.
+    func awaitPreparedBundle() async {
+        guard verifiedBundle == nil, let preparation else { return }
+        let verified = await preparation.value
+        if verifiedBundle == nil { verifiedBundle = verified }
+    }
     nonisolated private static func admit(bundle: URL,pins: [String:String]) throws -> VerifiedCockpitBundle {
         guard CommunityConsentBundleIdentity.matches(bundle:bundle) || CommunityConsentBundleIdentity.matchesOwnerTest(bundle:bundle)
         else { throw CockpitBridgeError.unavailable }
@@ -232,7 +341,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     private func beginPrewarm(_ snapshot: SettingsSnapshot) {
         if coordinator?.presented != true { adoptAppearance(snapshot, applied: prewarmApplied?()) }
-        coordinator?.prewarmEnabled = true
+        // WP-17: the prewarm no longer waits 0.5 s; it waits for the launch check of the bundle instead, so the hidden page
+        // never hashes the bundle on the main thread.
+        Task { @MainActor [weak self] in
+            await self?.awaitPreparedBundle()
+            self?.coordinator?.prewarmEnabled = true
+        }
     }
     func adoptAppearance(_ snapshot: SettingsSnapshot, applied: SettingsApplication?) {
         let theme:CockpitAppearance.Theme
@@ -242,15 +356,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .system:theme=NSApplication.shared.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .night:.day
         }
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
-            redBelow:snapshot.preferences.redBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order)
+            redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:snapshot.preferences.skin == .grey ? .grey:.graphite)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
-            reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order)
+            reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:e.skin == .grey ? .grey:.graphite)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -261,9 +375,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
-            shellSession:shell,anchor:{ [weak self] in self?.anchor?() },openPoint:{ [weak self] in self?.openPoint?() },
+            shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
+            statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
+        page.widgetFrame = { [weak self] in self?.widgetFrame?() }
         // Spec item 4: a detached cockpit gives the app its Dock icon and Cmd-Tab entry, through the one presence.
         if let presence {
             let adapter = DetachedCockpitPresence(page: page)
@@ -366,8 +483,17 @@ struct CockpitUnavailableNotice {
     /// G3-95: only a bundle that cannot be admitted or read is a reinstall problem. Every other cause is a state
     /// that can pass (engine, page, query), so the copy asks for a retry and the settings check instead.
     let bundleProblem: Bool
+    /// b8-owner-63: the engine did not answer within the long deadline (a busy Mac, an engine still starting or
+    /// restarting). The copy names that cause and never sends the user to tool authorization.
+    let slow: Bool
     let actions: [CockpitRecoveryAction] = [.settings, .dockReadings, .cancel]
-    init(history: Bool, bundleProblem: Bool = false) { self.history = history; self.bundleProblem = bundleProblem }
+    init(history: Bool, bundleProblem: Bool = false, slow: Bool = false) { self.history = history; self.bundleProblem = bundleProblem; self.slow = slow && !bundleProblem }
+    /// b8-owner-63: causes that mean the engine is slow, starting or restarting, not that the cockpit failed: an open that
+    /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
+    /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
+    static func isSlow(path: String) -> Bool {
+        ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
+    }
     private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
     /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).
     static func isBundleProblem(path: String) -> Bool {
@@ -397,6 +523,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// G3-66: how long a failed open may still recover before the notice appears.
     static let defaultNoticeGrace: Duration = .seconds(4)
     private let noticeGrace: Duration
+    /// b8-owner-63: how long a slow engine (see `CockpitUnavailableNotice.isSlow`) may take before the notice. Under a
+    /// busy Mac the engine's first context or the first read can take tens of seconds; the page stays open meanwhile.
+    static let defaultSlowDeadline: Duration = .seconds(60)
+    private let slowDeadline: Duration
     /// Counts successful page opens; a notice is dropped when one happened after the failure it was raised for.
     private var openCount = 0
     /// True when the latest thing that happened was a page open, false when it was a failure. A grace period only ends
@@ -435,9 +565,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
          activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
+         slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },
          schedule: @escaping CockpitArm = { CockpitScheduling.task($0, $1) }) {
-        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace
+        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=max(slowDeadline,noticeGrace)
         self.isForeground=isForeground;self.activate=activate;self.requestNotice=requestNotice
         self.now=now;self.schedule=schedule
         owner.coordinator?.onUnavailable = { [weak self] reason in self?.unavailable(path:reason.path) }
@@ -493,7 +624,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// WP-22 (D298): `mine` is the published models the connected tools can run (CockpitFieldFleet), `asOf` the
     /// publication's date for the menu header.
     private struct FieldPayload:Encodable {
-        let language:String,reduceMotion:Bool,lowPower:Bool,models:[WireCockpitPublicationModel],mine:[String],focus:String?,asOf:String?
+        let language:String,reduceMotion:Bool,lowPower:Bool,models:[WireCockpitPublicationModel],mine:[String],onlyMine:Bool,focus:String?,asOf:String?
     }
     private(set) var fieldPanel:CockpitFieldPanel? // read by tests (WP-22 site keys)
     /// G3-80 seams: where the pointer is, the cockpit's frame and the displays the field is placed on.
@@ -507,10 +638,12 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// `lowPower` is the Low Power Mode state at open (D63): the scene mounts quiet and on demand when it is on.
     func fieldPayload(focusName:String?=nil,lowPower:Bool=ProcessInfo.processInfo.isLowPowerModeEnabled) -> String? {
         guard let data=composition.store.snapshot.cockpit,let details=data.details,let models=details.publishedModels,!models.isEmpty else { return nil }
-        let mine=CockpitFieldFleet.runnable(data)
+        let hidden=Set(owner.appearance.hiddenMembers)
+        let onlyMine=CockpitFieldFleet.hasHiddenMembers(data,hiddenMembers:hidden)
+        let mine=CockpitFieldFleet.runnable(data,hiddenMembers:hidden)
         let focus=focusName.flatMap { name in models.first { $0.name == name }?.id }
         let asOf=details.publication.map { String($0.publishedAt.rawValue.prefix(10)) }
-        let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,focus:focus,asOf:asOf)
+        let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,onlyMine:onlyMine,focus:focus,asOf:asOf)
         return (try? JSONEncoder().encode(value)).flatMap { String(data:$0,encoding:.utf8) }
     }
     func handle(_ intent:CockpitIntent) {
@@ -523,8 +656,9 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels:
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
@@ -562,11 +696,12 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
-        // CKP-SHELL-33 (D186): the menu bar icon opens rack-first; the ignition keeps its own fade.
-        entrance = fromStatusItem ? .fromIcon : .fade
+        // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
+        entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
         attempt += 1
         // A new click starts its own grace period and opens at once. Recovery contract: it does not reset the rebuild
@@ -583,6 +718,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             guard !Task.isCancelled else { return }
             guard wantsVisible else { showTask = nil; return }
             owner.adoptAppearance(snapshot,applied:appliedSettings)
+            // WP-17 (CKP-SHELL-54): a click during the launch check of the bundle waits for it, off the main thread.
+            await owner.awaitPreparedBundle()
+            guard !Task.isCancelled else { return }
+            guard wantsVisible else { showTask = nil; return }
             // A prewarmed page was made before this open; it shows with the settings of this moment.
             if owner.coordinator?.presented == false { owner.coordinator?.updateAppearance(owner.appearance) }
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
@@ -681,10 +820,15 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             // macrevc-887-2: a failure that follows a pending open (open.noDelivery, then the bundle error when the first
             // context delivers it) is the more meaningful cause. It is named in the log and in the notice, without
             // restarting the grace period. A bundle problem is never replaced by a milder cause.
-            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath) {
+            // b8-owner-63: a slow cause (an engine still starting, a read that timed out) never replaces a real one; a real
+            // failure that follows a slow one replaces it and gets the short grace, not what is left of the long deadline.
+            let milder = CockpitUnavailableNotice.isSlow(path: path) && !CockpitUnavailableNotice.isSlow(path: noticePath)
+            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath), !milder {
                 CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(isForeground()) pageOpened=\(pageOpened) "
                     + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count) during-grace=true")
+                let escalates = CockpitUnavailableNotice.isSlow(path: noticePath) && !CockpitUnavailableNotice.isSlow(path: path)
                 noticePath = path
+                if escalates { armNotice(grace: noticeGrace, initiatedInForeground: isForeground()) }
             }
             // G3-95: a pending open that started this grace period spent no retry; a retryable failure that follows it
             // (a context the bridge could not use, a page that could not be made) gets the one quiet retry.
@@ -700,8 +844,14 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         if !history, !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path } // a bundle cause is never replaced by a milder one; the cause that starts the grace period; a later non-page cause replaces it above
         if history { presentNotice(history:true,initiatedInForeground:initiatedInForeground); return }
         scheduleOpenRetry(path:path)
+        // b8-owner-63: a slow engine gets the long deadline; the page stays open, says it is busy, and the read is retried.
+        armNotice(grace: CockpitUnavailableNotice.isSlow(path: path) ? slowDeadline : noticeGrace, initiatedInForeground: initiatedInForeground)
+    }
+    /// The notice grace timer of the current failure episode; a later arm replaces it.
+    private func armNotice(grace: Duration, initiatedInForeground: Bool) {
+        noticeTimer?.cancel()
         let epoch=openCount
-        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(noticeGrace)) { [weak self] in
+        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(grace)) { [weak self] in
             guard let self else { return }
             self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil
             guard !(self.openCount != epoch && self.lastEventWasOpen) else { return } // a page opened and nothing failed after it: recovered
@@ -725,19 +875,24 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     }
     private func presentNotice(history:Bool,initiatedInForeground:Bool) {
         let bundleProblem=CockpitUnavailableNotice.isBundleProblem(path:noticePath)
-        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen)")
-        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem)
+        let slow = !history && CockpitUnavailableNotice.isSlow(path:noticePath)
+        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen) slow=\(slow)")
+        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem,slow:slow)
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
         if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
         Task { @MainActor [weak self] in
             guard let self,initiatedInForeground else { return }
             let english=await owner.settingsStore.snapshot().preferences.language == .english
             let alert=NSAlert();alert.messageText=english ? "Cockpit unavailable" : "驾驶舱暂不可用"
+            // b8-owner-63: the copy names the cause it has. Nothing here is a tool-authorization failure, so none sends the
+            // user to check tool access.
             alert.informativeText=history
                 ? (english ? "History is unavailable in this candidate. Open Settings to check connected tools." : "当前候选版尚无历史窗口，请打开设置查看已连接工具。")
                 : notice.bundleProblem
-                ? (english ? "Check tool access in Settings, or reinstall this candidate if bundled content is missing." : "请在设置中检查工具授权；若缺少随附内容，请重新安装候选版。")
-                : (english ? "The cockpit could not open just now. Try again in a moment, or check tool access in Settings." : "驾驶舱刚才没能打开。请稍后再试，或在设置中检查工具授权。")
+                ? (english ? "Bundled cockpit content is missing or damaged. Reinstall this candidate." : "驾驶舱随附内容缺失或损坏，请重新安装候选版。")
+                : notice.slow
+                ? (english ? "The reading service has not answered for a minute; your Mac may be busy. The cockpit keeps trying on its own." : "读取服务一分钟没有回应，电脑可能较忙。驾驶舱会继续自动重试。")
+                : (english ? "The cockpit could not open just now. Try again in a moment." : "驾驶舱刚才没能打开，请稍后再试。")
             for action in notice.actions {
                 switch action {
                 case .settings:alert.addButton(withTitle:english ? "Open Settings" : "打开设置")

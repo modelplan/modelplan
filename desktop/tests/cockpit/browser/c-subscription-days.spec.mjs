@@ -28,7 +28,7 @@ function fixture(){
    {subscriptionRef:ref,kind:'weekly',attribution:'unattributed',cycles:[{startedAt:at(9),resetsAt:at(2),points:70,hadDrop:false,spent:[]},{startedAt:at(16),resetsAt:at(9),points:55,hadDrop:false,spent:[]}]}]};
  return data;
 }
-const subscription=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Subscription',exact:true}).click();};
+const subscription=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
 test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- and 30-day records',async({page})=>{
  await open(page,fixture());await subscription(page);
@@ -40,7 +40,7 @@ test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- a
  await expect(key.locator('b.on')).toHaveText('30d');
  // A press on the key itself steps on: 30d → Today, which has no statistics yet and says so (never another range's numbers).
  await key.click({position:{x:2,y:2}});await expect(stats).toHaveAttribute('data-days','today');
- await expect(stats).toContainText('No statistics for today yet');
+ await expect(stats).toContainText('No usage statistics for today yet');
 });
 
 test('D59 the cycle key switches the history between the 5h and weekly windows',async({page})=>{
@@ -59,11 +59,11 @@ test('D59 the cycle key switches the history between the 5h and weekly windows',
  await key.locator('b').nth(0).click();await expect(page.locator('.cy')).toHaveCount(1);
 });
 
-test('D59 the 30-day credits total stays unknown without a daily credits history',async({page})=>{
+test('D59 / b7-owner-4 without a daily credits history there is no 30-day credits line at all (never "30 d --")',async({page})=>{
  const data=fixture();data.details.subscriptions[0].credits={balance:1200,observedAt:new Date(NOW-6e4).toISOString()};
  await open(page,data);await subscription(page);
  await expect(page.locator('.mfd-page .cr-bal')).toHaveText('1,200');
- await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveText('30 d --');
+ await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveCount(0);await expect(page.locator('.mfd-page')).not.toContainText('30 d --');
  await expect(page.locator('.mfd-page svg.cr-30')).toHaveCount(0);
  // Credits belong to Now; the History tab shows resets and cycles only.
  await page.locator('[data-opt="tab"] b').nth(1).click();
