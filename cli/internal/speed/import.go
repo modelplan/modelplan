@@ -62,6 +62,9 @@ type Span struct {
 	// Retry: logs inside the span that could not be read. The span still counts as covered, but
 	// each of these files is read again, alone, on the next import (HIST-IMP-12).
 	Retry []RetryFile `json:"retry,omitempty"`
+	// DB: the database the span's rows were read from (a database source), the provenance a repair of
+	// them needs (reconcile.go). nil: not known (an earlier build, or reads not proven to be one database).
+	DB *DBMark `json:"db,omitempty"`
 	// Archived: the Codex span also covers archived threads (archived_sessions). An older span
 	// without it is imported again from both folders, replacing its rows (glm-967-2).
 	Archived bool `json:"archived,omitempty"`
@@ -93,6 +96,14 @@ func RetryKey(path string) string {
 type importItem struct {
 	path   string
 	ranges []span
+}
+
+// DBMark names a database an import read without naming anything in it: the path's key, the last row the
+// import read and that row's anchor (the identity check the live cursor makes).
+type DBMark struct {
+	Key    string `json:"key"`
+	RowID  int64  `json:"rowid"`
+	Anchor string `json:"anchor"`
 }
 
 // ImportLedger is imported.json's content.
@@ -421,6 +432,11 @@ type importJob struct {
 	epoch     *GrantEpoch
 	live      func() consent.Admission
 	withdrawn bool
+	// mark: the database this run read (readDB); prevDB: the span's record when the run was planned, and
+	// prevSame: that record still names the database this run read, so the span's earlier rows are its too.
+	mark     *DBMark
+	prevDB   *DBMark
+	prevSame bool
 	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
 	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
 	unreadable bool
@@ -514,6 +530,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		}
 		j.ranges = missing(c, jfrom, cutoff)
 		j.pend = c.Retry
+		j.prevDB = c.DB
 		j.cache = cache
 		j.now = now
 		j.epoch, j.live, j.pause = currentEpoch(adm, j.source), live, o.Pause
@@ -877,6 +894,15 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			break
 		}
 	}
+	if after > 0 {
+		if at, err := anchorOf(db, zcodeAnchor, after); err == nil && at != "" {
+			j.mark = &DBMark{Key: fileKey(j.root.Dir), RowID: after, Anchor: at}
+		}
+	}
+	if p := j.prevDB; p != nil && p.Key == fileKey(j.root.Dir) && p.RowID > 0 {
+		at, err := anchorOf(db, zcodeAnchor, p.RowID)
+		j.prevSame = err == nil && at != "" && at == p.Anchor
+	}
 	for _, r := range tmp.Rows {
 		r.Origin = OriginImport
 		j.rows = append(j.rows, r)
@@ -1064,6 +1090,21 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		}
 		led.Rows, c = kept, Span{}
 	}
+	// The span names its database only while every row of it was read from that one database: a new span,
+	// a run that merged nothing, or one whose earlier record names the database this run read (macrev2-1591-1).
+	dbMark := c.DB
+	if j.db {
+		switch {
+		case c.From.IsZero() && !hasRows(led.Rows, j.source):
+			dbMark = j.mark
+		case len(j.rows) == 0:
+			// nothing merged: the span's record stands
+		case c.DB != nil && j.prevDB != nil && *c.DB == *j.prevDB && j.prevSame && j.mark != nil:
+			dbMark = j.mark
+		default:
+			dbMark = nil
+		}
+	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
 		led.merge(r)
@@ -1080,7 +1121,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			c.Through = r.hi
 		}
 	}
-	c.Epoch = epoch
+	c.Epoch, c.DB = epoch, dbMark
 	c.AccountingVersion = 1
 	c.Archived = j.source == "codex"
 	c.Complete = true
@@ -1363,4 +1404,14 @@ func lockWait(cache, name string) (func(), bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
+}
+
+// hasRows: the ledger holds rows of source.
+func hasRows(rows []PerfRow, source string) bool {
+	for _, r := range rows {
+		if r.Source == source {
+			return true
+		}
+	}
+	return false
 }

@@ -4,7 +4,9 @@ package speed
 import (
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -12,11 +14,23 @@ import (
 //
 // Saved usage is aggregated per local day and model, so a writer's accounting mistake cannot be undone
 // request by request. It is undone per bucket, and only where the database vouches for the whole bucket:
-// the database is the one the live reader has been following (its cursor's anchor row is still there),
-// every request the bucket holds is still a row of it, and the bucket's stored figure is exactly what one
-// accounting (the stale one or the current one) gives for those rows. Anything else (a replaced or pruned
-// database, a day the upgrade split between two writers) is ambiguous and is left exactly as stored;
-// nothing is fabricated for a request the database no longer holds.
+// every request the bucket holds is still a row of it, the bucket's stored figure is exactly what one
+// accounting (the stale one or the current one) gives for those rows, and the bucket provably came from
+// this database (below). Anything else (a replaced, switched or pruned database, a day the upgrade split
+// between two writers, a ledger without provenance) is ambiguous and is left exactly as stored; nothing is
+// fabricated for a request the database no longer holds.
+//
+// Provenance, proved apart for each saved ledger (macrev2-1591-1/2):
+//   - live and long: the live cursor of this path still anchors the same request (a replaced database is
+//     never repaired), the bucket's day is after every request another cursor of the source counted (a
+//     database read at another path; a cursor goes only with its rows, so a day inside the live window
+//     has all of them), after a reset still in progress, inside the live window, and for the long ledger
+//     not before the live ledger's own start; and the per-session view agrees request for request (the
+//     tool's own session ids: a database that merely coincides in day, model, count and figure holds
+//     other sessions).
+//   - imported: the span records the database it read (path key, last row and that row's anchor), and that
+//     row is still the same request. An import saved without it (an earlier build) has no provenance and
+//     is left as saved; one from another database waits.
 //
 //   - reconInput, ZCode (zcode-db/2): the uncached input. The writer between #1382 and #1561 saved input
 //     already split from the cache while still stamped zcode-db/1; the in-place migration then took the
@@ -27,9 +41,11 @@ import (
 // Order and retry. The long and the imported ledger are repaired and written first, the live ledger last,
 // and the live ledger's stamp is set only in that last step. When a secondary ledger cannot be read or
 // written the run repairs nothing in the live ledger and does not scan (no request is counted meanwhile),
-// so the next run sees the same buckets and repeats. Every repair is idempotent (a bucket that already
-// equals the current accounting only stamps), so a repeat never counts anything twice. The imported
-// ledger carries its own stamp: an older build that rewrites it drops the stamp and the repair runs again.
+// so the next run sees the same buckets and repeats. Until the live stamp is set, an imported ledger that
+// cannot be read holds the live ledger the same way (macrev2-1591-3). Every repair is idempotent (a bucket
+// that already equals the current accounting only stamps), so a repeat never counts anything twice. The
+// imported ledger carries its own stamp: an older build that rewrites it drops the stamp (and the span's
+// database record, so it is then left as saved).
 //
 // Own migration of our stored ledgers; the references (ccusage zcode parser.rs row_to_entry, ccusage
 // opencode parser.rs) only fix the row semantics.
@@ -87,7 +103,8 @@ func sumPtr(dst *int64, n *int64) bool {
 // reconcileBuckets repairs the vouched buckets of targets from reqs and returns the requests of the
 // buckets whose figure was replaced (the caller carries the difference into its derived views) and
 // whether anything changed.
-func reconcileBuckets(mode reconMode, targets []reconTarget, reqs []reconReq) (replaced []reconReq, changed bool) {
+// vouch, when set, must also accept a bucket's requests.
+func reconcileBuckets(mode reconMode, targets []reconTarget, reqs []reconReq, vouch func(reconBucket, []reconReq) bool) (replaced []reconReq, changed bool) {
 	byReq := map[reconBucket][]reconReq{}
 	for _, r := range reqs {
 		if r.start > 0 && clip(r.model) != "" {
@@ -120,7 +137,7 @@ func reconcileBuckets(mode reconMode, targets []reconTarget, reqs []reconReq) (r
 				stored += *t.out
 			}
 		}
-		if !ok || requests != len(rs) {
+		if !ok || requests != len(rs) || (vouch != nil && !vouch(b, rs)) {
 			continue
 		}
 		var stale, fresh, total int64
@@ -181,11 +198,12 @@ func reconcileBuckets(mode reconMode, targets []reconTarget, reqs []reconReq) (r
 	return replaced, changed
 }
 
-func perfTargets(rows []PerfRow, source, origin, parser, to string) []reconTarget {
+// perfTargets: the rows of source from minDay on ("": all).
+func perfTargets(rows []PerfRow, source, origin, parser, to, minDay string) []reconTarget {
 	var out []reconTarget
 	for i := range rows {
 		r := &rows[i]
-		if r.Source != source || r.Origin != origin || (parser != "" && r.Parser != parser) {
+		if r.Source != source || r.Origin != origin || (parser != "" && r.Parser != parser) || r.Day < minDay {
 			continue
 		}
 		t := reconTarget{day: r.Day, model: r.Model, requests: r.ObservedRequests, out: &r.ObservedOutputTokens, kinds: &r.TokenKinds}
@@ -197,10 +215,10 @@ func perfTargets(rows []PerfRow, source, origin, parser, to string) []reconTarge
 	return out
 }
 
-func dailyTargets(rows []Daily, source string) []reconTarget {
+func dailyTargets(rows []Daily, source, minDay string) []reconTarget {
 	var out []reconTarget
 	for i := range rows {
-		if r := &rows[i]; r.Source == source {
+		if r := &rows[i]; r.Source == source && r.Day >= minDay {
 			out = append(out, reconTarget{day: r.Day, model: r.Model, requests: r.ObservedRequests, out: &r.ObservedOutputTokens, kinds: &r.TokenKinds})
 		}
 	}
@@ -275,19 +293,30 @@ type reconSpec struct {
 // reconcileFromDB runs spec against the database at path. changed: the ledger must be written. proceed:
 // false when a secondary ledger could not be repaired this run; the caller then neither scans nor writes,
 // and the next run repeats the repair from the same state.
-func (l *PerfLedger) reconcileFromDB(cache, path string, spec reconSpec) (changed, proceed bool) {
+func (l *PerfLedger) reconcileFromDB(cache, path string, spec reconSpec, now time.Time) (changed, proceed bool) {
 	needPerf := !l.Reconciled[spec.stamp]
-	unverified := l.Reconciled[spec.stamp+reconUnverified]
 	var led ImportLedger
 	needImported := false
-	if spec.imported && !unverified {
-		if x, ok := LoadImported(cache); ok && !x.Reconciled[spec.stamp] {
+	if spec.imported {
+		x, ok := LoadImported(cache)
+		switch {
+		case !ok && needPerf:
+			// Imported history that may still owe its repair cannot be read: the live ledger waits with it
+			// (no stamp, no scan), so its first commit never runs ahead of that repair (macrev2-1591-3).
+			return false, false
+		case ok && !x.Reconciled[spec.stamp]:
 			if c, has := x.Coverage[spec.source]; has && !c.Through.IsZero() {
 				led, needImported = x, true
 			}
 		}
 	}
-	if !needPerf && !needImported {
+	// Identity: the live and long ledgers are repaired only from the database the live reader is following
+	// now, i.e. the request at its watermark is still the one it anchored. Without a cursor there is nothing
+	// to compare yet (the next run has one); a mismatch is a replaced database and is never repaired.
+	key := spec.source + ":" + fileKey(path)
+	c, had := l.Stores[key]
+	needLive := needPerf && had && c.RowID > 0 && c.Anchor != ""
+	if !needLive && !needImported {
 		return false, true
 	}
 	db, err := openRO(path)
@@ -295,94 +324,157 @@ func (l *PerfLedger) reconcileFromDB(cache, path string, spec reconSpec) (change
 		return false, true
 	}
 	defer db.Close()
-	// Identity: the repair trusts the database only while it is the one the live reader has been following,
-	// i.e. the request at its watermark is still the one it anchored. Without a cursor there is nothing
-	// to compare yet (the next run has one); a mismatch is a replaced database and is never repaired.
-	c, had := l.Stores[spec.source+":"+fileKey(path)]
-	if !had || c.RowID <= 0 || c.Anchor == "" {
-		return false, true
-	}
-	at, err := anchorOf(db, spec.anchor, c.RowID)
-	if err != nil {
-		return false, true
-	}
-	if at != c.Anchor {
-		if l.Reconciled == nil {
-			l.Reconciled = map[string]bool{}
+	if needLive {
+		at, err := anchorOf(db, spec.anchor, c.RowID)
+		if err != nil {
+			return false, true
 		}
-		l.Reconciled[spec.stamp], l.Reconciled[spec.stamp+reconUnverified] = true, true
-		return true, true
+		if at != c.Anchor {
+			if l.Reconciled == nil {
+				l.Reconciled = map[string]bool{}
+			}
+			l.Reconciled[spec.stamp], l.Reconciled[spec.stamp+reconUnverified] = true, true
+			changed, needLive = true, false
+		}
+	}
+	if !needLive && !needImported {
+		return changed, true
 	}
 	all, err := readAllRows(db, spec.read)
 	if err != nil {
-		return false, true
+		return changed, true
 	}
-	var reqs []reconReq
-	if needPerf {
-		since := max(l.Since.UnixMilli(), l.start(spec.source).UnixMilli())
-		seen := map[string]bool{}
-		var rows []dbRow
-		for _, r := range all {
-			if r.rowid <= c.RowID && !slices.Contains(c.Pending, r.rowid) && r.start > 0 && r.end > 0 && r.start >= since && !seen[r.key] {
-				seen[r.key] = true
-				rows = append(rows, r)
+	// Secondary ledgers first, each written before the live ledger can claim the repair is done.
+	if needImported && !l.repairImported(cache, path, db, spec, &led, all) && needPerf {
+		return false, false
+	}
+	if !needLive {
+		return changed, true
+	}
+	floor := l.provenFloor(spec.source, key, now)
+	since := max(l.Since.UnixMilli(), l.start(spec.source).UnixMilli())
+	seen := map[string]bool{}
+	var rows []dbRow
+	for _, r := range all {
+		if r.rowid <= c.RowID && !slices.Contains(c.Pending, r.rowid) && r.start > 0 && r.end > 0 && r.start >= since && !seen[r.key] {
+			seen[r.key] = true
+			rows = append(rows, r)
+		}
+	}
+	reqs := spec.reqs(rows)
+	vouch := l.sessionsVouch(spec.source)
+	long, ok := LoadLong(cache)
+	if !ok {
+		return false, false
+	}
+	if !long.Since.IsZero() {
+		// A long ledger older than the live one also holds days the live ledger never saw (its cursors are gone).
+		longFloor := floor
+		if long.Since.Before(l.Since) {
+			longFloor = max(longFloor, nextDay(day(l.Since)))
+		}
+		if _, ch := reconcileBuckets(spec.mode, dailyTargets(long.Rows, spec.source, longFloor), reqs, vouch); ch || long.zsplit {
+			b, _ := json.Marshal(long)
+			if write(LongPath(cache), append(b, '\n')) != nil {
+				return false, false
 			}
 		}
-		reqs = spec.reqs(rows)
-		// Secondary ledger first, written before the live ledger can claim the repair is done.
-		long, ok := LoadLong(cache)
-		if !ok {
-			return false, false
-		}
-		if !long.Since.IsZero() {
-			if _, ch := reconcileBuckets(spec.mode, dailyTargets(long.Rows, spec.source), reqs); ch || long.zsplit {
-				b, _ := json.Marshal(long)
-				if write(LongPath(cache), append(b, '\n')) != nil {
-					return false, false
-				}
-			}
-		}
 	}
-	if needImported {
-		cov := led.Coverage[spec.source]
-		cleared := l.cleared.floor(spec.source)
-		seen := map[string]bool{}
-		var rows []dbRow
-		for _, r := range all {
-			t := time.UnixMilli(r.start)
-			if r.start > 0 && r.end > 0 && !t.Before(cov.From) && t.Before(cov.Through) && !t.Before(cleared) && !seen[r.key] {
-				seen[r.key] = true
-				rows = append(rows, r)
-			}
-		}
-		reconcileBuckets(spec.mode, perfTargets(led.Rows, spec.source, OriginImport, "", ""), spec.reqs(rows))
-		if led.Reconciled == nil {
-			led.Reconciled = map[string]bool{}
-		}
-		led.Reconciled[spec.stamp] = true
-		if writeImported(cache, led) != nil {
-			return false, false
-		}
-	}
-	if needPerf {
-		l.repairLive(spec, reqs)
-	}
-	return needPerf, true
-}
-
-// repairLive repairs the live ledger's buckets from reqs and sets the stamp. It runs last.
-func (l *PerfLedger) repairLive(spec reconSpec, reqs []reconReq) {
-	if replaced, ok := reconcileBuckets(spec.mode, perfTargets(l.Rows, spec.source, "", spec.from, spec.to), reqs); ok {
+	if replaced, ok := reconcileBuckets(spec.mode, perfTargets(l.Rows, spec.source, "", spec.from, spec.to, floor), reqs, vouch); ok {
 		l.reconcileDerived(spec.source, spec.mode, replaced)
 	}
 	if l.Reconciled == nil {
 		l.Reconciled = map[string]bool{}
 	}
 	l.Reconciled[spec.stamp] = true
+	return true, true
+}
+
+// provenFloor: the first local day whose saved requests of source can only have come from the database of
+// cursor key. Not before the live window (an older day's cursors are gone with its live rows); after the
+// newest request any other cursor of the source counted (a database at another path, macrev2-1591-2), and
+// after the requests counted before a reset of this cursor that is still being re-read.
+func (l *PerfLedger) provenFloor(source, key string, now time.Time) string {
+	floor := day(now.Add(-PerfKeep))
+	after := func(ms int64) {
+		if ms > 0 {
+			floor = max(floor, nextDay(day(time.UnixMilli(ms))))
+		}
+	}
+	after(l.Stores[key].ResetMark)
+	for k, c := range l.Stores {
+		if k != key && strings.HasPrefix(k, source+":") {
+			after(c.Mark)
+			after(c.ResetMark)
+		}
+	}
+	return floor
+}
+
+// sessionsVouch: the per-session view agrees with a bucket's requests: for its day and model, the saved
+// sessions hold exactly the requests of the bucket that carry their session id, and no others. Session
+// ids are the tool's own, so a database that coincides only in day, model, count and figure does not vouch.
+func (l *PerfLedger) sessionsVouch(source string) func(reconBucket, []reconReq) bool {
+	return func(b reconBucket, rs []reconReq) bool {
+		want := map[string]int{}
+		for _, r := range rs {
+			want[fileKey(source+":"+r.session)]++
+		}
+		got := map[string]int{}
+		for _, s := range l.Sessions {
+			if s.Source != source {
+				continue
+			}
+			for _, d := range s.Days {
+				if d.Day == b.day && d.Model == b.model && d.ObservedRequests > 0 {
+					got[s.Key] += d.ObservedRequests
+				}
+			}
+		}
+		return maps.Equal(want, got)
+	}
+}
+
+// repairImported repairs the imported history of spec.source from db when the span proves it was imported
+// from it: the span records the path key, the last row the import read and that row's anchor, and the row
+// is still the same request. Only requests up to that row are evidence. A span without that record has no
+// provenance: it is stamped and left as saved. One recorded from another database waits, unstamped.
+// It returns false when the ledger could not be written.
+func (l *PerfLedger) repairImported(cache, path string, db *sql.DB, spec reconSpec, led *ImportLedger, all []dbRow) bool {
+	cov := led.Coverage[spec.source]
+	m := cov.DB
+	if led.Reconciled == nil {
+		led.Reconciled = map[string]bool{}
+	}
+	if m == nil || m.RowID <= 0 || m.Anchor == "" {
+		led.Reconciled[spec.stamp], led.Reconciled[spec.stamp+reconUnverified] = true, true
+		return writeImported(cache, *led) == nil
+	}
+	if m.Key != fileKey(path) {
+		return true // imported from a database at another path: not this one's to repair
+	}
+	if at, err := anchorOf(db, spec.anchor, m.RowID); err != nil || at != m.Anchor {
+		return true // replaced since the import, or unreadable now
+	}
+	cleared := l.cleared.floor(spec.source)
+	seen := map[string]bool{}
+	var rows []dbRow
+	for _, r := range all {
+		t := time.UnixMilli(r.start)
+		if r.rowid <= m.RowID && r.start > 0 && r.end > 0 && !t.Before(cov.From) && t.Before(cov.Through) && !t.Before(cleared) && !seen[r.key] {
+			seen[r.key] = true
+			rows = append(rows, r)
+		}
+	}
+	reconcileBuckets(spec.mode, perfTargets(led.Rows, spec.source, OriginImport, "", "", ""), spec.reqs(rows), nil)
+	led.Reconciled[spec.stamp] = true
+	return writeImported(cache, *led) == nil
 }
 
 // reconcileDerived carries the replaced requests into the hourly and per-session views. An aggregate whose
-// every request was replaced takes the exact recorded total of them (OpenCode); any other keeps none.
+// every request was replaced takes the exact recorded total of them (OpenCode); any other keeps none. The
+// requests are gathered per aggregate first, so an hour compacted into one source-wide row takes the union
+// of every model replaced in it (macrev2-1591-4).
 func (l *PerfLedger) reconcileDerived(source string, mode reconMode, replaced []reconReq) {
 	type group struct {
 		n          int
@@ -390,10 +482,19 @@ func (l *PerfLedger) reconcileDerived(source string, mode reconMode, replaced []
 		total      int64
 		totalKnown bool
 	}
-	hours := map[[2]string]*group{}
-	sessions := map[[3]string]*group{}
-	var hourOrder [][2]string
-	var sessOrder [][3]string
+	hours := map[int]*group{}
+	sessions := map[[2]int]*group{}
+	var hourOrder []int
+	var sessOrder [][2]int
+	add := func(g *group, r reconReq, delta int64) {
+		g.n++
+		g.delta += delta
+		if r.fresh.total == nil {
+			g.totalKnown = false
+		} else {
+			g.total += *r.fresh.total
+		}
+	}
 	for _, r := range replaced {
 		var delta int64
 		switch mode {
@@ -406,23 +507,42 @@ func (l *PerfLedger) reconcileDerived(source string, mode reconMode, replaced []
 			delta = r.fresh.out - r.stale.out
 		}
 		model := clip(r.model)
-		hk := [2]string{localHour(time.UnixMilli(r.end)), model}
-		sk := [3]string{fileKey(source + ":" + r.session), day(time.UnixMilli(r.start)), model}
-		if hours[hk] == nil {
-			hours[hk] = &group{totalKnown: true}
-			hourOrder = append(hourOrder, hk)
+		// The hour's row of the model, else the hour's compacted row (all models).
+		hour, hi := localHour(time.UnixMilli(r.end)), -1
+		for i := range l.Hourly {
+			if h := &l.Hourly[i]; h.Hour == hour && h.Source == source {
+				if h.Model == model {
+					hi = i
+					break
+				}
+				if h.Model == "" && hi < 0 {
+					hi = i
+				}
+			}
 		}
-		if sessions[sk] == nil {
-			sessions[sk] = &group{totalKnown: true}
-			sessOrder = append(sessOrder, sk)
+		if hi >= 0 {
+			if hours[hi] == nil {
+				hours[hi] = &group{totalKnown: true}
+				hourOrder = append(hourOrder, hi)
+			}
+			add(hours[hi], r, delta)
 		}
-		for _, g := range []*group{hours[hk], sessions[sk]} {
-			g.n++
-			g.delta += delta
-			if r.fresh.total == nil {
-				g.totalKnown = false
-			} else {
-				g.total += *r.fresh.total
+		key, d := fileKey(source+":"+r.session), day(time.UnixMilli(r.start))
+		for i := range l.Sessions {
+			s := &l.Sessions[i]
+			if s.Source != source || s.Key != key {
+				continue
+			}
+			for j := range s.Days {
+				if x := &s.Days[j]; x.Day == d && x.Model == model {
+					k := [2]int{i, j}
+					if sessions[k] == nil {
+						sessions[k] = &group{totalKnown: true}
+						sessOrder = append(sessOrder, k)
+					}
+					add(sessions[k], r, delta)
+					break
+				}
 			}
 		}
 	}
@@ -444,33 +564,12 @@ func (l *PerfLedger) reconcileDerived(source string, mode reconMode, replaced []
 			}
 		}
 	}
-	for _, hk := range hourOrder {
-		for _, want := range []string{hk[1], ""} {
-			done := false
-			for i := range l.Hourly {
-				if h := &l.Hourly[i]; h.Hour == hk[0] && h.Source == source && h.Model == want {
-					apply(hours[hk], h.ObservedRequests, &h.ObservedOutputTokens, &h.TokenKinds)
-					done = true
-					break
-				}
-			}
-			if done {
-				break
-			}
-		}
+	for _, i := range hourOrder {
+		h := &l.Hourly[i]
+		apply(hours[i], h.ObservedRequests, &h.ObservedOutputTokens, &h.TokenKinds)
 	}
-	for _, sk := range sessOrder {
-		for i := range l.Sessions {
-			s := &l.Sessions[i]
-			if s.Source != source || s.Key != sk[0] {
-				continue
-			}
-			for j := range s.Days {
-				if x := &s.Days[j]; x.Day == sk[1] && x.Model == sk[2] {
-					apply(sessions[sk], x.ObservedRequests, &x.ObservedOutputTokens, x.Kinds)
-					break
-				}
-			}
-		}
+	for _, k := range sessOrder {
+		x := &l.Sessions[k[0]].Days[k[1]]
+		apply(sessions[k], x.ObservedRequests, &x.ObservedOutputTokens, x.Kinds)
 	}
 }

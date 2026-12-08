@@ -530,3 +530,259 @@ func TestReview1577ImportedRepairRetriesAfterReadFailure(t *testing.T) {
 		t.Fatalf("input %d, want 20", got)
 	}
 }
+
+// --- #1591 review (macrev2-1591-1..4) ---
+
+func zcodeLiveRequests(t *testing.T, cache string) int {
+	t.Helper()
+	n := 0
+	for _, r := range readPerfFile(t, cache).Rows {
+		if r.Source == "zcode" {
+			n += r.ObservedRequests
+		}
+	}
+	return n
+}
+
+// macrev2-1591-1: history imported from database A is never repaired from database B, whatever B's
+// rows, after the override moves to B and B's live cursor is established.
+func TestReview1591IndependentImportedIdentity(t *testing.T) {
+	f, home, _ := zcodeImportFixture(t)
+	legacyImport(t, f.cache)
+	other := filepath.Join(t.TempDir(), "b.sqlite")
+	t.Setenv("MODELPLAN_ZCODE_DB", other)
+	db := sqliteDB(t, other, zcodeSchema)
+	for _, id := range []string{"p", "q"} {
+		exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+			VALUES (?, 's', 't', 'glm-5.4', ?, ?, 1000, 50, 990)`, id, ms(t0.Add(-48*time.Hour)), ms(t0.Add(-48*time.Hour+time.Second)))
+	}
+	exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+		VALUES ('other', 's', 't', 'glm-5.4', ?, ?, 1000, 50, 990)`, ms(t0.Add(time.Minute)), ms(t0.Add(time.Minute+time.Second)))
+	for i := 0; i < 3; i++ {
+		if err := ObserveZCode(f.cache, home, Ingest{}, f.now.Add(time.Duration(i)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if got := importedInput(t, f.cache); got != 0 {
+			t.Fatalf("run %d: imported input %d: A's history repaired from B", i, got)
+		}
+	}
+}
+
+// macrev2-1591-1: an import saved without the identity of the database it read (an earlier build) has no
+// provenance: it is left as saved, even against the database at the same path.
+func TestReview1591LegacyImportWithoutIdentityIsLeft(t *testing.T) {
+	f, home, _ := zcodeImportFixture(t)
+	legacyImport(t, f.cache)
+	var raw map[string]any
+	b, _ := os.ReadFile(ImportPath(f.cache))
+	json.Unmarshal(b, &raw)
+	for _, c := range raw["coverage"].(map[string]any) {
+		delete(c.(map[string]any), "db")
+	}
+	b, _ = json.Marshal(raw)
+	os.WriteFile(ImportPath(f.cache), b, 0o600)
+	for i := 0; i < 2; i++ {
+		ObserveZCode(f.cache, home, Ingest{}, f.now.Add(time.Duration(i)*time.Hour))
+		if got := importedInput(t, f.cache); got != 0 {
+			t.Fatalf("run %d: input %d: an import without provenance was repaired", i, got)
+		}
+	}
+}
+
+// macrev2-1591-2: OpenCode /1 usage saved from A is not rewritten from B after the observer moves to B,
+// whose rows coincide with A's bucket.
+func TestReview1591LiveIdentityAfterPathSwitch(t *testing.T) {
+	cache, home, _ := opencodeLedgerOfTheOldWriter(t)
+	other := filepath.Join(t.TempDir(), "b.db")
+	t.Setenv("MODELPLAN_OPENCODE_DB", other)
+	db := sqliteDB(t, other, `CREATE TABLE session_message (session_id TEXT, type TEXT, data TEXT);`)
+	opencodeMsg(t, db, "x", t0, `{"input":100,"output":10,"cache":{"read":50,"write":0},"total":500}`)
+	opencodeMsg(t, db, "y", t0.Add(time.Minute), `{"input":1,"output":2,"total":3}`)
+	for i := 1; i <= 3; i++ {
+		if err := ObserveOpenCode(cache, home, Ingest{}, t0.Add(time.Duration(i)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		var old *PerfRow
+		l := readPerfFile(t, cache)
+		for j := range l.Rows {
+			if l.Rows[j].Parser == parserOpenCodeV1 {
+				old = &l.Rows[j]
+			}
+		}
+		if old == nil || old.ObservedOutputTokens != 352 || old.ObservedRequests != 2 {
+			t.Fatalf("run %d: A's saved /1 bucket rewritten from B: %+v", i, old)
+		}
+		var lg LongLedger
+		lb, _ := os.ReadFile(LongPath(cache))
+		json.Unmarshal(lb, &lg)
+		for _, d := range lg.Rows {
+			if d.Model == "m" && d.ObservedOutputTokens < 352 {
+				t.Fatalf("run %d: long ledger rewritten from B: %+v", i, d)
+			}
+		}
+	}
+}
+
+// macrev2-1591-2: a replacement an earlier build already observed (its cursor was reset onto the new
+// database): buckets from before the reset are left as saved; a later bucket of the new database still repairs.
+func TestReview1591ReplacementObservedByOlderBuild(t *testing.T) {
+	cache, home, db := opencodeLedgerOfTheOldWriter(t)
+	db.Close()
+	os.Remove(OpenCodeDB(home))
+	db = sqliteDB(t, OpenCodeDB(home), `CREATE TABLE session_message (session_id TEXT, type TEXT, data TEXT);`)
+	// The new database's own sessions (a tool's session ids are its own), coinciding in day, model, count and figure.
+	put := func(id string, at time.Time, tokens string) {
+		data := fmt.Sprintf(`{"id":"%s","time":{"created":%d,"completed":%d},"model":{"id":"m"},"tokens":%s}`, id, ms(at), ms(at.Add(time.Second)), tokens)
+		exec(t, db, `INSERT INTO session_message VALUES ('s2','assistant',?)`, data)
+	}
+	put("x", t0, `{"input":100,"output":10,"cache":{"read":50,"write":0},"total":500}`)
+	put("y", t0.Add(time.Minute), `{"input":1,"output":2,"total":3}`)
+	later := t0.Add(48 * time.Hour)
+	put("z", later, `{"input":10,"output":5,"total":100}`)
+	// The earlier build: no repair; it notices the replacement, resets the cursor and counts z.
+	l := readPerfFile(t, cache)
+	l.Reconciled = map[string]bool{reconStampOpenCode: true}
+	writePerfFile(t, cache, l)
+	if err := ObserveOpenCode(cache, home, Ingest{}, later.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// ...and saved z as the writer before #1433 did: 85 unexplained tokens inside output, parser /1.
+	l = readPerfFile(t, cache)
+	l.Reconciled = nil
+	for i := range l.Rows {
+		if l.Rows[i].Day == day(later) {
+			l.Rows[i].Parser, l.Rows[i].ObservedOutputTokens, l.Rows[i].TotalTokens = parserOpenCodeV1, 90, nil
+		}
+	}
+	for i := range l.Sessions {
+		for j := range l.Sessions[i].Days {
+			if d := &l.Sessions[i].Days[j]; d.Day == day(later) {
+				d.ObservedOutputTokens, d.Kinds.TotalTokens = 90, nil
+			}
+		}
+	}
+	writePerfFile(t, cache, l)
+	for i := 2; i <= 3; i++ {
+		ObserveOpenCode(cache, home, Ingest{}, later.Add(time.Duration(i)*time.Hour))
+		var a, z *PerfRow
+		l := readPerfFile(t, cache)
+		for j := range l.Rows {
+			switch l.Rows[j].Day {
+			case day(t0):
+				a = &l.Rows[j]
+			case day(later):
+				z = &l.Rows[j]
+			}
+		}
+		if a == nil || a.Parser != parserOpenCodeV1 || a.ObservedOutputTokens != 352 {
+			t.Fatalf("run %d: the replaced database's bucket was rewritten: %+v", i, a)
+		}
+		if z == nil || z.Parser != ParserOpenCode || z.ObservedOutputTokens != 5 || z.TotalTokens == nil || *z.TotalTokens != 100 {
+			t.Fatalf("run %d: the new database's own bucket was not repaired: %+v", i, z)
+		}
+	}
+}
+
+// macrev2-1591-3: an unreadable imported ledger before the first repair holds the live stamp and cursor;
+// once readable, history is repaired, the waiting request is counted once, and later runs are stable.
+func TestReview1591UnreadableImportBeforeFirstRepair(t *testing.T) {
+	f, home, db := zcodeImportFixture(t)
+	l := readPerfFile(t, f.cache)
+	l.Reconciled = nil
+	writePerfFile(t, f.cache, l)
+	legacyImport(t, f.cache)
+	exec(t, db, `INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+		VALUES ('next', 's', 't', 'glm-5.4', ?, ?, 1000, 50, 990)`, ms(t0.Add(2*time.Minute)), ms(t0.Add(2*time.Minute+time.Second)))
+	if err := os.Chmod(ImportPath(f.cache), 0); err != nil {
+		t.Fatal(err)
+	}
+	before := readPerfFile(t, f.cache).Stores
+	ObserveZCode(f.cache, home, Ingest{}, f.now)
+	after := readPerfFile(t, f.cache)
+	if after.Reconciled[reconStampZCode] || zcodeLiveRequests(t, f.cache) != 1 {
+		t.Fatalf("stamped=%v live requests=%d, want false and 1", after.Reconciled[reconStampZCode], zcodeLiveRequests(t, f.cache))
+	}
+	bj, _ := json.Marshal(before)
+	aj, _ := json.Marshal(after.Stores)
+	if string(bj) != string(aj) {
+		t.Fatal("the cursor advanced while the imported repair was owed")
+	}
+	os.Chmod(ImportPath(f.cache), 0o600)
+	var first string
+	for i := 1; i <= 3; i++ {
+		ObserveZCode(f.cache, home, Ingest{}, f.now.Add(time.Duration(i)*time.Hour))
+		if got := importedInput(t, f.cache); got != 20 {
+			t.Fatalf("run %d: imported input %d, want 20", i, got)
+		}
+		if n := zcodeLiveRequests(t, f.cache); n != 2 {
+			t.Fatalf("run %d: live requests %d, want 2", i, n)
+		}
+		if !readPerfFile(t, f.cache).Reconciled[reconStampZCode] {
+			t.Fatalf("run %d: not stamped", i)
+		}
+		b, _ := os.ReadFile(ImportPath(f.cache))
+		if i == 1 {
+			first = string(b)
+		} else if string(b) != first {
+			t.Fatalf("run %d changed a settled imported ledger", i)
+		}
+	}
+}
+
+// macrev2-1591-4: an hour already compacted into one source-only row, holding two old requests of two
+// models that the database fully vouches for, takes their exact recorded total; incomplete evidence keeps it unknown.
+func TestReview1591CompactedHourlyRecordedTotal(t *testing.T) {
+	for _, complete := range []bool{true, false} {
+		t.Run(fmt.Sprint(complete), func(t *testing.T) {
+			utc(t)
+			cache, home := t.TempDir(), t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+			seedPerf(t, cache, t0.Add(-time.Minute))
+			db := sqliteDB(t, OpenCodeDB(home), `CREATE TABLE session_message (session_id TEXT, type TEXT, data TEXT);`)
+			put := func(id, model string, at time.Time, tokens string) {
+				data := fmt.Sprintf(`{"id":"%s","time":{"created":%d,"completed":%d},"model":{"id":"%s"},"tokens":%s}`, id, ms(at), ms(at.Add(time.Second)), model, tokens)
+				exec(t, db, `INSERT INTO session_message VALUES ('s','assistant',?)`, data)
+			}
+			put("a", "m1", t0, `{"input":100,"output":10,"total":600}`)
+			second := `{"input":100,"output":20,"total":400}`
+			if !complete {
+				second = `{"input":100,"output":20}`
+			}
+			put("b", "m2", t0.Add(time.Minute), second)
+			if err := ObserveOpenCode(cache, home, Ingest{}, t0.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			l := readPerfFile(t, cache)
+			l.Reconciled = nil
+			stale := int64(0)
+			for i := range l.Rows {
+				extra := map[string]int64{"m1": 490, "m2": 280}[l.Rows[i].Model]
+				if !complete && l.Rows[i].Model == "m2" {
+					extra = 0
+				}
+				l.Rows[i].Parser, l.Rows[i].ObservedOutputTokens, l.Rows[i].TotalTokens = parserOpenCodeV1, l.Rows[i].ObservedOutputTokens+extra, nil
+				stale += l.Rows[i].ObservedOutputTokens
+			}
+			if len(l.Hourly) == 0 {
+				t.Fatal("fixture: no hourly rows")
+			}
+			h := l.Hourly[0]
+			h.Model, h.ObservedRequests, h.ObservedOutputTokens, h.TotalTokens = "", 2, stale, nil
+			l.Hourly = []Hourly{h}
+			writePerfFile(t, cache, l)
+			if err := ObserveOpenCode(cache, home, Ingest{}, t0.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			got := readPerfFile(t, cache).Hourly
+			if len(got) != 1 || got[0].ObservedOutputTokens != 30 || got[0].ObservedRequests != 2 {
+				t.Fatalf("hourly %+v", got)
+			}
+			switch {
+			case complete && (got[0].TotalTokens == nil || *got[0].TotalTokens != 1000):
+				t.Fatalf("compacted hour total %v, want 1000", got[0].TotalTokens)
+			case !complete && got[0].TotalTokens != nil:
+				t.Fatalf("compacted hour total %d with incomplete evidence, want unknown", *got[0].TotalTokens)
+			}
+		})
+	}
+}

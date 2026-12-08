@@ -134,7 +134,7 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
 		fixed, proceed := l.reconcileFromDB(cache, path, reconSpec{source: "opencode", stamp: reconStampOpenCode, mode: reconOutput, read: readOpenCode,
-			reqs: openCodeReconReqs, anchor: openCodeAnchor, from: parserOpenCodeV1, to: ParserOpenCode})
+			reqs: openCodeReconReqs, anchor: openCodeAnchor, from: parserOpenCodeV1, to: ParserOpenCode}, now)
 		if !proceed {
 			return migrated // a secondary ledger is not repaired yet: count nothing, try again next run
 		}
