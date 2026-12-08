@@ -144,7 +144,6 @@ register('host', {
   durDay: ['lcd', '{n} 天', {one: '{n} day', other: '{n} days'}],
   durHour: ['lcd', '{n} 小时', {one: '{n} hour', other: '{n} hours'}],
   durMinute: ['lcd', '{n} 分', {one: '{n} minute', other: '{n} minutes'}],
-  webPlans: ['line', '套餐详情', 'Plan details'],
   webCompare: ['line', '在网站上对比', 'Compare on the website'],
   webHow: ['line', '怎么算的', 'How it’s worked out'],
   // Owner D277 (CKP-ENG-27): the quiet line under the engine table.
