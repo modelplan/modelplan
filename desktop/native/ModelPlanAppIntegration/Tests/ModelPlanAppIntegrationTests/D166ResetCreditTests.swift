@@ -294,6 +294,18 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(EngineDockContentProvider.cardEvent([late], account: account, at: through)?.id, "l", "awaiting confirmation stays on the card")
     }
 
+    /// macrev2-1586-3: the card says an announcement once. The shown card-only event is left out of Next.
+    func testNextDoesNotRepeatTheAnnouncementTheCardAlreadySays() throws {
+        let t = at("2026-11-12T10:00:00Z"), through = t.addingTimeInterval(72 * 3600)
+        let a = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: t,
+            expiresAt: t.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        let b = EngineResetEvent(id: "b", rowID: "codex", provider: "openai", status: "announced", publishedAt: t,
+            expiresAt: t.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: [], cardOnly: nil).count, 2, "in the news phase Next lists both")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: [], cardOnly: "a").count, 1, "the card-only event is not listed twice")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: ["b"], cardOnly: "a").count, 0)
+    }
+
     /// macrev2-1289-2: a retired newer event gives the slot to a still-live older one.
     @MainActor func testAStillLiveOlderEventTakesTheSlotWhenTheNewerRetires() throws {
         let confirmed = at("2026-11-12T10:00:00Z")
@@ -374,7 +386,9 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(titles, ["Codex banked resets confirmed"])
         row = try XCTUnwrap(notice())
         XCTAssertTrue(row.value.hasPrefix("Confirmation received "), row.value)
-        XCTAssertTrue(row.detail.hasPrefix("Issued ") && row.detail.hasSuffix(": +1 reset, now in Reserve"), "D466: a banked reset only adds to the Reserve: \(row.detail)")
+        // macrev2-1586-4 (approved credit-pending frame): a solid confirmation dot with the count still unverified; no +1 claim without local inventory evidence.
+        XCTAssertEqual(row.detail, "Confirmed publicly · this Mac has not read the new count yet", "unverified while the dot is live: \(row.detail)")
+        XCTAssertFalse(row.detail.contains("+1"))
         let signal = try XCTUnwrap(entry.composition.resetSignals.first { $0.id == member })
         XCTAssertEqual(DockNoticeProjection.selected(for: signal, at: clock)?.tone, DockNotice.resetConfirmedTone)
         XCTAssertNotNil(DockNoticeProjection.selected(for: signal, at: confirmedAt.addingTimeInterval(3 * 3600)), "D466: the news clock, not a 3 h wall clock, retires the dot")
