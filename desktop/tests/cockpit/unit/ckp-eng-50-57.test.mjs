@@ -86,8 +86,16 @@ for(const [lang,cards,expiry,points] of [['en','2 resets','2 expire in 30h','Cre
   assert.equal(model([account('c',[win('5h',75,90)],{cards:[{count:0,expiresAt:null}],credits:{balance:0}})],lang).reserve,false);
  });
 
+// Coordinator copy decision 2026-12-08: a figure from this Mac's local logs says so; account-wide quota labels stay unqualified.
+for(const lang of ['en','zh-CN'])test(`copy 12-08 only the local-log Today row carries the this-Mac qualifier (${lang})`,()=>{
+ const html=view([account('a',[win('5h',75,90),win('week',60,2460)],{todayTokens:1e6})],lang);
+ const labels=[...html.matchAll(/<span class="lb lb-([^"]+)"[^>]*>([^<]*)</g)];
+ assert.ok(labels.length>=3);
+ for(const [,row,text] of labels)assert.equal(/本机|this Mac/.test(text),row==='t',row+' '+text);
+});
+
 // D464 (reverses CKP-ENG-53's order): tokens are the big figure, then ≈cost, then speed.
-for(const [lang,label] of [['en','Today'],['zh-CN','今天']])test(`D464 CKP-ENG-53 the range row: tokens first, then ≈cost, then speed (${lang})`,()=>{
+for(const [lang,label] of [['en','Today · this Mac'],['zh-CN','今天 · 本机']])test(`D464 CKP-ENG-53 the range row: tokens first, then ≈cost, then speed (${lang})`,()=>{
  const html=view([account('a',[win('5h',75,90)],{todayTokens:212e6,todayAverageGenerationTps:52,rangeCost:64.2})],lang);
  const row=html.match(/<div class="qrow qrow-t"[^]*?<\/div>/)[0];
  const order=[...row.matchAll(/class="(qcost|qtokens|qaverage)"/g)].map(m=>m[1]);
@@ -204,7 +212,7 @@ for(const [lang,range,none] of [['en','today','No usage today'],['en','7d','No u
  });
 
 // CKP-ENG-53: the row is labelled with the header range and shows ≈cost, tokens and speed for it (never a quota-only text).
-for(const [range,zh,en] of [['today','今天','Today'],['7d','7天','7d'],['30d','30天','30d']])
+for(const [range,zh,en] of [['today','今天 · 本机','Today · this Mac'],['7d','7天','7d'],['30d','30天','30d']])
  test(`CKP-ENG-53 the range row is labelled ${range} and shows cost, tokens and speed`,()=>{
   for(const [lang,label] of [['zh-CN',zh],['en',en]]){
    const html=view([account('use',[win('5h',80,90)],{todayTokens:212e6,rangeCost:64,todayAverageGenerationTps:52})],lang,[],{range});

@@ -1,1 +1,1 @@
-The calendar and the engine table no longer show a run-out forecast that falls at or after the window's own reset; such a forecast is dropped everywhere, like a window that lasts to its reset.
+The calendar and the engine table no longer show a run-out forecast that falls at or after the window's own reset. The Today row, which is computed from this Mac's local logs only, is now labelled "今天 · 本机" / "Today · this Mac" on the widget card, menu card and engine table; account-wide quota rows stay unqualified.

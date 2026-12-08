@@ -81,7 +81,7 @@ public struct EngineTablePresentation: Equatable, Sendable {
         self.scope = scope; self.language = language
         self.membershipKnowledge = membershipKnowledge
         let reserves = model.columns.contains { $0?.reserve != nil }
-        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今天" : "Today"]
+        labels = [format.rowName(.fiveHours), format.rowName(.weekly), format.rowName(.other), chinese ? "今天 · 本机" : "Today · this Mac"]
             + (reserves ? [chinese ? "储备" : "Reserve"] : [])
         let all = chinese ? "全部" : "All"
         allLabel = all

@@ -5,8 +5,8 @@ import ModelPlanDock
 /// WP-15 (V1-FINAL §0, §2; board-3): the Quota Widget card's words, English and Chinese side by side.
 /// The alert footer's sentence is not here: it is `AlertSentence` (ALR-50, WP-11), shared with the cockpit and the menu.
 public enum WidgetCardText {
-    /// C23 (D474): 今天 everywhere, never 今日.
-    public static let today = SettingsText("Today", "今天")
+    /// C23 (D474): 今天 everywhere, never 今日. Coordinator copy decision 2026-12-08: the row is computed from this Mac's local logs, so it says so.
+    public static let today = SettingsText("Today · this Mac", "今天 · 本机")
     /// DOCK-3.8-51: "1 running" / "1 个在跑".
     public static func running(_ count: Int) -> SettingsText {
         SettingsText("\(count) running", "\(count) 个运行中")
