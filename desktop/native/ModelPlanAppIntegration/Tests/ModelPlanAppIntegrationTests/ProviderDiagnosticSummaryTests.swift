@@ -29,7 +29,7 @@ final class ProviderDiagnosticSummaryTests: XCTestCase {
     }
 
     /// D636: a tool that never produced a good reading is not "read before"; one that did is.
-    func testReadHistoryRemembersOnlyToolsThatProducedAReading() throws {
+    func testD636ReadHistoryRemembersOnlyToolsThatProducedAReading() throws {
         let all = try rows()
         var history = ProviderReadHistory()
         history.observe([try XCTUnwrap(all["kiro"])])
