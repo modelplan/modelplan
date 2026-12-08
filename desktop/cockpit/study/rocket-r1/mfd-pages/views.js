@@ -167,13 +167,23 @@ export function comparison(d, ui, args) {
   // one reading line: an effort's identity, its ability index and its cost per task. Every effort has one; the base one shows, the deck shows another while it is looked at
   const mode = !!tier && (s.trying ? s.trialFast : s.curFast);
   const baseEffort = s.trying ? trial : base;
-  const idOf = l => l === baseEffort ? (s.trying ? t('mfd.erReadTry', {e: l}) : cur ? t('mfd.erReadNow', {e: l}) : t('mfd.erReadRec', {e: l})) : t('mfd.erReadView', {e: (l === m.rec ? '★' : '') + l});
+  // b10-owner-164: the shown effort is the ★ one -> its name and "· 推荐" in star gold (narrow form: 320 px); no legend line.
+  // An unreported current already reads "推荐 ★High", so it takes no suffix.
+  const idOf = l => {
+    const isRec = l === m.rec, shown = l === baseEffort, key = shown ? (s.trying ? 'erReadTry' : cur ? 'erReadNow' : 'erReadRec') : 'erReadView';
+    const text = t('mfd.' + key, {e: (isRec && key !== 'erReadRec' ? '★' : '') + l}), suffix = isRec && key !== 'erReadRec', at = text.indexOf('★');
+    const html = at < 0 ? esc(text) : esc(text.slice(0, at)) + `<em class="er-g">${esc(text.slice(at) + (suffix ? ' ' + t('mfd.erIsRec') : ''))}</em>`;
+    return {html, suffix};
+  };
+  // hover titles (existing title mechanism): what this reading is, and what ★ means when it is the ★ effort
+  const tipOf = l => [l === baseEffort ? t(s.trying ? 'mfd.erTipTry' : cur ? 'mfd.erTipNow' : 'mfd.erTipRec', {e: l, m: m.short}) : '', l === m.rec && !(l === baseEffort && !s.trying && !cur) ? t('mfd.erTipRec', {e: l, m: m.short}) : ''].filter(Boolean).join('\n');
   const read = l => { const c = colOf(m, tier, l, mode), a = abilityText(c.r[1]), p = costText(c.cost);
-    return `<span class="er-r${l === baseEffort ? ' base' : ''}${l === baseEffort && s.trying ? ' try' : ''}" data-hv="${esc(l)}" data-effort="${esc(l)}"><b class="er-id">${esc(idOf(l))}</b><span class="er-vals"><span class="er-k">${GLYPH.ability}<i>${esc(t('mfd.erAbility'))}</i><b class="er-a">${a}</b></span><span class="er-k">${GLYPH.cost}<b class="er-p">${p}</b><i>${esc(t('mfd.erPerTask'))}</i></span>${bolted(mode)}</span></span>`; };
+    const id = idOf(l), tip = tipOf(l);
+    return `<span class="er-r${l === baseEffort ? ' base' : ''}${l === baseEffort && s.trying ? ' try' : ''}" data-hv="${esc(l)}" data-effort="${esc(l)}"${tip ? ` title="${esc(tip)}"` : ''}><b class="er-id">${id.html}</b><span class="er-vals"><span class="er-k">${GLYPH.ability}${id.suffix ? '' : `<i>${esc(t('mfd.erAbility'))}</i>`}<b class="er-a">${a}</b></span><span class="er-k">${GLYPH.cost}<b class="er-p">${p}</b><i>${esc(t('mfd.erPerTask'))}</i></span>${bolted(mode)}</span></span>`; };
   const readLine = `<div class="er-line" data-mode="${mode ? 'fast' : 'standard'}">${levels.map(read).join('')}</div>`;
   const chart = levels.length < 2 ? `<p class="cmp-single">${esc(t('mfd.cmpSingle'))}</p>` : size.h >= 34 && size.w >= 160 ? chartSvg(m, s, size, ui) : '';
   const keyCls = l => `${l === base && cur ? 'cur' : ''} ${l === trial && s.trying ? 'try' : ''}`.trim();
-  const keys = `<div class="cmp-lad">${levels.map(l => { const c = colOf(m, tier, l, mode); return `<button type="button" class="lad ${keyCls(l)} ${l === m.rec ? 'rec' : ''}" data-mfd="try:${esc(l)}" data-hover="${esc(l)}" data-hv="${esc(l)}" aria-label="${esc(t('mfd.erKeyAria', {e: l, a: abilityText(c.r[1]), c: costText(c.cost)}))}">${l === m.rec ? '★' : ''}${esc(l)}</button>`; }).join('')}</div>`;
+  const keys = `<div class="cmp-lad">${levels.map(l => { const c = colOf(m, tier, l, mode); return `<button type="button" class="lad ${keyCls(l)} ${l === m.rec ? 'rec' : ''}" data-mfd="try:${esc(l)}" data-hover="${esc(l)}" data-hv="${esc(l)}" ${l === m.rec ? ` title="${esc(t('mfd.erTipRec', {e: l, m: m.short}))}"` : ''} aria-label="${esc(t('mfd.erKeyAria', {e: l, a: abilityText(c.r[1]), c: costText(c.cost)}))}">${l === m.rec ? '★' : ''}${esc(l)}</button>`; }).join('')}</div>`;
   // footer: which effort the session is on (a trial never changes it), and the website links; a missing ability score is said here
   const status = !hasAbility ? t('mfd.noAbility') : !cur ? t(s.trying ? 'mfd.erUnreportedTry' : 'mfd.erUnreported') : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
   const href = modelUrl(m.publishedId ?? m.id), room = size.w - textW(status) * 1.2 - 14;

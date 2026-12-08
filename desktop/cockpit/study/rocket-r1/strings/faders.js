@@ -6,6 +6,7 @@ register('fad', {
   sessionLive: ['aria', '{n} 个会话运行中', '{n} session running'],
   sessionLiveMany: ['aria', '{n} 个会话运行中', '{n} sessions running'],
   sessionUsed: ['aria', '这段时间用过', 'used in this range'],
+  tipRec: ['aria', '推荐档位 ★{e}：ModelPlan 按能力和成本给 {m} 推荐的档位', 'Recommended effort ★{e}: the effort ModelPlan recommends for {m} by ability and cost'],
   sessionNone: ['aria', '没有运行中的会话', 'no session running'],
   // Model card lines (V1-FINAL §7, CKP-FAD-50…52): each line is at most 9 characters in both languages.
   cardUnused: ['lcd', '未使用', 'Unused'],
