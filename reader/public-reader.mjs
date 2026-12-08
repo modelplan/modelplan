@@ -707,6 +707,9 @@ var clientDigestSchema = z3.object({
       recommended: text3.nullable(),
       // ADR 0033; optional so digests published before it still validate.
       recommendationBasis: z3.enum(["balanced", "single-configuration", "assumed-highest"]).nullable().optional(),
+      // client-v1.7: the estimated score a single-configuration model is ranked at (absent otherwise).
+      // A published verdict: the reader never computes or re-ranks with it.
+      rankEstimate: z3.object({ ability: scalar.nonnegative(), basis: z3.enum(["same-model", "population"]) }).strict().optional(),
       harnessIds: harnessIdsSchema,
       harnessEvidence: z3.object({
         checkedAt: text3,
@@ -841,6 +844,12 @@ var clientDigestSchema = z3.object({
       fail("invalid_client_pending_model");
   if (d.lineups.some((l) => pending.has(l.baseline) || l.frontier.some((id3) => pending.has(id3)) || l.members.some((r) => pending.has(r.id)) || l.steps.some((s) => pending.has(s.from) || pending.has(s.to))))
     fail("invalid_client_pending_model");
+  for (const m of d.models) {
+    if (m.rankEstimate === void 0) continue;
+    const star = m.efforts.find((e) => e.effort === m.recommended);
+    if (minor < 7 || m.evaluation !== void 0 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest" || typeof star?.ability !== "number" || m.rankEstimate.ability > star.ability)
+      fail("invalid_client_rank_estimate");
+  }
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)

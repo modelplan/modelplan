@@ -1,0 +1,1 @@
+The public reader accepts an optional `rankEstimate` on client-v1.7 models: the estimated score a model is ranked at when its vendor offers several efforts but only one configuration was measured. Older readers reject such a publication; the CLI ignores the field.
