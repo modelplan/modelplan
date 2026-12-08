@@ -94,13 +94,8 @@ func TestPRIV11StoreForgetErasesCredentialDerivedReference(t *testing.T) {
 			t.Fatalf("store-basis item survived Forget: %+v", it)
 		}
 	}
-	if !hasRef(items, otherRef) {
-		t.Fatalf("Forget of the store scope removed another tool's reference: %+v", items)
-	}
-	// Option B: keyScopeRef is carried by no current API-key reading, so it goes too
-	// (TestPRIV11StoreForgetErasesOrphanedSharedReferences covers the one a reading carries).
-	if hasRef(items, keyScopeRef) {
-		t.Fatalf("idle shared-basis reference %q survived store Forget", keyScopeRef)
+	if !hasRef(items, keyScopeRef) || !hasRef(items, otherRef) {
+		t.Fatalf("Forget of the store scope removed another scope's reference: %+v", items)
 	}
 	// A later grant for the same key gets a fresh reference: nothing links across the Forget.
 	d529Grant(t, true)
@@ -237,71 +232,9 @@ func TestPRIV11LegacyStoreReferenceSurvivesNeitherRefreshNorRevoke(t *testing.T)
 			if hasRef(items, legacy) {
 				t.Fatalf("legacy store reference and last-seen item survived Forget (%s first)", sequence)
 			}
-			if !hasRef(items, otherRef) {
-				t.Fatalf("Forget removed another tool's reference: %+v", items)
-			}
-			if hasRef(items, keyRef) {
-				t.Fatalf("idle shared-basis reference %q survived store Forget (option B)", keyRef)
+			if !hasRef(items, keyRef) || !hasRef(items, otherRef) {
+				t.Fatalf("Forget removed another owner's reference: %+v", items)
 			}
 		})
-	}
-}
-
-// Owner decision (coordinator, option B, macrev2-1581-1): a shared-basis reference an older build made for the
-// store key whose reading was already gone before this build ran cannot be told apart without reading the key.
-// Store Forget erases every unmarked shared-basis OpenCode Go reference that the current API-key reading does
-// not carry; that reference and other tools' references stay. An idle API-key reference is re-keyed on its
-// next read.
-func TestPRIV11StoreForgetErasesOrphanedSharedReferences(t *testing.T) {
-	isolateHome(t)
-	ks := &keyServer{body: goOKBody}
-	useClient(t, ks.serve(t), "opencode.ai")
-	p := nativePaths(t)
-	t.Setenv("OPENCODE_API_KEY", "")
-	t.Setenv("MODELPLAN_IDENTITY", "")
-	openCodeSavedLogin(t)
-	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	d529Grant(t, true)
-	now := time.Now()
-	if err := RefreshNative(context.Background(), p, now); err != nil {
-		t.Fatal(err)
-	}
-	shared := nativeIdentityBasis(Selection{Provider: "opencodego"})
-	orphan := assignSubscription(p.Cache, shared, "fake-orphan-go-key", now)
-	owned := assignSubscription(p.Cache, shared, "fake-key-scope-go-key", now)
-	otherRef := assignSubscription(p.Cache, "api-key:minimax:global", "fake-minimax-key", now)
-	// The cached OpenCode Go reading is now the API-key scope's, carrying its own reference.
-	b, _ := os.ReadFile(nativePath(p.Cache))
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(b, &doc); err != nil {
-		t.Fatal(err)
-	}
-	var entries []map[string]any
-	if err := json.Unmarshal(doc["providers"], &entries); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e["provider"] == "opencodego" {
-			e["subscriptionRef"] = owned
-			e["admission"] = map[string]any{"scope": consent.ScopeOpenCodeGoAccountUsageAPIKey}
-		}
-	}
-	doc["providers"], _ = json.Marshal(entries)
-	b, _ = json.Marshal(doc)
-	if err := os.WriteFile(nativePath(p.Cache), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_DATA_HOME", t.TempDir()) // Forget reads no credential
-	if err := EraseScope(p, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, true); err != nil {
-		t.Fatal(err)
-	}
-	items := subscriptionItems(t, p.Cache)
-	if hasRef(items, orphan) {
-		t.Fatalf("orphaned shared-basis reference %q survived store Forget", orphan)
-	}
-	if !hasRef(items, owned) || !hasRef(items, otherRef) {
-		t.Fatalf("store Forget removed the API-key reading's or another tool's reference: %+v", items)
 	}
 }

@@ -230,11 +230,7 @@ func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
 
 // openCodeStoreStampedRefs: the references carried by cached OpenCode Go readings stamped with the
 // store scope (native.json).
-func openCodeStoreStampedRefs(cache string) []string { return openCodeStampedRefs(cache, true) }
-
-// openCodeStampedRefs: the references of cached OpenCode Go readings stamped with the store scope
-// (store true) or with any other admission (store false).
-func openCodeStampedRefs(cache string, store bool) []string {
+func openCodeStoreStampedRefs(cache string) []string {
 	b, status := readBounded(nativePath(cache), 4<<20)
 	if status != "" {
 		return nil
@@ -247,8 +243,7 @@ func openCodeStampedRefs(cache string, store bool) []string {
 	}
 	var refs []string
 	for _, e := range doc.Providers {
-		isStore := e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
-		if e.Provider == "opencodego" && isStore == store && e.SubscriptionRef != "" {
+		if e.Provider == "opencodego" && e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && e.SubscriptionRef != "" {
 			refs = append(refs, e.SubscriptionRef)
 		}
 	}
