@@ -132,7 +132,7 @@ final class D166ResetCreditTests: XCTestCase {
 
     /// 12-03 design (LIFECYCLE.md): the confirmed message says only what this Mac can know, including when the reading is out
     /// of date or cannot be read (a second Mac, an app opened after the confirmation), and an undated announcement is "time to be set".
-    func testResetCardRecoveryWordsSayOnlyWhatThisMacKnows() throws {
+    func testResetCardRecovery_D466_D537_WordsSayOnlyWhatThisMacKnows() throws {
         let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
         let now = at("2026-11-12T11:00:00Z")
         let direct = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
