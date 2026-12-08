@@ -209,6 +209,15 @@ const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
 
+const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
+
+type cockpitPeakCalendarContextKey struct{}
+
+func CockpitPeakCalendarEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
+
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)
 	return enabled

@@ -1,0 +1,10 @@
+{
+ "cockpit/web/cockpit.css": 48,
+ "cockpit/prototype/prototype-cockpit-r5.css": 9,
+ "cockpit/prototype/prototype-faders.css": 24,
+ "cockpit/prototype/prototype-mfd.css": 8,
+ "cockpit/prototype/prototype-shell6.css": 2,
+ "cockpit/src/calendar-plugin.ts": 2,
+ "cockpit/src/plugin-registry.ts": 7,
+ "cockpit/src/resource-plugin.ts": 7
+}

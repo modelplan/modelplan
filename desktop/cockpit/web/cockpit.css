@@ -52,8 +52,12 @@
 html[data-reduce-motion="true"] #cockpit[data-active][data-shell] .caution.flash{animation:none!important}
 /* G3-56: the row of the newest acknowledged caution is highlighted when the lamp opens the list: one flash, then a steady tint
    for as long as the list is open. Reduce Motion keeps the steady tint and drops the flash. */
-@keyframes cockpit-alert-row-flash{from{background:rgba(255,200,80,.6)}to{background:rgba(255,200,80,.16)}}
-#cockpit .mfd-alerts li.al-mark{background:rgba(255,200,80,.16);border-radius:3px}
+/* b8-owner-35 (D519): the marked row takes its own alert colour: red for a red alert, amber only for an amber one, neutral for
+   the rest. A red alert never sits in an amber box. */
+@keyframes cockpit-alert-row-flash{from{background:var(--al-mark-from)}to{background:var(--al-mark)}}
+#cockpit .mfd-alerts li.al-mark{--al-mark:rgba(255,255,255,.08);--al-mark-from:rgba(255,255,255,.3);background:var(--al-mark);border-radius:3px}
+#cockpit .mfd-alerts li.al-mark.al-red{--al-mark:rgba(255,95,95,.16);--al-mark-from:rgba(255,95,95,.6)}
+#cockpit .mfd-alerts li.al-mark.al-amber{--al-mark:rgba(255,200,80,.16);--al-mark-from:rgba(255,200,80,.6)}
 #cockpit .mfd-alerts li.al-mark.al-flash{animation:cockpit-alert-row-flash 900ms ease-out 1}
 html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animation:none!important}
 @media(prefers-reduced-motion:reduce){#cockpit .mfd-alerts li.al-mark.al-flash{animation:none!important}}
@@ -66,7 +70,7 @@ html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animati
 #cockpit .mfd-alerts .al-row i{font-style:normal}
 #cockpit .mfd-alerts .al-row .al-l1{overflow:hidden;white-space:normal}
 #cockpit .mfd-alerts .al-row .al-l2{grid-column:2;color:var(--muted);white-space:normal}
-#cockpit .al-grey{color:var(--muted)}
+#cockpit .al-grey{color:var(--hint-normal-label)}
 
 @media(prefers-reduced-motion:reduce){#cockpit[data-active][data-shell] .caution.flash{animation:none!important}}
 
@@ -98,8 +102,8 @@ html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animati
 html[data-reduce-motion="true"] #cockpit[data-active][data-shell] .ck-tape .t-cur{animation:none!important}
 @media(prefers-reduced-motion:reduce){#cockpit[data-active][data-shell] .ck-tape .t-cur{animation:none!important}}
 /* Keep inactive MFD page labels legible against night-mode key faces. */
-html[data-theme="night"] #cockpit .mfd-pk .pk:not(.on)>span{color:#a1aab3}
-html[data-theme="night"] #cockpit .ek-all:not(.on)>span:not(.ki){color:#a1aab3}
+html[data-theme="night"] #cockpit .mfd-pk .pk:not(.on)>span{color:var(--ink-key)}
+html[data-theme="night"] #cockpit .ek-all:not(.on)>span:not(.ki){color:var(--ink-key)}
 
 /* Porthole still (official edition; src/porthole-still.ts). The field shows only once painted. */
 .ck-port .ck-field[data-still=ready]{display:block!important;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
@@ -149,11 +153,11 @@ html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="o
 #cockpit .hud .hp b{overflow:visible;text-overflow:clip;font-size:10px}
 #cockpit .hud .hp-rec{white-space:nowrap;margin-left:auto}
 #cockpit .hud .hp{border-left:2px solid transparent}#cockpit .hud .hp.selected{border-left-color:#e9edf0aa}#cockpit .hud .hp.dominated{opacity:.55}
-#cockpit .hud .hp b{color:#e9edf0}#cockpit .hud .hp-on{display:inline-block;flex:none;width:5px;height:5px;margin-left:2px;border-radius:50%;background:#5ad9ba;align-self:center}
+#cockpit .hud .hp b{color:var(--lcd-ink)}#cockpit .hud .hp-on{display:inline-block;flex:none;width:5px;height:5px;margin-left:2px;border-radius:50%;background:var(--st-ok);align-self:center}
 #cockpit .hud .hp b.gold{color:var(--gold)}#cockpit .hud .hp-rec.on{text-shadow:0 0 6px color-mix(in srgb,var(--gold) 53%,transparent)}
 .hud-front{fill:none;stroke:var(--gold);stroke-width:1.2;stroke-dasharray:3 2}
 .hud-dot{fill:var(--gold);cursor:pointer}.hud-dot.dominated{opacity:.35}
-.hud-cur{fill:#e9edf0}.hud-link{stroke:#e9edf066;stroke-width:.8}
+.hud-cur{fill:var(--lcd-ink)}.hud-link{stroke:#e9edf066;stroke-width:.8}
 .ck-still-layer.ck-hot,.ck-still-layer.ck-sel{filter:brightness(1.4)}
 /* CKP-STRIP-15: hovering a record line lights its fader's LED and engine column. */
 #cockpit .ck-tape{pointer-events:auto}
@@ -166,9 +170,9 @@ html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="o
    auto tracks used to split its free width and moved the ★ by the name's length. */
 #cockpit .hud-b .hp{display:grid;grid-column:1/-1;grid-template-columns:subgrid;column-gap:2px;align-items:center;height:12px;padding:0 0 0 2px;line-height:12px;white-space:nowrap;min-width:0}
 #cockpit .hud-b .hp b{font:500 10px/12px var(--f-lcd);overflow:hidden;text-overflow:clip;min-width:0}
-#cockpit .hud-b .hp-n,#cockpit .hud-b .hp-rec{font:400 10px/12px var(--f-lcd)}#cockpit .hud-b .hp-rec{margin-left:0;justify-self:start}#cockpit .hud-b .hp-n{color:#aab6bf}
-.hud-axis{fill:none;stroke:#e9edf030;stroke-width:.7}.hud-axis-label{font:400 10px var(--f-silk);fill:#aab6bf}
-.hud-rank{font:500 10px var(--f-lcd);fill:#f3e8d5}.hud-rank.dominated{fill:#aab6bf}
+#cockpit .hud-b .hp-n,#cockpit .hud-b .hp-rec{font:400 10px/12px var(--f-lcd)}#cockpit .hud-b .hp-rec{margin-left:0;justify-self:start}#cockpit .hud-b .hp-n{color:var(--hud-ink)}
+.hud-axis{fill:none;stroke:#e9edf030;stroke-width:.7}.hud-axis-label{font:400 10px var(--f-silk);fill:var(--hud-ink)}
+.hud-rank{font:500 10px var(--f-lcd);fill:#f3e8d5}.hud-rank.dominated{fill:var(--hud-ink)}
 
 /* G3-47 base row (CKP-ENG-15..20, CKP-SHELL-13; study entrance.css and base.js): one light per visible subscription
    under its engine column, in the 46 px reserve below the root, and a dim socket under each empty bay. The official
@@ -261,6 +265,8 @@ html[data-reduce-motion="true"] #cockpit.ck[data-shutter-motion] .ck-portrow{ani
    rasterises as two half-covered rows with the desktop showing through. The slab now reaches 1 px under the walls' top. */
 :root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{display:block;left:0;width:620px;top:14px;height:17px;-webkit-mask-image:none;mask-image:none;clip-path:none;background:var(--hull-cap,none) center/620px 17px no-repeat;filter:saturate(.12) brightness(.78)}
 :root[data-theme="night"] #cockpit .ck-deck::before{left:0;right:0;clip-path:inset(0)}
+/* D434, left end (owner 2026-12-01, b8-owner-41): the trim above leaves the ledge ending in a sharp wedge on the left, while the right end turns down into the big screen's frame corner. The fader column gets the mirrored frame edge (4 px outside the deck, 2 px bezel inside, same radius, colour and edge as .ck-deck::after in prototype-faders.css). */
+#cockpit .ck-deck .dk-fad .fd-scale::after{content:"";position:absolute;z-index:-1;left:-6px;width:6px;top:-3px;height:calc(100% + 5px);border-radius:5px 0 0 5px;pointer-events:none;background:var(--mfd-frame,#1f2328);box-shadow:inset 0 0 0 1px var(--mfd-frame-edge,#ffffff0d),inset 0 1px 0 var(--mfd-frame-hi,#ffffff14)}
 
 /* Owner D76: the Reserve hint floats over the page in the MFD tip style. */
 .mfd-tip.eng-hint{position:fixed;z-index:40}
@@ -313,8 +319,34 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 /* CKP-SHELL-39: empty engine screen, one line and one button */
 .ck-eng .ec-empty-box{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:10px}
 .ck-eng .ec-empty-box .ec-empty{font-size:12px;text-align:center;padding:0;color:var(--lcd-muted)}
-.ck-eng .ec-empty-open{font:12px var(--f-silk);color:#e9edf0;background:#1b2128;border:1px solid #4a525b;border-radius:6px;padding:6px 16px;cursor:pointer}
-.ck-eng .ec-empty-open:hover{background:#252d35}.ck-eng .ec-empty-open:focus-visible{outline:2px solid #7fd4b8;outline-offset:2px}
+/* b8-owner-55 (D549): the empty quota table is a title and one sentence; the way in lives on the MFD. */
+.ck-eng .ec-empty-box{align-items:flex-start;gap:6px;padding:10px 10px 10px 34%}
+.ck-eng .ec-empty-box .ec-empty-title{font:500 13px/1.3 var(--f-lcd);text-align:left;color:var(--lcd-ink)}
+.ck-eng .ec-empty-sub{margin:0;font:400 12px/1.4 var(--f-lcd);color:var(--lcd-muted)}
+.ck-eng .ec-empty-link{font:400 11px/1.4 var(--f-lcd);color:var(--lcd-ink-2);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
+.ck-eng .ec-empty-link:hover{color:var(--lcd-ink)}.ck-eng .ec-empty-link:focus-visible{outline:2px solid var(--gold-lcd);outline-offset:2px}
+/* b8-owner-55: the MFD first-run guide (src/first-run-guide.ts). */
+.mfd-page .fr-guide{display:flex;flex-direction:column;height:100%;min-height:0;gap:6px;font:400 11px/1.45 var(--f-lcd);color:var(--lcd-ink-2)}
+.mfd-page .fr-guide p{margin:0}
+.mfd-page .fr-alerts{flex:none;height:30px;line-height:30px;color:var(--lcd-muted);border-bottom:1px solid var(--lcd-rule)}
+.mfd-page .fr-body,.mfd-page .fr-details{margin:auto 0;display:flex;flex-direction:column;gap:6px;min-height:0}
+/* macrevb-1463-2: the details pane fills the room under the alert slot; the tool list scrolls, the doctor line and its Copy key never clip. */
+.mfd-page .fr-details{margin:0;flex:1 1 0;padding-top:4px}.mfd-page .fr-details>:not(.fr-tools){flex:none}
+.mfd-page .fr-page{justify-content:center}
+.mfd-page .fr-title{font:500 13px/1.3 var(--f-lcd);color:var(--lcd-ink)}
+.mfd-page .fr-text,.mfd-page .fr-support{color:var(--lcd-ink-2)}.mfd-page .fr-support,.mfd-page .fr-h{color:var(--lcd-muted)}
+.mfd-page .fr-acts{display:flex;align-items:center;gap:14px;margin-top:4px}
+.mfd-page .fr-primary{font:500 12px/1 var(--f-silk);color:var(--lcd-ink);background:var(--lcd-ghost);border:1px solid var(--lcd-rule);border-radius:6px;padding:7px 14px;cursor:pointer}
+.mfd-page .fr-primary:hover{background:var(--lcd-glare);border-color:var(--lcd-muted)}
+.mfd-page :is(.fr-link,.fr-more,.fr-copy){font:inherit;color:var(--lcd-ink-2);background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
+.mfd-page .fr-page .fr-link{align-self:flex-start}
+.mfd-page :is(.fr-link,.fr-more,.fr-copy):hover{color:var(--lcd-ink)}
+.mfd-page :is(.fr-primary,.fr-link,.fr-more,.fr-copy):focus-visible{outline:2px solid var(--gold-lcd);outline-offset:2px}
+.mfd-page .fr-foot{flex:none;display:flex;justify-content:space-between;padding-bottom:4px;font-size:10px}
+.mfd-page .fr-tools{list-style:none;margin:0;padding:0;display:grid;gap:2px;align-content:start;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.mfd-page .fr-tool{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:8px;color:var(--lcd-muted)}.mfd-page .fr-tool.on{color:var(--lcd-ink)}
+.mfd-page .fr-cmd{display:flex;align-items:center;gap:10px}
+.mfd-page .fr-code{font:500 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--lcd-ink);background:var(--lcd-ghost);border-radius:4px;padding:5px 8px;user-select:all}
 
 /* G3-102 (owner D234): the close key is a matte oxblood cap with an off-white cross, red at all times. Same 32 px shape,
    radius and bevel as the gear and detach keys; no glow and no amber so it never reads as the ALERT lamp. The cross is two diagonal gradient bars in a
@@ -325,7 +357,7 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 #cockpit .ck-head [data-close]:disabled{--close-fill:linear-gradient(180deg,var(--close-off1),var(--close-off2));cursor:default;opacity:1}
 #cockpit .ck-head [data-close]::before{inset:.85px;background:var(--close-fill);border-radius:4px;filter:none;box-shadow:inset 0 1px 0 #ffffff26,inset 0 -1px 0 #0000004d,0 1px 2px #000a,0 0 0 1px var(--close-edge)}
 #cockpit .ck-head [data-close]::after{content:"";position:absolute;inset:10px;pointer-events:none;background:linear-gradient(45deg,transparent 43%,var(--close-ink) 43% 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,var(--close-ink) 43% 57%,transparent 57%)}
-#cockpit .ck-head [data-close]:focus-visible{outline:2px solid var(--gold-lcd,#f6d38a);outline-offset:2px}
+#cockpit .ck-head [data-close]:focus-visible{outline:2px solid var(--gold-lcd,var(--gold-lcd));outline-offset:2px}
 /* Owner D277 (CKP-ENG-27): one quiet line under the engine table, on the pager's row (the pager keeps the right end) */
 /* CKP-ENG-55: the footer is right-aligned under the table; the page control (when there is one) keeps the right end. */
 .mfd-page .ov-foot{margin-top:auto;display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;padding-bottom:4px}.mfd-page .ov-foot .ov-note{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -333,7 +365,7 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .mfd-page .eng-upd-t{overflow:hidden;text-overflow:ellipsis}
 .mfd-page .eng-upd-r{font:inherit;color:var(--silk);background:none;border:0;padding:0 2px;cursor:pointer;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
 .mfd-page .eng-upd-r:disabled{opacity:.5;cursor:default}
-.mfd-page .eng-upd[data-failing="true"] .eng-upd-r{color:inherit}.mfd-page .eng-upd-r:hover{color:var(--silk-hi)}.mfd-page .eng-upd-r:focus-visible{outline:2px solid var(--gold-lcd,#f6d38a);outline-offset:2px}
+.mfd-page .eng-upd[data-failing="true"] .eng-upd-r{color:inherit}.mfd-page .eng-upd-r:hover{color:var(--silk-hi)}.mfd-page .eng-upd-r:focus-visible{outline:2px solid var(--gold-lcd,var(--gold-lcd));outline-offset:2px}
 /* CKP-FAD-17: the thin blue trial line belongs to the official throttle art; the community flat fader keeps its ghost cap only. */
 .dk-fad .fd-tline{display:none}
 
@@ -373,7 +405,8 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 :root[data-theme="day"] .ck-eng .ec-bay .ec-plus{color:color-mix(in srgb,var(--lcd-muted) 70%,#000);filter:drop-shadow(0 1px 0 #ffffffb0) drop-shadow(0 -1px 0 #0003)}
 .ck-eng .ec-bay:is(:hover,:focus-visible) .ec-add{opacity:.8}
 /* CKP-ENG-57: with no subscription the faders, big screen and session strip stay dark under the empty table. */
-#cockpit[data-engine-empty="true"] :is(.ck-deck,.ck-tape){filter:brightness(.5) saturate(.4)}
+/* b8-owner-55: the faders and the session strip stay dark; the MFD carries the first-run guide at full brightness. */
+#cockpit[data-engine-empty="true"] :is(.dk-fad,.ck-tape){filter:brightness(.5) saturate(.4)}
 /* Cockpit plugin columns (D121, D124, D293; CKP-PLG-50…53). A plugin key is a subscription key: same box, same white
    name, a white line-art icon in the vendor-mark box, a dashed underline in the plugin's declared colour, no digit, no ×.
    A plugin column is a subscription column: no inner frame; each row is one cell in the Other-cell grammar (small tag ·
@@ -449,8 +482,8 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 /* v1.1 calendar plugin (CKP-PLG-06/07, mockups v4 A, C, E3; D323 custom draw): the column's day view and the week screen.
    Brand colours come from the shared palette (--c per item); peaks are translucent with a solid left edge, the user's own
    resets are solid chips, the now line is the call teal. */
-#cockpit{--cal-now:#7ff0d6;--cal-chip-ink:#0b0d10;--cal-mid:#9aa0a7;--cal-grid:#ffffff0c;--cal-past:#0000004d}
-:root[data-theme="day"] #cockpit{--cal-now:#0f9c80;--cal-mid:#5b636b;--cal-grid:#0000000f;--cal-past:#00000014}
+#cockpit{--cal-chip-ink:#0b0d10;--cal-mid:#9aa0a7;--cal-grid:#ffffff0c;--cal-past:#0000004d}
+:root[data-theme="day"] #cockpit{--cal-now:var(--cal-now-day);--cal-mid:#5b636b;--cal-grid:#0000000f;--cal-past:#00000014}
 .ck-eng .pl-draw .cal{position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;gap:3px;padding:3px 3px 2px;--cal-g:27px;font:400 10px/11px var(--f-silk);color:var(--lcd-ink)}
 .ck-eng .cal-ad{position:relative;display:grid;gap:1px;flex:none;padding:2px 0 2px 22px;border-top:1px solid var(--lcd-rule);border-bottom:1px solid var(--lcd-rule)}
 .ck-eng .cal-ad.none{min-height:11px}
@@ -604,7 +637,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .al-dot.hollow::before{border:1.4px solid var(--trial)}
 .ck-eng .qrow-r{flex-direction:row;align-items:center;justify-content:flex-start;gap:4px;padding-top:0;color:var(--lcd-muted);white-space:nowrap;overflow:hidden}
 .ck-eng .qrow-r .qrv-c,.ck-eng .qrow-r .qrv-p,.ck-eng .qrow-r .qrv-x{display:inline-block;flex:0 1 auto;min-width:0;max-width:none;color:var(--lcd-muted)}
-.ck-eng .qrow-r .qrv-x.warn{color:var(--st-mid)}
+.ck-eng .qrow-r .qrv-x.warn{color:var(--hint-notice)}
 .ck-eng .qrow-r .qrv-sep{font-style:normal;flex:none}
 .ck-eng .qrow-r .qrv-n{font-weight:inherit;color:var(--lcd-ink)}.ck-eng .ec.grey .qrow-r .qrv-n{color:var(--lcd-muted)}
 .ck-eng .qrow-r .qrv-plus{flex:none;margin-left:3px;padding:0;border:0;background:none;color:var(--trial);font-weight:600}
@@ -625,45 +658,51 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .ck-eng .ec-strip-bar i{position:absolute;left:0;right:0;display:block;font-style:normal}
 .ck-eng .ec-strip-bar .st-peak{background:var(--c);opacity:.38;border-radius:1px;min-height:2px}
 .ck-eng .ec-strip-bar .st-reset{left:0;right:0;height:2px;margin-top:-1px;background:var(--lcd-muted)}
-.ck-eng .ec-strip-bar .st-run{left:0;right:0;height:0;margin-top:-.5px;border-top:1.5px dashed var(--st-mid);background:none}
+.ck-eng .ec-strip-bar .st-run{left:0;right:0;height:0;margin-top:-.5px;border-top:1.5px dashed var(--st-low);background:none}
 .ck-eng .ec-strip-bar .st-off{left:0;right:0;height:2px;margin-top:-1px;border-radius:0;background:var(--trial)}
 /* The strip's hover card, left of the strip; it takes the pointer so its "7 天日历 ›" link can be pressed. */
 #cockpit .ec-next{pointer-events:auto;z-index:40;min-width:150px;gap:2px}
 #cockpit .ec-next .ln{display:grid;grid-template-columns:72px auto;gap:6px;font:10.5px/1.5 var(--f-lcd);color:var(--lcd-ink)}
-#cockpit .ec-next .ln b{font-weight:500;color:#c6ced7}
+#cockpit .ec-next .ln b{font-weight:500;color:var(--ink-2)}
 #cockpit .ec-next .ln em{font-style:normal}
 #cockpit .ec-next .ln.now b,#cockpit .ec-next .ln.now em{color:var(--st-ok)}
-#cockpit .ec-next .ln.peak b{color:#c4b5ff}
-#cockpit .ec-next .ln.warn :is(b,em){color:var(--st-mid)}
+#cockpit .ec-next .ln.peak :is(b,em){color:var(--trial)}
+#cockpit .ec-next .ln.warn :is(b,em){color:var(--hint-alert)}
 #cockpit .ec-next .ln.news :is(b,em){color:var(--trial)}
 #cockpit .ec-next .ln.quiet{display:block;color:var(--lcd-muted)}
-#cockpit .ec-next .ln.link{display:block;margin:2px 0 0;padding:0;border:0;background:none;text-align:left;color:#9cc2ff;cursor:pointer;font:10.5px/1.5 var(--f-lcd)}
+#cockpit .ec-next .ln.link{display:block;margin:2px 0 0;padding:0;border:0;background:none;text-align:left;color:var(--trial);cursor:pointer;font:10.5px/1.5 var(--f-lcd)}
 #cockpit .ec-next .ln.link:hover,#cockpit .ec-next .ln.link:focus-visible{text-decoration:underline;outline:none}
 /* D466: the big screen's 日历 tab (5th page key). */
 .mfd-pk{grid-template-columns:repeat(5,minmax(0,1fr))}
 .mfd-page.pg-calendar{display:flex;flex-direction:column;min-height:0}
 /* D499 / D501: the 日历 page is the Apple day, week and month view filling the screen (mocks 2026-11-30, option A). */
 .cal-page{position:relative;display:flex;flex-direction:column;gap:3px;height:100%;min-height:0;font:10px/1.3 var(--f-lcd);color:var(--lcd-ink)}
-.cal-page .cal-head{display:flex;align-items:center;gap:4px;flex:none;height:17px;min-width:0}
+.cal-page .cal-head{display:flex;flex-wrap:wrap;align-items:center;gap:1px 4px;flex:none;min-height:17px;min-width:0}
 .cal-page .cal-chip{display:inline-flex;align-items:center;gap:4px;flex:none;height:15px;padding:0 4px;border-radius:8px;border:1px solid var(--lcd-rule);font:10px/1 var(--f-lcd);color:var(--lcd-muted);background:none;white-space:nowrap}
 .cal-page button.cal-chip{cursor:pointer;color:var(--lcd-ink);border-color:var(--c,var(--lcd-muted));background:color-mix(in srgb,var(--c,var(--lcd-muted)) 16%,transparent)}
 .cal-page .cal-chip b{font-weight:400}
 .cal-page .cal-range{flex:none;font:700 10.5px/15px var(--f-lcd);color:var(--lcd-ink);white-space:nowrap}
 .cal-page .cal-news{display:flex;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-page .cal-news .al-dot{position:relative;display:inline-block;width:10px;height:10px}
-.cal-page .cal-legend{display:flex;flex-wrap:nowrap;gap:3px;flex:0 1 auto;min-width:0;margin:0 0 0 auto;overflow:hidden;white-space:nowrap;color:var(--lcd-muted);font:10px/12px var(--f-lcd);letter-spacing:-.05em}
+.cal-page .cal-legend{display:flex;flex-wrap:wrap;gap:0 8px;flex:1 0 100%;min-width:0;margin:0;color:var(--lcd-muted);font:10px/12px var(--f-lcd)}
 .cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:1px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
 .cal-page .lg-pk{width:8px;height:8px;box-sizing:border-box;border-left:2px solid #8f7cf0;border-radius:2px;background:#8f7cf038}
 .cal-page .lg-rc{width:12px;height:7px;border-radius:4px;background:#aeb6c0}
 .cal-page .lg-dot{width:6px;height:6px;border-radius:50%;background:#aeb6c0}
-.cal-page .lg-run{width:11px;height:0;border-top:1.5px dashed var(--st-mid)}
-.cal-page .lg-off{width:12px;height:7px;box-sizing:border-box;border:1px solid var(--trial);border-radius:4px}
+.cal-page .lg-run{width:11px;height:0;border-top:1.5px dashed var(--st-low)}
+.cal-page .lg-off{width:7px;height:7px;box-sizing:border-box;border:1.4px solid var(--trial);border-radius:50%}
+.cal-page .lg-conf{width:7px;height:7px;box-sizing:border-box;background:var(--trial);border-radius:50%}
+/* D466: an announcement chip carries its state dot, hollow (announced) or solid (confirmed), and says its state in one whole short word. */
+.cal-page :is(.w7-rc,.ag-rc,.ag-chip,.w7-chip,.mo-m):is(.ann,.conf)::before{content:"";display:inline-block;flex:none;width:5px;height:5px;margin-right:2px;vertical-align:1px;box-sizing:border-box;border-radius:50%;border:1.3px solid var(--trial)}
+.cal-page :is(.w7-rc,.ag-rc,.ag-chip,.w7-chip,.mo-m).conf::before{background:var(--trial)}
+.cal-page :is(.w7-rc,.w7-chip):is(.official,.credit){padding:0 2px;max-width:calc((100% - var(--w7-g)) / 7 - 2px)}
 /* 今天: the day view and the next 24 hours. */
 .cal-page .cal-ag{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 40%;gap:0 8px}
 .cal-page .ag-day{display:flex;flex-direction:column;min-width:0;min-height:0;border-top:1px solid var(--lcd-rule)}
 .cal-page .ag-ad{position:relative;flex:none;display:flex;align-items:center;gap:3px;min-height:15px;padding:1px 0 1px 26px;border-bottom:1px solid var(--lcd-rule)}
 .cal-page .ag-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
-.cal-page .ag-body{position:relative;flex:1 1 0;min-height:0}
+.cal-page .ag-body{position:relative;flex:1 1 0;min-height:0;overflow-y:auto;scrollbar-width:none}
+.cal-page .ag-in{position:relative}
 .cal-page .ag-g{position:absolute;left:26px;right:0;height:1px;background:#ffffff0d}
 .cal-page .ag-h{position:absolute;left:0;width:20px;margin-top:-6px;text-align:right;font:10px/12px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}
 .cal-page .ag-lane{position:absolute;left:26px;right:0;top:0;bottom:0}
@@ -675,8 +714,8 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .ag-rc:is(.official,.credit){background:#0d1015;box-shadow:inset 0 0 0 1px var(--trial);color:var(--lcd-ink)}
 .cal-page .ag-rc.past{color:var(--lcd-muted);box-shadow:inset 0 0 0 1px var(--lcd-rule)}
 .cal-page .ag-run{left:0;right:0;height:9px;margin-top:-4px;z-index:1}
-.cal-page .ag-run::before{content:"";position:absolute;left:0;right:0;top:4px;border-top:1.5px dashed var(--st-mid)}
-.cal-page .ag-run span{position:absolute;left:4px;top:6px;font:10px/11px var(--f-lcd);color:var(--st-mid);white-space:nowrap}
+.cal-page .ag-run::before{content:"";position:absolute;left:0;right:0;top:4px;border-top:1.5px dashed var(--st-low)}
+.cal-page .ag-run span{position:absolute;left:4px;top:6px;font:10px/11px var(--f-lcd);color:var(--hint-alert);white-space:nowrap}
 .cal-page .ag-now{left:0;right:0;height:2px;margin-top:-1px;z-index:3;background:var(--cal-now);pointer-events:none}
 .cal-page .ag-now::before{content:"";position:absolute;left:-3px;top:-2px;width:6px;height:6px;border-radius:50%;background:var(--cal-now)}
 .cal-page .ag-nt{position:absolute;left:-1px;z-index:4;margin-top:-6px;padding:0 3px;border-radius:6px;background:var(--cal-now);color:#06120f;font:700 10px/12px var(--f-lcd);white-space:nowrap;pointer-events:none}
@@ -691,19 +730,19 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .ag-words{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:3px;overflow-y:auto;scrollbar-width:none}
 .cal-page .ag-w{position:relative;flex:none;display:flex;flex-direction:column;margin:0;padding-left:6px}
 .cal-page .ag-w::before{content:"";position:absolute;left:0;top:1px;bottom:1px;border-left:2px solid var(--c,var(--lcd-muted))}
-.cal-page .ag-w.warn::before{border-left-style:dashed;border-left-color:var(--st-mid)}
+.cal-page .ag-w.warn::before{border-left-style:dashed;border-left-color:var(--st-low)}
 .cal-page .ag-w .aw-t{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font:11px/12px var(--f-lcd);white-space:nowrap}
 .cal-page .ag-w .aw-t b{font-weight:700;color:#eef1f4}.cal-page .ag-w .aw-t em{font:10px/12px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}
-.cal-page .ag-w .aw-w{font:10px/12px var(--f-lcd);color:#c6ced7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cal-page .ag-w.warn :is(b,.aw-w){color:var(--st-mid)}
+.cal-page .ag-w .aw-w{font:10px/12px var(--f-lcd);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-page .ag-w.warn :is(b,.aw-w){color:var(--hint-alert)}
 .cal-page .ag-w.news :is(b,.aw-w){color:var(--trial)}
 .cal-page .ag-w.past :is(b,.aw-w){color:var(--lcd-muted)}
 .cal-page .ag-w.quiet{display:block;padding-left:0;color:var(--lcd-muted)}.cal-page .ag-w.quiet::before{display:none}
 .cal-page .cal-later{flex:none;display:flex;flex-direction:column;gap:0;padding-top:2px;border-top:1px solid var(--lcd-rule);color:var(--lcd-muted);font:10px/12px var(--f-lcd)}
 .cal-page .cal-later .cl-h{display:flex;align-items:center;justify-content:space-between;margin:0}
 .cal-page .cal-later span{display:block;overflow-wrap:anywhere}
-.cal-page .cal-later span.warn{color:var(--st-mid)}
-.cal-page .cal-more{padding:0 2px;border:0;background:none;color:#9cc2ff;font:10px/12px var(--f-lcd);cursor:pointer}
+.cal-page .cal-later span.warn{color:var(--hint-alert)}
+.cal-page .cal-more{padding:0 2px;border:0;background:none;color:var(--trial);font:10px/12px var(--f-lcd);cursor:pointer}
 /* 7天: the week view. */
 .cal-page .cal-wk7{--w7-g:24px;position:relative;flex:1 1 0;min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
 .cal-page :is(.w7-days,.w7-ad,.w7-body){position:relative}
@@ -718,7 +757,8 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .w7-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .cal-page .w7-chip{position:absolute;top:1px;height:12px;box-sizing:border-box;margin:0 2px;padding:0 3px;border:0;border-radius:3px;background:#1b2029;font:700 10px/12px var(--f-lcd);white-space:nowrap;overflow:hidden;text-overflow:clip;max-width:calc((100% - var(--w7-g)) / 7 - 4px)}
 .cal-page button.w7-more{border-left:2px solid var(--lcd-muted);color:var(--lcd-ink);cursor:pointer}
-.cal-page .w7-body{overflow:hidden}
+.cal-page .w7-body{overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.cal-page .w7-in{position:relative}
 .cal-page .w7-body .w7-g{position:absolute;left:var(--w7-g);right:0;height:1px;background:#ffffff0c}
 .cal-page .w7-hl{position:absolute;left:0;width:calc(var(--w7-g) - 6px);margin-top:-5px;text-align:right;font:10px/10px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}
 .cal-page .w7-col{position:absolute;top:0;bottom:0;border-left:1px solid #ffffff10}
@@ -729,8 +769,8 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .w7-rc{position:absolute;display:block;height:12px;margin-top:-6px;padding:0 5px;box-sizing:border-box;border-radius:6px;background:var(--c);color:#0b0d10;font:700 10px/12px var(--f-lcd);white-space:nowrap;overflow:hidden;text-overflow:clip;z-index:1}
 .cal-page .w7-rc:is(.official,.credit){background:#0d1015;box-shadow:inset 0 0 0 1px var(--trial);color:var(--lcd-ink)}
 .cal-page .w7-rc.news{color:var(--trial)}.cal-page .w7-rc.past{color:var(--lcd-muted);box-shadow:inset 0 0 0 1px var(--lcd-rule)}
-.cal-page .w7-run{position:absolute;display:block;height:9px;margin-top:-4px}.cal-page .w7-run::before{content:"";position:absolute;left:0;right:0;top:4px;border-top:1.5px dashed var(--st-mid)}
-.cal-page .w7-run span{position:absolute;left:3px;top:6px;font:10px/11px var(--f-lcd);color:var(--st-mid);white-space:nowrap}
+.cal-page .w7-run{position:absolute;display:block;height:9px;margin-top:-4px}.cal-page .w7-run::before{content:"";position:absolute;left:0;right:0;top:4px;border-top:1.5px dashed var(--st-low)}
+.cal-page .w7-run span{position:absolute;left:3px;top:6px;font:10px/11px var(--f-lcd);color:var(--hint-alert);white-space:nowrap}
 .cal-page .w7-now{position:absolute;display:block;height:2px;margin-top:-1px;background:var(--cal-now);z-index:2;pointer-events:none}
 .cal-page .w7-now::before{content:"";position:absolute;left:-3px;top:-2px;width:6px;height:6px;border-radius:50%;background:var(--cal-now)}
 .cal-page .w7-now.across{height:1px;margin-top:-.5px;z-index:0;background:color-mix(in srgb,var(--cal-now) 45%,transparent)}.cal-page .w7-now.across::before{display:none}
@@ -747,11 +787,12 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .mo-day.pad .mo-n{font-weight:400;color:var(--lcd-muted)}.cal-page .mo-day.pad .mo-n.first{font-weight:700}
 .cal-page .mo-day.today .mo-n{border-radius:7px;background:var(--cal-now);color:#06120f}
 .cal-page .mo-ms{display:flex;flex-direction:column;min-width:0}
-.cal-page .mo-m{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:10px;min-width:0;font:10px/10px var(--f-lcd);color:#c6ced7;white-space:nowrap;overflow:hidden}
+.cal-page .mo-m{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:10px;min-width:0;font:10px/10px var(--f-lcd);color:var(--ink-2);white-space:nowrap;overflow:hidden}
+.cal-page .mo-peak{flex:none;width:7px;height:7px;border-left:2px solid var(--c);border-radius:2px;background:color-mix(in srgb,var(--c) 38%,transparent)}
 .cal-page .mo-m>span{overflow:hidden;text-overflow:ellipsis}
 .cal-page .mo-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--c,var(--lcd-muted))}
-.cal-page .mo-dash{flex:none;width:7px;height:0;border-top:1.5px dashed var(--st-mid)}
-.cal-page .mo-m.runout{color:var(--st-mid);font-weight:700}
+.cal-page .mo-dash{flex:none;width:7px;height:0;border-top:1.5px dashed var(--st-low)}
+.cal-page .mo-m.runout{color:var(--hint-alert);font-weight:700}
 .cal-page .mo-m.reserve{padding:0 2px 0 3px;border-left:2px solid var(--trial);border-radius:2px;background:color-mix(in srgb,var(--trial) 22%,transparent);color:var(--trial);font-weight:700}
 .cal-page .mo-m:is(.official,.credit){padding:0 4px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--trial);color:var(--lcd-ink);font-weight:700}
 .cal-page .mo-m.news{color:var(--trial)}.cal-page .mo-m.past{color:var(--lcd-muted);font-weight:400}
@@ -761,13 +802,13 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .cal-pop.day{pointer-events:auto}
 .cal-page .cp-h{display:flex;gap:5px;margin:0 0 2px;font:700 10.5px/14px var(--f-lcd);color:#f1f4f7;white-space:nowrap}
 .cal-page .cp-h:not(.plain)::before{content:"";flex:none;width:2px;border-radius:1px;background:var(--c)}
-.cal-page .cp-l{margin:0;font:10px/14px var(--f-lcd);color:#c6ced7;white-space:nowrap}
-.cal-page .cp-l.warn{color:var(--st-mid)}.cal-page .cp-l.quiet{color:var(--lcd-muted)}
+.cal-page .cp-l{margin:0;font:10px/14px var(--f-lcd);color:var(--ink-2);white-space:nowrap}
+.cal-page .cp-l.warn{color:var(--hint-alert)}.cal-page .cp-l.quiet{color:var(--lcd-muted)}
 .cal-page .cp-r{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px;margin:0;padding-left:6px;font:10px/15px var(--f-lcd);white-space:nowrap}
 .cal-page .cp-r::before{content:"";position:absolute;left:0;top:1px;bottom:1px;border-left:2px solid var(--c)}
 .cal-page .cp-r b{min-width:34px;font-weight:600;color:#e5e9ee}
-.cal-page .cp-r span{overflow:hidden;text-overflow:ellipsis;color:#c6ced7}
-.cal-page .cp-r.warn::before{border-left-style:dashed;border-left-color:var(--st-mid)}.cal-page .cp-r.warn :is(b,span){color:var(--st-mid)}
+.cal-page .cp-r span{overflow:hidden;text-overflow:ellipsis;color:var(--ink-2)}
+.cal-page .cp-r.warn::before{border-left-style:dashed;border-left-color:var(--st-low)}.cal-page .cp-r.warn :is(b,span){color:var(--hint-alert)}
 .cal-page .cp-r.news :is(b,span){color:var(--trial)}
 
 
@@ -789,7 +830,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .ck-eng .qlines .ql1{font-size:11.5px;line-height:13px}
 .ck-eng .qlines .ql2{font-size:11px;line-height:13px}
 .ck-eng .qlines .ql1,.ck-eng .qlines .ql1.warn,.ck-eng .qlines .ql1.crit{color:var(--lcd-ink-2)}/* B3 (STANDARD 5.2): the countdown is lcd-ink-2 (not themed: the LCD glass stays dark by day), a step up from the labels */
-.ck-eng .qlines .ql2.warn{color:var(--st-mid)}.ck-eng .qlines .ql2.crit{color:var(--st-low)}
+.ck-eng .qlines .ql2.warn,.ck-eng .qlines .ql2.crit{color:var(--hint-alert)}
 .cls-narrow .qcell .qnum{font-size:16px;line-height:19px}
 .cls-narrow .qcell .qnum small{font-size:10px}
 .cls-narrow .qcell .qline{gap:4px}
@@ -801,7 +842,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
    line 1 that does not fit fades its subscription name over the last 12 pt (only when it overflows), never the time. */
 #cockpit .pg-alerts .mfd-alerts.all{max-height:calc(6 * 30px);overflow-y:auto}
 #cockpit .mfd-alerts .al-sq{display:inline-block;width:10px;height:10px;position:relative}
-#cockpit .mfd-alerts .al-sq::before{content:"";position:absolute;left:2px;top:3px;width:5px;height:5px;border-radius:1px;background:var(--lcd-ink-2,#b9c2ca)}
+#cockpit .mfd-alerts .al-sq::before{content:"";position:absolute;left:2px;top:3px;width:5px;height:5px;border-radius:1px;background:var(--lcd-ink-2,var(--ink-2))}
 #cockpit .mfd-alerts .al-l1.al-split{display:flex;min-width:0;white-space:nowrap}
 #cockpit .mfd-alerts .al-who{min-width:0;flex:0 1 auto;overflow:hidden;white-space:nowrap}
 #cockpit .mfd-alerts .al-who.over{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 12px);mask-image:linear-gradient(to left,transparent 0,#000 12px)}
@@ -824,3 +865,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .pk-seg .h{gap:2px;padding:0 1px;letter-spacing:.02em}
 #cockpit .pk-seg .sep{margin:0 2px}
 #cockpit .pk-seg .cur[data-short="false"]{padding:0 2px}
+
+/* D532 option B: the update lamp sits on the gear's top-right corner, a solid info-blue dot that never blinks. It is not an alert (red) and not a reset dot (D466). */
+.ck-head [data-settings]{position:relative}
+.ck-head [data-settings][data-update]::after{content:"";position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--trial);box-shadow:0 0 0 1.5px var(--ck-key-ring,#15181d),0 0 4px color-mix(in srgb,var(--trial) 60%,transparent);pointer-events:none}

@@ -211,11 +211,11 @@ actor WP15Engine: EngineClient {
         try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base), "\(member) has a card")
     }
 
-    /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring, normal for an hour, then dim; "--" after its reset.
+    /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring without status colour and dims after an hour; "--" after its reset.
     func testRingKeepsAStaleReadingNormalForAnHourThenDimAndDashesAfterItsReset() async throws {
         let (app, _) = try await launch([.tight, .keptRecent, .keptOld, .keptReset])
         let recent = try reading(app, .keptRecent)
-        XCTAssertEqual(recent.readout, "63%"); XCTAssertEqual(recent.status, .normal); XCTAssertFalse(recent.readoutDimmed)
+        XCTAssertEqual(recent.readout, "63%"); XCTAssertEqual(recent.status, .unknown); XCTAssertFalse(recent.readoutDimmed)
         XCTAssertEqual(recent.dataState, .stale)
         let old = try reading(app, .keptOld)
         XCTAssertEqual(old.readout, "63%", "an old reading keeps its number"); XCTAssertEqual(old.status, .unknown); XCTAssertTrue(old.readoutDimmed)
@@ -239,7 +239,7 @@ actor WP15Engine: EngineClient {
             let expected = AlertSentence.quota(subscription: .init("Tight", "Tight"), window: language == .english ? .init("5h", "5h") : .init("5小时", "5小时"),
                                                remaining: 9, runOutMinutes: 40, resetMinutes: 120).short.value(language)
             XCTAssertEqual(line, expected)
-            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. out in 40m · resets 2h00" : "Tight 5小时 9% · 预计 40m 后用完 · 2h00后重置")
+            XCTAssertEqual(line, language == .english ? "Tight 5h 9% · est. out in 40m · resets in 2h00" : "Tight 5小时 9% · 预计 40m 后用完 · 2h00 后重置")
             let (calm, _) = try await launch([.keptRecent], language: language)
             XCTAssertNil(MenuAlertLine.text(calm.composition.presentedContent, redBelow: 25, now: base, language: language), "a kept reading never alerts")
         }
@@ -265,7 +265,7 @@ actor WP15Engine: EngineClient {
             XCTAssertFalse(content.rows.contains { [$0.value, $0.detail, $0.secondLine].contains { $0.contains("够用到重置") || $0.contains("lasts to reset") } }, "D522 guard: the card never says it lasts")
             let today = try XCTUnwrap(content.rows.first { $0.id == "today" })
             XCTAssertEqual(today.label, en ? "Today" : "今天", "C23: 今天 everywhere")
-            XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个在跑")
+            XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个运行中")
             let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
             XCTAssertTrue(reserve.emphasised, "a usable reset brightens the reserve line under an alert")
             let order = content.rows.map(\.id)
@@ -288,7 +288,7 @@ actor WP15Engine: EngineClient {
         let recent = try card(app, .keptRecent)
         XCTAssertEqual(recent.sourceAndAge, "30 分钟前更新"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
-        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .normal); XCTAssertEqual(week.detail, "5d5h 后重置")
+        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5d5h 后重置")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
         XCTAssertEqual(recent.rows.first { $0.id == "kept-cause" }?.kind, .footnote)

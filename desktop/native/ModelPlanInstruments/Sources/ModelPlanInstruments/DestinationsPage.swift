@@ -78,7 +78,7 @@ public struct DestinationsPageSnapshot:Equatable,Sendable {
         return .init(.destinations,options:[
             .init(id:"destinations.mode",choices:[.init("proj",title:zh ? "项目":"Projects"),.init("time",title:zh ? "时间":"Timeline")],selectedValue:"proj",help:help),
             .init(id:"destinations.days",choices:[.init("7",title:"7"),.init("30",title:"30")],selectedValue:"7",help:help),
-            .init(id:"destinations.time",choices:[.init("today",title:zh ? "今日":"Today"),.init("7d",title:zh ? "7天":"7d")],selectedValue:"today",help:help)],destinations:self)
+            .init(id:"destinations.time",choices:[.init("today",title:zh ? "今天":"Today"),.init("7d",title:zh ? "7天":"7d")],selectedValue:"today",help:help)],destinations:self)
     }
     public func display(location:MainScreenLocation)->DestinationsPageDisplay {
         .init(snapshot:self,location:location,projects:projects.first{$0.period==location.projectPeriod}!,timeline:timelines.first{$0.range==location.timelineRange}!)

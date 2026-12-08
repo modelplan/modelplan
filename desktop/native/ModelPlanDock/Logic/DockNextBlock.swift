@@ -9,12 +9,17 @@ public struct DockPeakWindow: Equatable, Sendable {
 
 /// One timed fact for the card's "接下来" block.
 public struct DockNextFact: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case fiveHourReset, weeklyReset, monthlyReset, peak, runOut }
+    /// `officialReset` (b8-owner-65): a vendor-wide reset the vendor announced for a scheduled time (D519 wording).
+    public enum Kind: Equatable, Sendable { case fiveHourReset, weeklyReset, monthlyReset, peak, runOut, officialReset }
     public var kind: Kind
     public var at: Date
     /// A peak's end, when known.
     public var until: Date?
-    public init(kind: Kind, at: Date, until: Date? = nil) { self.kind = kind; self.at = at; self.until = until }
+    /// An official reset announced "before" `at` (a deadline), not at it.
+    public var byDeadline: Bool
+    public init(kind: Kind, at: Date, until: Date? = nil, byDeadline: Bool = false) {
+        self.kind = kind; self.at = at; self.until = until; self.byDeadline = byDeadline
+    }
 }
 
 /// D466 section 5 / master spec §3.2 (D474): the widget card's "接下来" / "Next" block. The same lines as the cockpit
@@ -45,22 +50,27 @@ public enum DockNextBlock {
         }
         // Every timed item: the user's own facts plus each peak start still ahead.
         var all = facts.filter { $0.at > now && $0.at.timeIntervalSinceReferenceDate.isFinite }
-        for peak in peaks where peak.from > now { all.append(DockNextFact(kind: .peak, at: peak.from, until: peak.to)) }
+        for peak in peaks where peak.from > now && peak.from.timeIntervalSinceReferenceDate.isFinite { all.append(DockNextFact(kind: .peak, at: peak.from, until: peak.to)) }
         all.sort { $0.at < $1.at }
         func words(_ fact: DockNextFact, later: Bool) -> String {
             let head = stamp(fact.at, later: later)
             switch fact.kind {
-            case .fiveHourReset: return head + (english ? " 5-hour reset" : " 5 小时额度重置")
+            case .fiveHourReset: return head + (english ? " 5h reset" : " 5小时额度重置")
             case .weeklyReset: return head + (english ? " weekly reset" : " 每周额度重置")
             case .monthlyReset: return head + (english ? " monthly reset" : " 每月额度重置")
             // D514: the clock-time form of the one run-out wording ("明天 09:00 预计用完"), in the one run-out red.
             case .runOut: return RunOutWording.clock(head, english: english)
+            // D519 (2): the official reset's words with 已公告 (预计 is only for our own forecast); a deadline says 前.
+            case .officialReset:
+                if english { return (fact.byDeadline ? "By " + head : head) + " official reset · announced" }
+                return head + (fact.byDeadline ? " 前" : "") + " 官方额度重置 · 已公告"
             case .peak:
-                let span = fact.until.map { clock(fact.at) + "–" + clock($0) } ?? clock(fact.at)
-                // The date prefix is whatever `stamp` adds before the clock ("Tomorrow ", "Wed "); today adds none.
-                let stamped = stamp(fact.at, later: later)
-                let prefix = String(stamped.dropLast(clock(fact.at).count))
-                return prefix + span + (english ? " Peak" : " 高峰")
+                let title = head + (english ? " Peak starts" : " 进入高峰")
+                guard let until = fact.until else { return title }
+                let minutes = (until.timeIntervalSince(fact.at) / 60).rounded()
+                guard minutes.isFinite, minutes >= 1, minutes <= 31 * 24 * 60 else { return title }
+                let duration = Int(minutes) % 60 == 0 ? "\(Int(minutes) / 60)h" : DockWidgetFigures.duration(minutes: minutes)
+                return title + (english ? " · lasts " : " · 持续 ") + duration
             }
         }
         // The state now, only for a plan with peak rules.
@@ -69,24 +79,28 @@ public enum DockNextBlock {
             if let current = peaks.first(where: { $0.from <= now && ($0.to.map { $0 > now } ?? true) }) {
                 state = english ? "In peak" : "高峰中"
                 if let end = current.to { let at = clock(end); state += english ? " · ends \(at)" : " · \(at) 结束" }
-            } else { state = english ? "Off-peak now" : "现在闲时" }
+            } else { state = english ? "Off-peak" : "闲时" }
         }
         let within = all.filter { $0.at <= now.addingTimeInterval(horizon) }
         let beyond = all.filter { $0.at > now.addingTimeInterval(horizon) }
         // An alert state with nothing in 24 h: the footer sentence already says it, so the block is left out (§3.2).
         if inAlert && within.isEmpty { return [] }
         var rows = [DockCardRow]()
-        func line(_ text: String, tone: DockQuotaStatus = .unknown) { rows.append(DockCardRow(id: "next." + String(rows.count), kind: .event, label: "", value: text, tone: tone)) }
-        func toneOf(_ fact: DockNextFact) -> DockQuotaStatus { fact.kind == .runOut ? RunOutWording.tone : .unknown }
+        func line(_ text: String, fact: DockNextFact? = nil) {
+            let tone = fact?.kind == .runOut ? RunOutWording.tone : .unknown
+            var row = DockCardRow(id: "next." + String(rows.count), kind: .event, label: "", value: text, tone: tone)
+            row.showsNoticeInk = fact?.kind == .peak
+            rows.append(row)
+        }
         // macrev2-1289-6 (§3.2, approved): a normal card with nothing known still says so, in the strip hover's words.
         let suffix = state.isEmpty ? "" : " · " + state
         if within.isEmpty {
             // The heading is the sentence itself (the strip hover's words), then the next two items.
             line((english ? "No resets or peaks in the next 24 h" : "接下来 24 小时没有重置，也没有高峰") + suffix)
-            for fact in beyond.prefix(2) { line((english ? "Later " : "之后 ") + words(fact, later: true), tone: toneOf(fact)) }
+            for fact in beyond.prefix(2) { line((english ? "Later " : "之后 ") + words(fact, later: true), fact: fact) }
         } else {
             line((english ? "Next" : "接下来") + suffix)
-            for fact in within.prefix(maxLines) { line(words(fact, later: false), tone: toneOf(fact)) }
+            for fact in within.prefix(maxLines) { line(words(fact, later: false), fact: fact) }
         }
         return rows
     }

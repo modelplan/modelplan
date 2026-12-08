@@ -4,6 +4,7 @@ package rows
 import (
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -188,6 +189,36 @@ func limitKey(raw string) string {
 // D417: an extra window is named by what it is. These short forms are the labels the widget and the
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
 var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
+
+// otherModelLabel is the D516 glossary label of a per-model quota without a reviewed model name (G8): "Other model" /
+// 其他模型, numbered only when an account has two or more of them.
+func otherModelLabel(n, count int) Text {
+	if count < 2 {
+		return Text{EN: "Other model", ZH: "其他模型"}
+	}
+	return Text{EN: "Other model " + strconv.Itoa(n), ZH: "其他模型 " + strconv.Itoa(n)}
+}
+
+func isOtherModel(v WindowInput, scope *ModelScope, key string) bool {
+	return v.OtherModel && key == "other" && scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown"
+}
+
+func otherModelCount(raw []WindowInput) int {
+	n := 0
+	for _, v := range raw {
+		if scope, ok := modelScope(v.ModelIDs); ok && isOtherModel(v, scope, limitKey(v.Limit)) {
+			n++
+		}
+	}
+	return n
+}
+
+// ScopeLabel is the fixed label a reviewed single-model scope shows (scopeLabels), so a reader can keep its other
+// windows' names distinct from it.
+func ScopeLabel(model string) (string, bool) {
+	label, ok := scopeLabels[model]
+	return label, ok
+}
 
 // namedLimits: a provider's reviewed pool name, its limit key and the short label (at most 6 characters) both
 // surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is

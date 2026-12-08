@@ -35,6 +35,7 @@ func TestHistoryImportCommand(t *testing.T) {
 	claude := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", claude)
 	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("MODELPLAN_ZCODE_DB", filepath.Join(t.TempDir(), "no-zcode.sqlite"))
 	dir := filepath.Join(claude, "projects", "CANARY-PROJECT-DIR")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -58,7 +59,7 @@ func TestHistoryImportCommand(t *testing.T) {
 			Turns          int
 		} `json:"sources"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Days != 7 || len(got.Sources) != 2 || got.Sources[0].Status != "imported" || got.Sources[0].Turns != 1 {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Days != 7 || len(got.Sources) != 3 || got.Sources[2].Source != "zcode" || got.Sources[2].Status != "nothing_found" || got.Sources[0].Status != "imported" || got.Sources[0].Turns != 1 {
 		t.Fatalf("%s %v", out.String(), err)
 	}
 	st := &store.Store{Dir: cache}
