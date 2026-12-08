@@ -105,9 +105,6 @@ body.reduced .eng-krow[data-turn] .eng-keys,body.reduced .eng-krow[data-turn]~.e
 .eng-krow[data-nudge] .eng-pk-next{animation:eng-nudge-lite .6s linear 1.2s 1 backwards}
 body.reduced .eng-krow[data-nudge] .eng-keys{animation:none}
 @media(prefers-reduced-motion:reduce){.eng-krow[data-nudge] .eng-keys{animation:none}}
-/* The 0.5 s press-and-hold timer: an animation that changes nothing, whose end opens the hidden side's list. */
-@keyframes eng-hold{from,to{opacity:1}}
-.ck-eng .eng-pk.holding{animation:eng-hold .5s linear 1}
 /* D612: the sideways swipe follows the finger. Keys and columns slide under their frames (the 全部 key and the row names stay); the strip
    springs back when released short. Its release is the end of a 0.14 s animation that every wheel event restarts. */
 @keyframes eng-sw-idle{from,to{opacity:1}}

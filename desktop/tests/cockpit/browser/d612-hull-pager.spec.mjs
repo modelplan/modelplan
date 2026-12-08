@@ -97,6 +97,59 @@ test('D612 press and hold (0.5 s) opens the same list and does not page; Escape 
  await page.keyboard.press('Escape');await expect(page.locator('.eng-pgmenu')).toHaveCount(0);
 });
 
+// macrev2-1574-1: the hidden side's summaries (hover card and list) show exactly what the destination cell shows, so a retained reading
+// whose window has passed its reset (the cell's lapse rule, engine-model.js lapsed) is blank, never the old number.
+function retained(account,{windows=null}={}) {
+ Object.assign(account,{valueState:'retained',lastFailure:{code:'network',at:iso(-1)}});
+ if(windows)account.windows=windows;
+}
+const summaryRows=async page=>{
+ await page.locator('.eng-pk-next').hover();
+ const card=page.locator('.hc-card');await expect(card).toBeVisible();const hover=await card.innerText();
+ await page.mouse.move(2,2);await page.locator('.eng-pk-next').click({button:'right'});
+ const rows=page.locator('.eng-pgmenu [data-jump]');await expect(rows).toHaveCount(3);
+ return {hover,menu:await rows.evaluateAll(r=>r.map(x=>x.innerText))};
+};
+
+test('D612 a retained reading past its reset is blank in the hidden-side card and list, as in its column', async({page})=>{
+ const {data,account,sync}=fixture(9);const a=account(6);retained(a);for(const w of a.windows)Object.assign(w,{remainingPercent:80,resetsAt:iso(-10)});sync();await open(page,data);
+ const {hover,menu}=await summaryRows(page);
+ expect(hover).toContain('订阅7');expect(menu[0]).toContain('订阅7');
+ expect(hover).not.toMatch(/订阅7[\s·]+\d+%/);
+ expect(menu[0]).not.toContain('80%');
+});
+
+test('D612 a lapsed extra quota does not replace a valid weekly reading in the hidden-side card and list', async({page})=>{
+ const {data,account,sync}=fixture(9);const a=account(6);retained(a);
+ const [session,weekly]=a.windows;Object.assign(session,{remainingPercent:90,resetsAt:iso(200)});Object.assign(weekly,{remainingPercent:75,resetsAt:iso(200)});
+ a.windows.push({...structuredClone(weekly),id:'weekly:604800:pro:pro',limitKey:'pro',poolKey:'pro',remainingPercent:5,resetsAt:iso(-10),label:{en:'Pro',zh:'专业'}});sync();await open(page,data);
+ const {hover,menu}=await summaryRows(page);
+ expect(menu[0]).toMatch(/(^|\D)75%/);expect(menu[0]).not.toMatch(/(^|\D)5%/);
+ expect(hover).toMatch(/订阅7[\s·]+75%/);
+});
+
+test('D612 control: a live extra quota at 5% still sets the hidden-side summary', async({page})=>{
+ const {data,account,sync}=fixture(9);const a=account(6);const weekly=a.windows[1];
+ a.windows.push({...structuredClone(weekly),id:'weekly:604800:pro:pro',limitKey:'pro',poolKey:'pro',remainingPercent:5,label:{en:'Pro',zh:'专业'}});sync();await open(page,data);
+ const {menu}=await summaryRows(page);
+ expect(menu[0]).toContain('5%');
+});
+
+test('D612 holding Space on the page key for 0.5 s opens the list without paging; a short Space press still pages', async({page})=>{
+ const {data}=fixture(9);await open(page,data);
+ const next=page.locator('.eng-pk-next');await next.focus();
+ await page.keyboard.down(' ');await page.waitForTimeout(650);await page.keyboard.up(' ');
+ await expect(page.locator('.eng-pgmenu [data-jump]')).toHaveCount(3);expect(await dataPage(page)).toBe('0');
+ await page.keyboard.press('Escape');await expect(page.locator('.eng-pgmenu')).toHaveCount(0);
+ await next.focus();await page.keyboard.press(' ');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+});
+
+test('D612 a short click on the page key still turns the page and opens no list', async({page})=>{
+ const {data}=fixture(9);await open(page,data);
+ await page.locator('.eng-pk-next').click();
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');await expect(page.locator('.eng-pgmenu')).toHaveCount(0);
+});
+
 test('D612 hovering the key shows the card after 0.4 s with the hidden subscriptions and their remaining share', async({page})=>{
  const {data}=fixture(9);await open(page,data);
  await page.locator('.eng-pk-next').hover();

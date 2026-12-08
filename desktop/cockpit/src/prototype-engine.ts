@@ -336,11 +336,18 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  document.addEventListener('pointerdown',e=>{if(menu&&!(e.target instanceof Node&&menu.contains(e.target)))closeMenu();},{capture:true,signal:docAbort.signal});
  document.addEventListener('keydown',e=>{if(menu&&e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMenu();}},{capture:true,signal:docAbort.signal});
  host.addEventListener('contextmenu',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(!b||!host.contains(b))return;e.preventDefault();e.stopPropagation();openMenu(b);});
- // The 0.5 s hold is a CSS animation on the pressed key (the bundle runs no timers): its end opens the menu, a release before that cancels it.
- host.addEventListener('pointerdown',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&e.button===0){pressHeld=false;b.classList.add('holding');}});
- for(const type of ['pointerup','pointercancel','pointerleave'])host.addEventListener(type,()=>{for(const b of host.querySelectorAll('.eng-pk.holding'))b.classList.remove('holding');});
- host.addEventListener('animationend',e=>{if(e.animationName==='eng-hold'){const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&b.classList.contains('holding')){b.classList.remove('holding');pressHeld=true;openMenu(b);}}
-  else if(e.animationName==='eng-sw-idle'&&e.target===host){settleSwipe();}
+ // The 0.5 s hold is decided by a timer: it starts on pointerdown (primary button) or on a Space keydown on a page key and is cleared on release,
+ // pointercancel, pointerleave or blur; when it fires the list opens and the release that follows does not turn the page. Nothing here
+ // depends on a CSS animation event (WebKit does not always deliver one).
+ let holdTimer=0;
+ const clearHold=()=>{if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0;}};
+ const startHold=(b:HTMLElement)=>{clearHold();pressHeld=false;holdTimer=window.setTimeout(()=>{holdTimer=0;pressHeld=true;openMenu(b);},500);};
+ host.addEventListener('pointerdown',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&e.button===0)startHold(b);});
+ host.addEventListener('keydown',e=>{if(e.repeat||e.key!==' ')return;const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b)startHold(b);});
+ for(const type of ['pointerup','pointercancel','pointerleave'])host.addEventListener(type,clearHold);
+ host.addEventListener('keyup',e=>{if(e.key===' ')clearHold();});
+ host.addEventListener('focusout',clearHold);
+ host.addEventListener('animationend',e=>{if(e.animationName==='eng-sw-idle'&&e.target===host){settleSwipe();}
   else if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){host.querySelector('.eng-krow')?.removeAttribute('data-nudge');}});
  host.addEventListener('animationstart',e=>{if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){nudged=true;try{localStorage.setItem(NUDGE_KEY,'1');}catch{/* private mode: it may nudge again next time */}}});
  host.addEventListener('keydown',e=>{if(!e.isTrusted||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10'))return;const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b){e.preventDefault();openMenu(b);}});

@@ -56,9 +56,12 @@ export const PLENTY_RESET_MINUTES = 720, PLENTY_MIN_REMAINING = 25;
 export const plentyHint = ({period, remaining, resetIn, runOutBefore}) =>
   (period === 'week' || period === 'month') && !runOutBefore && remaining != null && remaining >= PLENTY_MIN_REMAINING
   && resetIn != null && resetIn > 0 && resetIn <= PLENTY_RESET_MINUTES;
+// The reading a column cell shows for a window (null while loading, failed, or lapsed): the ONE rule the cell and the hull page key's
+// card and menu (tightest) share, so a hidden subscription is never summarised from a number its own column no longer shows.
+export const cellRemaining = (a, w) => a.state === 'loading' || a.state === 'error' || lapsed(a, w) ? null : w.remaining ?? null;
 function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const gone = lapsed(a, w);
-  const r = a.state === 'loading' || a.state === 'error' || gone ? null : w.remaining ?? null;
+  const r = cellRemaining(a, w);
   const runOutMin = runOut !== null ? runOut : a.forecast && w.trend != null && w.trend < 0 && w.runOutMin != null && r != null && !grey && a.state !== 'stale' ? w.runOutMin : null;
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
   // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
@@ -151,7 +154,7 @@ function columnOf(a, i, ui, status, now) {
 // or credits (spec 4). Columns keep the user's order (never by activity); 6 to a page.
 // D612: the tightest remaining share of a subscription (the number the hull page key's card and menu show): the general windows and the
 // extra quotas the table also draws, so a hidden subscription is never reported looser than its destination column; null when nothing is read.
-export const tightest = a => { const v = [...(a.windows || []), ...(a.extras || [])].map(w => w.remaining).filter(Number.isFinite); return a.state === 'loading' || a.state === 'error' || !v.length ? null : Math.min(...v); };
+export const tightest = a => { const v = [...(a.windows || []), ...(a.extras || [])].map(w => cellRemaining(a, w)).filter(Number.isFinite); return v.length ? Math.min(...v) : null; };
 export function engineModel(d, ui) {
   const per = Number.isInteger(ui.per) && ui.per >= 3 && ui.per <= PER ? ui.per : PER;
   const list = d.accounts || [], pages = pageCount(list.length, per), page = clamp(ui.page | 0, 0, pages - 1);
