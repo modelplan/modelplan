@@ -178,6 +178,7 @@ jobs:
           ref: ${{ steps.find.outputs.sha }}
           persist-credentials: false
       - name: Notch and two-display geometry tests
+        timeout-minutes: 25
         env:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
         run: |
