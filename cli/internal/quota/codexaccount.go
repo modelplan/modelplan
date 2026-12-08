@@ -842,16 +842,20 @@ type rlWindow struct {
 }
 
 type rlSnapshot struct {
-	LimitID   *string   `json:"limitId"`
-	LimitName *string   `json:"limitName"`
-	Primary   *rlWindow `json:"primary"`
-	Secondary *rlWindow `json:"secondary"`
-	PlanType  *string   `json:"planType"`
-	Credits   *struct {
-		HasCredits bool            `json:"hasCredits"`
-		Unlimited  bool            `json:"unlimited"`
-		Balance    json.RawMessage `json:"balance"`
-	} `json:"credits"`
+	LimitID   *string    `json:"limitId"`
+	LimitName *string    `json:"limitName"`
+	Primary   *rlWindow  `json:"primary"`
+	Secondary *rlWindow  `json:"secondary"`
+	PlanType  *string    `json:"planType"`
+	Credits   *rlCredits `json:"credits"`
+}
+
+// rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
+type rlCredits struct {
+	HasCredits bool            `json:"hasCredits"`
+	HasSnake   bool            `json:"has_credits"`
+	Unlimited  bool            `json:"unlimited"`
+	Balance    json.RawMessage `json:"balance"`
 }
 
 type rlResponse struct {
@@ -1110,6 +1114,12 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// Token Monitor@e154726c: the wallet is account-wide, so the main codex bucket's reading wins over whichever
+	// extra bucket sorts first.
+	if main := snaps["codex"]; main != nil && main.Credits != nil {
+		c := main.Credits
+		s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
+	}
 	for _, k := range keys {
 		x := snaps[k]
 		if x == nil {
@@ -1127,7 +1137,7 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 			s.Plan = clip(*x.PlanType)
 		}
 		if c := x.Credits; c != nil && !s.UsageRead {
-			s.Usage, s.UsageRead = creditsFrom(c.HasCredits, c.Unlimited, c.Balance, now), true
+			s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
 		}
 		for _, w := range []*rlWindow{x.Primary, x.Secondary} {
 			if w == nil || w.UsedPercent == nil || w.WindowDurationMins == nil || *w.WindowDurationMins <= 0 {
@@ -1522,11 +1532,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 	}
 	snap.PlanType = b.PlanType
 	if c := b.Credits; c != nil {
-		snap.Credits = &struct {
-			HasCredits bool            `json:"hasCredits"`
-			Unlimited  bool            `json:"unlimited"`
-			Balance    json.RawMessage `json:"balance"`
-		}{c.HasCredits, c.Unlimited, c.Balance}
+		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
 	}
 	return snap
 }

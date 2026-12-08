@@ -186,22 +186,28 @@ type Credits struct {
 // CreditsFresh: a balance read this recently is quoted without its age.
 const CreditsFresh = 15 * time.Minute
 
+var plainBalance = regexp.MustCompile(`^(?:\d+(?:\.\d+)?|\.\d+)$`)
+
 // creditsFrom: has, unlimited and balance as sent (a decimal string, a number or null). Nil
 // when the account has no credits.
 func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Credits {
-	if !has && !unlimited {
-		return nil
-	}
 	// Codex's usage credits are credits (owner bad case 2026-11-28): without the unit the card's
 	// reserve row repeated its own label ("储备 储备 1,865"). CodexBar a26ca57b5
 	// Sources/CodexBarCore/UsageFetcher.swift:1508-1512 shows the balance as credits.
 	c := &Credits{Unlimited: unlimited, Unit: "credits", ObservedAt: at.UTC()}
 	raw := strings.Trim(strings.TrimSpace(string(balance)), `"`)
-	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v < 1e12 {
-		c.Balance = &v
+	// Token Monitor@e154726c: only a plain non-negative decimal is a balance (no exponent, hex or sign).
+	if plainBalance.MatchString(raw) {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v < 1e12 {
+			c.Balance = &v
+		}
 	}
 	if c.Balance == nil && !unlimited {
 		return nil // credits with no figure tell the user nothing they can check
+	}
+	// An unflagged zero is no wallet; a positive balance is one even when the flag is missing.
+	if !has && !unlimited && *c.Balance <= 0 {
+		return nil
 	}
 	return c
 }
