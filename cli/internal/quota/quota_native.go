@@ -848,7 +848,7 @@ func readingSurvivesFailure(code string) bool {
 	switch code {
 	case "", "not_signed_in", "file_missing", "unsupported_login", "schema_changed", "runtime_missing", "consent_required", "consent_denied", "consent_changed",
 		"privacy_blocked", "off", "policy_pending", "not_admitted", "key_missing", "no_plan", "team_unsupported",
-		"codex_custom_provider", "region_refused":
+		"codex_custom_provider", "region_refused", "unsupported_client", "option_rejected":
 		return false
 	}
 	return true
