@@ -73,6 +73,10 @@ func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal stri
 	if m, ok := zcodeStampMemo.Load(key); ok {
 		last = m.(zcodeStampMemoEntry)
 		if last.meta == meta {
+			// A warm memo opens nothing, but a stale projection still must not select the route.
+			if admit != nil && !admit() {
+				return "", zcodeStampWithdrawn
+			}
 			return last.stamp, last.seal
 		}
 	}

@@ -75,6 +75,16 @@ func TestPRIV07ZCodeStampDoesNotReopenSignInFilesAfterWithdrawal(t *testing.T) {
 	if after, _ := os.ReadFile(zcodeStampPath(cache)); !bytes.Equal(after, stampFile) {
 		t.Fatal("the stale projection wrote a derived account stamp after the withdrawal")
 	}
+	// A warm memo (no file opened) still reports the withdrawal rather than selecting the route.
+	p2 := Paths{Cache: cache, ReaderAccess: &ReaderAccess{Grants: map[string]ReaderGrant{}}}
+	zcodeStampMemo.Store(cache+"\x00"+dir, zcodeStampMemoEntry{meta: zcodeLoginMeta(dir), stamp: "warm", seal: "warm-seal"})
+	applyZCodeLogin(&p2, home, captured, consent.Automatic, false)
+	if p2.ZCodeLoginRoute != "consent_withdrawn" || opens.Load() != 0 {
+		t.Fatalf("warm memo: route %q, %d opens", p2.ZCodeLoginRoute, opens.Load())
+	}
+	if _, granted := p2.ReaderAccess.Grants["zai"]; granted {
+		t.Fatal("warm memo: the stale projection installed the grant")
+	}
 	// A read that finishes after the withdrawal records no seal either.
 	if stamp, seal := zcodeRememberSeal(cache, dir, zcodeSelected{}, "os", map[string]any{}, "{}", func() bool { return false }); stamp != "" || seal != "" {
 		t.Fatal("a withdrawn read recorded a seal")

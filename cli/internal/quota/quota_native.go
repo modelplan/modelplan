@@ -930,10 +930,7 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 	if _, pasted, err := loadManualKeyChecked(p.Cache, x.Provider); err != nil || pasted {
 		return err == nil
 	}
-	key := ""
-	if x.KeyEnv != "" {
-		key = os.Getenv(x.KeyEnv)
-	}
+	key := nativeDetectedKey(p, x)
 	if !readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, key) {
 		return false
 	}
@@ -941,6 +938,19 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 		return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
 	}
 	return true
+}
+
+// nativeDetectedKey is the configured key variable's value, read only where that variable is the source
+// this admission permits (PRIV-05a): OpenCode Go under a store-only grant (D529) never loads it, so a
+// retained store reading is judged by its reading generation, as when the variable is unset.
+func nativeDetectedKey(p Paths, x Selection) string {
+	if x.KeyEnv == "" {
+		return ""
+	}
+	if x.Provider == "opencodego" && openCodeGoSource(p, x.KeyEnv) != openCodeGoFromEnv {
+		return ""
+	}
+	return os.Getenv(x.KeyEnv)
 }
 
 // readingGenerationAccepted (macrevb-1356-3, -6): the kept reading's consent reading generation is the
