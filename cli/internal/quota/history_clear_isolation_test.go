@@ -204,8 +204,18 @@ func TestHistoryClearDatabaseKeepsOldRequestHashesGone(t *testing.T) {
 		cache_read_input_tokens INTEGER, cache_creation_input_tokens INTEGER, agent TEXT, mode TEXT);
 		CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, path TEXT, title TEXT);`)
 	exec(`INSERT INTO session VALUES ('z-1', '', '', 'synthetic')`)
+	// The reader skips a database whose size and mtime are unchanged. A coarse filesystem clock (tmpfs,
+	// a few ms) gives two quick inserts the same mtime and the same size, so each insert moves the mtime.
+	bumps := 0
 	row := func(id string, start time.Time, out int) {
 		t.Helper()
+		defer func() {
+			bumps++
+			at := time.Now().Add(time.Duration(bumps) * time.Second)
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}()
 		exec(`INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, reasoning_tokens)
 			VALUES (?, 'z-1', 't', 'GLM-5.2', ?, ?, 100, ?, 0)`, id, start.UnixMilli(), start.Add(10*time.Second).UnixMilli(), out)
 	}

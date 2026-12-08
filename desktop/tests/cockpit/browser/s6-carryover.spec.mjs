@@ -56,10 +56,10 @@ test('native forced closure and a later open shell preserve action gates (D444: 
  expect(await receive(send('shell',{...shell,tier:'tall'}))).toBe(true);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-layout','890');await expect(page.locator('#cockpit')).toHaveAttribute('data-shell','open');
  await expect(page.locator('[data-shutter]')).toBeEnabled();
- await page.getByRole('button',{name:'Detach',exact:true}).click();
+ await page.getByRole('button',{name:'Float as window',exact:true}).click();
  expect(await page.evaluate(()=>window.__messages.filter(m=>m.type==='action').map(m=>m.action))).toEqual(['detach']);
  expect(await receive(send('shell',{...shell,tier:'tall',attached:false}))).toBe(true);
- await page.getByRole('button',{name:'Put back',exact:true}).click();
+ await page.getByRole('button',{name:'Attach to menu bar',exact:true}).click();
  expect(await page.evaluate(()=>window.__messages.filter(m=>m.type==='action').map(m=>m.action))).toEqual(['detach','putBack']);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN',redBelow:25}))).toBe(true);
  await expect(page.getByRole('button',{name:'关闭',exact:true})).toBeVisible();

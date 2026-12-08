@@ -2,7 +2,7 @@
 import XCTest
 @testable import ModelPlanSettings
 
-/// Settings side of the Quota Widget controls (SET-9 widget group): each control becomes usable
+/// Settings side of the Quota Gauges controls (SET-9 widget group): each control becomes usable
 /// in v1 once the widget reports it consumes that key, and loses that state again when it stops.
 final class SettingsWidgetConsumersTests: XCTestCase {
     func testWidgetControlsFollowTheReportedConsumers() throws {

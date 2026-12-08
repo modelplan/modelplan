@@ -333,15 +333,22 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	}
 	// p and linked were alive while the cache was corrupt and may hold a changed frame built
 	// without events, so the consent checks use sessions opened after the restore.
-	// A view built while the fence moves omits reset events, so a loaded machine may need
-	// a few tries before a session starts with them.
+	// The publication loader does not trust a file written less than a second before it reads
+	// (shared_load.go sharedSettle), and a view built while the fence moves omits reset events.
+	// A fixed number of attempts finishes inside that window on a fast machine, so retry until
+	// a deadline with a pause between attempts instead of counting attempts.
 	fresh := func(caps []string) *queryBinary {
 		t.Helper()
-		for attempt := 0; attempt < 20; attempt++ {
+		deadline := time.Now().Add(30 * time.Second)
+		for {
 			c := startQueryBinaryFor(t, 120*time.Second, binary, caps)
 			if r := c.call("rows/subscribe", map[string]any{}); strings.Contains(string(r["result"]), "synthetic-announcement") {
 				return c
 			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
 		t.Fatal("no fresh session received the restored publication's reset events")
 		return nil
