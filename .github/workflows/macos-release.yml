@@ -11,11 +11,9 @@ name: macOS release signing
 # D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
 # feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
 # approval again), signs the stapled archive with the Sparkle EdDSA key, merges it into the one appcast (stable + beta)
-# and leaves a draft GitHub release. Nothing reaches the update host from that run. After the owner has checked the
-# draft, a second dispatch with mode publish-draft and the reviewed archive SHA-256 (R1393-5) runs only the publish job
-# (macos-update again, R2 key only): it takes the draft's own files, never a rebuild, checks them against that digest,
-# writes the archive create-only, waits until the public host serves it, and only then replaces the appcast. Each
-# job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
+# and leaves a draft GitHub release. The appcast holds this one release only (CR-1796701374: no earlier entries are
+# carried forward). Nothing is uploaded to the update host: the owner checks the draft's SHA-256 digests and uploads
+# the archive, then the appcast, by hand (desktop/native/update/README.md). Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 on:
   workflow_dispatch:
     inputs:
@@ -31,19 +29,6 @@ on:
         description: "Sparkle updater build: compile it in, then sign the archive into the feed"
         type: boolean
         default: true
-      bootstrap:
-        description: "First feed publication only: no appcast exists on the update host yet"
-        type: boolean
-        default: false
-      mode:
-        description: "build: build, sign, notarize and leave a draft. publish-draft: upload the reviewed draft of this version"
-        type: choice
-        options: [build, publish-draft]
-        default: build
-      archive_sha256:
-        description: "publish-draft only: SHA-256 of the draft's archive as reviewed (from its SHA256SUMS)"
-        required: false
-        default: ""
 env:
   # Fixed at build time inside every updater app; change only in a reviewed PR (Codex update-host request, 2026-12-07).
   MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml
@@ -56,7 +41,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'build' }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       actions: read
@@ -88,7 +73,7 @@ jobs:
             done
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
           fi
-          # Monotonic on main, so every published build number is higher than the last (the feed check enforces it too).
+          # Monotonic on main, so every published build number is higher than the last, so Sparkle offers each new build.
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -156,7 +141,7 @@ jobs:
 
   sign:
     needs: build
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'build' }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
     runs-on: macos-latest
@@ -242,7 +227,7 @@ jobs:
 
   feed:
     needs: [build, sign]
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'build' && inputs.updater }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.updater }}
     # The only job that reads the Sparkle EdDSA key; its environment requires the owner's approval and allows main only.
     # It receives the stapled archive, never a Developer ID secret, and uploads nothing to the update host.
     permissions:
@@ -282,33 +267,19 @@ jobs:
           SPARKLE_TOOLS_URL: https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
           SPARKLE_TOOLS_SHA256: 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192
         run: python3 desktop/native/tools/distribution/release.py fetch-sparkle --output "$RUNNER_TEMP/sparkle-tools"
-      - name: Read the published feed
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
-        run: |
-          set -euo pipefail
-          if [ "$BOOTSTRAP" = true ]; then
-            code=$(curl -sS -o /dev/null -w '%{http_code}' "$MODELPLAN_UPDATE_FEED_URL")
-            [ "$code" = 404 ] || { echo "::error::bootstrap needs a feed that does not exist yet (got HTTP $code)"; exit 1; }
-          else
-            curl -fsSL --proto '=https' --max-filesize 4194304 -H 'Cache-Control: no-cache' "$MODELPLAN_UPDATE_FEED_URL" -o "$RUNNER_TEMP/previous-appcast.xml"
-          fi
       - name: Sign the archive with the Sparkle key and add it to the feed
         env:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
-          BOOTSTRAP: ${{ inputs.bootstrap }}
           ARCHIVE: ${{ steps.archive.outputs.name }}
         run: |
           set -euo pipefail
           [ -n "$SPARKLE_ED25519_PRIVATE_KEY" ] || { echo "::error::SPARKLE_ED25519_PRIVATE_KEY is not set in the macos-update environment"; exit 1; }
-          previous=(--previous "$RUNNER_TEMP/previous-appcast.xml")
-          [ "$BOOTSTRAP" = true ] && previous=(--bootstrap)
           python3 desktop/native/tools/distribution/update_feed.py sign \
             --app "$RUNNER_TEMP/app/ModelPlan.app" --archive "$RUNNER_TEMP/update-artifact/$ARCHIVE" \
             --archive-url "$MODELPLAN_UPDATE_DOWNLOAD_BASE/$ARCHIVE" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE" --tool "$RUNNER_TEMP/sparkle-tools/sign_update" \
-            --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" "${previous[@]}" \
+            --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" \
             --notes-en "desktop/native/update/notes/$VERSION.en.md" --notes-zh "desktop/native/update/notes/$VERSION.zh.md" \
             --output "$RUNNER_TEMP/update-artifact/appcast.xml"
           rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
@@ -332,37 +303,3 @@ jobs:
             --draft --target "$GITHUB_SHA" --title "ModelPlan $VERSION for macOS ($CHANNEL)" \
             --notes-file "$GITHUB_WORKSPACE/desktop/native/update/notes/$VERSION.en.md"
 
-  publish:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'publish-draft' }}
-    # R1393-5: publishes the draft the owner reviewed, byte for byte, without building or signing anything. The only job
-    # that reads the R2 upload key; environment macos-update (owner approval, main only).
-    permissions:
-      contents: write
-    runs-on: macos-latest
-    environment: macos-update
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            desktop/native/tools/distribution
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - name: Take the reviewed draft's files and check them against the reviewed digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          REVIEWED: ${{ inputs.archive_sha256 }}
-        run: |
-          python3 desktop/native/tools/distribution/update_publish.py draft --version "$VERSION" --archive-sha256 "$REVIEWED" \
-            --feed "$MODELPLAN_UPDATE_FEED_URL" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE" --output "$RUNNER_TEMP/draft"
-      - name: Upload create-only, wait for the public archive, then replace the appcast
-        env:
-          R2_UPDATES_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}
-          R2_UPDATES_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
-          R2_UPDATES_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
-        run: |
-          python3 desktop/native/tools/distribution/update_publish.py upload --dir "$RUNNER_TEMP/draft" \
-            --archive "$(cat "$RUNNER_TEMP/draft/ARCHIVE")" --feed "$MODELPLAN_UPDATE_FEED_URL" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE"

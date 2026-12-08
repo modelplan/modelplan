@@ -672,7 +672,7 @@ export function reviewLabelProblems(text) {
 }
 
 // D594: the macos-release environment holds the Developer ID certificate and the notary key; D531: the macos-update
-// environment holds the Sparkle EdDSA key (feed job) and the R2 upload key (publish job). Only the listed jobs of
+// environment holds the Sparkle EdDSA key (feed job). Only the listed jobs of
 // macos-release.yml may request them, that workflow starts only from workflow_dispatch, and the protected keys are read only
 // in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
 // boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
@@ -680,8 +680,8 @@ export function reviewLabelProblems(text) {
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
   "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"] },
-  // D531: the feed job signs with the Sparkle key only; the publish job uploads the reviewed draft with the R2 key only.
-  "macos-update": { jobs: ["feed", "publish"], jobSecrets: { feed: ["SPARKLE_ED25519_PRIVATE_KEY"], publish: ["R2_UPDATES_ACCOUNT_ID", "R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"] } },
+  // D531: the feed job signs the appcast entry with the Sparkle key only.
+  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
 };
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
 const SECRET_REF = /\bsecrets\b/;
@@ -716,7 +716,7 @@ export function macosReleaseProblems(text, path = "") {
         if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
         else (holders[env] ??= []).push(id);
       }
-      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].jobSecrets?.[id] ?? RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].secrets) : new Set();
       for (const use of secretUses(job)) {
         const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
         const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);

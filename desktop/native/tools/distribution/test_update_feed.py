@@ -101,36 +101,13 @@ class UpdateFeedTests(unittest.TestCase):
                 add(None, '1', display_version=bad)
 
 
-class RetainedProvenanceTests(unittest.TestCase):
-    """R1393-3: a new publication keeps only builds this pipeline published and that verify against the app key."""
-    BASE = 'https://updates.example.invalid/macos'
-
-    def feed(self, url=None, display='1.0.0'):
-        data = add(None, '10', display_version=display, archive_url=url or f'{self.BASE}/ModelPlan-{display}-10-arm64.zip')
-        return feed_module.parse_feed(data, FEED)
-
-    def test_a_verified_build_on_the_host_is_kept(self):
-        calls = []
-        feed_module.verify_retained(self.feed(), self.BASE, lambda *a: calls.append(a) or True)
-        self.assertEqual(calls, [(f'{self.BASE}/ModelPlan-1.0.0-10-arm64.zip', 10, SIG)])
-
-    def test_foreign_host_other_name_or_failed_signature_stops_publication(self):
-        for url in ('https://evil.example/macos/ModelPlan-1.0.0-10-arm64.zip', f'{self.BASE}/ModelPlan-1.0.0-11-arm64.zip',
-                    f'{self.BASE}/other/ModelPlan-1.0.0-10-arm64.zip', f'{self.BASE}/ModelPlan-9.9.9-10-arm64.zip'):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                feed_module.verify_retained(self.feed(url=url), self.BASE, lambda *a: True)
-        with self.assertRaisesRegex(ValueError, 'does not verify'):
-            feed_module.verify_retained(self.feed(), self.BASE, lambda *a: False)
-
-
 class UpdateWorkflowShapeTests(unittest.TestCase):
     """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
     def setUp(self):
         root = Path(__file__).resolve().parents[4]
         self.assertFalse((root / '.github/workflows/macos-update.yml').exists(), 'one release workflow signs and feeds')
         self.text = (root / '.github/workflows/macos-release.yml').read_text()
-        self.before, rest = self.text.split('\n  feed:\n', 1)
-        self.feed, self.publish = rest.split('\n  publish:\n', 1)
+        self.before, self.feed = self.text.split('\n  feed:\n', 1)
 
     def test_manual_only_and_the_feed_is_fixed_in_the_repository(self):
         self.assertIn('workflow_dispatch:', self.text)
@@ -148,16 +125,13 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('name: modelplan-macos-developer-id', self.feed)
         self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
 
-    def test_draft_first_and_publication_only_of_the_reviewed_draft(self):
+    def test_draft_only_one_release_per_feed_and_no_upload(self):
+        """CR-1796701374: the feed job writes a one-release appcast and a draft; CI uploads nothing."""
         self.assertIn('--draft', self.feed)
-        self.assertNotIn('update_publish.py upload', self.feed)
-        self.assertNotIn('R2_UPDATES', self.feed)
-        self.assertIn("inputs.mode == 'publish-draft'", self.publish.split('\n')[0])
-        self.assertLess(self.publish.index('update_publish.py draft'), self.publish.index('update_publish.py upload'))
-        self.assertIn('--archive-sha256 "$REVIEWED"', self.publish)
+        for gone in ('previous-appcast', '--previous', '--bootstrap', 'update_publish.py upload', 'R2_UPDATES', '\n  publish:'):
+            self.assertNotIn(gone, self.text)
         for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
             self.assertNotIn(publisher, self.text)
-        self.assertIn('--download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE"', self.feed)
 
 if __name__ == '__main__':
     unittest.main()

@@ -86,24 +86,17 @@ and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
 `Autoupdate`, `Updater.app` and framework before the app. The receipt records
 `updateCandidate: true` and the feed.
 
-The `feed` and `publish` jobs are the only jobs bound to the `macos-update`
-environment (owner approval, `main` only); `feed` reads only the Sparkle key and
-`publish` only the R2 key. It never sees a Developer ID or notary key,
+The `feed` job is the only job bound to the `macos-update` environment (owner
+approval, `main` only) and reads only the Sparkle key. It never sees a Developer ID or notary key,
 and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
 It runs `update_publish.py receipt` (the stapled archive of this version, build and
 feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle
 2.9.6's `sign_update` by pinned URL and SHA-256, signs the archive with
 `SPARKLE_ED25519_PRIVATE_KEY` (stdin only, checked against the app's own public
-key) into the one appcast (`update_feed.py`), and leaves a draft GitHub release
-with the archive, `appcast.xml`, `SHA256SUMS` and the receipt. With the `publish`
-Publication is a separate dispatch (mode `publish-draft` with the reviewed archive
-SHA-256): `update_publish.py draft` takes the draft's own files and checks them against
-that digest, the receipt and `SHA256SUMS`, then `update_publish.py upload` writes the
-archive create-only at the `modelplan-updates` R2 origin (`If-None-Match: *`; an
-existing object is never replaced, whatever the CDN answers), waits until
-`updates.modelplan.ai` serves its exact bytes, and only then replaces the appcast.
-The R2 key (`R2_UPDATES_ACCOUNT_ID`, `R2_UPDATES_ACCESS_KEY_ID`,
-`R2_UPDATES_SECRET_ACCESS_KEY`) is handed to curl on stdin.
+key) into a one-release appcast (`update_feed.py`), and leaves a draft GitHub release
+with the archive, `appcast.xml`, `SHA256SUMS` and the receipt. Uploading to
+`updates.modelplan.ai` is manual for now, with digest checks
+(`desktop/native/update/README.md`).
 
 ### Credential helper re-pin
 

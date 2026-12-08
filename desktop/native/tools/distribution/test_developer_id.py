@@ -611,27 +611,21 @@ class WorkflowShape(unittest.TestCase):
     def test_secrets_only_in_the_two_protected_jobs(self):
         jobs = self.jobs()
         holders = [name for name, text in jobs.items() if 'secrets.' in text]
-        self.assertEqual(holders, ['sign', 'feed', 'publish'])
+        self.assertEqual(holders, ['sign', 'feed'])
         self.assertIn('\n    environment: macos-release\n', '\n' + jobs['sign'] + '\n')
         self.assertIn('\n    environment: macos-update\n', '\n' + jobs['feed'] + '\n')
-        self.assertIn('\n    environment: macos-update\n', '\n' + jobs['publish'] + '\n')
         for name, text in jobs.items():
-            if name not in ('sign', 'feed', 'publish'):
+            if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['publish'])),
-                         {'R2_UPDATES_ACCOUNT_ID', 'R2_UPDATES_ACCESS_KEY_ID', 'R2_UPDATES_SECRET_ACCESS_KEY'})
         self.assertIn('needs: [build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
-        # R1393-5: publishing never builds or signs; it takes the reviewed draft.
-        self.assertIn("inputs.mode == 'publish-draft'", re.search(r'^    if: (.*)$', jobs['publish'], re.M).group(1))
-        for name in ('build', 'sign', 'feed'):
-            self.assertIn("inputs.mode == 'build'", re.search(r'^    if: (.*)$', jobs[name], re.M).group(1))
-        for forbidden in ('package-neutral.sh', 'developer_id.py', 'update_feed.py', 'needs:'):
-            self.assertNotIn(forbidden, jobs['publish'])
+        # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
+        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertNotIn('R2_', self.workflow)
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)

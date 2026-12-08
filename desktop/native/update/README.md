@@ -24,6 +24,9 @@ The app checks once a day plus up to an hour of jitter (re-drawn at every launch
 `<sparkle:channel>beta</sparkle:channel>` and reach only copies set to beta. Build numbers rise across both
 channels, signatures are 64-byte EdDSA, URLs plain HTTPS, notes inline in English and Chinese.
 
+For now each published appcast holds one release only (CR-1796701374), so publishing a new build replaces the
+previous entry; the GitHub releases keep every build.
+
 ## Releasing
 
 1. Write `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install).
@@ -31,18 +34,30 @@ channels, signatures are 64-byte EdDSA, URLs plain HTTPS, notes inline in Englis
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
-   `appcast.xml`, `SHA256SUMS` and the build receipt. The first feed ever is run with `bootstrap`.
-3. Check the draft, note the archive's SHA-256 from its `SHA256SUMS`, then run the workflow again from main with mode
-   `publish-draft`, the same version and that digest. The publish job (environment `macos-update`, owner approval,
-   R2 key only) builds and signs nothing: it takes the draft's own files, refuses any other bytes, writes the archive
-   create-only at the R2 origin (an existing archive is never replaced), waits until updates.modelplan.ai serves it,
-   and only then replaces the appcast and reads it back. Then publish the GitHub release.
+   `appcast.xml`, `SHA256SUMS` and the build receipt.
+3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
-   A new feed keeps an earlier build only if its archive is on the update host under its own version and build name
-   and its EdDSA signature verifies against the app's public key.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
+
+## Publishing a reviewed draft (manual for now, CR-1796701374)
+
+The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, `appcast.xml`,
+`SHA256SUMS` and `build-receipt.json`. The appcast holds this one release only (no earlier entries are carried
+forward). CI uploads nothing to the update host. The owner does it by hand, in this order:
+
+1. Download the four draft files into an empty folder and run `shasum -a 256 -c SHA256SUMS`. Both lines must say OK.
+2. In `build-receipt.json` check `notarized: true`, `stapled: true`, `signing: Developer ID Application`,
+   `bundleIdentifier: ai.modelplan.app`, the version and build, and that `archiveSHA256` equals the zip's digest.
+3. Optional: unzip, then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
+4. Make sure `macos/<zip name>` does not exist yet in the `modelplan-updates` bucket (archives are never replaced),
+   then upload the zip there first (`Content-Type: application/zip`; the host's rule serves it immutable for a year).
+5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the same digest.
+6. Only then upload `appcast.xml` as `macos/appcast.xml` (`Content-Type: application/xml`; cached 5 minutes).
+7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/appcast.xml | shasum -a 256` must match the
+   draft's `appcast.xml` line in `SHA256SUMS`.
+8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
 
 ## Rolling back
 

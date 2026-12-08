@@ -1516,11 +1516,10 @@ test("D594/D531: only the listed jobs of macos-release.yml name the release envi
     real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.GITHUB_TOKEN_OTHER }}"),
   ];
   for (const b of bad) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
-  // D531: each macos-update job holds only its own key, and neither holds a Developer ID key.
+  // D531: the feed job holds only the Sparkle key, and the sign job never holds it.
   for (const b of [
     real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"),
     real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
-    real.replace("R2_UPDATES_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}", "R2_UPDATES_ACCOUNT_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
     real.replace("    environment: macos-update\n", ""),
     real.replace("  build:\n", "  build:\n    environment: {name: macos-update}\n"),
   ]) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
