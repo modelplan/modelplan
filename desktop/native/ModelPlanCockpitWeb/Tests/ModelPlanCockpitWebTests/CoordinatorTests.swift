@@ -61,8 +61,6 @@ actor HeldClient: EngineClient {
   var restoredCautions:[[String]]=[]
   var restoredPins:[[String]]=[]
   func setPinnedModels(_ ids:[String]) { restoredPins.append(ids) }
-  var acceptsOrder:[Bool]=[]
-  func setAcceptsOrder(_ on:Bool) { acceptsOrder.append(on) }
   func setAckedCautions(_ ids:[String]) { restoredCautions.append(ids) }
   var clearWaiter: CheckedContinuation<Void, Never>?
   var sequence = 0
@@ -559,28 +557,6 @@ extension CoordinatorTests {
     init(_ saved:[String]) { self.saved=saved }
     func load()->[String] { saved }
     func save(_ ids:[String]) { saved=ids }
-  }
-  /// D612: a page gets `setAcceptsOrder(true)` only when the app handles the order; a valid order reaches the app, a bad one does not.
-  @MainActor func testMemberOrderReachesTheAppOnlyWhenValid() async throws {
-    var pages:[PageProbe]=[], received:[[String]]=[]
-    let coordinator=EngineCockpitCoordinator { context in let page=PageProbe(context);pages.append(page);return page }
-    let client=HeldClient();coordinator.bind(client:client)
-    let delivery=EngineDeliveryContext(sessionID:"s-00000000-0000-0000-0000-000000000001",floor:.init(storeEpoch:"synthetic",generation:1),revision:1)
-    await coordinator.consume(.context(delivery));coordinator.open()
-    XCTAssertEqual(pages.last?.acceptsOrder,[false],"an app that does not save the order does not offer it")
-    await coordinator.shutdown()
-    pages=[]
-    let again=EngineCockpitCoordinator { context in let page=PageProbe(context);pages.append(page);return page }
-    again.onMemberOrder={ received.append($0) }
-    let client2=HeldClient();again.bind(client:client2)
-    await again.consume(.context(delivery));again.open()
-    XCTAssertEqual(pages.last?.acceptsOrder,[true])
-    pages.last?.onIntent?(.memberOrder(["b","a"]))
-    pages.last?.onIntent?(.memberOrder(["a","a"]))
-    pages.last?.onIntent?(.memberOrder(["all","a"]))
-    pages.last?.onIntent?(.memberOrder([]))
-    XCTAssertEqual(received,[["b","a"]])
-    await again.shutdown()
   }
   @MainActor func testPinnedModelsRoundTripThroughTheAppsMemoryAcrossARestart() async throws {
     let memory=PinMemoryProbe(["model-a"])

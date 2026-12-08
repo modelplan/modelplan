@@ -45,8 +45,6 @@ import ModelPlanWire
   func setAckedCautions(_ ids:[String])
   /// D136: the favourite model ids to restore; applied before the page loads.
   func setPinnedModels(_ ids:[String])
-  /// D612: whether the app saves the subscription order the page reports (its load then says `orderEdit`).
-  func setAcceptsOrder(_ on:Bool)
   /// Plugin columns (macrevc-844-1): the saved plugin choices (sent on ready and on change) and one reading for a
   /// running plugin.
   func setPlugins(_ json: Data)
@@ -93,7 +91,6 @@ public extension CockpitPageSurface {
   func setAttached(_ attached: Bool) {}
   func setAckedCautions(_ ids:[String]) {}
   func setPinnedModels(_ ids:[String]) {}
-  func setAcceptsOrder(_ on:Bool) {}
   func setPlugins(_ json: Data) {}
   func sendPluginData(id: String, data: [String: Any]) {}
   func openPluginScreen(_ id: String) {}
@@ -159,8 +156,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onPluginsEdit: ((Data) -> Void)?
   /// D376: the page's right-click Remove on a plugin key (a valid plugin id); the app confirms before it turns the plugin off.
   public var onPluginClose: ((String) -> Void)?
-  /// D612: the order the page made (member keys, first to last); the app saves it as Settings' subscription order. Set only by an app that does.
-  public var onMemberOrder: (([String]) -> Void)?
   public private(set) var pluginsRunning: [String] = []
   /// D466: the app's shared news clock answers (`DockNewsClock`); handed to every page and re-sent when they change.
   public var newsItems: [CockpitNewsItem] = [] {
@@ -487,7 +482,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)
-    newPage.setAcceptsOrder(onMemberOrder != nil)
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
     if let id = pluginScreenRequest { newPage.openPluginScreen(id); pluginScreenRequest = nil }
     newPage.updateRange(selectedRange)
@@ -673,10 +667,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
-    if case .memberOrder(let ids) = intent {
-      guard !ids.isEmpty, CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count, !ids.contains("all") else { return }
-      onMemberOrder?(ids); return
-    }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
     if case .cautionAck(let ids)=intent {
       guard CockpitCautionIdentities.valid(ids) else { return }

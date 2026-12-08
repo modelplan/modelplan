@@ -26,23 +26,6 @@ import ModelPlanDock
         do { try await editor.commit(.visible("row#source#1",false)); XCTFail("unstable edit must be rejected") }
         catch { XCTAssertEqual(error as? SettingsEditorError,.subscriptionUnavailable) }
     }
-    /// D612: the cockpit page's order (and "sort by recent use") places the subscriptions Settings knows, first to last; ids it does not
-    /// know (and an unverified member, which has no durable slot) are dropped.
-    func testSetOrderPlacesStableMembersInTheGivenOrderAndDropsTheRest() async throws {
-        var context = SettingsPageContext()
-        context.subscriptions = [
-            .init(id:"a",name:.init("A","A")), .init(id:"row#source#1",name:.init("Unverified","未验证"),isUnstable:true),
-            .init(id:"b",name:.init("B","B")), .init(id:"c",name:.init("C","C"))
-        ]
-        let url = try file(), store = try SettingsStore(url:url)
-        let editor = SettingsEditor(store:store,context:context); await editor.reload()
-        try await editor.commit(.setOrder(["c","ghost","b","c","row#source#1","a"]))
-        var after = await (try SettingsStore(url:url)).snapshot().preferences
-        XCTAssertEqual(after.subscriptions.order,["c","b","a"])
-        try await editor.commit(.setOrder(["a"]))
-        after = await (try SettingsStore(url:url)).snapshot().preferences
-        XCTAssertEqual(try after.presentedSubscriptionIDs(["a","b","c"]),["a","c","b"],"the ones not named keep their order after the placed one")
-    }
     private func file() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("settings-behavior-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

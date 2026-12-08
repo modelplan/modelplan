@@ -65,19 +65,6 @@ export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:st
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }
-/** D612: one subscription's output tokens over the last 7 days (the sum over the sources its history binds); 0 without a verified
- *  reference or a history. The same figure the host sorts by (CockpitRangeTotals.outputTokens over recent7d). */
-export function recentUse(data:WireCockpitData,ref:string|null|undefined):number{
- if(!ref)return 0;const sub=data.history?.subscriptions.find(h=>h.subscriptionRef===ref);if(!sub)return 0;
- let sum=0;for(const s of sub.sources){const n=s.recent7d.outputTokens;if(Number.isFinite(n)&&n>0)sum+=n;}return sum;
-}
-/** D612: the visible member keys, the most used in the last 7 days first (ties keep the emitted order); null when the reply has
- *  no 7-day use to sort by (no history yet), so nothing is decided from nothing. */
-export function recentUseOrder(data:WireCockpitData):string[]|null{
- const members=cockpitMembers(data),use=new Map(members.map(m=>[m.key,recentUse(data,m.account.subscriptionRef)] as const));
- if(![...use.values()].some(n=>n>0))return null;
- return members.map((m,i)=>({key:m.key,i,n:use.get(m.key)!})).sort((a,b)=>b.n-a.n||a.i-b.i).map(x=>x.key);
-}
 function emittedMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
   const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef)),rows=dockRows(data);
   const fallbackCounts=new Map<string,number>();

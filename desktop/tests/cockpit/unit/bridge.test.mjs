@@ -346,24 +346,6 @@ test('pinnedModels (D136): restored from load before configure, reported after e
   assert.equal(b2.receive(send('load',{appearance,shell,redBelow:25,pinnedModels:bad}),source),false);
  }
 });
-test('D612 memberOrder: posted only to a host whose load said orderEdit, only when active, strictly validated',()=>{
- const events=[],view={clear(){},configure(){},restorePins(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
- const posted=()=>events.filter(e=>e.type==='action'&&e.action==='memberOrder').map(e=>e.ids);
- // A host that did not say orderEdit never gets one.
- const send=commands(),plain=new CockpitBridge(pageId,source.origin,v=>events.push(JSON.parse(v)),view,()=>sessionId,()=>1000);plain.documentHidden(false);plain.ready();
- assert.equal(plain.receive(send('load',{appearance,shell,redBelow:25}),source),true);assert.equal(plain.receive(send('visibility',{visible:true,occluded:false,key:true}),source),true);
- assert.equal(plain.memberOrder(['a'.repeat(16)]),false);assert.deepEqual(posted(),[]);
- // One that did: valid reports go out; empty, repeated, `all`, control characters and over-long lists do not.
- const send2=commands(),b=new CockpitBridge(pageId,source.origin,v=>events.push(JSON.parse(v)),view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
- assert.equal(b.receive(send2('load',{appearance,shell,redBelow:25,orderEdit:true}),source),true);
- assert.equal(b.memberOrder(['b'.repeat(16)]),false,'not active yet');
- assert.equal(b.receive(send2('visibility',{visible:true,occluded:false,key:true}),source),true);
- assert.equal(b.memberOrder(['b'.repeat(16),'a'.repeat(16)]),true);
- for(const bad of [[],['x','x'],['all','x'],['bad\u{7}id'],Array.from({length:65},(_,i)=>'m'+i)])assert.equal(b.memberOrder(bad),false);
- assert.deepEqual(posted(),[['b'.repeat(16),'a'.repeat(16)]]);
- const b3=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b3.documentHidden(false);b3.ready();
- assert.equal(b3.receive(commands()('load',{appearance,shell,redBelow:25,orderEdit:'yes'}),source),false,'orderEdit is a boolean');
-});
 test('G3-66: a show tick before the page document event is accepted once the host says visible',()=>{
   const f=fixture(),tick={nowUnixMs:'1793620800000',reason:'show'};
   assert.equal(f.bridge.receive(f.send('display',{data:capture()}),source),true);

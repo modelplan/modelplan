@@ -12,8 +12,6 @@ import AppKit
         /// A move made with ⌥↑ / ⌥↓ on a selected row (the host puts the keyboard focus back on that row afterwards).
         var keyboardMoved: (String) -> Void = { _ in }
         var resetOrder: () -> Void = {}
-        /// D612: sort the subscriptions by their last 7 days of use, once (the button is drawn only when the host offers it).
-        var resortByUse: () -> Void = {}
         var fix: (SubscriptionRow) -> Void = { _ in }
         /// b8-owner-38: the row's second choice, the manual key entry (D90), when its fix offers one.
         var addKey: (SubscriptionRow) -> Void = { _ in }
@@ -35,8 +33,6 @@ import AppKit
         var canSave: Bool
         /// A saved order exists, so Reset order is available.
         var canResetOrder: Bool
-        /// D612: the host can sort by recent use.
-        var canResortByUse = false
         /// Whether the app can perform this row's fix action now; false shows the button disabled.
         var fixAvailable: (SubscriptionRow) -> Bool
         var notInstalledExpanded: Bool
@@ -155,11 +151,6 @@ import AppKit
             let reset = button(.init("Reset order", "恢复默认顺序"), id: "subscriptions.resetOrder",
                                enabled: configuration.canSave && configuration.canResetOrder) { [handlers = configuration.handlers] in handlers.resetOrder() }
             addArrangedSubview(reset)
-            if configuration.canResortByUse {
-                let resort = button(.init("Sort by recent use, once", "按最近用量重排一次"), id: "subscriptions.resortByUse",
-                                    enabled: configuration.canSave) { [handlers = configuration.handlers] in handlers.resortByUse() }
-                addArrangedSubview(resort)
-            }
         }
         if !model.detected.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }

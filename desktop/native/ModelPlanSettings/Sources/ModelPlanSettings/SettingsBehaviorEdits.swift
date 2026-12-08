@@ -12,9 +12,6 @@ public enum SettingsB21Edit: Sendable {
     case followSystemLanguage(resolved: SettingsLanguage)
     case shortcut(ShortcutAction, ShortcutChord), opening(OpeningPreference), countdown(Int), cockpitSize(SettingsCockpitSize)
     case moveSubscription(String, to: Int, expectedOrder: [String]), resetOrder
-    /// D612: the order the cockpit page made (a key drag, Alt+Shift+Arrow or its one-time sort) or Settings' "sort by recent use": these
-    /// subscriptions first to last. Ones the catalogue does not know are dropped; the others keep their saved slots.
-    case setOrder([String])
     case visible(String, Bool), alias(AliasDraft), readerConsent(OptionalReaderID, Bool), resetHints
 
     public static let keys: Set<SettingKey> = [
@@ -87,11 +84,6 @@ public enum SettingsB21Edit: Sendable {
             }
             try p.subscriptions.move(id, to: index, in: catalogue)
         case .resetOrder: p.subscriptions.resetOrder()
-        case .setOrder(let ids):
-            let known = Set(catalogue)
-            var seen = Set<String>()
-            let placed = ids.filter { known.contains($0) && seen.insert($0).inserted }
-            for (index, id) in placed.enumerated() { try p.subscriptions.move(id, to: index, in: catalogue) }
         case .visible(let id, let visible):
             if visible { p.subscriptions.hiddenIDs.remove(id) } else { p.subscriptions.hiddenIDs.insert(id) }
         case .alias(let draft): try draft.commit(to: &p)

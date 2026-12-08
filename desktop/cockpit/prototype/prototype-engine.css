@@ -117,15 +117,6 @@ body.reduced .eng-krow[data-nudge] .eng-keys{animation:none}
 .u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:transform .3s cubic-bezier(.2,.8,.2,1)}
 body.reduced .u11-engine-table[data-swipe-back] .eng-keys .ek,body.reduced .u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}
 @media(prefers-reduced-motion:reduce){.u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}}
-/* D612: dragging a key to reorder. The ghost is a copy of the key at the pointer; the key under it shows a bar where it would land; a page
-   key held under the pointer for 0.6 s (a CSS animation, the bundle runs no timers) turns the page. */
-.u11-engine-table.reordering{user-select:none;-webkit-user-select:none;cursor:grabbing}
-.ck-eng .ek.eng-ghost{position:absolute;z-index:40;margin:0;display:flex;justify-content:center;align-items:center;gap:5px;padding:0 3px 3px;overflow:hidden;pointer-events:none;opacity:.92;transform:scale(1.04);box-shadow:var(--raised),0 6px 14px rgba(0,0,0,.5)}
-.ck-eng .eng-keys .ek.dragging{opacity:.35}
-.ck-eng .eng-keys .ek.drop-before{box-shadow:var(--raised),-3px 0 0 0 var(--lcd-ink)}
-.ck-eng .eng-keys .ek.drop-after{box-shadow:var(--raised),3px 0 0 0 var(--lcd-ink)}
-@keyframes eng-dwell{from,to{opacity:1}}
-.ck-eng .eng-pk.dwell{animation:eng-dwell .6s linear 1;color:var(--silk-hi)}
 /* D612: the swipe menu and hover card for the hidden side (a popover in the cockpit, in the strip's key colours). */
 .eng-pgmenu{position:absolute;z-index:30;min-width:150px;max-width:210px;padding:4px;border-radius:5px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised),0 4px 14px rgba(0,0,0,.45);display:grid;gap:1px}
 .eng-pgmenu button{display:flex;gap:6px;align-items:baseline;width:100%;padding:3px 6px;border:0;border-radius:3px;background:none;color:var(--silk-hi);font:500 11px/14px var(--f-silk);text-align:left;cursor:pointer;white-space:nowrap}

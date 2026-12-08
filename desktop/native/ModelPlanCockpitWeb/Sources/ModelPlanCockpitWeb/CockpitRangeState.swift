@@ -61,27 +61,6 @@ public enum CockpitRangeTotals {
   }
 }
 
-/// D612: "sort by recent use": the verified subscription references, the most used over the last 7 days first. Use is the history's
-/// output tokens summed over the sources each subscription binds (the same figure as `outputTokens` above and the page's own sort,
-/// `recentUse` in members.ts). A reference with no history counts 0; ties keep the order given.
-public enum CockpitRecentUse {
-  public static func order(_ data: WireCockpitData?, refs: [String]) -> [String] {
-    var use = [String: Int64]()
-    for subscription in data?.history?.subscriptions ?? [] {
-      var sum: Int64 = 0
-      for source in subscription.sources where source.recent7d.outputTokens > 0 {
-        let (next, overflow) = sum.addingReportingOverflow(source.recent7d.outputTokens)
-        if !overflow { sum = next }
-      }
-      use[subscription.subscriptionRef] = sum
-    }
-    return refs.enumerated().sorted { a, b in
-      let x = use[a.element] ?? 0, y = use[b.element] ?? 0
-      return x != y ? x > y : a.offset < b.offset
-    }.map(\.element)
-  }
-}
-
 /// Master spec §2.1 / §2.5 (D464, D474): one measure everywhere, total tokens (priced + unpriced) and ≈$ from the wire's
 /// `history.cost.daily` buckets, the same sums as the cockpit page (`src/prototype-cost.ts` `costView`). A day is the
 /// local calendar day of the bucket's `at`; 7d / 30d include today. No priced tokens means no ≈$ (never $0).

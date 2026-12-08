@@ -8,11 +8,11 @@ import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
 import { mountPrototypeHelp } from './prototype-help.js';
 import { prototypeFrame } from './prototype-frame.js';
 import { cockpitLayout } from './prototype-layout.js';
-import { renderPrototypeEngine,pageCapacity,adoptDrag } from './prototype-engine.js';
+import { renderPrototypeEngine } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
 import { mountPrototypeTape } from './prototype-tape.js';
-import { cockpitMembers,memberOrder,recentUseOrder,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
+import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
 import { thrustState } from './thrust.js';
 import { mountPrototypeBase } from './prototype-base.js';
 import { cautionItems,counted,lights,readWindows,type CautionItem } from './caution.js';
@@ -28,9 +28,8 @@ const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,classNa
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
 /** B1: how long a page keeps its last local history across replies whose history read was unavailable. */
-const SORTED_KEY='modelplan.cockpit.subsSortedOnce';
 export const HISTORY_HOLD_MS=10*60*1000;
-export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}},reportOrder:(ids:string[])=>boolean=()=>false):CockpitView {
+export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}}):CockpitView {
  let locale:Appearance['locale']='en',disposed=false,active=false,reduceMotion=false;
  let nativeShell:ShellState|null=null;
  // D459 (owner, 2026-11-26): the engine flames are the cockpit's own thrust, not subscription output (the bells'
@@ -370,34 +369,18 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
    throw error;
   }
  }
- // D612: the first time the strip has more subscriptions than a page holds and the user has not ordered them, they are sorted once by
- // their last 7 days of use and that order is saved (the host shares it with Settings and the widget). Once per machine, only when
- // the host took the order (a host that cannot save it leaves the flag alone), and never over an order the user already has.
- function firstOverflowSort(data:WireCockpitData){
-  if(pendingSort||memberOrder().length>0||cockpitMembers(data).length<=pageCapacity(locale))return;
-  try{if(localStorage.getItem(SORTED_KEY)==='1')return;}catch{return;}
-  const order=recentUseOrder(data);if(!order||!reportOrder(order))return;
-  // Posted is not saved: the once-only flag is set when the host's own order comes back as this one (confirmSort), never on send. A host
-  // that could not save it sends its saved order instead, and the sort is tried again at the next open.
-  pendingSort=order;setMemberOrder(order);
- }
- let pendingSort:string[]|null=null;
- function confirmSort(order:readonly string[]){
-  if(!pendingSort||!pendingSort.every((k,i)=>order[i]===k))return;pendingSort=null;
-  try{localStorage.setItem(SORTED_KEY,'1');}catch{/* private mode: it may sort again next time */}
- }
  function renderInto(data:WireCockpitData,now:number){
   preserveFocus(()=>{
-   firstOverflowSort(data);const previousData=lastData;lastData=data;lastRenderedAt=now;
+   const previousData=lastData;lastData=data;lastRenderedAt=now;
    if(disposed)throw Error('closed');const before=displayedState();const priorPage=Number(frame.engine.querySelector('[data-page][aria-current="true"]')?.getAttribute('data-page')??NaN);const priorButton=frame.engine.querySelector<HTMLButtonElement>('.ek[aria-pressed="true"]');const selectedScope=nativeShell?.scope??priorButton?.dataset.scope??'all';const unstable=(previousData?cockpitMembers(previousData):[]).some(m=>m.key===selectedScope&&m.unstable)||cockpitMembers(data).some(m=>m.key===selectedScope&&m.unstable);const priorScope=unstable?'':selectedScope==='all'?'':selectedScope;if(unstable){retiredUnstableScopes.add(selectedScope);if(nativeShell)nativeShell={...nativeShell,scope:'all'};}detachEngineHover?.();detachEngineHover=null;applyScope=null;engineRange=null;pluginHostOf(root)?.hold();dropEngineTips();frame.engine.replaceChildren();
-   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,yellowBelow,order=>{if(!active||disposed||!reportOrder(order))return false;setMemberOrder(order);const last=lastReceived??lastData;if(last)renderData(last,lastRenderedAt);return true;});
+   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,yellowBelow);
    // No widget subscription yet (every row still lacks a dock surface): the engine says so, but admitted sessions and
    // the publication's faders stay visible (post-merge sample 11-11, #847 finding 1).
    if(!engine){
     // A routine refresh must not reset an open alert list: when the deck still has something to show (details, or list-only
     // alerts) it is kept and repainted from the new data; only a projection with nothing left clears it.
     const keep=!!data.details||cautionItems(data,now,redBelow(),yellowBelow()).length>0;
-    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';root.dataset.engineWait='';painted=true;stopWait();headerRange.dim(false);frame.engine.append(engine.table);adoptDrag();engine.fit();plugins.display(data,now);applyScope=engine.applyScope;pageEngine=engine.pageBy;memberAt=engine.memberAt;deck.pageNotes(engine.pageNote);detachEngineHover=engine.detachHover;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
+    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';root.dataset.engineWait='';painted=true;stopWait();headerRange.dim(false);frame.engine.append(engine.table);engine.fit();plugins.display(data,now);applyScope=engine.applyScope;pageEngine=engine.pageBy;memberAt=engine.memberAt;deck.pageNotes(engine.pageNote);detachEngineHover=engine.detachHover;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
    if(before!==displayedState())pulse();
   },true);
   // D466: every surface has read the clock; now record what this paint put on screen. Only the first paint after the
@@ -411,8 +394,8 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   restoreAcked(ids){cautions.restore(ids);},
   restorePins(ids){deck.restorePins(ids);},
   forgetAcked(){cautions.forget();},
-  configure(value,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){setMemberOrder(order);confirmSort(order);setHiddenMembers(hidden);selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);showUsedPercent=used;deck.showAllModels(allModels);locale=value.locale;headerRange.locale(locale);showProjectNames=value.showProjectNames;if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.lang=locale;document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);deck.locale(locale);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));setEmpty('waiting');},
-  updateAppearance(value:LiveAppearance,now:number,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){const orderChanged=setMemberOrder(order),hiddenChanged=setHiddenMembers(hidden);confirmSort(order);if(hiddenChanged&&nativeShell&&hidden.includes(nativeShell.scope))nativeShell={...nativeShell,scope:'all'};showUsedPercent=used;deck.showAllModels(allModels);const namesChanged=showProjectNames!==value.showProjectNames;showProjectNames=value.showProjectNames;selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);locale=value.locale;headerRange.locale(locale);if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);if(reduceMotion){stop();caution.classList.remove('flash');}if(lastData){lastRenderedAt=now;preserveFocus(()=>{localise(lastRenderedAt);localiseEngine?.(locale,lastRenderedAt);paintHud(frame.hud,lastData!,locale,hudOptions());if(namesChanged)paintRecords(lastData!,lastRenderedAt);syncCaution(lastData!,lastRenderedAt);});if(orderChanged||hiddenChanged)renderData(lastReceived??lastData,now);else expireHold(now);}else localise();},
+  configure(value,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){setMemberOrder(order);setHiddenMembers(hidden);selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);showUsedPercent=used;deck.showAllModels(allModels);locale=value.locale;headerRange.locale(locale);showProjectNames=value.showProjectNames;if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.lang=locale;document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);deck.locale(locale);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));setEmpty('waiting');},
+  updateAppearance(value:LiveAppearance,now:number,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){const orderChanged=setMemberOrder(order),hiddenChanged=setHiddenMembers(hidden);if(hiddenChanged&&nativeShell&&hidden.includes(nativeShell.scope))nativeShell={...nativeShell,scope:'all'};showUsedPercent=used;deck.showAllModels(allModels);const namesChanged=showProjectNames!==value.showProjectNames;showProjectNames=value.showProjectNames;selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);locale=value.locale;headerRange.locale(locale);if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);if(reduceMotion){stop();caution.classList.remove('flash');}if(lastData){lastRenderedAt=now;preserveFocus(()=>{localise(lastRenderedAt);localiseEngine?.(locale,lastRenderedAt);paintHud(frame.hud,lastData!,locale,hudOptions());if(namesChanged)paintRecords(lastData!,lastRenderedAt);syncCaution(lastData!,lastRenderedAt);});if(orderChanged||hiddenChanged)renderData(lastReceived??lastData,now);else expireHold(now);}else localise();},
   shell(value:ShellState){if(lastData&&value.scope!=='all'&&!cockpitMembers(lastData).some(m=>m.key===value.scope))value={...value,scope:'all'};if(retiredUnstableScopes.has(value.scope))value={...value,scope:'all'};const changed=(nativeShell?.scope??'all')!==value.scope,refreshChanged=(nativeShell?.refreshing??false)!==(value.refreshing??false),busyChanged=(nativeShell?.busy??false)!==(value.busy??false);nativeShell=value;if(busyChanged)syncWaitLine();syncThrust();preserveFocus(()=>{const layout=cockpitLayout(890);document.documentElement.dataset.profile='full';root.dataset.layout='890';root.style.setProperty('--console-h',layout.console+'px');root.style.setProperty('--tape-h',layout.tapeH+'px');root.style.setProperty('--eng-h',layout.eng+'px');tape.layout(layout.tapeLines);shellControls();headerRange.set(value.range??INITIAL_RANGE);deck.range(value.range??INITIAL_RANGE);engineRange?.();if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());if(changed){applyScope?.(value.scope);deck.scope(value.scope);}else if(refreshChanged)deck.refresh();});},
   ignite(on){ignited=on;if(on)root.dataset.ignite='true';else delete root.dataset.ignite;syncThrust();},
   // WP-22 (macrevb-1062-3): a rocket chosen or cleared in the enlarged field selects the same model on the HUD, the

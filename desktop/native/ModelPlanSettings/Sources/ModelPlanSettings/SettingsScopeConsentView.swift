@@ -998,7 +998,6 @@ import ModelPlanWire
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
         handlers.resetOrder = { [weak self] in self?.rowActions.resetOrder?() }
-        handlers.resortByUse = { [weak self] in self?.rowActions.resortByUse?() }
         handlers.fix = { [weak self] row in self?.performFix(row.withCapabilityFix) }
         handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
@@ -1018,7 +1017,7 @@ import ModelPlanWire
         let view = SubscriptionRowsView(.init(
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
-            canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil, canResortByUse: rowActions.resortByUse != nil,
+            canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
@@ -1110,8 +1109,6 @@ public struct SubscriptionRowActions {
     /// D533: open the feedback channel for one tool's reading problem. Nil: "Report issue" is not drawn.
     public var reportIssue: (@MainActor (String) -> Void)?
     public var resetOrder: (@MainActor () -> Void)?
-    /// D612: sort the subscriptions by their last 7 days of use, once, and save that as the shared order. Nil: the button is not drawn.
-    public var resortByUse: (@MainActor () -> Void)?
     /// D371: the editable alias field for a verified subscription's row (the window owns the field).
     public var aliasField: (@MainActor (String) -> NSView?)?
     public init() {}
