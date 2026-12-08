@@ -19,7 +19,7 @@
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { readGreen } from "./train.mjs";
-import { LABEL, REVERT_BRANCH, parseState, renderIncident, assess, latestRunAt, rangeOf } from "./red.mjs";
+import { LABEL, REVERT_BRANCH, parseState, renderIncident, assess, latestRunAt, rangeOf, publicLeg, publicState } from "./red.mjs";
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 const posInt = (n) => Number.isSafeInteger(n) && n > 0;
@@ -47,14 +47,16 @@ export function carriedLines(body, pr) {
   return out;
 }
 
+// macrevb-1544-6: the revert PR shows leg keys and the allow-listed attribution only (publicLeg / publicState).
+const legKeys = (plan) => plan.legs.map((k) => publicLeg({ key: k }).key);
 export function revertBody({ plan, pull, incidentUrl, why, repo }) {
   return [
-    "Reverts #" + plan.pr + " (merge " + plan.sha + "). The main train (D587 WP3) is red since " + plan.red.slice(0, 12) + " on " + plan.legs.join(", ") + "; green is " + plan.green.slice(0, 12) + ".",
+    "Reverts #" + plan.pr + " (merge " + plan.sha + "). The main train (D587 WP3) is red since " + plan.red.slice(0, 12) + " on " + legKeys(plan).join(", ") + "; green is " + plan.green.slice(0, 12) + ".",
     "",
     ...carriedLines(pull.body, plan.pr),
     "NEW-PR-REASON: train revert (D587 WP3, incident " + incidentUrl + ")",
     "",
-    "Attribution: " + why,
+    "Attribution: " + publicState({ attribution: { kind: "culprit", why } }).attribution.why,
     "",
     "Opened automatically and unarmed: it goes through the normal review and checks. A green train after it merges closes the incident; if the train stays red the revert did not recover it and the fixer re-lands #" + plan.pr + " (no second automatic revert).",
     "",
@@ -131,7 +133,7 @@ async function writeRevert({ gh, git, plan, pull, issue, state, branch, base, re
   const extra = token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0: "AUTHORIZATION: basic " + Buffer.from("x-access-token:" + token).toString("base64") } : {};
   const push = git(["push", "-q", "--force", pushUrl, "HEAD:refs/heads/" + branch], extra);
   if (push.status !== 0) throw new Error("push of " + branch + " failed");
-  const made = await gh.post("/pulls", { title: "Revert #" + plan.pr + ": main train red on " + plan.legs.join(", "), head: branch, base: "main",
+  const made = await gh.post("/pulls", { title: "Revert #" + plan.pr + ": main train red on " + legKeys(plan).join(", "), head: branch, base: "main",
     body: revertBody({ plan, pull, incidentUrl: issue.html_url, why: state.attribution.why, repo }) });
   try { await gh.post("/issues/" + made.number + "/labels", { labels: ["pipeline", "priority:P0"] }); } catch { /* labels are a convenience */ }
   await record(made.number, "Opened revert #" + made.number + " of #" + plan.pr + " (unarmed; normal review and checks).");

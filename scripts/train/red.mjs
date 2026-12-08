@@ -19,8 +19,10 @@
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
 //   5. A rerun can replace the pending train of a newer commit (one concurrency group): when no train is queued or
 //      running and main's head has none, one train is dispatched on main.
+//   Switches (CR-1796709538): TRAIN_RED_INCIDENT=on runs this pass at all (unset: nothing, today's behaviour);
+//   TRAIN_REVERT=on additionally emits revert plans. Both stay off until macrevb-1544-1 and -7 (follow-ups) land.
 //   node scripts/train/red.mjs [--dry-run]   GITHUB_TOKEN (actions: write, issues: write), GITHUB_REPOSITORY,
-//                                            TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
+//                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
@@ -106,8 +108,36 @@ export function parseState(body) {
   const m = STATE_RE.exec(body ?? "");
   try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
 }
-export function renderIncident(s, repo) {
-  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + String(f.step ?? "").replaceAll("|", BS + "|") + " | " + String(f.why ?? "").replaceAll("|", BS + "|") + " |");
+// macrevb-1544-6: everything this module or revert.mjs writes in public (incident title, body, embedded state, comments,
+// the revert PR) is built from this allow-list only. A failed leg is its policy key, its class and the failing step's
+// name (text of the public workflow file); never the runner name, runner group, labels or a free-text reason, which
+// carry owner-runner identity (train.mjs's "why"). A fixed phrase per class stands in for the detail.
+export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "runner, admission or setup problem", missing: "no job for this leg in the attempt" });
+const SAFE_KEY = /^[a-z0-9][a-z0-9:._-]{0,80}$/i;
+const safeStep = (s) => (typeof s === "string" && s ? s.replace(/[\x00-\x1f]/g, " ").slice(0, 160) : null);
+export function publicLeg(f) {
+  return { key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown", cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure", step: safeStep(f?.step) };
+}
+const sha40 = (v) => (/^[0-9a-f]{40}$/.test(String(v ?? "")) ? v : null);
+const int = (v) => (Number.isSafeInteger(v) ? v : null);
+// The incident state as it is stored and shown: named fields only.
+export function publicState(s) {
+  const a = s.attribution ?? {};
+  const ref = (c) => (c && sha40(c.sha) ? { sha: c.sha, pr: int(c.pr) } : null);
+  return {
+    fingerprint: typeof s.fingerprint === "string" && /^[0-9a-f]{40}\.\.[0-9a-f]{40}$/.test(s.fingerprint) ? s.fingerprint : null,
+    green: sha40(s.green), red: sha40(s.red), latest: sha40(s.latest), run: int(s.run), attempt: int(s.attempt),
+    failed: (s.failed ?? []).map(publicLeg),
+    previous: Array.isArray(s.previous) ? s.previous.map(publicLeg) : null,
+    range: (s.range ?? []).map((c) => ({ sha: sha40(c.sha), pr: int(c.pr), inert: !!c.inert })),
+    attribution: { kind: ["none", "await-rerun", "infrastructure", "ambiguous", "culprit"].includes(a.kind) ? a.kind : "ambiguous", culprit: ref(a.culprit), suspects: (a.suspects ?? []).map(ref).filter(Boolean), why: String(a.why ?? "").slice(0, 600) },
+    revertPr: int(s.revertPr), plannedAt: typeof s.plannedAt === "string" ? s.plannedAt.slice(0, 40) : null,
+  };
+}
+export function renderIncident(input, repo) {
+  const s = publicState(input);
+  const cell = (v) => String(v ?? "").replaceAll("|", BS + "|");
+  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + cell(f.step) + " | " + CLASSES[f.cls] + " |");
   const a = s.attribution;
   const next = a.kind === "culprit"
     ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
@@ -159,7 +189,8 @@ export function plan({ green, records, open, isAncestor }) {
 // idempotent per revert branch).
 export function nextState({ incident, assessed, prev, carry, revertOn, now }) {
   const attribution = assessed.attribution;
-  const s = { ...incident, failed: assessed.failed, previous: assessed.previous, range: assessed.range.map(({ sha, pr, files }) => ({ sha, pr: pr ?? null, inert: Array.isArray(files) && files.length > 0 && files.every(inert) })),
+  const s = { fingerprint: incident.fingerprint, green: incident.green, red: incident.red, latest: incident.latest, run: incident.run, attempt: incident.attempt,
+    failed: assessed.failed.map(publicLeg), previous: Array.isArray(assessed.previous) ? assessed.previous.map(publicLeg) : null, range: assessed.range.map(({ sha, pr, files }) => ({ sha, pr: pr ?? null, inert: Array.isArray(files) && files.length > 0 && files.every(inert) })),
     attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
   const revert = attribution.kind === "culprit" && revertOn && !s.revertPr;
   if (revert && !s.plannedAt) s.plannedAt = now;
@@ -211,7 +242,9 @@ export async function latestRunAt(gh, sha) {
 }
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
-export async function runRed({ gh, tools, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
+export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
+  // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents, closes, dispatches.
+  if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
   if (!green) { say({ green: null, note: "no green yet: nothing to attribute" }); return null; }
   const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
@@ -276,7 +309,7 @@ async function main() {
   const env = process.env;
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   const gh = client({ token: env.GITHUB_TOKEN, repo });
-  const out = await runRed({ gh, tools: gitTools(), revertOn: env.TRAIN_REVERT === "on", dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
+  const out = await runRed({ gh, tools: gitTools(), incidentOn: env.TRAIN_RED_INCIDENT === "on", revertOn: env.TRAIN_RED_INCIDENT === "on" && env.TRAIN_REVERT === "on", dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
   if (out && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify(out) + "\n");
 }
 

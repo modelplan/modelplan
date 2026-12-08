@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, LABEL } from "../train/red.mjs";
+import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, LABEL } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
 import { POLICY } from "../train/train.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
@@ -125,8 +125,9 @@ test("nextState: the plan is re-emitted until a revert PR is recorded; a carried
   assert.deepEqual([moved.revert, moved.state.revertPr], [false, 99]);
   const off = nextState({ incident, assessed, prev: null, carry: null, revertOn: false, now: "t4" });
   assert.deepEqual([off.state.attribution.kind, off.revert], ["culprit", false]);
-  const s = { ...first.state, failed: [{ key: "native", cls: "product", step: "a | b", why: "a --> b | c" }] };
-  assert.deepEqual(parseState(renderIncident(s, "modelplan/modelplan")), s);
+  const s = { ...first.state, failed: [{ key: "native", cls: "product", step: "a | b --> c" }] };
+  assert.deepEqual(parseState(renderIncident(s, "modelplan/modelplan")), publicState(s));
+  assert.equal(parseState(renderIncident(s, "modelplan/modelplan")).failed[0].step, "a | b --> c");
 });
 
 test("canary: after the revert merges, a green recovery train closes the incident", () => {
@@ -194,7 +195,7 @@ function attemptJobs(sha, n, fail = {}, skip = []) {
   for (const l of LEG_JOBS) {
     if (skip.includes(l.key)) continue;
     const step = fail[l.key];
-    jobs.push({ id: ++jobId, name: l.name, run_attempt: n, head_sha: sha, status: "completed", conclusion: step ? "failure" : "success", labels: l.labels, runner_name: "mac-" + l.key, runner_group_name: "owner-macs",
+    jobs.push({ id: ++jobId, name: l.name, run_attempt: n, head_sha: sha, status: "completed", conclusion: step ? "failure" : "success", labels: l.labels, runner_name: "SECRET-RUNNER-" + l.key, runner_group_name: "SECRET-GROUP-owner",
       steps: [{ number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step ?? "Tests", conclusion: step ? "failure" : "success" }] });
   }
   return jobs;
@@ -250,13 +251,13 @@ test("macrevb-1544-4: a train that starts waiting after the first read keeps its
   w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
   // The first listing sees only the running train; before the rerun decision a train for R3 starts waiting.
   w.onList = (n) => { if (n === 2) w.runs.push(trainRun(43, R3, 1, "pending", null)); };
-  await runRed({ gh: w.gh, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
   assert.equal(posts(w, /rerun-failed-jobs/).length, 0, "the waiting train is not replaced");
   assert.equal(posts(w, /dispatches/).length, 0);
   // Once nothing waits, the failed legs are rerun once on the original run (same SHA).
   w.onList = null;
   w.runs = [trainRun(41, R1, 1), trainRun(43, R3, 1, "in_progress", null)];
-  await runRed({ gh: w.gh, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
   assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
 });
 
@@ -275,15 +276,15 @@ function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LE
 
 test("canary: seeded GUI regression -> one incident naming the culprit and one revert plan; a duplicate completion opens no second incident", async () => {
   const { w, range } = seeded();
-  const p1 = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t1" });
+  const p1 = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t1" });
   assert.deepEqual([p1.pr, p1.sha, p1.red, p1.green, p1.run, p1.attempt, p1.legs], [12, R1, R1, G, 41, 2, ["native"]]);
   assert.ok(validPlan(p1));
   assert.equal(posts(w, /^\/issues$/).length, 1);
-  const p2 = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t2" });
+  const p2 = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t2" });
   assert.deepEqual(p2, p1, "the same plan again until a revert PR is recorded (the writer dedupes)");
   assert.equal(posts(w, /^\/issues$/).length, 1, "one incident per red range");
   const off = seeded();
-  assert.equal(await runRed({ gh: off.w.gh, tools: tools([R1, G]), revertOn: false, readRange: () => off.range }), null, "TRAIN_REVERT off: attributed and reported, never reverted");
+  assert.equal(await runRed({ gh: off.w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false, readRange: () => off.range }), null, "TRAIN_REVERT off: attributed and reported, never reverted");
   assert.match(Object.values(off.w.issues)[0].body, /Culprit: #12/);
 });
 
@@ -295,7 +296,7 @@ test("macrevb-1544-1 end to end: different legs, a setup failure or a partial fl
     ["partial flake", { fail1: { native: STEP, perf: "Measure cold start" }, fail2: { native: STEP } }],
   ]) {
     const { w, range } = seeded(o);
-    const out = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range });
+    const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });
     assert.equal(out, null, why);
     const st = parseState(Object.values(w.issues)[0].body);
     assert.notEqual(st.attribution.kind, "culprit", why);
@@ -323,7 +324,7 @@ function writerFixture() {
   return { f, w, plan, range, remote, remoteHas, done };
 }
 async function withIncident(x) {
-  const out = await runRed({ gh: x.w.gh, tools: { ...tools([x.plan.red, x.f.green]), isAncestor: (a, b) => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: x.f.dir }).status === 0 }, revertOn: true, readRange: x.range, now: () => "t1" });
+  const out = await runRed({ gh: x.w.gh, incidentOn: true, tools: { ...tools([x.plan.red, x.f.green]), isAncestor: (a, b) => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: x.f.dir }).status === 0 }, revertOn: true, readRange: x.range, now: () => "t1" });
   assert.ok(out, "the reducer plans a revert");
   return out;
 }
@@ -416,16 +417,60 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   assert.deepEqual(trainOkProblems(text), []);
   assert.ok(text.includes(TRAIN_REVERT_RUN));
   assert.ok(text.includes("\n  red:\n    needs: publish\n"));
-  assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_REVERT == 'on'") + "\n"));
+  assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");
   const bad = [
     text.replace("GH_TOKEN: " + ex("secrets.TRAIN_REVERT_TOKEN"), "GH_TOKEN: " + ex("secrets.PR_REVIEW_COMMENT_TOKEN")),
-    text.replace("GITHUB_TOKEN: " + ex("github.token") + "\n          TRAIN_REVERT", "GITHUB_TOKEN: " + ex("secrets.TRAIN_REVERT_TOKEN") + "\n          TRAIN_REVERT"),
+    text.replace("GITHUB_TOKEN: " + ex("github.token") + "\n          TRAIN_RED_INCIDENT", "GITHUB_TOKEN: " + ex("secrets.TRAIN_REVERT_TOKEN") + "\n          TRAIN_RED_INCIDENT"),
     text.replace("    environment: train-revert\n", ""),
     text.replace("persist-credentials: false", "persist-credentials: true"),
     text.replace("run: node scripts/train/revert.mjs", "run: node scripts/train/revert.mjs && curl x"),
     text.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"),
   ];
   for (const b of bad) { assert.notEqual(b, text); assert.ok(trainOkProblems(b).length); }
+});
+
+// --- CR-1796709538 -------------------------------------------------------------------------------------------------------
+const SECRET = /SECRET|owner-mac-|mac-gui-2|runner_name|runner_group/;
+const publicWrites = (w) => w.writes.flatMap(([, , b]) => (b ? [b.title, b.body, ...(b.labels ?? []).map((l) => (typeof l === "string" ? l : l.name))] : [])).filter((s) => typeof s === "string");
+
+test("macrevb-1544-6: incident title, body, embedded state, comments and the revert PR never carry runner names or groups", async () => {
+  // Product failures (the seeded regression through the writer) and an infrastructure failure (a cancelled leg) and a
+  // setup failure, each on distinct synthetic runners and groups.
+  const x = writerFixture();
+  try {
+    const plan = await withIncident(x);
+    assert.ok((await write(x, plan)).opened);
+    const mixed = seeded({ fail1: { native: STEP, perf: "Select Xcode (26.6)" }, fail2: { native: STEP, perf: "Select Xcode (26.6)" }, skip2: LEG_JOBS.map((l) => l.key).filter((k) => !["native", "perf", "sequences"].includes(k)) });
+    for (const j of [...mixed.w.jobs["41#1"], ...mixed.w.jobs["41#2"]]) if (j.name.startsWith("train-sequences")) Object.assign(j, { conclusion: "cancelled", runner_name: "SECRET-RUNNER-hosted-x", runner_group_name: "SECRET-GROUP-hosted" });
+    await runRed({ gh: mixed.w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => mixed.range });
+    for (const w of [x.w, mixed.w]) {
+      const texts = [...publicWrites(w), ...Object.values(w.issues).map((i) => i.body), ...w.prs.map((p) => p.body)];
+      assert.ok(texts.length > 3);
+      for (const s of texts) assert.doesNotMatch(s, SECRET, s.slice(0, 200));
+      for (const i of Object.values(w.issues)) {
+        const st = parseState(i.body);
+        assert.deepEqual(st, publicState(st), "the embedded state is exactly the allow-list");
+        for (const f of [...st.failed, ...(st.previous ?? [])]) assert.deepEqual(Object.keys(f).sort(), ["cls", "key", "step"]);
+      }
+    }
+    const st = parseState(Object.values(mixed.w.issues)[0].body);
+    assert.deepEqual(st.failed.map((f) => [f.key, f.cls]).sort(), [["native", "product"], ["perf", "infrastructure"], ["sequences", "infrastructure"]]);
+  } finally { x.done(); }
+  // A tampered issue state with a runner name is not echoed back by the writer's record.
+  assert.doesNotMatch(renderIncident({ green: G, red: R1, latest: R1, run: 1, attempt: 2, failed: [{ key: "native", cls: "product", step: "s", why: "failure on SECRET-RUNNER [SECRET-GROUP]", runner: "SECRET-RUNNER" }], range: [], attribution: { kind: "none", why: "" } }, "modelplan/modelplan"), SECRET);
+  assert.deepEqual(publicLeg({ key: "native", cls: "weird", step: 5, runner_name: "SECRET" }), { key: "native", cls: "infrastructure", step: null });
+});
+
+test("CR-1796709538: TRAIN_RED_INCIDENT off (the default) writes nothing: no rerun, no incident, no plan", async () => {
+  const { w, range } = seeded();
+  w.runs.push(trainRun(42, R2, 1));
+  w.jobs["42#1"] = attemptJobs(R2, 1, { native: STEP });
+  assert.equal(await runRed({ gh: w.gh, tools: tools([R2, R1, G]), revertOn: true, readRange: () => range }), null);
+  assert.deepEqual(w.writes, []);
+  const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  assert.ok(text.includes("if: " + ex("!cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on'") + "\n"));
+  assert.ok(text.includes("vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'"));
+  assert.ok(text.includes("TRAIN_RED_INCIDENT: " + ex("vars.TRAIN_RED_INCIDENT")));
 });
