@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
-# WP3 (owner D551-D554, 2026-12-03), phase 1: shadow. Two fail-closed checks, linux-ok and mac-ok, on every pull request
+# WP3 (2026-12-03), phase 1: shadow. Two fail-closed checks, linux-ok and mac-ok, on every pull request
 # head and every merge-queue commit. No paths: filter on purpose: whether a change is in a workflow's scope is decided inside
 # the workflows (their queue-scope / pr-scope jobs), so an out-of-scope change still gets both checks, and green.
+# WP3.1: linux-ok believes only the always-run final job "result" of each Linux-producing workflow (scripts/ci-ok/final.mjs) and
+# re-verifies merge-group reuse of a PR head's result; it is one check run per tested commit, published on every event.
 # Each job judges the runs and commit statuses of its class of workflows (scripts/ci-ok/checks.json) at the same commit, and in
 # the merge queue at every earlier entry of the group too: any failed, cancelled, timed-out, unexpectedly skipped or missing
 # required job fails it; anything still undecided is reported pending, never waited for (scripts/ci-ok/judge.mjs).
 # Shadow: neither check is in the ruleset, modelplan-gates stays, and rules.mjs never waits for or reads these runs.
 # vars.CI_OK_MODE=enforce makes a failing verdict fail the job; otherwise the verdict is an annotation and the job is green.
-# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout (owner D558): enforcement needs only (a) the canary
+# Compare with the old gate: node scripts/ci-ok/compare.mjs --groups 10. Rollout: enforcement needs only (a) the canary
 # drills run once on a test branch (a red combined SHA, a cancelled required job, a missing required job and an unexpectedly
 # skipped tail leg each block; an out-of-scope change reports green) and (b) 10 consecutive queue groups where both checks agree
 # with modelplan-gates; then CI_OK_MODE=enforce and both checks join the ruleset beside modelplan-gates.
@@ -32,6 +34,13 @@ on:
         default: ""
       pr:
         description: Re-judge one PR head
+        type: string
+        default: ""
+      # WP3.1 (Astra r1 finding 3): the linux-ok hand-off. run.mjs dispatches it for a commit other than its own key (a group
+      # above the one whose workflow finished, a PR named by pr alone), so that commit is judged under its own concurrency key.
+      # With sha, only that commit is judged (group_sha = sha, or pr whose head is still sha); mac-ok does nothing.
+      sha:
+        description: Re-judge exactly this commit's linux-ok (a hand-off; with group_sha or pr)
         type: string
         default: ""
   workflow_run:
@@ -72,9 +81,25 @@ concurrency:
   group: ci-ok-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  linux-ok:
+  # WP3.1 (merge-pipeline-v2): this job computes linux-ok and publishes it as the one check run "linux-ok" of the tested commit
+  # (created once, then updated in place; run.mjs publishOne), on pull_request and merge_group events too. The job itself is
+  # named "linux-ok judge" so no second check run carries the name. Evaluations of one commit run one after another.
+  linux-ok-judge:
+    name: linux-ok judge
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    # The hand-off of finding 3 dispatches this workflow (actions: write); the rest is the workflow's read set and checks: write.
+    permissions:
+      contents: read
+      actions: write
+      checks: write
+      statuses: read
+      pull-requests: read
+    # One evaluation at a time per commit it writes. The same expression is CI_OK_SHA below: run.mjs writes only that commit's
+    # linux-ok and hands every other commit off to a run keyed to it (scripts/tests/ci-ok.test.mjs checks the two match).
+    concurrency:
+      group: ci-ok-linux-${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,6 +119,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_OK_MODE: ${{ vars.CI_OK_MODE }}
+          CI_OK_SHA: ${{ github.event.merge_group.head_sha || github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.inputs.sha || github.event.inputs.group_sha }}
         run: |
           if [ ! -f scripts/ci-ok/run.mjs ]; then echo "::notice title=ci-ok bootstrap::the default branch has no scripts/ci-ok yet; nothing judged"; exit 0; fi
           node scripts/ci-ok/run.mjs --check linux-ok

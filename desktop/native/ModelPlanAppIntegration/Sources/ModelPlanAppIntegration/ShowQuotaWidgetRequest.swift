@@ -16,12 +16,12 @@ enum ShowQuotaWidgetOutcome: Equatable { case ready, unavailable, changed, faile
         if saving { return .saving }
         return .ready
     }
-    /// Show Quota Widget is the user's latest explicit choice when it is selected.
+    /// Show Quota Gauges is the user's latest explicit choice when it is selected.
     static func perform(editor: SettingsEditor,
                         commit: (@MainActor (SettingsEditor) async throws -> SettingsSnapshot)? = nil) async -> ShowQuotaWidgetOutcome {
         await setVisible(true, editor: editor, commit: commit)
     }
-    /// Shared by the status menu's checkable Show Quota Widget item and Help. Other writers share the one store outside
+    /// Shared by the status menu's checkable Show Quota Gauges item and Help. Other writers share the one store outside
     /// the editor (the Help host saves its hint ledger while the widget is concealed), so a
     /// revision that moved before or during the request is re-read and the switch is saved on
     /// top of it instead of being dropped as stale. Only an opposite choice saved after this

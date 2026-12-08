@@ -13,6 +13,11 @@ Sources (read-only; nothing is sent anywhere):
 
 Prints one JSON report, the same shape as `modelplan quota --json`. Never reads credential
 files, never prints raw log lines or unknown fields. Mirrors cli/internal/quota.
+
+The CLI applies the user's reader choices; this fallback cannot, so it reads the Codex and Claude
+Code sources only while the profile it reads from has no ModelPlan consent store, its profile root
+is usable and MODELPLAN_READERS / MODELPLAN_HISTORY do not turn reading off, all decided and read
+under the consent store's lock (harness_fence). Otherwise those sources report consent_required.
 """
 import argparse
 import datetime as dt
@@ -36,6 +41,7 @@ CODEX_FILES, CODEX_TAIL, CODEX_HEAD = 8, 4 << 20, 1 << 20
 # reading at most 10 minutes old; project a run-out only from a rise of 2 points or more; running
 # out within 180 minutes, before the reset, is tight. History: the last hour, one sample per 2 minutes.
 RECENT_LOOK, RECENT_MIN_SPAN, RECENT_FRESH, RECENT_MIN_RISE, RUNS_OUT_TIGHT = 45 * 60, 10 * 60, 10 * 60, 2.0, 180
+PACE_MARGIN = 5.0  # points: allowance left must lead or trail the time left by this much
 RECENT_KEEP, SAMPLE_EVERY = 3600, 120
 
 
@@ -591,35 +597,31 @@ def eval_window(w, now):
     proj = w["projectedPercent"]
     recent_rate(w, recent, now, used, left)
     out = w["runsOutInMinutes"]
-    # Early projections are noisy: alone they decide after a fifth of the window; a window already
-    # half used that is on pace to run out is tight however early it is. A recent burst that runs it
-    # out within three hours, before the reset, is tight whatever the average.
-    if used >= 90 or (proj is not None and proj > 100 and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT):
+    # One measure: allowance left against time left in the window. Tight needs the window underway
+    # (a fifth gone or half used), or a recent burst that runs it out within three hours, before the
+    # reset, whatever the average. A burst that runs it out later never makes it surplus. A nearly
+    # full window is not tight while less of it remains to wait (8% left, 6% of the week to go).
+    rem, time_left = 100 - used, left / length * 100
+    if (rem < time_left - PACE_MARGIN and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT) or (rem < 10 and rem < time_left):
         w["pace"] = "tight"
-    elif 100 - used >= 30 and (left <= length * 0.25 or (proj is not None and proj <= 60 and elapsed >= 0.5)):
+    elif out is None and rem >= time_left + PACE_MARGIN and rem >= 5:
         w["pace"] = "surplus"
     else:
         w["pace"] = "on_track"
 
 
 def headroom(ws):
+    """Exhausted decides; else the longest window with a known pace decides, in both directions.
+    A tight shorter window under a relaxed longer one is a short wait, never conserve."""
     ordered = sorted(ws, key=lambda w: -(w.get("windowMinutes") or 0))
-    for pace, verdict in (("exhausted", "exhausted"), ("tight", "conserve")):
-        for w in ordered:
-            if w["pace"] == pace:
-                return verdict, w["kind"]
-    spend, known = "", False
     for w in ordered:
-        if w["pace"] == "surplus":
-            known = True
-            spend = spend or w["kind"]
-        elif w["pace"] == "on_track":
-            known = True
-            if w["projectedPercent"] is None or w["projectedPercent"] > 80:
-                return "normal", w["kind"]
-    if spend:
-        return "spend", spend
-    return ("normal", "") if known else ("unknown", "")
+        if w["pace"] == "exhausted":
+            return "exhausted", w["kind"]
+    for w in ordered:
+        verdict = {"tight": "conserve", "surplus": "spend", "on_track": "normal"}.get(w["pace"])
+        if verdict:
+            return verdict, w["kind"]
+    return "unknown", ""
 
 
 def evaluate(a, now):
@@ -654,20 +656,177 @@ def jsonable(v):
     return v
 
 
-def default_cache():
-    if os.environ.get("MODELPLAN_CACHE"):
-        return os.environ["MODELPLAN_CACHE"]
-    home = Path.home()
+def default_cache(env=None, home=None):
+    env = os.environ if env is None else env
+    if env.get("MODELPLAN_CACHE"):
+        return env["MODELPLAN_CACHE"]
+    home = Path.home() if home is None else Path(home)
     if sys.platform == "darwin":
         return str(home / "Library" / "Caches" / "modelplan")
     if os.name == "nt":
-        return os.path.join(os.environ.get("LOCALAPPDATA", str(home)), "modelplan")
-    return os.path.join(os.environ.get("XDG_CACHE_HOME") or str(home / ".cache"), "modelplan")
+        return os.path.join(env.get("LOCALAPPDATA", str(home)), "modelplan")
+    return os.path.join(env.get("XDG_CACHE_HOME") or str(home / ".cache"), "modelplan")
 
 
-def report(cache, codex_home, local_file, now, codex_thread="", claude_session=""):
+# ---- consent (PRIV-04)
+#
+# The CLI is the consent authority: it applies the user's reader choices, refusals, Forget and the
+# MODELPLAN_READERS / MODELPLAN_HISTORY switches. This fallback cannot evaluate those decisions, so it
+# reads harness files only when there is nothing to evaluate: no consent store exists in the profile
+# whose files it reads (nothing was ever granted or refused there) and no switch turns reading off.
+# Otherwise it fails closed and reads only the user's own local.json.
+#
+# One profile: the consent store, the Claude Code snapshot cache and local.json all come from the same
+# profile, resolved as the CLI's profile package does (MODELPLAN_PROFILE_ROOT wins; a relative root or a
+# root holding a symbolic link is unusable and closes everything).
+#
+# One fence: the decision and every harness read happen under a shared lock on the consent store's own
+# lock file (consent.json.lock), the lock every ModelPlan consent writer holds exclusively while it
+# commits. A first refusal therefore either lands before the check (and is seen) or waits until the
+# reads are done; it can never land between the check and a read.
+
+def profile_linked(root):
+    """profile.linked: a symbolic link anywhere below root, or any unreadable entry, makes it unusable.
+    A root that does not exist yet is usable (the CLI creates it)."""
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    stack = [root]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    if e.is_symlink():
+                        return True
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+        except OSError:
+            return True
+    return False
+
+
+def profile_dirs(env=None, home=None):
+    """(config dir, cache dir) as the CLI resolves them (profile.ConfigDir / CacheDir); (None, None) when
+    MODELPLAN_PROFILE_ROOT is set but unusable."""
+    env = os.environ if env is None else env
+    home = str(Path.home()) if home is None else home
+    if "MODELPLAN_PROFILE_ROOT" in env:
+        root = env["MODELPLAN_PROFILE_ROOT"]
+        if not root or not os.path.isabs(root):
+            return None, None
+        root = os.path.normpath(root)
+        if profile_linked(root):
+            return None, None
+        return os.path.join(root, "engine", "config"), os.path.join(root, "engine", "cache")
+    return os.path.join(home, ".config", "modelplan"), default_cache(env, home)
+
+
+def switches_gate(env):
+    if env.get("MODELPLAN_READERS", "").strip().lower() not in ("", "automatic", "passive"):
+        return "readers_off"
+    if env.get("MODELPLAN_HISTORY", "") == "off":
+        return "history_off"
+    return ""
+
+
+def store_gate(config):
+    """"" when the profile has no consent store, else why the fallback must not read."""
+    try:
+        os.lstat(os.path.join(config, "consent.json"))
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "consent_unavailable"
+    return "consent_store_present"
+
+
+def consent_gate(env=None, home=None):
+    """"" when this fallback may read harness files, else a fixed reason it must not. Unfenced: main
+    reads only inside harness_fence, which repeats this decision under the consent lock."""
+    env = os.environ if env is None else env
+    gate = switches_gate(env)
+    if gate:
+        return gate
+    config, _ = profile_dirs(env, home)
+    if config is None:
+        return "profile_unusable"
+    return store_gate(config)
+
+
+LOCK_WAIT = 2.0  # seconds, as long as a consent writer waits for the lock
+
+
+class harness_fence:
+    """with harness_fence(config, env) as gate: the gate, decided and kept under a shared lock on
+    <config>/consent.json.lock until the block ends. No lock (an unusable profile, no fcntl, a writer
+    holding it past LOCK_WAIT) closes the gate."""
+
+    def __init__(self, config, env=None):
+        self.config, self.env, self.fd = config, os.environ if env is None else env, None
+
+    def __enter__(self):
+        gate = switches_gate(self.env)
+        if gate:
+            return gate
+        if self.config is None:
+            return "profile_unusable"
+        try:
+            import fcntl
+            import time
+        except ImportError:
+            return "consent_unavailable"
+        try:
+            # The CLI keeps this lock file in place for good (lock_unix.go); creating it is what any
+            # ModelPlan process does before it takes the lock.
+            os.makedirs(self.config, 0o700, exist_ok=True)
+            self.fd = os.open(os.path.join(self.config, "consent.json.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except OSError:
+            return "consent_unavailable"
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return "consent_busy"
+                time.sleep(0.02)
+            except OSError:
+                return "consent_unavailable"
+        return store_gate(self.config)
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)  # closing the descriptor releases the lock
+            self.fd = None
+        return False
+
+
+GATE_REASONS = {
+    "readers_off": "MODELPLAN_READERS turns local readers off",
+    "history_off": "MODELPLAN_HISTORY turns local history off",
+    "profile_unusable": "MODELPLAN_PROFILE_ROOT is not an absolute path or holds a symbolic link",
+    "consent_unavailable": "ModelPlan's consent store cannot be checked",
+    "consent_busy": "ModelPlan is saving reader choices; try again",
+    "consent_store_present": "ModelPlan reader choices exist; only the modelplan CLI applies them (install or repair it)",
+}
+
+
+def withheld(source, gate):
+    return [], {"source": source, "status": "consent_required", "reason": GATE_REASONS.get(gate, gate)}
+
+
+def report(cache, codex_home, local_file, now, codex_thread="", claude_session="", gate=""):
     accounts, sources = [], []
-    for found, st in (read_claude_code(cache, claude_session, now), read_codex(codex_home, codex_thread), read_local(local_file, now)):
+    readings = (withheld("claude-code", gate), withheld("codex", gate)) if gate else (
+        read_claude_code(cache, claude_session, now), read_codex(codex_home, codex_thread))
+    local = read_local(local_file, now) if local_file else ([], {"source": "user", "status": "profile_unusable"})
+    for found, st in (*readings, local):
         accounts += found
         sources.append(st)
     for a in accounts:
@@ -679,17 +838,26 @@ def report(cache, codex_home, local_file, now, codex_thread="", claude_session="
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--now", help="evaluate at this ISO time (testing)")
-    ap.add_argument("--cache", default=default_cache())
+    ap.add_argument("--cache", help="ModelPlan cache folder (default: the profile's, as the CLI resolves it)")
     ap.add_argument("--codex-home", default=os.environ.get("CODEX_HOME") or str(Path.home() / ".codex"))
-    ap.add_argument("--local", default=str(Path.home() / ".config" / "modelplan" / "local.json"))
+    ap.add_argument("--local", help="local.json (default: the profile's config folder)")
     args = ap.parse_args(argv)
+    # The consent store, the snapshot cache and local.json come from one profile. Under
+    # MODELPLAN_PROFILE_ROOT the profile's own folders win, as in the CLI; another folder is refused.
+    config, cache = profile_dirs()
+    if "MODELPLAN_PROFILE_ROOT" in os.environ and (args.cache or args.local):
+        ap.error("--cache and --local are not accepted with MODELPLAN_PROFILE_ROOT (the profile's own folders are used)")
+    cache = args.cache or cache
+    local = args.local or (os.path.join(config, "local.json") if config else "")
     now = parse_time(args.now) if args.now else dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     if now is None:
         ap.error("--now must be an ISO time with a timezone")
     # Codex sets CODEX_THREAD_ID and Claude Code CLAUDE_CODE_SESSION_ID for the commands a thread
     # runs: read that thread's own model and effort.
     thread, session = os.environ.get("CODEX_THREAD_ID", ""), os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    json.dump(report(args.cache, args.codex_home, args.local, now, thread, session), sys.stdout, indent=2, ensure_ascii=False)
+    with harness_fence(config) as gate:
+        out = report(cache or "", args.codex_home, local, now, thread, session, gate)
+    json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
 
 

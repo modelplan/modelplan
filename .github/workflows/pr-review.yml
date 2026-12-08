@@ -1,5 +1,5 @@
-# Workflow reviewer, tier-1 pilot (owner 2026-11-15). After `ci` passes on a ready, same-repository PR by the
-# trusted account, one Terra review runs on the owner's review runner with the owner's ChatGPT Codex login and posts
+# Workflow reviewer, tier-1 pilot. After `ci` passes on a ready, same-repository PR by the
+# trusted account, one reviewer run on a trusted maintainer runner, using reviewer credentials configured there, posts
 # "VERDICT: merge|block @ <head> (gh-terra)" (or (gh-terra-shadow) while vars.PR_REVIEW_MODE is not "count").
 #
 # Trust boundary (design: handoffs/shared/research/gh-review-pilot-1115.md):

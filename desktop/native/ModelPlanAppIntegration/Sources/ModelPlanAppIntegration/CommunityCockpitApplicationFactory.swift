@@ -144,6 +144,7 @@ import ModelPlanResources
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
@@ -241,6 +242,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
+    /// D532 option B: the gear's update lamp opens Settings on About, where the update card lives.
+    var settingsUpdate: (() -> Void)?
     /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
@@ -256,7 +259,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Widget Size, Help.
+    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
             actions: .init(settings: { [weak self] in self?.settings?() },
@@ -562,7 +565,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let schedule: CockpitArm
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
-         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
+         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
          slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
@@ -651,6 +654,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
+        case .openSettingsUpdate:owner.settingsUpdate?()
         case .openHistory:unavailable(path:"intent.openHistory",history:true)
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
@@ -696,6 +700,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     func show() { show(fromStatusItem: false) }

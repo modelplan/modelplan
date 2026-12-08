@@ -3,7 +3,7 @@
 // and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
 //   node scripts/preflight.mjs [--strict]
 // Selected by the diff alone: skill copies (package-skill --check), related WebKit specs (at most 8, one file at a time;
-// the rest are printed as "CI will run"), and the GUI-map script tests. Without Playwright WebKit the specs print SKIP and
+// the rest are printed as "CI will run"), the GUI-map script tests, and go test -short for the changed Go packages plus their importers (all packages when cli/go.mod or go.sum change; CI runs the long tests). Without Playwright WebKit the specs print SKIP and
 // the stamp records it; --strict refuses the stamp instead.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
@@ -54,6 +54,29 @@ export function importedPaths(testPath, text) {
     if (c) found.add(`${c[1]}/${c[2]}.ts`);
   }
   return [...found];
+}
+
+// Local go test runs -short (the fsync-heavy tests skip themselves; CI's full Check runs without -short) with a per-package
+// timeout, so one slow package fails by name instead of consuming the whole step. The step itself gets room for many packages.
+export const GO_TEST_FLAGS = ["-short", "-timeout", "600s"];
+export const GO_STEP_TIMEOUT_MS = 3600000;
+
+// The changed Go directories plus every directory that imports one of them, directly or through other packages (closure over
+// goImporters {dir: [imported dirs]}). Deleted directories stay in the result; the caller drops those that no longer exist.
+export function goAffectedDirs(changedDirs, goImporters = {}) {
+  const affected = new Set(changedDirs);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [dir, imps] of Object.entries(goImporters)) {
+      if (!affected.has(dir) && imps.some((i) => affected.has(i))) { affected.add(dir); grew = true; }
+    }
+  }
+  return [...affected];
+}
+
+// Per-package result lines of a go test run ("ok  pkg 12.3s", "FAIL pkg 600.0s", timeouts), for the preflight log.
+export function goPackageLines(output) {
+  return output.split("\n").filter((l) => /^(ok|FAIL|\?)\s/.test(l) || /^--- FAIL/.test(l) || /panic: test timed out after/.test(l)).map((l) => l.trimEnd());
 }
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
@@ -124,18 +147,24 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     }
   }
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
-  if (goFiles.length) {
+  const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
+  if (goModChanged) {
+    // A dependency change can break any package: test them all (still -short; CI runs the long tests).
+    if (goAvailable) {
+      checks.push({ name: "go vet (all packages)", kind: "run", cmd: "go", args: ["vet", "./..."], cwd: "cli" });
+      checks.push({ name: "go test (all packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, "./..."], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
+    } else checks.push({ name: "go", kind: "note", note: "cli/go.mod or go.sum changed; Go tests run in CI (go is not on PATH)" });
+  } else if (goFiles.length) {
     if (goAvailable) {
       const dirOf = (f) => posix.relative("cli", posix.dirname(f)) || ".";
       const changedDirs = new Set(goFiles.map(dirOf));
       const exists = (d) => (goExistingDirs ? goExistingDirs.has(d) : true);
       const gone = [...changedDirs].filter((d) => !exists(d));
       // Surviving packages that import a deleted package must still build.
-      const importers = Object.entries(goImporters).filter(([d, imps]) => exists(d) && imps.some((i) => gone.includes(i))).map(([d]) => d);
-      const pkgs = [...new Set([...changedDirs].filter(exists).concat(importers))].sort().map((d) => (d === "." ? "." : `./${d}`));
+      const pkgs = goAffectedDirs([...changedDirs], goImporters).filter(exists).sort().map((d) => (d === "." ? "." : `./${d}`));
       if (pkgs.length) {
-        checks.push({ name: "go vet (changed packages)", kind: "run", cmd: "go", args: ["vet", ...pkgs], cwd: "cli" });
-        checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args: ["test", ...pkgs], cwd: "cli" });
+        checks.push({ name: "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...pkgs], cwd: "cli" });
+        checks.push({ name: "go test (changed packages and importers)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...pkgs], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
       } else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
     } else checks.push({ name: "go", kind: "note", note: "cli/** Go files changed; Go tests run in CI (go is not on PATH)" });
   }
@@ -306,12 +335,16 @@ async function main() {
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
-      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port } });
-      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (timed out; process group killed)`); continue; }
-      if (r.status === 0) { console.log(`PASS  ${label}`); ran.push(label); }
+      const started = Date.now();
+      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+      const took = `${Math.round((Date.now() - started) / 1000)}s`;
+      const perPackage = c.perPackage ? goPackageLines(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) : [];
+      if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
+      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
+      if (r.status === 0) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
       else {
         failed++;
-        console.log(`FAIL  ${label}`);
+        console.log(`FAIL  ${label} (${took})`);
         process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
       }
     }

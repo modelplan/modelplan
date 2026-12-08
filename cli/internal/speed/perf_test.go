@@ -210,7 +210,7 @@ func TestPerfWindowsAndRetention(t *testing.T) {
 func TestPerfUnreadableLedgerIsLeftAlone(t *testing.T) {
 	cache, dir := t.TempDir(), t.TempDir()
 	os.MkdirAll(filepath.Join(cache, "observed"), 0o700)
-	bad := []byte(`{"schemaVersion":2,"since":"2026-10-01T00:00:00Z","rows":[]}`)
+	bad := []byte(`{"schemaVersion":3,"since":"2026-10-01T00:00:00Z","rows":[]}`)
 	os.WriteFile(PerfPath(cache), bad, 0o600)
 	p := filepath.Join(dir, "rollout-a.jsonl")
 	writeLines(t, p, cxTurnLines(0, high, 30, req{600, 10, 2})...)

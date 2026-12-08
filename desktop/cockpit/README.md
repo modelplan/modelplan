@@ -52,14 +52,14 @@ Native navigation/new-window delegates must refuse remote navigation and files
 outside the verified local bundle. CSP additionally forbids connections, frames,
 objects, workers, base changes and form submission.
 
-D466 news clock (#1289): a host that keeps the shared news clock (`DockNewsClock`)
+D466 news clock: a host that keeps the shared news clock (`DockNewsClock`)
 sends `{type:'news', items:[{id, status, untilUnixMs}]}` (at most 64; `untilUnixMs`
 null = no longer news) whenever an answer changes. Its answers then decide every cockpit
 surface for those announcements, and the page posts `{action:'newsLook', events:[{id,
 status}]}` the first time the open cockpit draws one, for `recordNewsLook`. Without the
 message the page applies the same rule in its own memory.
 
-D474 decision 3 (#1289): a subscription gets a column only after its first good reading on
+D474 decision 3: a subscription gets a column only after its first good reading on
 this Mac. A host that keeps that memory (`seen-subscriptions.json`; cleared on Forget and a
 privacy clear) sends `{type:'seen', ids:[...]}`: at most 64 member keys (a verified
 subscription ref or a session fallback key, never `all`, no repeats; `[]` is valid). With it,
@@ -252,7 +252,7 @@ is claimed here.
 
 ## Maker livery colours (D131, D250)
 
-**D250 (owner 2026-11-13, guanbear/modelplans.ai#716) supersedes D211 "Set 1" for UI accents:** the old pastel palette, completed ("Old+").
+**D250 (owner decision 2026-11-13) supersedes D211 "Set 1" for UI accents:** the old pastel palette, completed ("Old+").
 It applies to engine tabs, fader strips, record-strip chips and chart series. Rockets keep the website livery (`rocket`). The shared table is the
 private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendored copy and is unchanged by D250.
 

@@ -314,9 +314,11 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
   if (!/^[1-9][0-9]*$/.test(String(walkthroughRun ?? ""))) problems.push("--walkthrough-run is required (D553 packaged walkthrough)");
   else {
     walk = await gh.get("/actions/runs/" + walkthroughRun);
-    if (file(walk.path) !== ".github/workflows/test-build-walkthrough.yml" || walk.head_branch !== "main" || walk.event !== "workflow_dispatch"
-      || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
-      problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch titled 'Test build walkthrough " + sha + "'");
+    // TG-05: a manual dispatch (title = the candidate sha it was given) or a scheduled run (title = the commit it was triggered at,
+    // which must also be the run's own head, so a later commit never borrows it).
+    if (file(walk.path) !== ".github/workflows/test-build-walkthrough.yml" || walk.head_branch !== "main" || !["workflow_dispatch", "schedule"].includes(walk.event)
+      || (walk.event === "schedule" && walk.head_sha !== sha) || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
+      problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch or scheduled run titled 'Test build walkthrough " + sha + "'");
   }
   // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
   if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");

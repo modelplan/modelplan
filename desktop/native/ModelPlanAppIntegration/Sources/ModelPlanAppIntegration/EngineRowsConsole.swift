@@ -19,14 +19,17 @@ import ModelPlanSettings
     func show(fromStatusItem: Bool)
     /// D88: the open cockpit was detached from the menu bar icon (its pressed highlight is then off).
     var isDetached: Bool { get }
+    /// b9-owner-81: the open cockpit is in front of the user (key window of the active app). Default true keeps close-on-click.
+    var isInFront: Bool { get }
     /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
-    /// The menu bar menu's "Attach to Menu Bar": the same switch as the detach / put-back key (true = attached).
+    /// The menu bar menu's "Attach to menu bar": the same switch as the detach / put-back key (true = attached).
     func setAttached(_ attached: Bool)
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
     var isDetached: Bool { false }
+    var isInFront: Bool { true }
     func setAttached(_ attached: Bool) {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     func applySettings(_ value: SettingsApplication) {}

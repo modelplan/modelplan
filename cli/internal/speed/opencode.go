@@ -20,10 +20,16 @@ import (
 //
 // Token accounting matches ccusage (tokenacct, ccusage@58866ba6 rust/adapters/opencode): a
 // completed compaction is billed usage of its own; rows a fork copied from its parent (seq at
-// or below the fork boundary) are not counted again; output is output + reasoning + whatever
-// part of a reported total the other buckets leave unexplained.
+// or below the fork boundary) are not counted again; output is output + reasoning, and the part of a
+// reported total the other buckets leave unexplained is kept apart in the recorded total.
+//
+// opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
+// counted as generated output (#1433). Rows saved by the earlier definition keep their /1 stamp, so the two
+// definitions never merge into one row; they are not rewritten.
+const ParserOpenCode = "opencode-db/2"
 
-const ParserOpenCode = "opencode-db/1"
+// parserOpenCodeV1 is the earlier definition's stamp.
+const parserOpenCodeV1 = "opencode-db/1"
 
 // OpenCodeDB: $MODELPLAN_OPENCODE_DB, else <data home>/opencode/opencode.db, else the first
 // release channel's opencode-<channel>.db there.
