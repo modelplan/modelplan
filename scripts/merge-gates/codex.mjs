@@ -12,7 +12,7 @@
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
 //   none of which can be found, is pending. P2/P3 findings never block.
-import { GLM_LANE, SOL_LANES, TERRA_LANES, eligibleLanes, isShadowLane, isTrusted } from "./rules.mjs";
+import { GLM_LANE, SOL_LANES, TERRA_LANES, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
@@ -20,12 +20,26 @@ export const CODEX_WAIT_MS = 30 * 60 * 1000;
 // H1 (WP4 canary 3): who may resolve a P0/P1 thread. GraphQL names bots without the "[bot]" suffix; both forms are accepted.
 // The PR author or any other account resolving the thread leaves it open.
 const bareLogin = (login) => String(login ?? "").replace(/\[bot\]$/, "").toLowerCase();
-export const REVIEWER_APP_BOT = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" });
+export const REVIEWER_APP_BOT = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" }); // = rules.mjs REVIEWER_APP (a module cycle: no import at init)
 // The resolver is bound to the immutable numeric id, not the login alone: a matching login with another or missing databaseId is
 // unqualified. resolvedBy is { login, databaseId } (readCodex). GitHub types PullRequestReviewThread.resolvedBy as User, so a
 // bot resolver is verifiable only if GitHub reports it there with the pinned id; a null or other resolver leaves the thread open.
 export const QUALIFIED_RESOLVERS = Object.freeze({ [bareLogin(CODEX_BOT.login)]: CODEX_BOT.id, [bareLogin(REVIEWER_APP_BOT.login)]: REVIEWER_APP_BOT.id });
 export const isQualifiedResolver = (u) => !!u && Object.hasOwn(QUALIFIED_RESOLVERS, bareLogin(u.login)) && u.databaseId === QUALIFIED_RESOLVERS[bareLogin(u.login)];
+// The switch (V3-4): the qualified-resolver rule is enforced only while the review loop that supplies its clearing path is armed,
+// i.e. vars.CODEX_LOOP_MODE is "on" (merge-gates.yml passes it to evaluate.mjs). Anything else (unset, "off", "shadow", a
+// typo) keeps the legacy rule, where a resolved thread counts whoever resolved it. Enforcing it without the loop would leave
+// every P0/P1 thread nobody qualified can resolve blocked for good; arming the loop without it would let the author clear its
+// own blockers. One variable arms both, and unsetting it rolls both back.
+export const resolverRule = (loopMode) => (String(loopMode ?? "").trim().toLowerCase() === "on" ? "qualified" : "any");
+// The reviewer App's clearance of one finding (written by scripts/pr-review/codex-loop-run.mjs when the WP4 loop decides it):
+// a reply IN THAT FINDING'S THREAD, authored by the App's bot user (REST user: login, numeric id and type, rules.mjs
+// isReviewerApp), whose first line names the finding's comment id. It does not depend on how GraphQL types resolvedBy (a bot
+// resolver may read as null there), and only the App's installation token can author it. The App also resolves the thread.
+export const CLEARED_RE = /^CODEX-CLEARED: ([1-9][0-9]*)$/;
+export const clearedBody = (findingId, why) => `CODEX-CLEARED: ${findingId}\n\n${String(why ?? "").trim() || "Cleared by the WP4 review loop."}`;
+export const appCleared = (findingId, reviewComments = []) => reviewComments.some((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
+  CLEARED_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, "").trim())?.[1] === String(findingId));
 export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -54,13 +68,19 @@ export function findingSeverity(body) {
 
 // comments: REST issue comments; reviewComments: REST pull review comments (/pulls/{n}/comments); threads: review threads as
 // [{ resolved, resolvedBy: {login}|null, firstCommentId }] (GraphQL), or null when they could not be read. Returns { state: pass|block|pending, why }.
-export function codexReview({ comments = [], reviewComments = [], threads = [], head }) {
+// rule: resolverRule(vars.CODEX_LOOP_MODE). "qualified" (the default, and the armed gate): H1 below. "any" (unarmed): the legacy
+// rule, unchanged from before H1 (a thread resolved by anyone counts; unreadable thread state is pending).
+export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified" }) {
   const pending = (why) => ({ state: "pending", why });
   if (!SHA.test(String(head ?? ""))) return pending("no head");
   const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
   let open = findings;
   const unqualified = new Set();
-  if (findings.length) {
+  if (findings.length && rule === "any") {
+    if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
+    const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
+    open = findings.filter((c) => !resolved.has(c.id));
+  } else if (findings.length) {
     // Fail closed (WP4 round 3): unreadable thread state resolves nothing, so P0/P1 and unreadable-severity findings block (never pending,
     // which the GLM fallback could admit).
     const threadsRead = Array.isArray(threads);
@@ -70,6 +90,8 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
     // macrevb-1545-2: a thread that was read and is still open has no qualified resolver either, so an unreadable severity blocks there too.
     const openThread = new Set(threads.filter((t) => t && t.resolved !== true).map((t) => t.firstCommentId));
     open = findings.filter((c) => {
+      // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state.
+      if (appCleared(c.id, reviewComments)) return false;
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") return false;
@@ -96,7 +118,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
 // macrev2-1483-4: Codex is an optional input, so ANY failure here (the review-comments read, the thread read, a malformed
 // answer) yields a pending result; it never throws, so the evaluator still publishes the head's ordinary gate result (an
 // IMPORTANT head's Sol verdict decides as before; a routine head without another counting verdict stays pending).
-export async function readCodex({ gh, repo, number, comments, head, log = () => {} }) {
+export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", log = () => {} }) {
   let reviewComments;
   try { reviewComments = await gh.all(`/pulls/${number}/comments`); }
   catch (e) {
@@ -110,7 +132,7 @@ export async function readCodex({ gh, repo, number, comments, head, log = () => 
     const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
     if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
   } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
-  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head }); }
+  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head, rule }); }
   catch { return { state: "pending", why: "Codex records unreadable" }; }
 }
 
