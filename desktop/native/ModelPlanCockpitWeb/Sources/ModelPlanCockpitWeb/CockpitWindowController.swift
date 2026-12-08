@@ -798,7 +798,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         entering = true; rackHidesInHome = true
         panel.alphaValue = 0
         panel.setFrame(target.offsetBy(dx: 0, dy: CockpitLaunchRackTiming.openRise), display: false)
-        panel.makeKeyAndOrderFront(nil)
+        orderFrontActivated(panel)
         rackExtension = 0; rackTarget = 0
         // D299 (amends D188; WP-17, CKP-SHELL-53): one overlapped motion. The rack leads; the cockpit starts
         // `cockpitOpenDelay` after the click, before the rack's visible part is out, and both end together.
@@ -831,7 +831,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
         refreshRack()
         panel.alphaValue = appearance.reduceMotion ? 1 : 0
-        panel.makeKeyAndOrderFront(nil)
+        orderFrontActivated(panel)
         if !appearance.reduceMotion {
           fadeEntranceTimingCount += 1
           let fade = fadeEntranceTimingCount
@@ -882,6 +882,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
     panel.alphaValue = 1
+    // b9-owner-81: every open path (cold or shown, attached or detached) activates the app before ordering front.
     bringToFront(panel)
     timing(transitionTiming.openStage("window-visible"))
     // A re-open during the fade-in sets full alpha above, which ends that entrance now (its own completion is then a
@@ -904,6 +905,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
+    activateForFront()
     if panel.isMiniaturized { panel.deminiaturize(nil) }
     occlusionReported = false
     let behavior = panel.collectionBehavior
@@ -1447,6 +1449,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #endif
     return window.isKeyWindow && NSApp.isActive
   }
+  /// b9-owner-81: the panel is the key window of the active app (a covered or background detached cockpit is not).
+  public var isInFront: Bool { guard let window, shown, closeTask == nil, !ending else { return false }; return windowIsKey(window) }
   private var applicationIsActive: Bool {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationApplicationActive { return verificationApplicationActive() }
@@ -1463,7 +1467,19 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationActivateApplication { verificationActivateApplication(); return }
     #endif
-    NSApp.activate()
+    // b9-owner-81 (Pulse/CodexBar menu-bar "show window": NSApp.activate(ignoringOtherApps: true) before ordering front):
+    // the cooperative `activate()` is refused while another app is frontmost, so a click on the menu bar icon left the
+    // cockpit under that app's windows.
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  /// b9-owner-81: the one "show cockpit frontmost" step every open path ends in (the ignition, status icon, card rocket,
+  /// menu item and shortcut all reach `open()`): bring the app forward unless the user is switching away.
+  private func activateForFront() {
+    if !applicationIsActive, !commandKeyHeld, !putBackActivation.userSwitching { activateApplication() }
+  }
+  private func orderFrontActivated(_ panel: NSWindow) {
+    activateForFront()
+    panel.makeKeyAndOrderFront(nil)
   }
   /// G3-129 (owner, 11-18): a detached cockpit is a normal window (normal level, not always on top), but the one the
   /// user has just detached comes to the front and is key. Root cause of it dropping behind: the detach lowers the

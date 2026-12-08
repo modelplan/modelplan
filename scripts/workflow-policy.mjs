@@ -151,6 +151,31 @@ export function autoMergeProblems(text) {
   return problems;
 }
 
+// D587 WP2/WP3: train-ok.yml judges the main train and may open one revert PR. It starts only from events that run main's
+// definition, checks out the default branch without credentials, and names exactly one secret, TRAIN_REVERT_TOKEN, once,
+// in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
+export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
+export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export function trainOkProblems(text) {
+  const problems = [];
+  const keys = onKeys(text);
+  if (!keys.length || keys.some((k) => !["workflow_run", "workflow_dispatch"].includes(k))) problems.push("train-ok.yml may start only from workflow_run or workflow_dispatch");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("train-ok.yml runs only on GitHub-hosted runners");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/gm) ?? []).length || /^\s+ref: (?!\$\{\{ github\.event\.repository\.default_branch \}\}$)/m.test(text))
+    problems.push("every train-ok.yml checkout is the default branch, without credentials");
+  // The gates App's two secrets belong to the publisher (trainOkAppProblems); every other secret is the author token, once.
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => !["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"].includes(n));
+  if (named.join(",") !== "TRAIN_REVERT_TOKEN") problems.push("train-ok.yml names only secrets.TRAIN_REVERT_TOKEN besides the gates App's, once");
+  const jobs = jobBlocks(text);
+  const holders = jobs.flatMap((j) => stepBlocks(j.lines).map((s) => ({ job: j, s }))).filter(({ s }) => s.some((l) => /secrets\.(?!GATES_APP_)/.test(l)));
+  if (holders.length !== 1 || holders[0].s.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REVERT_RUN)
+    problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
+  else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
+    problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  return problems;
+}
+
 export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
 
 export function prReviewProblems(text) {
@@ -232,10 +257,11 @@ export const TRAIN_OK_WORKFLOW_PATH = ".github/workflows/train-ok.yml";
 export function trainOkAppProblems(text) {
   const problems = [];
   const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
-  if (named.some((n) => !["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"].includes(n)) || named.length !== 2) problems.push("train-ok.yml may name only the gates App's two secrets, once each");
+  // WP3: the revert job's author token is the one other secret (its own rules: trainOkProblems).
+  if (named.slice().sort().join(",") !== "GATES_APP_ID,GATES_APP_PRIVATE_KEY,TRAIN_REVERT_TOKEN") problems.push("train-ok.yml may name only the gates App's two secrets and TRAIN_REVERT_TOKEN, once each");
   const uses = [...text.matchAll(/uses:\s*(\S*create-github-app-token\S*)/gi)].map((m) => m[1]);
   if (uses.length !== 1 || !GATES_APP_ACTION.test(uses[0])) problems.push("train-ok.yml mints one gates App token with the pinned create-github-app-token");
-  const jobs = jobBlocks(text).filter((j) => j.lines.some((l) => /create-github-app-token|secrets\./i.test(l)));
+  const jobs = jobBlocks(text).filter((j) => j.lines.some((l) => /create-github-app-token|secrets\.GATES_/i.test(l)));
   if (jobs.some((j) => !j.lines.includes("    environment: merge-gates"))) problems.push("train-ok.yml mints the gates App token only in the merge-gates environment");
   return problems;
 }
