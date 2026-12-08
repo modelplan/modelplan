@@ -185,7 +185,9 @@ public enum SubscriptionCapabilities {
 
         // Usage history and sessions
         for capability in [ReaderCapability.history, .session] {
-            guard provides(capability, scopes: scopes) else { cells.append(cell(capability, .unprovided)); continue }
+            // macrevb-1568-2: an engine fact about this part (an explicit refusal, even while its cleanup is pending and the
+            // scope has dropped out of the tool's scope list) names the part as supported and wins over the support guard.
+            guard provides(capability, scopes: scopes) || extra[capability] != nil else { cells.append(cell(capability, .unprovided)); continue }
             // A reader that is off reads nothing: no part may claim "Synced" (b8-owner-56 blocker 1).
             if off { cells.append(cell(capability, .off)); continue }
             if let facts = extra[capability] {
@@ -207,8 +209,11 @@ public enum SubscriptionCapabilities {
                 continue
             }
             // No reader facts: the tool's own permission decides what can be said.
+            // macrevb-1568-1: a permitted quota row says nothing about sessions; Sessions reads "Synced" only from its own
+            // reading fact (the branch above). Without one it stays unknown, never a filled dot.
             switch consent {
-            case .allowed?, .implicit?, .notRequired?: cells.append(cell(capability, .ok(.init("Synced", "已同步"))))
+            case .allowed?, .implicit?, .notRequired?:
+                cells.append(capability == .session ? cell(capability, .unknown) : cell(capability, .ok(.init("Synced", "已同步"))))
             case .denied?:
                 cells.append(cell(capability, .permission))
                 note(capability, state: .init("needs permission", "需要授权"), cause: nil, code: "consent_denied",

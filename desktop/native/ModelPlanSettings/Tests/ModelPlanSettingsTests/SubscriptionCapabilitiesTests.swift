@@ -16,7 +16,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     private func words(_ s: CapabilityStatus) -> [String] { s.cells.map { $0.word.chinese } }
 
     func testAllPartsFineSaysNothingExtra() {
-        let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180)
+        let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180, extra: [.session: .init(state: .fresh)])
         XCTAssertEqual(words(s), ["3m 前", "已同步", "已同步"])
         XCTAssertEqual(s.cells.map(\.mark), [.filled, .filled, .filled])
         XCTAssertNil(s.line, "silence means fine (D522)")
@@ -26,8 +26,8 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testTransientQuotaFailureOffersRetryQuotaOnly() throws {
         let s = status("claude", scopes: ["claude.local_history", "claude.sessions"], code: "http_5xx")
-        XCTAssertEqual(words(s), ["暂时读不到", "已同步", "已同步"])
-        XCTAssertEqual(s.cells.map(\.mark), [.hollow, .filled, .filled])
+        XCTAssertEqual(words(s), ["暂时读不到", "已同步", "—"], "sessions have no reading of their own here")
+        XCTAssertEqual(s.cells.map(\.mark), [.hollow, .filled, .none])
         XCTAssertEqual(s.line?.chinese.hasPrefix("额度暂时读不到 · "), true)
         XCTAssertEqual(s.line?.chinese.contains("自动重试"), true)
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.retryQuota)
@@ -85,9 +85,16 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     func testSessionsFollowTheEnginesLocalHistoryScopesForSessionTools() {
         for (tool, scope) in [("codex", "codex.local_history"), ("claude", "claude.local_history"),
                               ("opencodego", "opencodego.local_history"), ("zai", "zai.local_history")] {
-            let s = status(tool, scopes: ["\(tool).runtime_usage", scope])
+            // macrevb-1568-1: supported, but a permitted quota row alone is not a session reading.
+            let bare = status(tool, scopes: ["\(tool).runtime_usage", scope])
+            XCTAssertEqual(words(bare), ["已同步", "已同步", "—"], tool)
+            XCTAssertEqual(bare.cells[2].mark, CapabilityMark.none, tool)
+            XCTAssertFalse(bare.hasProblem, tool)
+            // With session evidence only the Sessions cell changes; quota is untouched.
+            let s = status(tool, scopes: ["\(tool).runtime_usage", scope], extra: [.session: .init(state: .fresh)])
             XCTAssertEqual(words(s), ["已同步", "已同步", "已同步"], tool)
             XCTAssertEqual(s.cells[2].mark, .filled, tool)
+            XCTAssertEqual(s.cells[0], bare.cells[0], tool)
         }
         // A tool the engine reads no sessions from keeps an honest "not provided".
         XCTAssertEqual(words(status("kiro", scopes: ["kiro.local_history"]))[2], "不提供")
@@ -97,6 +104,16 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "codex.local_history"), [.history, .session])
         XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "kiro.local_history"), [.history])
         XCTAssertEqual(SubscriptionCapabilities.capabilities(forScope: "codex.runtime_usage"), [])
+    }
+
+    /// macrevb-1568-2: a refusal fact wins over the support guard, so a scope missing from the tool's list (cleanup pending)
+    /// still shows both supported parts refused; the unsupported control keeps "Not provided".
+    func testRefusalFactsWinOverTheSupportGuard() {
+        let denied = CapabilityFacts(state: .needsConsent, code: "consent_denied")
+        let s = status("codex", scopes: ["codex.runtime_usage"], extra: [.history: denied, .session: denied])
+        XCTAssertEqual(words(s), ["已同步", "需要授权", "需要授权"])
+        XCTAssertEqual(s.cells.map(\.mark), [.filled, .hollow, .hollow])
+        XCTAssertEqual(words(status("kiro", scopes: ["kiro.runtime_usage"]))[2], "不提供")
     }
 
     func testDeniedPermissionOnHistoryNamesThatPart() {

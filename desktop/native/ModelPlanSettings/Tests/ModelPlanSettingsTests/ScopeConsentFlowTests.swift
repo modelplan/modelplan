@@ -85,6 +85,36 @@ import ModelPlanWire
         denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
         XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
     }
+    /// macrevb-1568-2: the Settings entry hands settingsTools and capabilityFacts together to the row model. A refused
+    /// codex.local_history with cleanup pending drops out of the tool's scopes but both supported cells keep the refusal,
+    /// before and after the cleanup clears; Kiro stays an unsupported control.
+    func testRefusedLocalHistoryKeepsBothCellsWhileCleanupIsPending() throws {
+        for pending in [true, false] {
+            let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+            entry.acceptedFacts(try ScopeConsentFixtures.facts(codexLocal: (state: "denied", cleanupPending: pending)))
+            let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+            let model = SubscriptionRowModel.build(
+                subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: entry.controller.settingsTools,
+                facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                capabilityFacts: entry.controller.capabilityFacts, name: { .init($0, $0) })
+            XCTAssertEqual(model.added[0].capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "需要授权"], "cleanupPending=\(pending)")
+        }
+    }
+    /// macrevb-1568-1: a permitted, fresh quota row with no session reading never shows Sessions as Synced.
+    func testSessionsNeedTheirOwnReadingThroughTheRowModel() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+        let tool = FirstRunTool(tool: "codex", scopes: ["codex.runtime_usage", "codex.local_history"], routes: [], block: nil, promptsKeychain: false)
+        func cells(_ facts: [String: [ReaderCapability: CapabilityFacts]]) -> [CapabilityCell]? {
+            SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool],
+                                       facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                       capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
+        }
+        let without = cells([:])
+        XCTAssertEqual(without?.map(\.word.chinese), ["已同步", "已同步", "—"])
+        let with = cells(["codex": [.session: .init(state: .fresh)]])
+        XCTAssertEqual(with?.map(\.word.chinese), ["已同步", "已同步", "已同步"])
+        XCTAssertEqual(with?[0], without?[0], "only Sessions changes")
+    }
     func testEntryConsumesAcceptedFactsAndClearsWithoutAFactory() throws {
         let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
         entry.acceptedFacts(try ScopeConsentFixtures.facts())
