@@ -19,7 +19,11 @@ import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS, isHostedMacLeg } from "./hosted.mjs"
 // the hosted table above never saw either (it reads hosted push runs of its own workflows only).
 const TRAIN_POLICY = JSON.parse(readFileSync(new URL("../train/policy.json", import.meta.url), "utf8"));
 export const TRAIN_WORKFLOW = TRAIN_POLICY.workflow;
-export const TRAIN_LEGS = Object.freeze(TRAIN_POLICY.legs.map((l) => l.job));
+// Owner-Mac legs only (TG-04 names owner legs); the train's hosted macos-15 legs are outside this report.
+export const TRAIN_LEGS = Object.freeze(TRAIN_POLICY.legs.filter((l) => String(l.runner).startsWith("owner")).map((l) => l.job));
+// D615b freezes additions until 2026-12-17: the train is reported only when the owner sets POST_MERGE_TRAIN=on (repo variable,
+// passed by post-merge-hosted.yml); unset = the hosted report behaves exactly as before.
+export const trainEnabled = (env) => env?.REPORT_TRAIN === "on";
 const isTrainLeg = (path, job) => String(path ?? "").split("@")[0] === TRAIN_WORKFLOW && TRAIN_LEGS.includes(String(job?.name ?? ""));
 // A leg this report speaks for: a hosted table leg, or a main-train leg.
 const isLeg = (path, job) => isHostedMacLeg(path, job) || isTrainLeg(path, job);
@@ -40,8 +44,11 @@ export function pickRun(runs) {
 
 // The main-train runs that speak: per trigger (push, dispatch) the newest few finished runs on main, oldest first, so a
 // later run's qualifying success clears an earlier red and a cancelled-only run (no red job, no success) changes nothing.
+// A run GitHub marked cancelled or failed may still hold a leg that finished red before its siblings were cancelled, so
+// those runs are read too; only skipped runs say nothing. A cancelled-only run yields no red row (redRows) and no clear.
+const TRAIN_READ = new Set(["success", "failure", "timed_out", "neutral", "cancelled"]);
 export function pickTrainRuns(runs, perEvent = RUNS_PER_EVENT) {
-  const ok = [...runs].filter((r) => (r.event === "push" || r.event === "workflow_dispatch") && r.head_branch === "main" && r.status === "completed" && COUNTED.has(r.conclusion));
+  const ok = [...runs].filter((r) => (r.event === "push" || r.event === "workflow_dispatch") && r.head_branch === "main" && r.status === "completed" && TRAIN_READ.has(r.conclusion));
   const picked = ["push", "workflow_dispatch"].flatMap((ev) => ok.filter((r) => r.event === ev).sort((a, b) => b.id - a.id).slice(0, perEvent));
   return picked.sort((a, b) => a.id - b.id);
 }
@@ -50,7 +57,7 @@ export function pickTrainRuns(runs, perEvent = RUNS_PER_EVENT) {
 export function redRows(run, jobs) {
   return jobs.filter((j) => isLeg(run.path, j) && j.status === "completed" && RED.has(j.conclusion)).map((j) => ({
     job_id: j.id, job: j.name, conclusion: j.conclusion, workflow: run.name, path: runPath(run), run_id: run.id,
-    attempt: run.run_attempt ?? 1, event: run.event ?? null, sha: run.head_sha, url: j.html_url ?? run.html_url, test: null,
+    attempt: run.run_attempt ?? 1, event: run.event ?? null, ts: run.updated_at ?? null, sha: run.head_sha, url: j.html_url ?? run.html_url, test: null,
   }));
 }
 
@@ -83,11 +90,72 @@ export function reconcile(prevRows, run, jobs) {
   return [...red, ...kept];
 }
 
-// Several runs of one workflow, oldest first: each run reconciles the rows the earlier ones left. pairs: [{run, jobs}].
+// A run supersedes a row (may replace or clear it) when it is the same commit completed no earlier, or another commit's
+// newer run. Same commit: a retry of a lower run id that finished later still speaks last. Without timestamps the run id decides.
+const stamp = (t) => (t ? Date.parse(t) : NaN);
+export function supersedes(run, row) {
+  if (row.sha === run.head_sha && Number.isFinite(stamp(run.updated_at)) && Number.isFinite(stamp(row.ts))) return stamp(run.updated_at) >= stamp(row.ts);
+  return run.id >= row.run_id;
+}
+
+// The main train's rows after one more run (any trigger). Identity = workflow path + commit + job, so two commits that
+// fail the same leg are two rows; a rerun or an equivalent report of one failure is one row carrying the latest attempt
+// that failed. A row is cleared only by a qualifying success of a run that supersedes it; an older success leaves it.
+export function reconcileTrain(prevRows, run, jobs) {
+  const mine = prevRows.filter((r) => belongs(r, run) && inTable(r));
+  const byKey = new Map(mine.map((r) => [failureKey(r), r]));
+  const redNow = new Set();
+  for (const row of redRows(run, jobs)) {
+    const key = failureKey(row);
+    redNow.add(key);
+    const old = byKey.get(key);
+    if (!old || supersedes(run, old)) byKey.set(key, { ...row, test: old?.test ?? row.test });
+  }
+  const cleared = (r) => supersedes(run, r) && jobs.some((j) => j.name === r.job && isLeg(run.path, j) && j.status === "completed" && GREEN.has(j.conclusion));
+  return [...byKey.entries()].filter(([key, r]) => redNow.has(key) || !cleared(r)).map(([, r]) => r);
+}
+
+// Several runs of one workflow: each reconciles the rows the earlier ones left. pairs: [{run, jobs}].
 export function reconcileChain(prevRows, pairs) {
   let rows = prevRows;
-  for (const { run, jobs } of pairs) rows = [...rows.filter((r) => !belongs(r, run)), ...reconcile(rows, run, jobs)];
+  for (const { run, jobs } of pairs) rows = [...rows.filter((r) => !belongs(r, run)), ...reconcileTrain(rows, run, jobs)];
   return rows;
+}
+
+// What a train row may say publicly: the failing leg's own step name from GitHub's job record (a label the workflow
+// defines), never log text. An owner-Mac job log can hold anything the build printed.
+export function trainFailure(job) {
+  const step = (job?.steps ?? []).find((s) => RED.has(s.conclusion));
+  const name = String(step?.name ?? "");
+  return /^[A-Za-z0-9 ()-]{1,60}$/.test(name) ? `step ${name}` : "failed step not named";
+}
+
+// Reads one train run as one consistent snapshot: the jobs of exactly the attempt the run record names, and the run
+// record again afterwards; a rerun that started in between makes the snapshot unusable (null), never a mix of attempts.
+export async function readTrainRun(gh, run) {
+  const attempt = run.run_attempt ?? 1;
+  const jobs = await gh.all(`/actions/runs/${run.id}/attempts/${attempt}/jobs`, "jobs", 500);
+  const again = await gh.get(`/actions/runs/${run.id}`);
+  if ((again?.run_attempt ?? 1) !== attempt || jobs.some((j) => j.run_attempt != null && j.run_attempt !== attempt)) return null;
+  return { run, jobs };
+}
+
+// The train pass of one report: rows for the main runs read, and the runs seen. No log is fetched for these legs.
+export async function collectTrain({ gh, prev, say = () => {} }) {
+  const file = TRAIN_WORKFLOW.split("/").pop();
+  const runs = [];
+  for (const event of ["push", "workflow_dispatch"]) runs.push(...await gh.all(`/actions/workflows/${file}/runs?branch=main&event=${event}&status=completed`, "workflow_runs", 50));
+  const pairs = [];
+  for (const run of pickTrainRuns(runs)) {
+    const pair = await readTrainRun(gh, run);
+    if (pair) pairs.push(pair); else say({ workflow: TRAIN_WORKFLOW, run: run.id, skipped: "attempt changed while reading" });
+  }
+  const probe = { path: TRAIN_WORKFLOW };
+  const mine = reconcileChain(prev.filter((r) => belongs(r, probe)), pairs).filter((r) => belongs(r, probe));
+  const jobs = pairs.flatMap((p) => p.jobs);
+  const known = new Map(prev.map((r) => [r.job_id, r.test]));
+  for (const row of mine) row.test = known.get(row.job_id) ?? trainFailure(jobs.find((j) => j.id === row.job_id));
+  return { rows: mine, seen: pairs.map((p) => p.run), runs: pairs.map((p) => `${p.run.id}/${p.run.event}/${p.run.run_attempt ?? 1}`) };
 }
 
 // One failure = workflow path + commit + job. A rerun attempt, or a push and a dispatch at the same commit, is the same
@@ -171,22 +239,14 @@ async function main() {
     }
     say({ workflow: wf, run: run.id, sha: run.head_sha, red: rows.filter((r) => r.run_id === run.id).map((r) => r.job) });
   }
-  // The main train: the newest few finished main runs of each trigger (push and dispatch), oldest first.
-  {
-    const file = TRAIN_WORKFLOW.split("/").pop();
-    const runs = [];
-    for (const event of ["push", "workflow_dispatch"]) runs.push(...await gh.all(`/actions/workflows/${file}/runs?branch=main&event=${event}&status=completed`, "workflow_runs", 50));
-    const pairs = [];
-    for (const run of pickTrainRuns(runs)) pairs.push({ run, jobs: await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", 500) });
-    if (!pairs.length) say({ workflow: TRAIN_WORKFLOW, run: "none on main" });
-    else {
-      seen.push(...pairs.map((p) => p.run));
-      const jobs = pairs.flatMap((p) => p.jobs);
-      const mine = reconcileChain(prev.filter((r) => belongs(r, pairs[0].run)), pairs).filter((r) => belongs(r, pairs[0].run));
-      for (const row of mine) { await fill(row, jobs); rows.push(row); }
-      say({ workflow: TRAIN_WORKFLOW, runs: pairs.map((p) => `${p.run.id}/${p.run.event}`), red: mine.map((r) => `${r.job}@${r.sha.slice(0, 12)}`) });
-    }
-  }
+  // The main train (owner-Mac legs): only when activated (D615b freeze), and from GitHub's job records alone.
+  const trainOn = trainEnabled(env);
+  if (trainOn) {
+    const t = await collectTrain({ gh, prev, say });
+    seen.push(...t.seen);
+    rows.push(...t.rows);
+    say({ workflow: TRAIN_WORKFLOW, runs: t.runs, red: t.rows.map((r) => `${r.job}@${r.sha.slice(0, 12)}`) });
+  } else say({ workflow: TRAIN_WORKFLOW, run: "reporting off (POST_MERGE_TRAIN unset)" });
   rows.push(...carryOver(prev, seen));
   const p = plan(open, rows);
   say({ issue: open?.number ?? null, action: p.action, red: rows.length, fresh: p.fresh.map((r) => r.job), dryRun });

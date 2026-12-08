@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
-# TG-04 (D615b): the main train (push and main dispatch, owner-Mac legs) is reported here too, one row per workflow+commit+job.
+# TG-04 (D615b): the main train (push and main dispatch, owner-Mac legs) is reported here too, one row per workflow+commit+job,
+# from job records only (no log text). Inactive until the repository variable POST_MERGE_TRAIN is set to on (D615b additions freeze
+# until 2026-12-17, or an explicit TG-04 exception).
 # D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs (scripts/merge-gates/hosted.mjs) no longer gate merges.
 # They keep running on main through each workflow's own main trigger; whenever one of those workflows finishes on a
 # main commit, this job rereads the newest main run of every such workflow and keeps ONE issue labelled
@@ -40,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   report:
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') || (github.event.workflow_run.name == 'main train' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.name != 'main train' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') || (github.event.workflow_run.name == 'main train' && vars.POST_MERGE_TRAIN == 'on' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,3 +56,4 @@ jobs:
       - run: node scripts/merge-gates/post-merge.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REPORT_TRAIN: ${{ vars.POST_MERGE_TRAIN }}
