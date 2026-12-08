@@ -791,7 +791,9 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			bound.ref, bound.binding = codexBoundFor(cache, who, now)
 			// AUD-03: the sign-in changed while the request was in flight. Nothing of the earlier
 			// reading, nor this answer, is carried to the account signed in now.
-			if now2 := codexSignInWho(now); now2 != who {
+			var ho codexHandOff
+			beforeSignIn := errors.As(err, &ho) && (ho.reason == "custom_provider" || ho.reason == "base_url") // no sign-in was opened
+			if now2 := codexSignInWho(now); !beforeSignIn && now2 != who {
 				bound.ref, bound.binding = codexBoundFor(cache, now2, now)
 				noCarry = true
 				return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "other", ErrorCode: "other"})
