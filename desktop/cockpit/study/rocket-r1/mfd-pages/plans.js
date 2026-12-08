@@ -1,5 +1,3 @@
-import {websiteWords,planUrl} from './public-helpers.js';
-import {secondaryLink} from './public-helpers.js';
 // 订阅 (spec 6.2, CodexBar-style reserve). Under 全部: one line per subscription (pressing one scopes to it, like
 // its engine key). In a subscription scope, two halves on the 概况 | 记录 key:
 //   概况: header; windows (bar, %, absolute reset time, countdown); 额外重置; 点数; 高峰时段.
@@ -37,7 +35,7 @@ function header(a, ui) {
   const none = a.state === 'none';
   const upd = none ? t('mfd.subNoData') : !ok ? t('mfd.subStale', {t: dhm(age ?? 0)}) : age == null || age < 1 ? t('mfd.subUpdatedNow') : age >= 60 ? t('mfd.subUpdatedH', {h: Math.round(age / 60)}) : t('mfd.subUpdatedM', {m: Math.floor(age)});
   const plan = a.plan && !String(a.name).toLowerCase().includes(String(a.plan).toLowerCase()) ? a.plan : '';
-  return `<div class="sp-h" style="--acc:${a.colour}"><i class="acc" aria-hidden="true"></i>${glyph(a, true)}<b>${esc(a.name)}</b>${a.vendor === 'unknown' ? '' : secondaryLink(planUrl(a.vendor),websiteWords(ui.lang).plans)}<div class="sp-sub">${plan ? `<em class="pl">${esc(plan)}</em>` : ''}<em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${ok ? '' : 'stale'}">${esc(upd)}</em>${none ? `<button type="button" class="sp-set" data-settings>${esc(t('openSettings'))}</button>` : ''}</div></div>`;
+  return `<div class="sp-h" style="--acc:${a.colour}"><i class="acc" aria-hidden="true"></i>${glyph(a, true)}<b>${esc(a.name)}</b><div class="sp-sub">${plan ? `<em class="pl">${esc(plan)}</em>` : ''}<em title="${esc(a.source === 'native' || !VIA[a.source] ? 'modelplan CLI' : t(VIA[a.source]))}" class="src ${ok ? '' : 'stale'}">${esc(upd)}</em>${none ? `<button type="button" class="sp-set" data-settings>${esc(t('openSettings'))}</button>` : ''}</div></div>`;
 }
 
 /* ---------- 概况 ---------- */
