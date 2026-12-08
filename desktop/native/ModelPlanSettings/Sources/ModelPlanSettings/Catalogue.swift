@@ -9,6 +9,8 @@ public struct SettingsText: Equatable, Sendable {
 public enum SettingKey: String, CaseIterable, Sendable {
     case theme, size, motion, transparency, percentageMode, showPercentages, percentagePin, redBelow, yellowBelow, sliverAlert
     case showAllModels
+    /// D604: the cockpit's night colourway (Settings > Appearance).
+    case skin
     case showDock, autoHide, reveal, magnification, fullscreen, captureHiding, activeDisplay, order
     case login, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, opening, countdown, resetHints, cockpitSize
     case notificationConsent, forecast, reset, official, expiring, stale
@@ -254,6 +256,7 @@ public enum SettingsCatalogue {
         .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
         .init(.showAllModels,"Show all models","显示全部模型","Off: the cockpit shows your own plans' models, up to 12. On: every published model.","关闭：驾驶舱只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
+        .init(.skin,"Cockpit colourway","驾驶舱配色","Deep graphite or the original side-frame grey. Changes the cockpit only; the Quota Widget keeps its look.","深石墨或原侧框灰。只改变驾驶舱，额度挂件保持原样。"),
         .init(.showDock,"Show Quota Widget","显示额度挂件","Same as Show Quota Widget in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度挂件」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Widget menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度挂件右键菜单里的「自动收起」相同。"),
         .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Widget.","在边缘停留后展开。"),
@@ -413,6 +416,7 @@ public enum SettingsCatalogue {
         case .yellowBelow: return .choice(String(p.effectiveYellowBelow), options: p.yellowBelowChoices.map(String.init))
         case .sliverAlert: return .toggle(p.sliverAlert)
         case .showAllModels: return .toggle(p.showAllModels)
+        case .skin: return choices(p.skin)
         case .showDock: return .toggle(p.showDock)
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))

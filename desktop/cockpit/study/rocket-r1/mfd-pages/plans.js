@@ -50,9 +50,11 @@ function winInfo(a, w, extra, ui, runOutW) {
   const r = w.remaining ?? null, grey = a.state !== 'ok';
   const est = extra ? (w.trend != null && w.trend < 0 && w.runOutMin != null ? w.runOutMin : null) : (w === runOutW ? a.forecast.runOutMin : null);
   const runOutBefore = !grey && est != null && r != null && r > 0 && (w.resetIn == null || est < w.resetIn);
-  const drawing = r === 0 && !grey && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
-  return {w, extra, r, per, grey, usedUp: r === 0, drawing, runOutBefore, est: runOutBefore ? est : null,
-    lv: levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
+  // AUD-07 / D507: a limit that may run over (producer fact w.full) is full at 100%, not used up: no red, no drawing.
+  const full = r === 0 && !grey && w.full === true;
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
+  return {w, extra, r, per, grey, usedUp: r === 0 && !full, drawing, runOutBefore, est: runOutBefore ? est : null,
+    lv: full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
     plenty: !grey && plentyHint({period: per, remaining: r, resetIn: w.resetIn ?? null, runOutBefore})};
 }
 const lit = (r, n) => r == null || r <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(r / (100 / n))));

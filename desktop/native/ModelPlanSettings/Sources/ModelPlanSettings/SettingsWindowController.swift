@@ -13,6 +13,8 @@ enum SettingsWords {
         case "system": pair = key == .theme ? ("System", "跟随系统") : ("Follow system", "跟随系统")
         case "day": pair = ("Day", "白天")
         case "night": pair = ("Night", "夜间")
+        case "graphite": pair = ("Deep graphite", "深石墨")
+        case "grey": pair = ("Original grey", "原侧框灰")
         case "on": pair = ("On", "开启")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
