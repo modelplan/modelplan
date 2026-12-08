@@ -62,6 +62,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 			if err := os.Remove(filepath.Join(p.Cache, "observed", "claude-code.json")); err != nil && !os.IsNotExist(err) {
 				return err
 			}
+			// PRIV-09: and what the status line fed the quota history (cycles, pace).
+			if err := forgetClaudeLocalQuotaHistory(p.Cache); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
