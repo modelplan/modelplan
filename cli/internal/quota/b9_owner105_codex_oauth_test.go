@@ -43,6 +43,7 @@ type codexOAuthServer struct {
 	resetStatus int
 	resetBody   []byte
 	onUsage     func() // runs while a wham/usage request is in flight
+	onReset     func() // runs while a reset-credits request is in flight
 }
 
 func (s *codexOAuthServer) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.requests) }
@@ -82,7 +83,7 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv.mu.Lock()
 		srv.requests = append(srv.requests, r.Clone(context.Background()))
-		hook := srv.onUsage
+		hook, resetHook := srv.onUsage, srv.onReset
 		status, b := srv.status, srv.body
 		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
 			status, b = srv.resetStatus, srv.resetBody
@@ -90,6 +91,9 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 		srv.mu.Unlock()
 		if hook != nil && r.URL.Path == "/backend-api/wham/usage" {
 			hook()
+		}
+		if resetHook != nil && r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+			resetHook()
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write(b)
@@ -209,8 +213,8 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 		rc.Header.Get("OpenAI-Beta") != "codex-1" || rc.Header.Get("Originator") != "Codex Desktop" || rc.Header.Get("ChatGPT-Account-Id") != "acct-canary-id" {
 		t.Fatalf("reset request = %s %v", rc.URL, rc.Header)
 	}
-	// The runtime is asked for the model list only: no rate-limit read, no account read.
-	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
+	// Sol r2 / owner D624: the saved-sign-in route starts no runtime at all, not even for a model list.
+	if b, _ := os.ReadFile(calls); len(b) != 0 {
 		t.Fatalf("runtime calls = %q", b)
 	}
 	s := loadAccount(cache)
@@ -230,36 +234,26 @@ func TestCodexOAuthFirstReadsWithoutTheRuntime(t *testing.T) {
 	if s.Credits == nil || s.Credits.Count != 2 || len(s.Credits.Expiries) != 2 || !s.Credits.IdentityObserved || len(s.Credits.Items) != 2 {
 		t.Fatalf("reset cards = %+v", s.Credits)
 	}
-	if got := strings.Join(s.ReportedModels, ","); got != "native-a,native-b,native-c" || s.ModelsAt == nil {
-		t.Fatalf("models = %q %v", got, s.ModelsAt)
+	if len(s.ReportedModels) != 0 || s.ModelsAt != nil || s.ModelsTriedAt != nil {
+		t.Fatalf("models = %q %v", s.ReportedModels, s.ModelsAt)
 	}
 	if len(s.SubscriptionRef) != 16 {
 		t.Fatalf("subscription = %q", s.SubscriptionRef)
 	}
 	rep := Report{}
 	applyAccount(&rep, cache, acctNow)
-	if a := rep.Accounts[0]; a.ResetCards == nil || a.ResetCards.Count == nil || *a.ResetCards.Count != 2 || strings.Join(a.ReportedModels, ",") != "native-a,native-b,native-c" {
+	if a := rep.Accounts[0]; a.ResetCards == nil || a.ResetCards.Count == nil || *a.ResetCards.Count != 2 || len(a.ReportedModels) != 0 {
 		t.Fatalf("account = %+v", a)
 	}
 	codexNoTokenLeak(t, cache, err)
 
-	// Within codexModelsEvery the runtime is not started again; the list carries over.
+	// A later refresh does not start the runtime either.
 	_ = os.Remove(calls)
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(10*time.Minute)); err != nil {
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(7*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(calls); len(b) != 0 {
-		t.Fatalf("runtime asked again within the interval: %q", b)
-	}
-	if s := loadAccount(cache); s.Route != "oauth" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
-		t.Fatalf("models not carried: %+v", s)
-	}
-	// After it, the list is asked once more.
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(codexModelsEvery+20*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(calls); strings.Join(strings.Fields(string(b)), ",") != "initialize,initialized,model/list,model/list" {
-		t.Fatalf("runtime calls after the interval = %q", b)
+		t.Fatalf("runtime started: %q", b)
 	}
 	codexNoTokenLeak(t, cache)
 }
@@ -569,39 +563,6 @@ func TestCodexOAuthOutOfRangeCardExpiryKeepsTheReading(t *testing.T) {
 	}
 }
 
-// macrev2-1493-3: a usage failure that outlives the retained reading does not erase a model list
-// read within codexModelsKeep; the list still expires at seven days.
-func TestCodexOAuthModelsSurviveAFailedRead(t *testing.T) {
-	home, srv, bin, _ := codexOAuthFixture(t)
-	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(30*24*time.Hour)))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(loadAccount(cache).ReportedModels, ","); got != "native-a,native-b,native-c" {
-		t.Fatalf("models = %q", got)
-	}
-	broken := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(7*time.Hour))
-	srv.status = 200
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(8*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Status != "ok" || strings.Join(s.ReportedModels, ",") != "native-a,native-b,native-c" {
-		t.Fatalf("models lost after a failed read: %+v", s.ReportedModels)
-	}
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(codexModelsKeep+time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Status != "ok" || len(s.ReportedModels) != 0 {
-		t.Fatalf("models kept past seven days: %+v", s.ReportedModels)
-	}
-}
-
 // macrev2-1493-4: a custom provider keeps to the runtime even when it declares
 // requires_openai_auth (CodexBar CodexCLIBackendConfiguration: only openai/chatgpt are ChatGPT).
 func TestCodexOAuthCustomProviderWithOpenAIAuthKeepsToTheRuntime(t *testing.T) {
@@ -709,205 +670,10 @@ func codexSignedInAs(t *testing.T, exp time.Time, email string) map[string]any {
 	return auth
 }
 
-// AUD-03 (auto-audit 2026-12-07; CodexBar ManagedCodexAccountStore binds cached data to the auth
-// file's providerAccountID before it is reused): after the saved sign-in switches to another account,
-// the last model list, its refresh timers and the last good quota are not carried over, on a good
-// read or on a failed one.
-func TestCodexAccountSwitchDoesNotInheritModelsOrQuota(t *testing.T) {
-	home, srv, bin, _ := codexOAuthFixture(t)
-	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "a@example.com"))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	a := loadAccount(cache)
-	if a == nil || a.Status != "ok" || len(a.ReportedModels) == 0 || len(a.Windows) == 0 {
-		t.Fatalf("account A not read: %+v", a)
-	}
-	broken := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Account B reads well one hour later, inside the six-hour model gate; its runtime cannot list models.
-	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "b@example.com"))
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	b := loadAccount(cache)
-	if b == nil || b.Status != "ok" {
-		t.Fatalf("account B not read: %+v", b)
-	}
-	if len(b.ReportedModels) != 0 || b.ModelsAt != nil {
-		t.Fatalf("B inherited A's model list: %v", b.ReportedModels)
-	}
-	if b.SubscriptionRef == a.SubscriptionRef {
-		t.Fatal("A and B share a subscription reference")
-	}
-	// Account A signs in again and reads, then account C's usage request fails: C shows nothing of A's.
-	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "a@example.com"))
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Status != "ok" || len(s.ReportedModels) == 0 {
-		t.Fatalf("A not read again: %+v", s)
-	}
-	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "c@example.com"))
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(3*time.Hour))
-	c := loadAccount(cache)
-	if c == nil || c.Status == "ok" {
-		t.Fatalf("account C should have failed: %+v", c)
-	}
-	if c.Good != nil || len(c.ReportedModels) != 0 || c.ModelsAt != nil {
-		t.Fatalf("C kept A's quota or models: good=%v models=%v", c.Good != nil, c.ReportedModels)
-	}
-	// The same account failing still keeps its own last good reading.
-	srv.status = 200
-	writeCodexAuth(t, home, codexSignedInAs(t, acctNow.Add(30*24*time.Hour), "c@example.com"))
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(4*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(5*time.Hour))
-	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
-		t.Fatalf("the same account lost its last good reading: %+v", s)
-	}
-}
-
 // codexSignedInAsAccount is codexSignedInAs with its own provider account id (the e-mail may be shared).
 func codexSignedInAsAccount(t *testing.T, exp time.Time, email, account string) map[string]any {
 	t.Helper()
 	auth := codexSignedInAs(t, exp, email)
 	auth["tokens"].(map[string]any)["account_id"] = account
 	return auth
-}
-
-// macrevb-1587-1: with the saved-sign-in scope refused (or never allowed) and the runtime allowed, a refresh
-// reads the runtime only: ModelPlan does not open auth.json for an account binding and derives no reference.
-func TestCodexRefusedSavedLoginMakesNoBindingRead(t *testing.T) {
-	home, _, bin, _ := codexOAuthFixtureWithout(t, true)
-	st, err := consent.EnsureStore(consent.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	deny := consent.Grant{RequestID: "deny-saved-login", ExpectStoreEpoch: st.StoreEpoch, ExpectGeneration: st.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
-	if _, err := consent.ApplyGrant(consent.Path(), deny, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
-		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, acctNow.Add(30*24*time.Hour), "denied@example.com", "acct-denied"))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s == nil || s.Status != "ok" || s.Route != "app-server" || s.AccountBinding != "" {
-		t.Fatalf("runtime reading: status=%v route=%q binding=%q", s != nil && s.Status == "ok", func() string {
-			if s == nil {
-				return ""
-			}
-			return s.Route
-		}(), func() string {
-			if s == nil {
-				return ""
-			}
-			return s.AccountBinding
-		}())
-	}
-	if lookupSubscription(cache, "codex-account", "denied@example.com") != "" ||
-		lookupSubscription(cache, "codex-account-id", "denied@example.com\x00acct-denied") != "" {
-		t.Fatal("a reference was derived from the refused saved sign-in")
-	}
-	// Granted, read, then forgotten (revoked): the same holds afterwards.
-	codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadAccount(cache); s.Route != "oauth" || s.AccountBinding == "" {
-		t.Fatalf("saved login not read once allowed: %+v", s)
-	}
-}
-
-// macrevb-1587-2: two provider accounts that share an e-mail are two accounts; models and last good quota
-// are not carried between them, and the same account keeps its own.
-func TestCodexSameEmailOtherAccountDoesNotInherit(t *testing.T) {
-	home, srv, bin, _ := codexOAuthFixture(t)
-	exp := acctNow.Add(30 * 24 * time.Hour)
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	a := loadAccount(cache)
-	if len(a.ReportedModels) == 0 || a.AccountBinding == "" {
-		t.Fatalf("account 1: %+v", a)
-	}
-	broken := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-2"))
-	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	b := loadAccount(cache)
-	if b.Status != "ok" || len(b.ReportedModels) != 0 || b.ModelsAt != nil || b.AccountBinding == a.AccountBinding {
-		t.Fatalf("account 2 inherited: models=%v binding same=%v", b.ReportedModels, b.AccountBinding == a.AccountBinding)
-	}
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(3*time.Hour))
-	srv.status = 200
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(4*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(5*time.Hour))
-	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
-		t.Fatalf("the same account lost its last good reading: %+v", s)
-	}
-	srv.status = 200
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(6*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-2"))
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(7*time.Hour))
-	if s := loadAccount(cache); s.Status == "ok" || s.Good != nil {
-		t.Fatalf("a failed read of another account with the same e-mail kept the old quota: %+v", s.Good)
-	}
-}
-
-// macrevb-1587-4: the sign-in changes while a refresh is in flight and its request then fails: the earlier
-// account's quota and models are not published under the new sign-in. A same-account failure keeps its own.
-func TestCodexSignInSwitchedMidRefreshCarriesNothing(t *testing.T) {
-	home, srv, bin, _ := codexOAuthFixture(t)
-	exp := acctNow.Add(30 * 24 * time.Hour)
-	writeCodexAuth(t, home, codexSignedInAs(t, exp, "a@example.com"))
-	cache := t.TempDir()
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	srv.onUsage = func() { writeCodexAuth(t, home, codexSignedInAs(t, exp, "b@example.com")) }
-	_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(time.Hour))
-	srv.onUsage = nil
-	s := loadAccount(cache)
-	if s == nil || s.Status == "ok" || s.Good != nil || len(s.ReportedModels) != 0 {
-		t.Fatalf("the earlier account's data followed the switch: %+v", s)
-	}
-	// Control: the same account failing mid-flight keeps its own last good reading.
-	srv.status = 200
-	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	srv.status = 500
-	_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(3*time.Hour))
-	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
-		t.Fatalf("same account lost its reading: %+v", s)
-	}
 }

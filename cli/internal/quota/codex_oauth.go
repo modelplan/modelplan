@@ -75,34 +75,10 @@ type codexSignIn struct {
 	access, account, email string
 }
 
-// loadCodexSignIn reads <home>/auth.json read-only: tokens.access_token and refresh_token (both
-// required, as CodexBar tokenCredentials), the account id (tokens.account_id, else the JWT claim),
-// the e-mail claim for the subscription identity, and whether the token needs a refresh.
-func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
-	in, expired, err := readCodexSignIn(home, now)
-	if err != nil {
-		return nil, err
-	}
-	if expired {
-		return nil, codexHandOff{"expired"}
-	}
-	return in, nil
-}
-
-// readCodexSignIn is loadCodexSignIn that also hands back a sign-in whose token needs a refresh
-// (expired), so the account it belongs to can still be named.
-func readCodexSignIn(home string, now time.Time) (in *codexSignIn, expired bool, err error) {
-	if home == "" || !filepath.IsAbs(home) {
-		return nil, false, codexHandOff{"missing"}
-	}
-	b, status := readBounded(filepath.Join(home, "auth.json"), codexAuthMaxBytes)
-	switch status {
-	case "":
-	case "missing":
-		return nil, false, codexHandOff{"missing"}
-	default:
-		return nil, false, codexHandOff{"unreadable"}
-	}
+// parseCodexSignIn decodes the bytes of auth.json (read only by codexOpenSignIn, codex_signin.go):
+// tokens.access_token and refresh_token (both required, as CodexBar tokenCredentials), the account id
+// (tokens.account_id, else the JWT claim), the e-mail claim, and whether the token needs a refresh.
+func parseCodexSignIn(b []byte, now time.Time) (in *codexSignIn, expired bool, err error) {
 	var f struct {
 		Tokens      map[string]any `json:"tokens"`
 		LastRefresh any            `json:"last_refresh"`
@@ -269,36 +245,23 @@ func codexDefaultBase(home string) bool {
 	return base == "" || base == "https://chatgpt.com" || base == "https://chatgpt.com/backend-api"
 }
 
-// codexOAuthRead asks wham/usage with the saved sign-in. A codexHandOff error sends the read to the
-// app-server; any other error is the read's outcome (a fixed code), as CodexBar shouldFallback.
-func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlResponse, error) {
-	var who codexWho
-	return codexOAuthReadAs(ctx, home, now, &who)
-}
-
-// codexWho is the account in the saved sign-in a read used: e-mail claim and provider account id,
-// held in memory only; the cache gets keyed references of it (codexBoundFor), never these values.
-type codexWho struct{ email, account string }
-
-// codexOAuthReadAs is codexOAuthRead that also reports, through who, the sign-in its request was made
-// with (also when the request then fails), so a failed read is bound to the account it was sent for.
-func codexOAuthReadAs(ctx context.Context, home string, now time.Time, who *codexWho) (*rlResponse, error) {
+// codexSavedLoginHandOff decides, from config.toml alone (no credential), whether the saved sign-in may
+// be used at all: a custom model provider or another chatgpt_base_url hands the read to the runtime
+// before auth.json is opened (macrevb-1587-6).
+func codexSavedLoginHandOff(home string) error {
 	if codexActiveCustomProvider(home) {
-		return nil, codexHandOff{"custom_provider"}
+		return codexHandOff{"custom_provider"}
 	}
 	if !codexDefaultBase(home) {
-		return nil, codexHandOff{"base_url"}
+		return codexHandOff{"base_url"}
 	}
-	in, expired, err := readCodexSignIn(home, now)
-	if in != nil {
-		*who = codexWho{email: in.email, account: in.account}
-	}
-	if err == nil && expired {
-		err = codexHandOff{"expired"}
-	}
-	if err != nil {
-		return nil, err
-	}
+	return nil
+}
+
+// codexOAuthReadWith asks wham/usage with a sign-in codexOpenSignIn has read. A codexHandOff error sends
+// the read to the app-server; any other error is the read's outcome (a fixed code), as CodexBar
+// shouldFallback.
+func codexOAuthReadWith(ctx context.Context, in *codexSignIn, now time.Time) (*rlResponse, error) {
 	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient) // one guard for both stages
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {

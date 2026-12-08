@@ -116,20 +116,16 @@ type accountSnap struct {
 	// "app-server" (Codex's own runtime). A word only, for doctor and the owner's proof.
 	Route string `json:"route,omitempty"`
 	// ModelsAt: when ReportedModels was read; ModelsTriedAt: the last attempt (codexModelsEvery).
-	// AccountBinding: keyed reference of the saved sign-in's e-mail and provider account id (codexBoundFor);
-	// cached data is carried between two snapshots only while it does not prove another account.
-	AccountBinding string     `json:"accountBinding,omitempty"`
-	ModelsAt       *time.Time `json:"modelsAt,omitempty"`
-	ModelsTriedAt  *time.Time `json:"modelsTriedAt,omitempty"`
+	ModelsAt      *time.Time `json:"modelsAt,omitempty"`
+	ModelsTriedAt *time.Time `json:"modelsTriedAt,omitempty"`
+	// Proof (AUD-03, design I2): binds a saved-sign-in reading to its account (codex_signin.go); per reading,
+	// identity tracking on only. Erased with the snapshot by saved-sign-in Forget.
+	Proof *codexProof `json:"proof,omitempty"`
+	// GoodUnconfirmed (owner D624): Good is kept although its account could not be confirmed (a runtime
+	// failure, or a saved-sign-in failure with identity tracking off). Shown as "Last reading · account not
+	// confirmed", never merged, nothing attached to it.
+	GoodUnconfirmed bool `json:"goodUnconfirmed,omitempty"`
 }
-
-const (
-	// codexModelsEvery: on the saved-sign-in route the model list is asked of the runtime at most
-	// this often (it starts `codex app-server`; the list changes with a plan or a release).
-	codexModelsEvery = 6 * time.Hour
-	// codexModelsKeep: a list read this long ago is still offered while new attempts fail.
-	codexModelsKeep = 7 * 24 * time.Hour
-)
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
 // that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
@@ -176,110 +172,57 @@ func forgetCodexSavedLoginReading(cache string) error {
 		if err := os.Remove(accountPath(cache)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		return forgetSubscriptionBasis(cache, "codex-account-id")
 	case own(s.Good):
-		s.Good = nil
-		return save(cache, s)
-	}
-	return nil
-}
-
-// codexModelsSource: the snapshot that holds the last model list, the failed snapshot itself
-// (codexCarryModels) or, for one written before that, its retained reading.
-func codexModelsSource(previous *accountSnap) *accountSnap {
-	if previous == nil {
-		return nil
-	}
-	if previous.ModelsAt == nil && previous.ModelsTriedAt == nil && previous.Good != nil {
-		return previous.Good
-	}
-	return previous
-}
-
-// codexCarryModels copies the last model list and its times onto a failed snapshot. A failed
-// snapshot is never shown as a reading, so the list only waits there for the next good read.
-func codexCarryModels(s, previous *accountSnap) {
-	if last := codexModelsSource(previous); last != nil && sameCodexAccount(last, s) {
-		s.ReportedModels, s.ModelsAt, s.ModelsTriedAt = last.ReportedModels, last.ModelsAt, last.ModelsTriedAt
-		if s.ModelsAt == nil && last.Route == "app-server" && len(last.ReportedModels) > 0 {
-			at := last.ObservedAt
-			s.ModelsAt = &at
+		s.Good, s.GoodUnconfirmed = nil, false
+		if err := save(cache, s); err != nil {
+			return err
 		}
 	}
+	// AUD-03 (design I8): unreleased round-2 builds kept a keyed provider-account identity; it goes too.
+	return forgetSubscriptionBasis(cache, "codex-account-id")
 }
 
-// codexModelsForOAuth fills the model list of a saved-sign-in reading: the last list while it is
-// younger than codexModelsKeep, and a runtime model/list when the last attempt is older than
-// codexModelsEvery. The runtime starts only through the same launch gate as the fallback, and its
-// failure never fails the quota reading.
-func codexModelsForOAuth(ctx context.Context, s, previous *accountSnap, resolve func(context.Context) string, now time.Time) {
-	last := codexModelsSource(previous)
-	if !sameCodexAccount(last, s) {
-		last = nil // another account's list, and its refresh timers, are not this account's
+// codexKeepGood (design I3, Sol r1 D1; owner D624) is what a failed read keeps of the last good reading:
+// only one whose own capture is still admitted, taken on the same route. On the saved-sign-in route with
+// identity tracking on it must also carry a proof made for the account the failed request used (s0); then it
+// is confirmed. A runtime failure, or a saved-sign-in failure with identity tracking off, keeps it
+// unconfirmed unless the failed session itself named another account (runtimeWho).
+func codexKeepGood(cache string, state consent.State, previous *accountSnap, route string, s0 *codexSample, runtimeWho string, now time.Time) (*accountSnap, bool) {
+	g := retainGood(previous, now)
+	if g == nil || codexRoute(g) != route || !codexStampAllowed(state, g.Admission) {
+		return nil, false // a nil stamp passes only before a consent store exists (CaptureAllowed)
 	}
-	if last != nil && last.ModelsAt != nil && now.Sub(*last.ModelsAt) < codexModelsKeep {
-		s.ReportedModels, s.ModelsAt = last.ReportedModels, last.ModelsAt
+	want := consent.ScopeCodexRuntimeUsage
+	if route == "oauth" {
+		want = consent.ScopeCodexAccountUsageSavedLogin
 	}
-	if last != nil && last.ModelsAt == nil && last.Route == "app-server" && len(last.ReportedModels) > 0 && now.Sub(last.ObservedAt) < codexModelsKeep {
-		at := last.ObservedAt // an app-server reading from before ModelsAt existed
-		s.ReportedModels, s.ModelsAt = last.ReportedModels, &at
+	if g.Admission != nil && g.Admission.Scope != want || g.Admission == nil && route == "oauth" {
+		return nil, false
 	}
-	tried := (*time.Time)(nil)
-	if last != nil {
-		tried = last.ModelsTriedAt
+	inherited := previous.Status != "ok" && previous.GoodUnconfirmed
+	if route == "oauth" {
+		if IdentityOff() {
+			g.Proof = nil // identity off keeps no proof (Sol r1 D2)
+			return g, true
+		}
+		if !inherited && g.Proof.verifies(cache, s0) {
+			return g, false
+		}
+		return nil, false // no proof (an upgrade), another account, or kept unconfirmed before: nothing (I6)
 	}
-	if tried != nil && now.Sub(*tried) < codexModelsEvery && !tried.After(now) {
-		s.ModelsTriedAt = tried
-		return
+	if runtimeWho != "" && g.SubscriptionRef != "" && lookupSubscription(cache, "codex-account", runtimeWho) != g.SubscriptionRef {
+		return nil, false // the failed session named another account
 	}
-	at := now.UTC()
-	s.ModelsTriedAt = &at
-	codex := resolve(ctx)
-	if codex == "" || codexLaunchRefused(ctx) != nil {
-		return
-	}
-	mctx, cancel := context.WithTimeout(ctx, accountTimeout)
-	defer cancel()
-	if models := askCodexModelsOnly(mctx, codex); len(models) > 0 {
-		s.ReportedModels, s.ModelsAt = models, &at
-	}
+	return g, true
 }
 
-// sameCodexAccount: snap may be carried to the reading s. Two account bindings (e-mail and provider
-// account id) that are both known decide; else two known subscription references. Only a known,
-// different pair proves another account; an unknown side keeps the earlier behaviour.
-func sameCodexAccount(snap, s *accountSnap) bool {
-	if snap == nil || s == nil {
-		return true
+// codexRoute: a snapshot's route; snapshots from before routes existed came from the runtime.
+func codexRoute(s *accountSnap) string {
+	if s.Route == "" {
+		return "app-server"
 	}
-	if snap.AccountBinding != "" && s.AccountBinding != "" {
-		return snap.AccountBinding == s.AccountBinding
-	}
-	return snap.SubscriptionRef == "" || s.SubscriptionRef == "" || snap.SubscriptionRef == s.SubscriptionRef
-}
-
-// codexBoundFor names the account a read was made for (CodexBar ManagedCodexAccountStore binds cached data
-// to the auth file's provider account id): ref is the opaque subscription reference of the e-mail, as a
-// reading gets it; binding is a keyed reference of e-mail and provider account id together, so two
-// accounts that share an e-mail differ. Both "" with identity off or no account. Called only for a
-// sign-in the saved-login scope admitted the read of.
-func codexBoundFor(cache string, w codexWho, now time.Time) (ref, binding string) {
-	if IdentityOff() || (w.email == "" && w.account == "") {
-		return "", ""
-	}
-	if w.email != "" {
-		ref = assignSubscription(cache, "codex-account", w.email, now)
-	}
-	return ref, assignSubscription(cache, "codex-account-id", w.email+"\x00"+w.account, now)
-}
-
-// codexSignInWho is the account in the saved sign-in now (read-only, no request), for the saved-login
-// route only; the caller has checked the grant and that consent has not changed.
-func codexSignInWho(now time.Time) codexWho {
-	in, _, err := readCodexSignIn(CodexHome(), now)
-	if err != nil || in == nil {
-		return codexWho{}
-	}
-	return codexWho{email: in.email, account: in.account}
+	return s.Route
 }
 
 // accountFailureRing is how many recent failures the snapshot keeps.
@@ -707,8 +650,9 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	// shortcut: a refresh the user asked for reads before the back-off ends (one minute after a
 	// transient failure); its own result then sets the next automatic read.
 	shortcut := false
-	bound := struct{ ref, binding string }{} // the account the saved-sign-in request was made for
-	noCarry := false                         // the account changed while the request was in flight
+	var s0 *codexSample // the saved sign-in the request was made with (design I4), memory only
+	runtimeWho := ""    // the account the runtime session named, memory only
+	noCarry := false    // the saved sign-in changed during the read
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
@@ -728,16 +672,10 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 				}
 			}
 			wait = accountFailureWait(s)
-			// AUD-03: a failed read carries forward only what belongs to the account signed in now.
-			s.SubscriptionRef, s.AccountBinding = bound.ref, bound.binding
+			// AUD-03, owner D624: a failed read keeps only a last good reading that is provably, or at
+			// least not disprovably, this account's; it carries no model list or timer for later reads.
 			if !noCarry {
-				s.Good = retainGood(previous, now)
-				if !sameCodexAccount(s.Good, s) {
-					s.Good = nil
-				}
-				// macrev2-1493-3: a failed read keeps the last model list and its times, so a list read
-				// within codexModelsKeep survives a failure that outlives the retained reading.
-				codexCarryModels(s, previous)
+				s.Good, s.GoodUnconfirmed = codexKeepGood(cache, state, previous, codexRoute(s), s0, runtimeWho, now)
 			}
 		}
 		book := reserveReaderAttempt
@@ -797,24 +735,39 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	route := "app-server"
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
-	// mode never allows a credential scope.
-	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) && consent.CurrentFence(state.Fence()) {
-		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(state.Fence()) }), timeout)
-		var who codexWho
-		resp, err = codexOAuthReadAs(octx, CodexHome(), now, &who)
-		ocancel()
-		route = "oauth"
-		if consent.CurrentFence(state.Fence()) {
-			bound.ref, bound.binding = codexBoundFor(cache, who, now)
-			// AUD-03: the sign-in changed while the request was in flight. Nothing of the earlier
-			// reading, nor this answer, is carried to the account signed in now.
-			var ho codexHandOff
-			beforeSignIn := errors.As(err, &ho) && (ho.reason == "custom_provider" || ho.reason == "base_url") // no sign-in was opened
-			if now2 := codexSignInWho(now); !beforeSignIn && now2 != who {
-				bound.ref, bound.binding = codexBoundFor(cache, now2, now)
-				noCarry = true
-				return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "other", ErrorCode: "other"})
+	// mode never allows a credential scope. AUD-03 (design I1, I4, I5): the sign-in is read only through
+	// codexOpenSignIn under one gate, after the config-only hand-off checks, once before the request (S0)
+	// and once after it (S1); a different account at S1 discards the whole result.
+	if saved := consent.ScopeCodexAccountUsageSavedLogin; state.AllowsScope(saved, mode) && consent.CurrentFence(state.Fence()) {
+		gate := consent.Gate{Fence: state.Fence(), Scope: saved, Stamp: state.CaptureStamp(saved)}
+		home := CodexHome()
+		if err = codexSavedLoginHandOff(home); err == nil {
+			s0, err = codexOpenSignIn(gate, home, now)
+			if errors.Is(err, errCodexLaunchRevoked) {
+				return errCodexLaunchRevoked
 			}
+			if err == nil && s0.expired {
+				err = codexHandOff{"expired"}
+			}
+			if err == nil {
+				route = "oauth"
+				octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, gate.Live), timeout)
+				resp, err = codexOAuthReadWith(octx, s0.in, now)
+				ocancel()
+				if !errors.Is(err, errCodexLaunchRevoked) && !errors.As(err, new(codexHandOff)) {
+					s1, err1 := codexOpenSignIn(gate, home, now)
+					if errors.Is(err1, errCodexLaunchRevoked) {
+						return errCodexLaunchRevoked
+					}
+					if !s0.sameSignIn(s1) {
+						noCarry = true
+						return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "other", ErrorCode: "other", Route: "oauth"})
+					}
+				}
+			}
+		}
+		if errors.As(err, new(codexHandOff)) {
+			s0 = nil // the runtime reads now; nothing of the saved sign-in follows it (I5)
 		}
 	}
 	var handOff codexHandOff
@@ -828,12 +781,12 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			if handOff.reason == "unauthorized" || handOff.reason == "expired" {
 				code, reason = "login_expired", "login_expired"
 			}
-			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code})
+			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code, Route: route})
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		ctx = actx
-		resp, err = askCodex(ctx, codex)
+		resp, err = askCodexAs(ctx, codex, &runtimeWho)
 		if err != nil && errors.As(err, new(codexProtocolError)) {
 			if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
 				codex, resp, err = alt, altResp, nil
@@ -861,28 +814,27 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			status, reason, code = toolcli.RuntimeMissing, toolcli.RuntimeNextStep, "runtime_missing"
 			safeErr = toolcli.ErrRuntimeMissing
 		}
-		return errors.Join(safeErr, commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code}))
+		return errors.Join(safeErr, commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code, Route: route}))
 	}
 	s := snapFrom(resp, now)
 	s.Route = route
 	s.ReportedModels = resp.models
-	// AUD-03: the account binding is established before anything of the previous reading is carried.
-	if resp.identity != "" {
-		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
-	}
-	if route == "oauth" {
-		s.AccountBinding = bound.binding
-	}
 	if route == "app-server" {
 		at := now.UTC()
 		s.ModelsTriedAt = &at
 		if len(resp.models) > 0 {
 			s.ModelsAt = &at
 		}
-	} else {
-		codexModelsForOAuth(ctx, s, previous, resolve, now)
 	}
+	// Sol r2 / owner D624: a saved-sign-in reading gets no runtime model list (the runtime's account cannot be
+	// proven to be the file's), and nothing of an earlier reading is carried into a good one.
 	attachResetCardIdentities(s, resp, cache)
+	if resp.identity != "" {
+		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
+	}
+	if route == "oauth" {
+		s.Proof = newCodexProof(cache, s0)
+	}
 	return commit(s)
 }
 
@@ -965,21 +917,13 @@ type rlResetCredit struct {
 }
 
 func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
-	return askCodexWith(ctx, codex, false)
+	return askCodexAs(ctx, codex, nil)
 }
 
-// askCodexModelsOnly starts the runtime for model/list alone (initialize, initialized, model/list):
-// the saved-sign-in route has no model list (no reference reads one over it), so codexaccount
-// asks the runtime for just that, at most every codexModelsEvery.
-func askCodexModelsOnly(ctx context.Context, codex string) []string {
-	r, err := askCodexWith(ctx, codex, true)
-	if err != nil {
-		return nil
-	}
-	return r.models
-}
-
-func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlResponse, error) {
+// askCodexAs is askCodex that also reports, through who (memory only), the account the session named
+// (account/read), including when account/rateLimits/read fails in a session that is still open: a failed
+// runtime read then cannot keep another account's reading (owner D624). Nothing with identity tracking off.
+func askCodexAs(ctx context.Context, codex string, who *string) (*rlResponse, error) {
 	if err := codexLaunchRefused(ctx); err != nil {
 		return nil, err
 	}
@@ -1062,8 +1006,14 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		return nil, err
 	}
 	_ = send(map[string]any{"jsonrpc": "2.0", "method": "initialized"})
-	if modelsOnly {
-		return &rlResponse{models: askCodexModels(send, wait)}, nil
+	readWho := func() string {
+		if IdentityOff() || send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}) != nil {
+			return ""
+		}
+		if raw, err := wait(3); err == nil {
+			return codexIdentity(raw)
+		}
+		return ""
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
 		return nil, codeError("closed", "closed")
@@ -1077,6 +1027,9 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		snap := rateLimitsFromErrorBody(rpcMessage, time.Now())
 		rpcMessage = ""
 		if snap == nil {
+			if who != nil && ctx.Err() == nil {
+				*who = readWho() // a session still open says which account failed; a closed one says nothing
+			}
 			return nil, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
@@ -1090,10 +1043,9 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 	}
 	// Which account the meters belong to: account/read, without refreshing the login. A failure
 	// leaves the reading without a subscription.
-	if send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}) == nil {
-		if raw, err := wait(3); err == nil {
-			r.identity = codexIdentity(raw)
-		}
+	r.identity = readWho()
+	if who != nil {
+		*who = r.identity
 	}
 	r.models = askCodexModels(send, wait)
 	return &r, nil
@@ -1345,12 +1297,17 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		codexCaptureAllowed(admission, s.Good) {
 		failed, s = s, s.Good
 	}
+	// owner D624: a reading kept although its account could not be confirmed stands alone and says so.
+	unconfirmed := failed != nil && failed.GoodUnconfirmed
 	// failureSource names the failed refresh; shown says whether the retained windows are the ones shown.
 	failureSource := func(shown bool) {
 		if failed == nil || failed.Status == toolcli.RuntimeMissing {
 			return
 		}
 		reason := "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)
+		if unconfirmed {
+			reason += "; account not confirmed"
+		}
 		if shown {
 			reason += "; showing the reading from " + s.ObservedAt.UTC().Format(time.RFC3339)
 		} else {
@@ -1417,7 +1374,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		}
 		// A provider name is not an account binding. Without matching verified
 		// references, keep the local and runtime readings separate.
-		if candidate.Source == "codex" && !IdentityOff() && s.SubscriptionRef != "" &&
+		if candidate.Source == "codex" && !unconfirmed && !IdentityOff() && s.SubscriptionRef != "" &&
 			candidate.Subscription != nil && candidate.Subscription.Status == "verified" &&
 			candidate.Subscription.Ref == s.SubscriptionRef {
 			a = candidate
@@ -1476,8 +1433,9 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	a.ReportedModels = s.ReportedModels
 	if failed != nil && !a.ObservedAt.After(s.ObservedAt) {
 		a.retained = true // the newest reading of this row is the retained one
+		a.unconfirmed = unconfirmed
 	}
-	if s.SubscriptionRef != "" && !IdentityOff() {
+	if s.SubscriptionRef != "" && !IdentityOff() && !unconfirmed {
 		a.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
 	}
 	if s.UsageRead && (a.Credits == nil || !s.ObservedAt.Before(a.Credits.ObservedAt)) {
