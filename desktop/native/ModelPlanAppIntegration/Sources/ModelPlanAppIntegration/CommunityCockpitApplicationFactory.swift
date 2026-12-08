@@ -118,6 +118,8 @@ import ModelPlanResources
                 events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
                 now: { composition.currentDate() })
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
+            // D612: the order the page makes (a key drag, Alt+Shift+Arrow, or its one-time 7-day sort) is Settings' order, shared with the widget.
+            coordinator.onMemberOrder = { [weak application] ids in application?.applyCockpitOrder(ids) }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
         }
@@ -658,7 +660,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .refreshMember(let key):owner.refreshMember?(key)
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.memberOrder,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
