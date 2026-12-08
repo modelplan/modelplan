@@ -22,7 +22,7 @@ import {calendarModel,type CalModel} from './calendar-model.js';
 import {paintStrip,stripCard} from './calendar-page.js';
 import {mountHoverCards} from './hover-card.js';
 import {pageOfSubscription,type LayoutPage} from './plugin-layout.js';
-import {engineView,rowsTemplate,numInk} from '../study/rocket-r1/engine-view.js';
+import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../study/rocket-r1/engine-view.js';
 import {setLanguage,t} from '../study/rocket-r1/i18n.js';
 import {keyMonogram} from './key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -145,7 +145,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const model=engineModel({...source,accounts:source.accounts.slice(shown.from,shown.to)},{...ui,page:0,few:'c3'});
   const status=statusBySub(source.alerts),grey=new Set(['stale','error','error-lastgood']),rank=(l:string|null)=>l==='red'?2:l==='amber'?1:0;
   model.leds=layout.pages.map((x,i)=>{const list=source.accounts.slice(x.from,x.to),levels=list.map(a=>grey.has(a.state)?null:status.get(a.id)??null);
-   return {page:i,current:i===p,from:x.from,plugins:x.plugins.map(pluginName),accounts:list.map((a,j)=>({id:a.id,name:a.name,remaining:tightest(a),status:levels[j]})),level:levels.reduce<string|null>((l,v)=>rank(v)>rank(l)?v:l,null)};});
+   return {page:i,current:i===p,from:x.from,plugins:x.plugins.map(pluginName),accounts:list.map((a,j)=>({id:a.id,name:a.name,remaining:tightest(a),state:a.state,ageMin:a.ageMin??null,status:levels[j]})),level:levels.reduce<string|null>((l,v)=>rank(v)>rank(l)?v:l,null)};});
   Object.assign(model,{pages:layout.pages.length,page:p,slots:shown.slots,cls:widthClass(shown.slots,ui.colWidth)});for(const col of model.cols)col.key+=shown.from;// D612: a key's corner number is its place in the whole order, so page 2 reads 7, 8, 9
   return {model,plugins:shown};
  };
@@ -327,7 +327,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const openMenu=(button:HTMLElement)=>{closeMenu();const side=button.dataset.bpage==='-1'?-1:1,items=hidden(side);menuSide=side;if(!items.length)return;
   const box=document.createElement('div');box.className='eng-pgmenu';box.setAttribute('role','menu');box.setAttribute('aria-label',button.getAttribute('aria-label')??'');
   for(const item of items){const row=document.createElement('button');row.type='button';row.setAttribute('role','menuitem');row.dataset.jump=item.id;
-   const k=document.createElement('span'),n=document.createElement('span'),p=document.createElement('span');k.className='k';k.textContent=String(item.k);n.className='n';n.textContent=item.name;p.className='p'+(item.status?' al':'');p.textContent=item.remaining==null?'':Math.round(item.remaining)+'%';
+   const k=document.createElement('span'),n=document.createElement('span'),p=document.createElement('span');k.className='k';k.textContent=String(item.k);n.className='n';n.textContent=item.name;p.className='p'+(item.status?' al':'');p.textContent=item.remaining==null?'':Math.round(item.remaining)+'%'+(hiddenQualifier(item)?' '+hiddenQualifier(item):'');
    row.append(k,n,p);box.append(row);}
   const base=cockpit(),bb=base.getBoundingClientRect(),kb=button.getBoundingClientRect();base.append(box);
   const w=box.offsetWidth;box.style.left=Math.max(4,Math.min(bb.width-w-4,side>0?kb.right-bb.left-w:kb.left-bb.left))+'px';box.style.top=(kb.bottom-bb.top+6)+'px';

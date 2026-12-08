@@ -260,3 +260,16 @@ test('D612 an open hull-key list drops a retained reading when its reset passes 
  await expect(page.locator('.eng-pgmenu [data-jump]').first()).toContainText('订阅7');
  await expect(page.locator('.eng-pgmenu [data-jump]').first()).not.toContainText('80%');
 });
+
+// Codex P1 on #1574 (PRRT_kwDOVFx3487BdqVD): a kept reading whose reset has not passed carries its "stale · age" qualifier in the hidden-side card and list.
+test('D612 a retained reading keeps its qualifier and age in the hidden-side card and list', async({page})=>{
+ const {data,account,sync}=fixture(9);const a=account(6);retained(a);for(const w of a.windows)Object.assign(w,{remainingPercent:80,resetsAt:iso(200)});sync();await open(page,data);
+ const {hover,menu}=await summaryRows(page);
+ expect(hover).toMatch(/订阅7[\s·]+80%\s*读数过期·3m/);
+ expect(menu[0]).toContain('80%');expect(menu[0]).toContain('读数过期·3m');
+});
+test('D612 control: a current reading shows no qualifier in the hidden-side card and list', async({page})=>{
+ const {data}=fixture(9);await open(page,data);
+ const {hover,menu}=await summaryRows(page);
+ expect(hover).not.toContain('读数过期');expect(menu[0]).not.toContain('读数过期');
+});

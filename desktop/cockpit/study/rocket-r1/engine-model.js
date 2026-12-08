@@ -165,7 +165,7 @@ export function engineModel(d, ui) {
   const slots = rich ? cols.length : ['c', 'c3', 'c4'].includes(ui.few) && list.length <= per ? Math.max(list.length, ui.few === 'c3' ? 3 : 4) : per;
   const rows = cols.length ? [...ROWS] : [];
   // A page LED lights in the colour of the worst subscription on its page; the current page's LED is the long one.
-  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, from: p * per, accounts:list.slice(p*per,p*per+per).map(a=>({id:a.id,name:a.name,remaining:tightest(a),status:GREY.has(a.state)?null:status.get(a.id)||null})),
+  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, from: p * per, accounts:list.slice(p*per,p*per+per).map(a=>({id:a.id,name:a.name,remaining:tightest(a),state:a.state,ageMin:a.ageMin??null,status:GREY.has(a.state)?null:status.get(a.id)||null})),
     level: list.slice(p * per, p * per + per).reduce((l, a) => GREY.has(a.state) ? l : worse(l, status.get(a.id) || null), null)}));
   const c = d.caution || {level: null, key: ''};
   return {empty: !list.length, pages, page, slots, rich, cls: widthClass(slots, ui.colWidth), rows, reserve: cols.some(x => x.reserve),

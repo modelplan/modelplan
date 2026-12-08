@@ -38,6 +38,8 @@ const ageText = m => m >= 60 ? t('age.hoursShort',{h:Math.floor(m/60)}) : t('age
 // Each line is {full, short}; a narrow cell starts at its narrow form, a wide one falls back to it (host fit()).
 // §3.4 失败·2h: the age of the kept reading in whole units (45m, 2h, 3d).
 const failAge = m => m < 60 ? `${Math.max(1,Math.round(m))}m` : m < 1440 ? `${Math.round(m/60)}h` : `${Math.round(m/1440)}d`;
+// D612 (Codex P1 on #1574): the hidden side's card and list say what the destination column says about a kept or old reading, next to its number.
+export const hiddenQualifier = a => a.state === 'error-lastgood' ? t('eng.failedAge',{a:failAge(a.ageMin||0)}) : a.state === 'stale' && a.ageMin != null ? ageText(a.ageMin) : '';
 const L = (full, short = full, cls = '') => ({full, short: short || full, cls});
 const NONE = L('');
 function lines(col,c,m,row,lead,named){
@@ -210,7 +212,7 @@ const pageKey = (m, side, total) => {
   const title = s.first == null ? label : t(side > 0 ? 'eng.pgCardNext' : 'eng.pgCardPrev', {a: s.first, b: s.last});
   // At most six rows: the plugin names take the last one, and a longer list ends with "N more" in place of its sixth.
   const rows = s.plugins.length ? 5 : 6, shown = s.items.length > rows ? rows - 1 : s.items.length;
-  const facts = s.items.slice(0, shown).map(a => [a.k + ' ' + a.name, a.remaining == null ? '' : Math.round(a.remaining) + '%', a.status ? lvl(a) : ''].filter(Boolean).join(' · '));
+  const facts = s.items.slice(0, shown).map(a => [a.k + ' ' + a.name, a.remaining == null ? '' : Math.round(a.remaining) + '%' + (hiddenQualifier(a) ? ' ' + hiddenQualifier(a) : ''), a.status ? lvl(a) : ''].filter(Boolean).join(' · '));
   if (s.items.length > rows) facts.push(t('eng.pgMore', {n: s.items.length - shown}));
   if (s.plugins.length) facts.push(s.plugins.join(' · '));
   const chevron = side > 0 ? 'M.75 .75 3.25 3.5 .75 6.25' : 'M3.25 .75 .75 3.5 3.25 6.25';
