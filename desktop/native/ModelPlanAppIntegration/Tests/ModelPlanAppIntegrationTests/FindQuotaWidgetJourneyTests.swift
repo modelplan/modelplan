@@ -48,8 +48,8 @@ private actor D56SyntheticEngine: EngineClient {
 }
 
 /// D56 (owner 2026-11-08) through the normal entry, without windows. D114 (owner 2026-11-10) then made
-/// auto-collapse off by default: a fresh profile starts with the Quota Widget expanded and a saved
-/// choice either way is kept. The Find journeys below start from a saved "on" (collapsed widget); Find Quota Widget from the status menu,
+/// auto-collapse off by default: a fresh profile starts with the Quota Gauges expanded and a saved
+/// choice either way is kept. The Find journeys below start from a saved "on" (collapsed widget); Find Quota Gauges from the status menu,
 /// the shortcut and the end of first run slides the widget out, dims only the widget's display,
 /// ends on any click or key, honours Reduce Motion, and lets the widget collapse again afterwards.
 /// The native overlay window itself is checked in FindQuotaWidgetWindowTests (GUI leg).
@@ -122,7 +122,7 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertTrue(predicate(), "Expected state did not arrive within \(seconds) s", file: file, line: line)
     }
 
-    private func chooseFind(_ app: EngineDockMenuApplication, title: String = "Find Quota Widget") async throws {
+    private func chooseFind(_ app: EngineDockMenuApplication, title: String = "Find Quota Gauges") async throws {
         try await wait { app.liveStatusMenu?.items.first { $0.title == title }?.isEnabled == true }
         let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == title }, "The status menu must offer \(title)")
         XCTAssertEqual(item.keyEquivalent, "", "No shortcut hint on the item")
@@ -363,7 +363,7 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertEqual(spotlight.lastTarget?.silhouette?.id, silhouette?.id, "the presented target carries it")
     }
 
-    // MARK: Find Quota Widget
+    // MARK: Find Quota Gauges
 
     func testD56StatusMenuFindsTheCollapsedWidgetThenItCollapsesAgain() async throws {
         let app = try await make(profile())
@@ -371,9 +371,9 @@ private actor D56SyntheticEngine: EngineClient {
         let dock = app.composition.dock
         try await wait { dock.edgePresentation?.state == .sliver }
         let menu = try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
-        let show = try XCTUnwrap(menu.firstIndex(of: "Show Quota Widget"))
-        XCTAssertEqual(menu[show + 1], "Find Quota Widget", "Find sits right after the Show switch")
-        XCTAssertFalse(dock.menu().items.contains { $0.title == "Find Quota Widget" }, "MENU-11: the widget menu is unchanged")
+        let show = try XCTUnwrap(menu.firstIndex(of: "Show Quota Gauges"))
+        XCTAssertEqual(menu[show + 1], "Find Quota Gauges", "Find sits right after the Show switch")
+        XCTAssertFalse(dock.menu().items.contains { $0.title == "Find Quota Gauges" }, "MENU-11: the widget menu is unchanged")
         try await chooseFind(app)
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(dock.edgePresentation?.state, .expanded, "the collapsed widget slides out")
@@ -424,7 +424,7 @@ private actor D56SyntheticEngine: EngineClient {
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.showDock, true)
         XCTAssertEqual(app.composition.dock.edgePresentation?.state, .expanded)
-        XCTAssertEqual(app.liveStatusMenu?.items.first { $0.title == "Show Quota Widget" }?.state, .on)
+        XCTAssertEqual(app.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" }?.state, .on)
     }
 
     func testD56ReduceMotionDimsAndRestoresWithoutFades() async throws {

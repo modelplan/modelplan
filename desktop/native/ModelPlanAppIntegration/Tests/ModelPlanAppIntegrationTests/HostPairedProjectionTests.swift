@@ -1225,8 +1225,8 @@ actor EntrySyntheticClient: EngineClient {
             // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
             try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
         }
-        let english = ["Time range", "Open Cockpit", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开驾驶舱", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let english = ["Time range", "Open Cockpit", "Show Quota Gauges", "Find Quota Gauges", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
+        let chinese = ["时间段", "打开驾驶舱", "显示额度仪表", "找到额度仪表", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)

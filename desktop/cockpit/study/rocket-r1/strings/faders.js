@@ -43,8 +43,8 @@ register('fad', {
   // polish A: the level names moved to the right of the three channels (the first LCD starts at the grid's edge)
   travelAria: ['aria', '{m} 档位试一试：拖动推杆帽、↑↓ 或点右边的档位名（只在本机比较，不改会话）', '{m} effort trial: drag the cap, use ↑↓ or click a level on the right (a local comparison, no session changes)'],
   // round D1: the ⚡ push button is gone (fast mode is tried with the comparison view's ⚡ key, strings/mfd.js)
-  bankPrevAria: ['aria', '上一组推杆（键 [）', 'Previous fader bank (key [)'],
-  bankNextAria: ['aria', '下一组推杆（键 ]）', 'Next fader bank (key ])'],
+  bankPrevAria: ['aria', '上一组档位推杆（键 [）', 'Previous effort slider bank (key [)'],
+  bankNextAria: ['aria', '下一组档位推杆（键 ]）', 'Next effort slider bank (key ])'],
 });
 
 // Demo panel (study only): the simulation that makes the latest Codex session use fast mode (white ⚡).

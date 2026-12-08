@@ -36,7 +36,7 @@ const sessionKey=(s:Pick<WireCockpitSession,'subscriptionRef'|'sessionRef'>)=>
 type Row=WireCockpitData['projection']['rows'][number];
 type Account=Row['accounts'][number];
 
-// b9-owner-80: the Quota Widget ring spins from the account's own verified activity, with no session binding. The
+// b9-owner-80: the Quota Gauges ring spins from the account's own verified activity, with no session binding. The
 // nozzle and lamp read the same verdict: the latest end among this account's live turns, or null when none is live.
 // The Dock's admission rules: a current reading, a verified binding to this very subscription, a record that is not
 // in the future, and a turn still inside its expiry (a finished turn holds for one two-second observer interval).

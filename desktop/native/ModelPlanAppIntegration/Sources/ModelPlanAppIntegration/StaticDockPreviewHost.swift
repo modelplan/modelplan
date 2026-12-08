@@ -336,7 +336,7 @@ struct DockHelpInteraction: Equatable {
             }
         }
     }
-    /// D56 Find Quota Widget: while the spotlight runs the widget stays expanded, may show over a
+    /// D56 Find Quota Gauges: while the spotlight runs the widget stays expanded, may show over a
     /// full-screen app on the current Space, and offers no hint. Releasing it lets the normal
     /// auto-collapse rules apply again.
     var spotlightHold = false {
@@ -644,7 +644,7 @@ struct DockHelpInteraction: Equatable {
         return true
     }
     #endif
-    /// The Quota Widget settings this host applies live from the committed preferences:
+    /// The Quota Gauges settings this host applies live from the committed preferences:
     /// `apply(_:)` repaints from them and re-binds the panels, so none needs a relaunch.
     public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
     private var preferences = SettingsPreferences()
@@ -1699,7 +1699,7 @@ struct DockHelpInteraction: Equatable {
         if appearanceFallback || (rows.isEmpty && appearance == nil) {
             let factor = passPreferences.size.nozzleDiameter / DockNozzleDiameters.current.medium
             dockView.setFrameSize(CGSize(width: 210 * factor, height: 60 * factor))
-            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Widget appearance unavailable" : "额度挂件外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
+            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Gauges appearance unavailable" : "额度仪表外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
             empty.setAccessibilityIdentifier("dock.empty-reader-status")
             empty.font = .systemFont(ofSize: 13 * factor)
             empty.frame = dockView.bounds.insetBy(dx: 10 * factor, dy: 10 * factor)
@@ -2471,7 +2471,7 @@ struct DockHelpInteraction: Equatable {
         closeHeldCardEverywhere()
     }
 
-    /// `highlight: false` is the Find Quota Widget reveal: its spotlight draws the ring instead.
+    /// `highlight: false` is the Find Quota Gauges reveal: its spotlight draws the ring instead.
     func revealForUser(highlight: Bool = true) {
         guard !retired, preferences.showDock else { return }
         pendingUserReveal = true; pendingRevealHighlights = highlight
