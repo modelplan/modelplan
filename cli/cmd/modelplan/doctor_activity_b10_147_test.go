@@ -102,3 +102,78 @@ func TestB10Owner147DoctorReportsTheActivityChain(t *testing.T) {
 		t.Fatalf("text output:\n%s", out.String())
 	}
 }
+
+// Review PRIV-1 (#1605): the activity cache is not trusted. Rows whose words are not the fixed ones or
+// whose counts are not whole non-negative numbers are dropped whole; nothing of them reaches the text or
+// JSON output, and a file over the size bound is not read.
+func TestB10Owner147DoctorActivityRejectsUntrustedRows(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := activityDiagnosticsFile(st.Dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-3 * time.Second).Format(time.RFC3339)
+	valid := `{"tool":"codex","watched":"yes","logs":1,"working":1,"unbound":0}`
+	for name, rows := range map[string]string{
+		"private words and bad ranges": `{"tool":"syntheticproject","watched":"yes","logs":1,"working":0,"unbound":0},
+			{"tool":"zai","watched":"syntheticaccount","logs":0,"working":0,"unbound":0},
+			{"tool":"claude","watched":"yes","logs":-2,"working":0,"unbound":0},
+			{"tool":"claude","watched":"yes","logs":1,"working":0,"unbound":99999999}`,
+		"a count of the wrong type": `{"tool":"claude","watched":"yes","logs":1,"working":"syntheticname","unbound":0}`,
+	} {
+		body := fmt.Sprintf(`{"at":%q,"tools":[%s,%s]}`, at, valid, rows)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		for _, args := range [][]string{{"doctor", "readers", "--json"}, {"doctor", "readers"}} {
+			out.Reset()
+			if code := run(args, nil, &out, &stderr); code != 0 {
+				t.Fatal(code, stderr.String())
+			}
+			for _, private := range []string{"syntheticproject", "syntheticaccount", "syntheticname", "-2", "99999999", "activity claude", "\"tool\": \"claude\""} {
+				if strings.Contains(out.String(), private) {
+					t.Fatalf("%s %v: %q reached the output:\n%s", name, args, private, out.String())
+				}
+			}
+			if !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "working") {
+				t.Fatalf("%s %v: the valid row was dropped:\n%s", name, args, out.String())
+			}
+		}
+	}
+	body := fmt.Sprintf(`{"at":%q,"tools":[%s]}`, at, valid)
+	// Over the bound: nothing is read.
+	if err := os.WriteFile(path, append([]byte(body), bytes.Repeat([]byte(" "), 70<<10)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctorActivity(st.Dir, time.Now().UTC()); got != nil {
+		t.Fatalf("an oversized file was read: %+v", got)
+	}
+}
+
+// Review follow-up (#1605): with recording off the observer persists "off", so an older "yes" view
+// does not stand.
+func TestB10Owner147RecordingOffIsPersisted(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeActivityDiagnostics(st.Dir, []activityDiagnostic{{Tool: "codex", Watched: "yes", Logs: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_HISTORY", "off")
+	observe := appActivityClock(st.Dir, time.Now, nil)
+	observe(context.Background(), consent.Capture(), logindex.Ticket{}, time.Now())
+	for _, d := range doctorActivity(st.Dir, time.Now().UTC()) {
+		if d.Watched != "off" {
+			t.Fatalf("recording is off but the report says %+v", d)
+		}
+	}
+}

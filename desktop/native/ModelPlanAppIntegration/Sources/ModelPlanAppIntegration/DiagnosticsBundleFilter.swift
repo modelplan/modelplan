@@ -77,6 +77,13 @@ public enum DiagnosticsBundleFilter {
 
     indirect enum Shape {
         case value(Rule), object([String: Shape]), array(Shape)
+        /// One of a fixed set of words; anything else drops the enclosing record.
+        case word(Set<String>)
+        /// A whole non-negative count up to the bound; anything else (a string, a fraction, a negative
+        /// number, a boolean) drops the enclosing record.
+        case count(Int)
+        /// Every field outside `optional` must be present and kept, or the whole record is dropped.
+        case record([String: Shape], optional: Set<String>)
     }
     enum Rule {
         /// No spaces: identifiers, versions, uuids, hex, paths.
@@ -138,6 +145,29 @@ public enum DiagnosticsBundleFilter {
         case .array(let element):
             guard let list = value as? [Any] else { return nil }
             return list.prefix(4096).compactMap { project($0, element) }
+        case .word(let words):
+            guard let text = value as? String, words.contains(text) else { return nil }
+            return text
+        case .count(let bound):
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let double = number.doubleValue
+            guard double >= 0, double <= Double(bound), double == double.rounded(.towardZero) else { return nil }
+            return NSNumber(value: Int(double))
+        case .record(let fields, let optional):
+            guard let dictionary = value as? [String: Any] else { return nil }
+            var out: [String: Any] = [:]
+            for (key, field) in fields {
+                guard let item = dictionary[key] else {
+                    if optional.contains(key) { continue }
+                    return nil
+                }
+                guard let kept = project(item, field), !((kept as? String) == "<omitted>") else {
+                    if optional.contains(key) { continue }
+                    return nil
+                }
+                out[key] = kept
+            }
+            return out
         }
     }
     /// Slashes stay unescaped so paths read as written (`/Users/~/src/main.swift`, not `\/Users\/~…`).
@@ -164,6 +194,8 @@ public enum DiagnosticsBundleFilter {
 
     // MARK: doctor-readers.json
 
+    /// The largest activity count the CLI reports (cli/cmd/modelplan/app_activity.go activityCountBound).
+    static let activityCountBound = 10_000
     static let doctorShape: Shape = .object([
         "consentStore": .value(.token),
         "readers": .array(.object([
@@ -172,9 +204,12 @@ public enum DiagnosticsBundleFilter {
             "failures": .array(.object(["code": .value(.token), "at": .value(.token), "streakSeconds": .value(.token)])),
         ])),
         // b10-owner-147: each adapted tool's activity chain, fixed words and counts only.
-        "activity": .array(.object([
-            "tool": .value(.token), "watched": .value(.token), "logs": .value(.token), "working": .value(.token), "unbound": .value(.token), "last": .value(.token),
-        ])),
+        // Review PRIV-1 (#1605): fixed words and whole counts only; a row with anything else is dropped.
+        "activity": .array(.record([
+            "tool": .word(["claude", "codex", "zai"]), "watched": .word(["yes", "no_consent", "no_account", "off"]),
+            "logs": .count(activityCountBound), "working": .count(activityCountBound), "unbound": .count(activityCountBound),
+            "last": .value(.pattern(#"^(?:[0-9]{1,10}s|unknown)$"#)),
+        ], optional: ["last"])),
     ])
     /// The reader fields only; the CLI's human message and anything not in the schema are dropped.
     public static func doctor(_ text: String) -> String? {

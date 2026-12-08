@@ -47,6 +47,13 @@ func TestB10Owner147UnboundSessionTakesTheCurrentAccount(t *testing.T) {
 	if len(got) != 1 || got[0].Phase != "tool" || got[0].SubscriptionRef != account {
 		t.Fatalf("the turn in flight is not bound to the signed-in account: %+v (live %+v)", got, l.Live)
 	}
+	// Review ACT-2: the same turn in flight never moves to an account learned later (B after A).
+	if err := ObserveLive(cache, []LiveLog{{Path: p, Source: "codex"}}, false, map[string]string{"codex": "cccccccccccccccc"}, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ = LoadPerf(cache); len(l.Live) != 1 || l.Live[0].SubscriptionRef != account {
+		t.Fatalf("the turn in flight moved account: %+v", l.Live)
+	}
 	// A session recorded under one account stays that account's (the recorded session is the authority).
 	l.Sessions[0].SubscriptionRef = "bbbbbbbbbbbbbbbb"
 	l.Live = nil

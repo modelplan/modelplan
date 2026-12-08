@@ -467,6 +467,7 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}
 	recorded := false // the recorded session is the authority on its project, even when it has none
+	bound := false    // the recorded session names its account
 	for _, s := range l.Sessions {
 		if s.Key == key && s.Source == source && sameEpoch(s.GrantEpoch, r.GrantEpoch) {
 			recorded = true
@@ -475,7 +476,7 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			// b10-owner-147: a session first recorded while no account reading was known has no
 			// reference; its turn now runs under the account signed in now, so it keeps that one.
 			if s.SubscriptionRef != "" {
-				r.SubscriptionRef = s.SubscriptionRef
+				r.SubscriptionRef, bound = s.SubscriptionRef, true
 			}
 			if s.FirstAt.Before(r.StartedAt) {
 				r.StartedAt = s.FirstAt
@@ -496,7 +497,9 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			if r.ProjectRef == "" && !recorded {
 				r.ProjectRef = old.ProjectRef
 			}
-			if r.SubscriptionRef == "" {
+			// Review ACT-2 (#1605): a live record already bound keeps its account; a turn in flight
+			// never moves to an account learned later. Only the recorded session's own account wins.
+			if !bound && old.SubscriptionRef != "" || r.SubscriptionRef == "" {
 				r.SubscriptionRef = old.SubscriptionRef
 			}
 			break

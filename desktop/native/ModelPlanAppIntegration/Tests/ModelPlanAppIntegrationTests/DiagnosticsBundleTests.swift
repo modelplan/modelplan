@@ -106,7 +106,7 @@ final class DiagnosticsBundleTests: XCTestCase {
     private func doctorHelper() throws -> URL {
         try script("""
         if [ "$1 $2 $3" = "doctor readers --json" ]; then
-          printf '{"readers":[{"provider":"codex","state":"fresh","consent":"allowed","cause":"synthetic private words","email":"synthetic-account-123"}],"activity":[{"tool":"zai","watched":"no_account","logs":0,"working":0,"unbound":0,"last":"4s","path":"/Users/synthetic/.zcode"}],"message":"synthetic private words","debug":"token=ghp_SYNTHETICgithubtoken000000000003"}\\n'
+          printf '{"readers":[{"provider":"codex","state":"fresh","consent":"allowed","cause":"synthetic private words","email":"synthetic-account-123"}],"activity":[{"tool":"zai","watched":"no_account","logs":0,"working":0,"unbound":0,"last":"4s","path":"/Users/synthetic/.zcode"},{"tool":"syntheticproject","watched":"yes","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"syntheticaccount","logs":1,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":"syntheticname","working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":-3,"working":0,"unbound":0},{"tool":"codex","watched":"yes","logs":1.5,"working":0,"unbound":0}],"message":"synthetic private words","debug":"token=ghp_SYNTHETICgithubtoken000000000003"}\\n'
           exit 0
         fi
         exit 64
@@ -171,6 +171,10 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertTrue(doctor.contains("\"state\":\"fresh\""), doctor)
         XCTAssertTrue(doctor.contains("\"cause\":\"<omitted>\""), doctor)
         XCTAssertTrue(doctor.contains("\"watched\":\"no_account\""), doctor) // b10-owner-147
+        // Review PRIV-1 (#1605): rows with a non-fixed word or a non-count value are dropped whole.
+        for gone in ["syntheticproject", "syntheticaccount", "syntheticname", "-3", "1.5", "\"tool\":\"codex\""] {
+            XCTAssertFalse(doctor.contains(gone), "\(gone) kept:\n\(doctor)")
+        }
         XCTAssertFalse(doctor.contains("message") || doctor.contains("debug") || doctor.contains("email") || doctor.contains("synthetic/.zcode"), doctor)
         let versions = try read("versions.txt")
         for line in ["app=1.2.3", "cli=0.5.61", "macOS=15.1", "readers=<omitted>", "arch="] { XCTAssertTrue(versions.contains(line), line) }

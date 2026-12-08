@@ -2,12 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -39,7 +40,8 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		out, diags := observeAppActivity(ctx, observer, logsIndex, cache, a, ticket, now, elapsed())
 		// The observer's own view for `doctor readers`, which opens no session itself: written only when
 		// it changes, so an idle engine writes nothing.
-		if ctx.Err() == nil && !speed.Off() && !reflect.DeepEqual(diags, reported) && writeActivityDiagnostics(cache, diags, now) == nil {
+		// Recording off is written too ("off"), so an older "yes" view does not stand.
+		if ctx.Err() == nil && !reflect.DeepEqual(diags, reported) && writeActivityDiagnostics(cache, diags, now) == nil {
 			reported = diags
 		}
 		return out
@@ -61,8 +63,6 @@ type activityDiagnostic struct {
 	// Last: in doctor output, the age of the observation in whole seconds.
 	Last string `json:"last,omitempty"`
 }
-
-var activityWord = regexp.MustCompile(`^[a-z_]{1,16}$`)
 
 func observeAppActivity(ctx context.Context, observer *speed.ActivityObserver, logsIndex *speed.ActivityLogIndex, cache string, a consent.Admission, ticket logindex.Ticket, now, elapsed time.Time) ([]rows.ActivityInput, []activityDiagnostic) {
 	diags := []activityDiagnostic{{Tool: "claude", Watched: "off"}, {Tool: "codex", Watched: "off"}, {Tool: "zai", Watched: "off"}}
@@ -160,7 +160,12 @@ func writeActivityDiagnostics(cache string, diags []activityDiagnostic, now time
 	if cache == "" {
 		return os.ErrInvalid
 	}
-	b, err := json.Marshal(activityDiagnostics{At: now.UTC().Truncate(time.Second), Tools: diags})
+	clamped := make([]activityDiagnostic, len(diags))
+	for i, d := range diags {
+		d.Logs, d.Working, d.Unbound = min(d.Logs, activityCountBound), min(d.Working, activityCountBound), min(d.Unbound, activityCountBound)
+		clamped[i] = d
+	}
+	b, err := json.Marshal(activityDiagnostics{At: now.UTC().Truncate(time.Second), Tools: clamped})
 	if err != nil {
 		return err
 	}
@@ -186,14 +191,34 @@ func writeActivityDiagnostics(cache string, diags []activityDiagnostic, now time
 	return err
 }
 
+// activityTools and activityWatched are the only words an activity row may carry (review PRIV-1);
+// activityCountBound is the largest count reported (DiagnosticsBundleFilter.activityCountBound).
+var (
+	activityTools   = map[string]bool{"claude": true, "codex": true, "zai": true}
+	activityWatched = map[string]bool{"yes": true, "no_consent": true, "no_account": true, "off": true}
+)
+
+const activityCountBound = 10_000
+
 // doctorActivity is what the running app's activity observer last saw, read from ModelPlan's cache
 // (doctor readers opens no session log). Last is its age in whole seconds; nil when it never ran.
+// The file is not trusted: it is read up to 64 KiB, and a row with any word outside the fixed sets
+// or any count that is not a whole number in 0..activityCountBound is dropped whole.
 func doctorActivity(cache string, now time.Time) []activityDiagnostic {
-	b, err := os.ReadFile(activityDiagnosticsFile(cache))
-	if err != nil || len(b) > 64<<10 {
+	f, err := os.Open(activityDiagnosticsFile(cache))
+	if err != nil {
 		return nil
 	}
-	var d activityDiagnostics
+	defer f.Close()
+	const limit = 64 << 10
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(b) > limit {
+		return nil
+	}
+	var d struct {
+		At    time.Time         `json:"at"`
+		Tools []json.RawMessage `json:"tools"`
+	}
 	if json.Unmarshal(b, &d) != nil || d.At.IsZero() {
 		return nil
 	}
@@ -202,12 +227,30 @@ func doctorActivity(cache string, now time.Time) []activityDiagnostic {
 		last = strconv.FormatInt(int64(age/time.Second), 10) + "s"
 	}
 	out := []activityDiagnostic{}
-	for _, t := range d.Tools {
-		if len(out) == 8 || !activityWord.MatchString(t.Tool) || !activityWord.MatchString(t.Watched) {
+	for _, raw := range d.Tools {
+		var row struct {
+			Tool, Watched          string
+			Logs, Working, Unbound json.Number
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if len(out) == 8 || dec.Decode(&row) != nil || !activityTools[row.Tool] || !activityWatched[row.Watched] {
 			continue
 		}
-		t.Last = last
-		out = append(out, t)
+		counts := [3]int{}
+		ok := true
+		for i, n := range []json.Number{row.Logs, row.Working, row.Unbound} {
+			v, err := strconv.Atoi(string(n))
+			if err != nil || v < 0 || v > activityCountBound {
+				ok = false
+				break
+			}
+			counts[i] = v
+		}
+		if !ok {
+			continue
+		}
+		out = append(out, activityDiagnostic{Tool: row.Tool, Watched: row.Watched, Logs: counts[0], Working: counts[1], Unbound: counts[2], Last: last})
 	}
 	return out
 }
