@@ -36,7 +36,7 @@ enum SettingsWords {
         case "twoWindows": pair = ("Two windows", "两个窗口")
         case "zh-CN": pair = ("Simplified Chinese", "简体中文")
         case "en": pair = ("English", "英语")
-        case "hold": pair = ("Hold to ignite", "按住点火")
+        case "hold": pair = ("Hold the Launch button", "按住启动键")
         case "quick": pair = ("Always quick", "始终快速打开")
         case "automatic": pair = ("Auto", "自动")
         default: pair = (raw, raw)

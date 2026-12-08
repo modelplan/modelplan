@@ -51,7 +51,7 @@ public struct HintContext: Equatable, Sendable {
     public var cardPinned = false, captureReady = false, helpMapVisible = false, reducedMotion = false
     public var ignitionAvailable = true
     public var v1MinimalHints = false, ringRefreshAvailable = false, widgetConcealed = false, statusAnchorAvailable = false
-    /// The widget is switched off (Show Quota Widget unchecked), not merely collapsed to its strip.
+    /// The widget is switched off (Show Quota Gauges unchecked), not merely collapsed to its strip.
     public var widgetTurnedOff = false
     /// D88: the open cockpit's attachment while it carries the one-time detach / put-back hint anchor;
     /// nil when the cockpit is closed or offers no such anchor.

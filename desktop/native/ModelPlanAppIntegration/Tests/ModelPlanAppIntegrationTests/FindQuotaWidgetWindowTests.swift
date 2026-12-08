@@ -3,7 +3,7 @@ import AppKit
 import XCTest
 @testable import ModelPlanAppIntegration
 
-/// D56 Find Quota Widget, the native overlay (GUI leg): one click-through window over the widget's
+/// D56 Find Quota Gauges, the native overlay (GUI leg): one click-through window over the widget's
 /// whole display, above the menu bar, on the current Space including a full-screen one; it never
 /// becomes key, never takes a mouse event, and leaves a feathered hole over the widget.
 @MainActor final class FindQuotaWidgetWindowTests: XCTestCase {

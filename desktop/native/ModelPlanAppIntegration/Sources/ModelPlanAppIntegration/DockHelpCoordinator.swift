@@ -123,8 +123,8 @@ struct DockStatusHelpDismissal {
                 case .ignition: return (zh ? "点按打开驾驶舱" : "Tap to open Cockpit", zh ? "关闭" : "Close")
                 case .drag: return (zh ? "拖喷口换顺序，拖底座换到别的边" : "Drag a nozzle to reorder; drag the base to move to another edge", zh ? "关闭" : "Close")
                 // D88: the keys' glyphs are an arrow out of a box (detach) and an arrow into it (put back).
-                case .detach: return (zh ? "拖动标题条或点 ↗ 可把驾驶舱分离出来单独放" : "Drag the title strip or press ↗ to detach the cockpit", zh ? "关闭" : "Close")
-                case .putBack: return (zh ? "点 ↙ 或拖回菜单栏图标即可放回" : "Press ↙ or drag it back to the menu-bar icon to put it back", zh ? "关闭" : "Close")
+                case .detach: return (zh ? "拖动标题条或点 ↗ 可把驾驶舱变成独立窗口" : "Drag the title strip or press ↗ to float the cockpit as a window", zh ? "关闭" : "Close")
+                case .putBack: return (zh ? "点 ↙ 或拖回菜单栏图标即可贴在菜单栏" : "Press ↙ or drag it back to the menu-bar icon to attach it to the menu bar", zh ? "关闭" : "Close")
                 default: return nil
                 }
             }, dismiss: { [weak self] _ in
@@ -196,7 +196,7 @@ struct DockStatusHelpDismissal {
     private func update(_ surface: DockHelpSurface?) {
         guard !retired, !suspended, let binding else { return }
         if let mapSurface, surface != mapSurface { dismissRequestedMap() }
-        // D56: no hint is offered while Find Quota Widget dims the display; the first hint
+        // D56: no hint is offered while Find Quota Gauges dims the display; the first hint
         // follows once the spotlight has ended, so the two read as one automatic hint.
         let eligible = application.latest?.snapshot.preferences.onboarding.completed == true && dock?.spotlightHold != true
         let concealed: Bool, turnedOff: Bool
@@ -259,7 +259,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度挂件」。" : "Right-click the menu bar icon and choose Find Quota Widget."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度仪表」。" : "Right-click the menu bar icon and choose Find Quota Gauges."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)

@@ -22,7 +22,7 @@ final class DockPlacementPresentationTests: XCTestCase {
         context.dockPlacementObservation = try .init(displayID: placement.displayID, edge: .right,
             alongFraction: placement.alongFraction, recovering: false)
         let row = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .dockEdge })
-        XCTAssertEqual(row.title.english, "Preferred Quota Widget edge")
+        XCTAssertEqual(row.title.english, "Preferred Quota Gauges edge")
         XCTAssertTrue(row.subtitle.english.contains("Currently right"))
         XCTAssertTrue(row.subtitle.chinese.contains("当前位于右侧"))
         guard case .choice(let value, _) = row.value else { return XCTFail("saved choice missing") }

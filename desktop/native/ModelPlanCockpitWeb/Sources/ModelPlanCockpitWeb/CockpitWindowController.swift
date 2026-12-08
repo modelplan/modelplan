@@ -154,7 +154,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public static func collectionBehavior(detached: Bool) -> NSWindow.CollectionBehavior {
     detached ? [] : [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
   }
-  /// D49: the Quota Widget's resting level, one above the cockpit, so the cockpit never covers it. Its order among
+  /// D49: the Quota Gauges's resting level, one above the cockpit, so the cockpit never covers it. Its order among
   /// windows of other levels is all that changes; the widget never takes focus (non-activating panel).
   public static let widgetLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
   /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it and above the widget.
@@ -2311,7 +2311,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let zh = appearance.locale == .zhCN, detached = shellSession.detached
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
-    let item = NSMenuItem(title: detached ? (zh ? "放回" : "Put back") : (zh ? "分离" : "Detach"),
+    let item = NSMenuItem(title: detached ? (zh ? "贴在菜单栏" : "Attach to menu bar") : (zh ? "独立窗口" : "Float as window"),
                           action: CockpitMenuTarget.action, keyEquivalent: "")
     item.target = menuTarget; item.identifier = NSUserInterfaceItemIdentifier("cockpit.attachment")
     if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
