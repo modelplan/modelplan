@@ -3,6 +3,7 @@ package appserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
@@ -35,7 +36,10 @@ type SharedConfig struct {
 	// Activity is an admitted, cache-only observer, independent of quota refresh/rate.
 	Activity         func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput
 	ResetPublication func() (*digest.Digest, error)
-	Detect           func() detect.Report
+	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
+	// failing, nil otherwise, and never blocks (D559). Optional.
+	ResetFallback func(has func(row string) bool) []json.RawMessage
+	Detect        func() detect.Report
 	// LaterInstalled records each detection report and returns the tools detected now that
 	// were absent when this Mac's engine first looked (D238). Optional.
 	LaterInstalled func(detect.Report) map[string]bool
@@ -79,6 +83,7 @@ type SharedBackend struct {
 	reportedAt    time.Time
 	config        SharedConfig
 	resetMemo     *resetevents.Memo
+	fallbackMemo  *resetevents.Memo
 	perfMemo      speed.PerfReadMemo
 	todayDeadline atomic.Pointer[time.Time]
 	changes       chan struct{}
@@ -118,7 +123,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), changes: make(chan struct{}, 1)}
+	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), fallbackMemo: resetevents.NewMemo(), changes: make(chan struct{}, 1)}
 	if !config.ReadOnly {
 		_ = consent.RetryCleanup(consent.Path(), config.Cleanup)
 		// Engine-start migration: apply D240 (and close what v0.5.60's grant left open) before
@@ -131,6 +136,9 @@ func (b *SharedBackend) Capabilities() []string {
 	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
+	}
+	if b.config.ResetFallback != nil {
+		caps = append(caps, CapabilityResetEventFallbackV1)
 	}
 	return caps
 }
@@ -357,6 +365,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	var publicModels []digest.Model
 	var publicSpeedTiers []digest.SpeedTier
 	droppedResetConfirmations := 0
+	var publicationAt time.Time
 	if !changed && b.config.ResetPublication != nil {
 		if d, err := b.config.ResetPublication(); err == nil && d != nil {
 			publicModels = d.Models
@@ -364,6 +373,26 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			events, dropped := resetevents.ProjectWithMemo(d, projection, in.Now, b.resetMemo)
 			droppedResetConfirmations = dropped
 			resetEvents = &events
+			publicationAt, _ = time.Parse(time.RFC3339, d.PublishedAt)
+		}
+	}
+	// D559: while the publication is stale or failing, AIhot-reported events are added; the
+	// publication's own events and times always win (MergeFallback).
+	if !changed && b.config.ResetFallback != nil {
+		if records := b.config.ResetFallback(func(row string) bool {
+			for _, r := range projection.Rows {
+				if r.ID == row && r.Kind == rows.KindTool {
+					return true
+				}
+			}
+			return false
+		}); len(records) > 0 {
+			var published []rows.ResetEvent
+			if resetEvents != nil {
+				published = *resetEvents
+			}
+			merged := resetevents.MergeFallback(published, resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), publicationAt)
+			resetEvents = &merged
 		}
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}

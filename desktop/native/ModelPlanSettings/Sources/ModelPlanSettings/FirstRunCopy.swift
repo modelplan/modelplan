@@ -47,8 +47,8 @@ public enum FirstRunCopy {
     public static let finding = SettingsText("Looking…", "正在查找…")
     public static let reading = SettingsText("Detected on this Mac · reading…", "本机已检测到 · 正在读取…")
     public static func readingSlow(_ seconds: Int) -> SettingsText {
-        .init("Still reading · \(seconds) s. You can press Done now; it joins the Quota Widget when it arrives.",
-              "还在读取 · 已等 \(seconds) 秒。可以先点\u{201C}完成\u{201D}，读到后会自动出现在额度挂件上。")
+        .init("Still reading · \(seconds) s. You can press Done now; it joins the Quota Gauges when it arrives.",
+              "还在读取 · 已等 \(seconds) 秒。可以先点\u{201C}完成\u{201D}，读到后会自动出现在额度仪表上。")
     }
     public static let couldNotRead = SettingsText("Couldn\u{2019}t read it this time (waited 15 s). It\u{2019}s retried in the background after Done.",
                                                   "这次没读到（等了 15 秒）。完成后会在后台再试。")

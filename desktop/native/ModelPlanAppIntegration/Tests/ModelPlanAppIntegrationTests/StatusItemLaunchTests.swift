@@ -239,14 +239,14 @@ import XCTest
         XCTAssertFalse(button.isHighlighted, "closed by the page: not pressed")
     }
 
-    /// b8-owner-27: the menu bar menu's "Attach to Menu Bar" is checked while attached, switches the cockpit like the
+    /// b8-owner-27: the menu bar menu's "Attach to menu bar" is checked while attached, switches the cockpit like the
     /// strip's key, follows a detach made elsewhere, and is absent while the cockpit is closed.
     func testAttachToMenuBarItemSyncsBothWays() async throws {
         let console = AttachableStatusConsole()
         let app = try await application(cockpitEntryEnabled: true, console: console)
         defer { app.removeStatusItem(); app.composition.dock.close() }
         app.installStatusItem(); app.renderMenu()
-        func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == "Attach to Menu Bar" } }
+        func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == "Attach to menu bar" } }
         XCTAssertNil(item(), "closed: no attach item")
         app.showConsole(); app.renderMenu() // the normal entry installs the console and its change callback
         XCTAssertEqual(try XCTUnwrap(item()).state, .on, "attached cockpit: checked")
@@ -688,11 +688,11 @@ import XCTest
         var visible = false
         app.statusItemVisibility = { visible }
         app.checkStatusItemVisibility()
-        let notice = "The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Widget, the ignition key, or the shortcut below."
+        let notice = "The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Gauges, the Launch button, or the shortcut below."
         // The warning belongs to Settings only: the widget's context menu never carries it (G3-57).
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == notice },
                        "the widget context menu has no hidden-icon item")
-        XCTAssertEqual(app.settingsHost.application.editor.context.statusItemNotice?.chinese, "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度挂件。", "cockpit entry off: no ignition key or shortcut is promised")
+        XCTAssertEqual(app.settingsHost.application.editor.context.statusItemNotice?.chinese, "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度仪表。", "cockpit entry off: no ignition key or shortcut is promised")
         visible = true
         app.checkStatusItemVisibility()
         XCTAssertNil(app.settingsHost.application.editor.context.statusItemNotice)
@@ -704,7 +704,7 @@ import XCTest
         let app = try await application()
         defer { app.removeStatusItem(); app.composition.dock.close() }
         app.installStatusItem(); app.renderMenu()
-        let notice = "The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Widget, the ignition key, or the shortcut below."
+        let notice = "The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Gauges, the Launch button, or the shortcut below."
         // Hidden on the built-in display, shown on the external one: no warning.
         app.statusWindowVisibilities = { [false, true] }
         app.checkStatusItemVisibility()
@@ -735,7 +735,7 @@ import XCTest
             app.statusWindowVisibilities = { [false] }
             app.checkStatusItemVisibility()
             let english = try XCTUnwrap(app.settingsHost.application.editor.context.statusItemNotice?.english)
-            XCTAssertEqual(english.contains("ignition key"), mentionsKey, "cockpit entry \(enabled)")
+            XCTAssertEqual(english.contains("Launch button"), mentionsKey, "cockpit entry \(enabled)")
             XCTAssertEqual(english.contains("shortcut"), mentionsKey, "cockpit entry \(enabled)")
         }
     }

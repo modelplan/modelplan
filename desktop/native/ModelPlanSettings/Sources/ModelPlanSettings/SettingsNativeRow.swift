@@ -82,7 +82,7 @@ import AppKit
     /// G3-26: rows listing every subscription give names room next to their controls. Since D87 (G3-68) the
     /// order list sits in Settings > Subscriptions beside visibility and aliases, so it shares their column.
     static func controlColumnWidth(_ key: SettingKey) -> CGFloat { [.visible, .alias, .order].contains(key) ? 380 : 230 }
-    /// D371 (B5): every dropdown on the Quota Widget page is this wide, in the 230 pt control column.
+    /// D371 (B5): every dropdown on the Quota Gauges page is this wide, in the 230 pt control column.
     static let dropdownWidth: CGFloat = 150
 
     override func layout() {
