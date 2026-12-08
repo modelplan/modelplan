@@ -61,5 +61,5 @@ test('no legend line and no popup on the comparison screen; styles: gold suffix,
  setLanguage('en');
  assert.doesNotMatch(comparison(view,ui,{modelId:'model0',current:'High'}),/legend|er-lgd/i);
  assert.match(css,/\.er-g\{[^}]*color:var\(--gold-lcd\)/);
- assert.match(fcss,/\.dk-fad \.cd-cur\{[^}]*color:var\(--lcd-ink\)/);
+ assert.match(fcss,/\.dk-fad \.cd-cur,[^{]*\{[^}]*color:var\(--lcd-ink\)/);
 });

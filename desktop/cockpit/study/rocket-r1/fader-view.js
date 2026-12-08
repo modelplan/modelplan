@@ -163,7 +163,7 @@ export function card(c, f = {}) {
     // the current effort is unreported), then ONE line: an arrow for the direction, the ability change in % with no symbol, then "$" and
     // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
     // both move the same way, one arrow per value when they do not.
-    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur});
+    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur === c.rec && fits(t('fad.cardNow', {e: '★' + c.cur})) ? '★' + c.cur : c.cur});
     else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
     const baseE = c.cur || c.rec, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
     const from = share(baseE, c.currentFast), to = share(tr.effort, tr.fast ?? c.currentFast);
