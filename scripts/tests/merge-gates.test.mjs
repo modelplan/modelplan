@@ -1456,7 +1456,8 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   assert.deepEqual(cite.map((c) => c.repo), ["steipete/CodexBar", "qunqin24/Pulse"]);
   const seen = [];
   let down = true;
-  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return {}; } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return file64("func run() {}"); } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
   const first = await resolveCitations(cite, get);
   assert.equal(first.get("CodexBar@0827f30 Sources/a.swift"), "missing");
   assert.equal(first.get("Pulse@v1.12.4 Sources/Pulse/Kiro.swift"), "error", "a 5xx is unreadable, not missing");
@@ -1467,6 +1468,75 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   const n = seen.length;
   await resolveCitations(cite, get);
   assert.equal(seen.length, n, "ok and missing are cached");
+  clearPortCache();
+});
+
+test("D507 port gate: a cited symbol must appear in the cited file at the cited sha", async () => {
+  const { resolveCitations, clearPortCache, symbolNames } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const run = async (line, get) => { clearPortCache(); const c = R.portCitations(`Ported from:\n- ${line} -> cli/internal/quota/kimi.go:g`); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", get), "ok", "found");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota()", get), "ok", "call parens stripped");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:guessedName", get), "symbol-missing:guessedName", "a guessed name");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetch", get), "symbol-missing:fetch", "whole word only");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:Reader.parseReset", get), "ok", "method form checks the last segment");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota,nope", get), "symbol-missing:nope", "several names, one absent");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota/parseReset", get), "ok", "several names");
+  // two lines naming one file merge their names
+  clearPortCache();
+  const two = R.portCitations("Ported from:\n- CodexBar@0827f30 Sources/a.swift:fetchQuota -> cli/internal/quota/kimi.go:g\n- CodexBar@0827f30 Sources/a.swift:missingOne -> cli/internal/quota/kimi.go:h");
+  assert.equal(two.length, 1);
+  assert.equal((await resolveCitations(two, get)).get(two[0].key), "symbol-missing:missingOne");
+  // Reference: paths and a Ported line without a symbol keep today's behaviour (no content needed)
+  clearPortCache();
+  const plain = R.portCitations("Reference: CodexBar@0827f30 Sources/a.swift");
+  assert.equal((await resolveCitations(plain, async () => ({}))).get(plain[0].key), "ok");
+  // API failure and unreadable content are never a pass
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => { throw new Error("GET: HTTP 503 x"); }), "error");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => ({})), "error", "no content, no blob sha");
+  // a file too large for the contents API is read through its blob
+  const seen = [];
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async (u) => { seen.push(u); return u.includes("/git/blobs/") ? file64(SRC) : { sha: "abc", encoding: "none", content: "" }; }), "ok");
+  assert.ok(seen.some((u) => u.endsWith("/git/blobs/abc")));
+  assert.deepEqual(symbolNames("A::b(x,y), c.d"), ["b", "d"]);
+  clearPortCache();
+  // the gate fails with the symbol named, and stays pending on an unreadable file
+  const body = "Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:guess -> cli/internal/quota/kimi.go:g\nDeviations: none";
+  const p = (refs) => R.portProblem({ body, labels: [] }, ["cli/internal/quota/kimi.go"], refs);
+  assert.match(p({ "CodexBar@0827f30 Sources/a.swift": "symbol-missing:guess" }).fail, /cited symbol not found: CodexBar@0827f30 Sources\/a\.swift: guess/);
+  assert.ok(p({ "CodexBar@0827f30 Sources/a.swift": "error" }).pending);
+  assert.equal(p({ "CodexBar@0827f30 Sources/a.swift": "ok" }), null);
+});
+
+test("D507 port gate round 2 (macrevb-1454-1, -2, -4): empty symbols are malformed, spaced lists and calls parse, a blob 404 is pending", async () => {
+  const { resolveCitations, clearPortCache } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const L = (fn) => `Ported from:\n- CodexBar@0827f30 Sources/a.swift:${fn} -> cli/internal/quota/kimi.go:g`;
+  // 1: an empty token or list member is malformed, not silently dropped
+  for (const fn of ["()", ".", "fetchQuota,", ",fetchQuota", "fetchQuota,,parseReset", "fetchQuota/()"])
+    assert.match(R.parsePorted(L(fn)).malformed ?? "", /malformed line/, `empty symbol in '${fn}'`);
+  assert.equal(R.parsePorted(L("fetchQuota,parseReset")).malformed, null);
+  // 2: a space after the comma or inside call arguments is an ordinary citation
+  assert.equal(R.parsePorted(L("fetchQuota, parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(a, b), parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(g(a, b), c)")).malformed, null);
+  const run = async (fn, get) => { clearPortCache(); const c = R.portCitations(L(fn)); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("fetchQuota, parseReset", get), "ok");
+  assert.equal(await run("fetchQuota(a, b), parseReset", get), "ok");
+  assert.equal(await run("fetchQuota, nope", get), "symbol-missing:nope", "a missing second name still fails");
+  // 4: contents metadata found, blob read 404: pending (error), not cached; a retry with a readable blob checks the symbol
+  let readable = false;
+  const flaky = async (u) => { if (u.includes("/git/blobs/")) { if (!readable) throw new Error("GET: HTTP 404 x"); return file64(SRC); } return { sha: "abc", encoding: "none", content: "" }; };
+  assert.equal(await run("fetchQuota", flaky), "error");
+  readable = true;
+  const c = R.portCitations(L("fetchQuota"));
+  assert.equal((await resolveCitations(c, flaky)).get(c[0].key), "ok", "not cached after the blob error");
+  clearPortCache();
+  assert.equal(await run("fetchQuota", async () => { throw new Error("GET: HTTP 404 x"); }), "missing", "a 404 on the path itself stays missing");
   clearPortCache();
 });
 
@@ -2799,6 +2869,94 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   assert.doesNotMatch(src, /post\(groupSha, \{/, "no direct group write bypasses the re-read");
 });
 
+
+// ---- WP4 (D552): a native review from the modelplan-reviewer GitHub App counts as that lane's VERDICT ----
+// Invariant: only the App's bot user (login, numeric id and type), with a counting state bound to the exact head and a body
+// that names the same verdict, commit and a workflow lane, counts; everything else is ignored and the VERDICT comment path
+// keeps working unchanged.
+const APP_BOT = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
+const appRv = (state, verdict, { sha = H, commit = sha, lane = "ghsol", user = APP_BOT, extra = "" } = {}) =>
+  ({ user, state, commit_id: commit, body: `${extra}REVIEWER-APP: ${verdict} @ ${sha} (${lane})\n\nReview record: https://github.com/modelplan/modelplan/pull/7#issuecomment-1`, submitted_at: at() });
+const IMPORTANT_T2 = [file("cli/internal/quota/kimi.go")];
+
+test("WP4: an App APPROVED review at the head admits like a (ghsol) merge; CHANGES_REQUESTED blocks like a (ghsol) block", () => {
+  assert.deepEqual(R.feed([], [appRv("APPROVED", "merge")]).map((x) => [x.kind, x.body, x.app]), [["review", `VERDICT: merge @ ${H} (ghsol)`, true]]);
+  assert.equal(evalPr({ files: IMPORTANT_T2 }).state, R.PENDING, "no review: pending");
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [appRv("APPROVED", "merge")] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [appRv("CHANGES_REQUESTED", "block")] }).state, R.FAILURE);
+  // Same lane, latest wins, across the comment and the native review.
+  assert.equal(evalPr({ files: IMPORTANT_T2, comments: [comment(v("merge", H, "ghsol"))], reviews: [appRv("CHANGES_REQUESTED", "block")] }).state, R.FAILURE);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [appRv("CHANGES_REQUESTED", "block")], comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  // The comment path alone is unchanged.
+  assert.equal(evalPr({ files: IMPORTANT_T2, comments: [comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
+  // (ghglm) through the App follows the same tier rules as a (ghglm) comment: never on an IMPORTANT PR.
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [appRv("APPROVED", "merge", { lane: "ghglm" })] }).state, evalPr({ files: IMPORTANT_T2, comments: [comment(v("merge", H, "ghglm"))] }).state);
+});
+
+test("WP4: App reviews that are stale, mismatched, non-counting or from anyone else are ignored", () => {
+  const ignored = [
+    ["bound to another commit", appRv("APPROVED", "merge", { commit: OLD })],
+    ["state and body disagree", appRv("APPROVED", "block")],
+    ["block body, approved state", appRv("CHANGES_REQUESTED", "merge")],
+    ["commented", appRv("COMMENTED", "merge")],
+    ["dismissed", appRv("DISMISSED", "merge")],
+    ["pending", { ...appRv("PENDING", "merge"), submitted_at: undefined }],
+    ["shadow lane", appRv("APPROVED", "merge", { lane: "ghsolshadow" })],
+    ["interactive lane", appRv("APPROVED", "merge", { lane: "macrev2" })],
+    ["marker not on the first line", appRv("APPROVED", "merge", { extra: "note\n" })],
+    ["other id", appRv("APPROVED", "merge", { user: { ...APP_BOT, id: 1 } })],
+    ["user type", appRv("APPROVED", "merge", { user: { ...APP_BOT, type: "User" } })],
+    ["login without [bot]", appRv("APPROVED", "merge", { user: { ...APP_BOT, login: "modelplan-reviewer" } })],
+    ["another app", appRv("APPROVED", "merge", { user: { login: "other[bot]", id: 364608488, type: "Bot" } })],
+  ];
+  for (const [what, r] of ignored) {
+    assert.equal(R.appReviewVerdict(r), null, what);
+    assert.deepEqual(R.feed([], [r]), [], what);
+    assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [r] }).state, R.PENDING, what);
+  }
+  // A valid App approval of an older head (a push came after it) is that head's verdict only: the new head stays pending.
+  const stale = appRv("APPROVED", "merge", { sha: OLD });
+  assert.deepEqual(R.appReviewVerdict(stale), { verdict: "merge", sha: OLD, lane: "(ghsol)" });
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [stale] }).state, R.PENDING, "stale head after a push");
+  // An untrusted user's approval with a VERDICT line never counts either (unchanged).
+  const stranger = { user: { login: "x", id: 5, type: "User" }, state: "APPROVED", commit_id: H, body: v("merge", H, "ghsol"), submitted_at: at() };
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [stranger] }).state, R.PENDING);
+  // A stale App approval does not hide a newer exact-head block, and a stale App block does not hide a newer merge.
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [appRv("APPROVED", "merge", { sha: OLD })], comments: [comment(v("block", H, "ghsol"))] }).state, R.FAILURE);
+});
+
+test("WP4: the probe re-evaluates on the App's review; the probe itself stays logic-free", () => {
+  const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
+  assert.match(probe, /^permissions: \{\}$/m);
+  assert.deepEqual(workflowProblems(probe, ".github/workflows/merge-gates-probe.yml"), []);
+  assert.deepEqual(R.REVIEWER_APP, { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot", appId: 6050054 });
+});
+
+
+// macrevb-1478-2: the probe's condition, evaluated as GitHub would, signals every App review event (submit, an edit that removes
+// the marker, a dismissal), and the evaluator then drops a withdrawn approval.
+function probeIf(ctx) {
+  const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
+  let expr = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(probe)[1].split("\n").map((l) => l.trim()).join(" ").trim();
+  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\bgithub\./g, "ctx.github.");
+  const contains = (a, b) => String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
+  return new Function("ctx", "contains", `return (${expr});`)(ctx, contains);
+}
+test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
+  const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
+  const body = `REVIEWER-APP: merge @ ${H} (ghsol)\n\nReview record: x`;
+  const submitted = { user: APP_BOT, state: "APPROVED", commit_id: H, body, submitted_at: at() };
+  const edited = { ...submitted, body: "withdrawn" };
+  const dismissed = { ...submitted, state: "DISMISSED" };
+  assert.equal(probeIf(ev(submitted)), true, "submit");
+  assert.equal(probeIf(ev(edited, { body: { from: body } })), true, "edit removing the marker");
+  assert.equal(probeIf(ev(dismissed)), true, "dismissal");
+  assert.equal(probeIf(ev({ ...edited, user: { login: "someone", id: 4 } })), false, "a stranger's review starts no job");
+  assert.equal(probeIf({ github: { event_name: "pull_request", event: {} } }), true);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [submitted] }).state, R.SUCCESS);
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [edited] }).state, R.PENDING, "the edited review no longer contributes a verdict");
+  assert.equal(evalPr({ files: IMPORTANT_T2, reviews: [dismissed] }).state, R.PENDING);
+});
 
 // ---- WP4b: the official Codex review decides routine heads ----
 // Invariant: a routine head passes on Codex only when the official Codex app (login, id, type) completed a review of THIS

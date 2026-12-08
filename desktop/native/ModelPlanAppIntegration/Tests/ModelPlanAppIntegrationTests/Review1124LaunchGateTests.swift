@@ -143,7 +143,9 @@ private actor CountingEngine: EngineClient {
     /// guess); a lock edge seen during preparation stops the early helper and seeds the lifecycle, which then starts the
     /// helper only on the unlock.
     func testALockDuringPreparationIsTrackedFromTheDocumentedEdgesAndUnknownIsOpen() async throws {
-        XCTAssertTrue(SystemEvents.pauseReasons(displayIDs: [1], onConsole: true, screenLocked: nil).isEmpty, "unknown lock = open")
+        // Hermetic: the sleep check is injected, so this no longer reads the host's real CGDisplayIsAsleep (a headless hosted
+        // Mac reports even a nonexistent id as asleep; main train red 47757947320).
+        XCTAssertTrue(SystemEvents.pauseReasons(displayIDs: [1], onConsole: true, screenLocked: nil, displaysAsleep: { _ in false }).isEmpty, "unknown lock = open")
         XCTAssertFalse(SystemEvents.pauseReasonsNow().contains(.screenLocked), "no lock query: the live seed never reports a lock")
         let app = try await makeEntry("review-1124-lock-edge")
         await app.startEngineAlongsidePreparation(); try await settle()

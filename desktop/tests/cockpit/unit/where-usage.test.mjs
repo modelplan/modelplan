@@ -5,7 +5,8 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync,symlinkSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
@@ -16,7 +17,7 @@ globalThis.document??={documentElement:{}};
 setLanguage('en');
 // The compiled adapter imports the study's i18n by a relative path that tsc does not emit (as d390-fractional-hour).
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',compiled)))symlinkSync('../../study',new URL('study',compiled).pathname);
+linkCompiledStudy();
 const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
 const {withoutProjectNames}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
 

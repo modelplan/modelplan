@@ -259,7 +259,7 @@ struct NativeFailure:Error {let message:String}
     let working=try (0..<6).map{index->DockInstrumentReading in
         let id="work-\(index)"
         var window=DockQuotaWindowInput(id:"short",period:.fiveHour,label:"5h",remainingPercent:[70.0,30,10][index%3],resetsAt:nil,durationSeconds:nil)
-        // D474 decision 2: amber is an estimate that runs out before the reset (no longer "under 50 %").
+        // D539: the forecast can turn a window yellow above the fixed warning threshold.
         if index%3 == 1 { window.runOutAt=instant.addingTimeInterval(3600) }
         var input=DockInstrumentInput(id:id,name:"Synthetic",windows:[window])
         input.dataState = .fresh;input.working=DockWorkingSignal(subscriptionID:id,bindingVerified:true,fresh:true,observedOutput:true)

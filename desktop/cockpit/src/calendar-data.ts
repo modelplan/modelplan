@@ -4,6 +4,7 @@
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
 // 5 h / weekly resets come from the local quota readings, all inside the `display` data the native host already sends.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
 import {currentWindow} from './prototype-data-adapter.js';
@@ -71,14 +72,8 @@ export function abbreviation(rowId:string,vendorKey:string|null,name:string):str
  const own=ROW_ABBR[rowId]??(vendorKey?VENDOR_ABBR[vendorKey]:undefined);if(own)return own;
  const letters=name.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,2);return letters||'XX';
 }
-/** The publication's peak windows (details.peaks, cockpitPeaksV1). Read structurally: the generated wire type of
- *  this branch's base predates the field, and an older engine omits it (then there are no peaks). */
-const peakFeed=(data:WireCockpitData)=>Array.isArray((data.details as {peaks?:unknown}|null|undefined)?.peaks);
-function wirePeaks(data:WireCockpitData):{rowId:string;startsAt:string;endsAt:string|null;status:string}[] {
- const raw=(data.details as {peaks?:unknown}|null|undefined)?.peaks;
- if(!Array.isArray(raw))return [];
- return raw.slice(0,32).flatMap(p=>record(p)&&typeof p.rowId==='string'&&typeof p.startsAt==='string'&&(p.endsAt===null||typeof p.endsAt==='string')&&typeof p.status==='string'?[{rowId:p.rowId,startsAt:p.startsAt,endsAt:p.endsAt as string|null,status:p.status}]:[]);
-}
+/** Older engines may omit the negotiated peak feed. */
+const peakFeed=(data:WireCockpitData)=>Array.isArray(data.details?.peaks);
 const label=(v:string,fallback:string)=>v.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,64)||fallback.slice(0,64);
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
 /** When an announced reset takes effect: the middle of its window down to the half hour (never into the next local day), a
@@ -117,16 +112,16 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  // the whole display (macrev2-1291-7), so the band's last bank still has its strip.
  const members=bounded?cockpitMembers(data).slice(0,LIMITS.subs):cockpitMembers(data);
  const colours=memberColours(members);
- const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??'#c6ccd4',name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
+ const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??UI_TOKEN.ink2,name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
  // A published peak is plan-wide for its row: every subscription on that row has it (two ZCode accounts share one window),
  // not only the first (macrev2-1291-4).
  const subsOfRow=(rowId:string)=>members.flatMap((m,i)=>m.row.id===rowId?[i]:[]);
  const peaks:CalendarPeak[]=[];
- for(const p of wirePeaks(data)){
+ for(const p of data.details?.peaks??[]){
   const from=ms(p.startsAt),to=ms(p.endsAt);
   if(from===null||to!==null&&(to<=from||to<=keepFrom))continue;
   for(const sub of subsOfRow(p.rowId)){
-   if(peaks.some(x=>x.sub===sub&&x.from===from))continue;
+   if(peaks.some(x=>x.sub===sub&&x.from===from&&x.to===to))continue;
    peaks.push({sub,from,to,tentative:p.status!=='confirmed'});
   }
  }

@@ -34,9 +34,11 @@ type HistoryAccess struct {
 	kimiProfiles        []kimiHistoryProfile
 }
 type HistoryRow struct {
-	Day    string `json:"day,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Calls           *int64   `json:"calls,omitempty"`
+	RecordedCostUSD *float64 `json:"recordedCostUsd,omitempty"`
+	Day             string   `json:"day,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Reason          string   `json:"reason,omitempty"`
 	HistoryCounts
 }
 type HistoryResult struct {
@@ -56,6 +58,7 @@ type HistoryResult struct {
 	BytesRead       int64        `json:"bytesRead"`
 }
 type historyStored struct {
+	Copilot *copilotRecord `json:"copilot,omitempty"`
 	// Safe capture-time scope is independent of live cursor retention. An
 	// explicit exclusion invalidates it permanently until a fresh root capture.
 	CapturedScope string    `json:"capturedScope,omitempty"`
@@ -87,6 +90,7 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
 	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes int64                    `json:"validationBytes"`
 	SchemaVersion   int                      `json:"schemaVersion"`
@@ -103,6 +107,7 @@ type historyState struct {
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
 	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
 	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
+	CopilotReceipts      bool     `json:"copilotReceipts,omitempty"`
 }
 
 // Version 3 retains legacy recorded totals, including across migrated copies.
@@ -115,7 +120,8 @@ const kimiPairedReadVersion = 2
 
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
-const grokDecoderVersion = 2
+// Version 3 also accepts the xAI routing prefix when projecting the raw model.
+const grokDecoderVersion = 3
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -259,6 +265,9 @@ func historyCaptureAllowed(tool string, a HistoryAccess, stamp *consent.CaptureS
 // ReadHistoryCache opens ModelPlan's sanitised cache only. It does not discover
 // tools, stat their logs, read credentials, invoke commands or make requests.
 func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return ReadAntigravityCache(cache, a, now).HistoryResult
+	}
 	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: "UTC", Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
 	if blocked := historyAdmission(tool, a); blocked != "" {
 		r.Availability = blocked
@@ -278,16 +287,12 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	r.NextAttemptAt = gate.Next
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
-	entries := s.Entries
-	if tool == "kimi" && s.KimiDecoder >= kimiPairedReadVersion {
-		entries = kimiUnpairedEntries(entries, cutoff, now)
-	}
-	for _, entry := range entries {
+	emit := func(entry historyStored) {
 		if tool == "grok" && !historyGrokScopeEligible(s, entry) {
-			continue
+			return
 		}
 		if !historyEntryInWindow(entry, cutoff, now) {
-			continue
+			return
 		}
 		day := ""
 		if !entry.At.IsZero() {
@@ -297,10 +302,41 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 			}
 		}
 		key := day + "\x00" + entry.Model + "\x00" + entry.Reason
-		if row := by[key]; row != nil {
-			row.HistoryCounts.add(entry.HistoryCounts)
+		row := by[key]
+		if row == nil {
+			row = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, HistoryCounts: entry.HistoryCounts}
+			by[key] = row
 		} else {
-			by[key] = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, HistoryCounts: entry.HistoryCounts}
+			row.HistoryCounts.add(entry.HistoryCounts)
+		}
+		if c := entry.Copilot; c != nil {
+			if c.Calls != nil {
+				n := copilotNum(row.Calls) + *c.Calls
+				if n >= 0 {
+					row.Calls = &n
+				}
+			}
+			if c.Credits != nil {
+				// One AIU is a cent. The receipt stores billionths of an AIU.
+				usd := float64(*c.Credits) / 1e11
+				if row.RecordedCostUSD != nil {
+					usd += *row.RecordedCostUSD
+				}
+				row.RecordedCostUSD = &usd
+			}
+		}
+	}
+	if tool == "copilot" {
+		for _, entry := range reconcileCopilot(s.Entries) {
+			emit(entry)
+		}
+	} else {
+		entries := s.Entries
+		if tool == "kimi" && s.KimiDecoder >= kimiPairedReadVersion {
+			entries = kimiUnpairedEntries(entries, cutoff, now)
+		}
+		for _, entry := range entries {
+			emit(entry)
 		}
 	}
 	for _, row := range by {
@@ -511,6 +547,18 @@ func historySourcePath(tool, root, rel string) string {
 }
 
 func historyDiscover(root, tool string) ([]string, bool, error) {
+	if tool == "copilot" && filepath.Base(root) == "session-state" {
+		files, limited, err := historyDiscoverOne(root, tool)
+		otel, otelLimited, otelErr := historyDiscoverOne(filepath.Join(root, "..", "otel"), "copilot-otel")
+		for _, rel := range otel {
+			files = append(files, "../otel/"+filepath.ToSlash(rel))
+		}
+		if err == nil || otelErr == nil {
+			return files, limited || otelLimited ||
+				(err != nil && !os.IsNotExist(err)) || (otelErr != nil && !os.IsNotExist(otelErr)), nil
+		}
+		return files, limited || otelLimited, err
+	}
 	roots := historyRoots(tool, root)
 	if len(roots) == 1 {
 		return historyDiscoverOne(root, tool)
@@ -637,6 +685,9 @@ func (r historyCountReader) Read(b []byte) (int, error) {
 // Immutable files are skipped, JSONL resumes at its last complete line, and
 // changed JSON snapshots replace keyed rows without rescanning other files.
 func RefreshHistory(ctx context.Context, tool, root, cache string, a HistoryAccess, now time.Time) HistoryResult {
+	if tool == antigravityTool {
+		return refreshAntigravity(ctx, root, cache, a, now).HistoryResult
+	}
 	if tool == projectionTool {
 		return HistoryResult{Availability: "not_supported_yet"}
 	}
@@ -706,6 +757,12 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if tool == "kimi" {
 		upgradeKimiHistoryDecoder(&s)
 	}
+	if tool == "copilot" && !s.CopilotReceipts {
+		// Revisit unchanged files once to replace legacy cumulative snapshots
+		// with the now-understood per-call evidence. Keep unavailable files' rows.
+		clear(s.Files)
+		s.CopilotReceipts = true
+	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
 		// whole-JSON file replaces all of that file's rows, so this corrects each file once; a
@@ -715,6 +772,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.GrokDecoder = grokDecoderVersion
+	}
+	if tool == "amp" && s.AmpDecoder == 0 {
+		// Refresh reachable snapshots once. Whole-file replacement preserves
+		// retained entries while their source cannot be reread.
+		for k, c := range s.Files {
+			c.Retry = true
+			s.Files[k] = c
+		}
+		s.AmpDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
@@ -923,7 +989,16 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			if tool == "kimi" && historyKimiCode(rel) {
 				cursor.Decode.Protocol = "kimi-code"
 			}
-			rows, err := decodeHistory(tool, data, isJSONL, &cursor.Decode)
+			var rows []historyDatum
+			var err error
+			switch {
+			case tool == "copilot" && copilotOTelPath(rel):
+				rows, err = decodeCopilotSpan(data)
+			case tool == "copilot":
+				rows, err = decodeCopilotEvent(data, &cursor.Decode, historySession(tool, rel))
+			default:
+				rows, err = decodeHistory(tool, data, isJSONL, &cursor.Decode)
+			}
 			if err != nil {
 				markFile("partial")
 				if errors.Is(err, errUnsupportedHistory) {
@@ -948,10 +1023,14 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			for _, row := range rows {
 				c := row.Counts.valid()
-				if !c.known() {
+				if !c.known() && row.Copilot == nil {
 					continue
 				}
-				if row.At.After(now) || (!row.At.IsZero() && row.At.Before(cutoff)) {
+				at := row.At
+				if row.Copilot != nil {
+					at = row.Copilot.At
+				}
+				if at.After(now) || (!at.IsZero() && at.Before(cutoff)) {
 					continue
 				}
 				if row.At.IsZero() && row.Unallocated == "" {
@@ -963,6 +1042,17 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						row.ID = ""
 					}
 					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+kimiTurnID(row, c, sequence))
+				} else if row.Copilot != nil {
+					// Every OTel copy is kept until its cross-file metadata
+					// has been reconciled. Anonymous calls are distinct.
+					recordID := row.ID
+					if recordID == "" || strings.HasPrefix(recordID, "/") {
+						recordID = strconv.FormatInt(sequence, 10) + recordID
+					}
+					if len(recordID) > 512 {
+						continue
+					}
+					id = historyHash(a.Key, "history/copilot-entry/"+a.ProfileRef, fileKey+"\x00"+recordID)
 				} else {
 					if row.ID == "" {
 						row.ID = fmt.Sprintf("offset:%d", sequence)
@@ -980,7 +1070,14 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if tool == "grok" {
 					capturedScope = "root"
 				}
-				destination[id] = historyStored{CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, HistoryCounts: c}
+				var copilot *copilotRecord
+				if row.Copilot != nil {
+					copilot = row.Copilot.keyed(a)
+					if copilot.Kind == "shutdown" || copilot.Kind == "model" {
+						copilot.Snapshot = historyHash(a.Key, "history/copilot-snapshot/"+a.ProfileRef, fileKey+"/"+strconv.FormatInt(sequence, 10))
+					}
+				}
+				destination[id] = historyStored{Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, HistoryCounts: c}
 			}
 			return true
 		}
@@ -1153,6 +1250,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			entries = kimiUnpairedEntries(entries, cutoff, now)
 		}
 		for _, e := range entries {
+			if e.Copilot != nil && (e.Copilot.Kind == "shutdown" || e.Copilot.Kind == "checkpoint" || e.Copilot.Kind == "trace" || e.Copilot.Kind == "otel") {
+				continue
+			}
 			if e.Reason != "" || e.Model == "" {
 				s.Availability = "partial"
 				break

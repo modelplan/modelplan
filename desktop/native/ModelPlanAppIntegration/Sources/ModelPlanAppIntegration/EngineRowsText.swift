@@ -58,7 +58,7 @@ enum EngineRowsText {
     static func quotaUsedUp(period: DockQuotaPeriod, label: String, resetMinutes: Int?) -> SettingsText {
         let name: SettingsText
         switch period {
-        case .fiveHour: name = SettingsText("5-hour", "5 小时")
+        case .fiveHour: name = SettingsText("5h", "5小时")
         case .day: name = SettingsText("Daily", "每日")
         case .week: name = SettingsText("Weekly", "每周")
         case .month: name = SettingsText("Monthly", "每月")
@@ -90,4 +90,6 @@ extension EngineRowsText {
     static let sizeLarge = SettingsText("Large", "大")
     static let help = SettingsText("Help…", "说明…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
+    /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
+    static let closeCockpit = SettingsText("Close cockpit", "收起驾驶舱")
 }

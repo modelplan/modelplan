@@ -93,6 +93,10 @@ func importOptions(st *store.Store, days int, auto bool, now time.Time, allow fu
 	if allow("codex") {
 		opts.Codex = &speed.ImportRoot{Dir: quotaPaths(st).CodexHome, Background: func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }}
 	}
+	if allow("zai") {
+		home, _ := os.UserHomeDir()
+		opts.ZCode = &speed.ImportRoot{Dir: speed.ZCodeDB(home)}
+	}
 	return opts
 }
 
@@ -103,7 +107,7 @@ func manualImport(tool string) bool { return consent.Allowed(tool, consent.Local
 // force. Automatic imports (first run, launch retry) read only such tools, never a default-on
 // scope nobody answered (glm-967-1).
 func recordedHistoryGrant(a consent.Admission, tool string) bool {
-	scope := map[string]string{"claude": consent.ScopeClaudeLocalHistory, "codex": consent.ScopeCodexLocalHistory}[tool]
+	scope := map[string]string{"claude": consent.ScopeClaudeLocalHistory, "codex": consent.ScopeCodexLocalHistory, "zai": consent.ScopeZaiLocalHistory}[tool]
 	s := a.State()
 	r, decided := s.Scopes[scope]
 	return scope != "" && decided && r.Allowed && s.AllowsScope(scope, a.Mode())
@@ -126,8 +130,11 @@ func owedHistoryTools(cache string) map[string]bool {
 }
 
 func consentToolOf(source string) string {
-	if source == "claude-code" {
+	switch source {
+	case "claude-code":
 		return "claude"
+	case "zcode":
+		return "zai"
 	}
 	return source
 }
@@ -159,7 +166,7 @@ func (e importEngine) Run(ctx context.Context, days int, firstRun bool, progress
 func (e importEngine) RunOwed(ctx context.Context, days int, progress func(done, total int)) ([]wire.HistoryImportSource, error) {
 	owed := owedHistoryTools(e.st.Dir)
 	var sources []string
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range []string{"claude-code", "codex", "zcode"} {
 		if owed[consentToolOf(source)] {
 			sources = append(sources, source)
 		}

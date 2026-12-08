@@ -14,6 +14,7 @@ import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, swee
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
+import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodex } from "./codex.mjs";
@@ -30,6 +31,8 @@ const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || un
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 const MAIN = "refs/remotes/origin/main";
+// D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
+const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
 
 function log(obj) {
@@ -302,9 +305,13 @@ async function readQueueCommit(sha) {
   const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
-  await readJobs(queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop));
-  const guiCover = desktopJobs ? await readGuiCover(sha, desktopJobs) : null;
-  await readMacCovers(sha, queueRuns);
+  const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
+  // D314 hosted workflows in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  // No GUI or macOS cover is read in train mode (the gate does not judge one).
+  await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
+    log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
+  const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
+  if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
 }
 
@@ -389,8 +396,8 @@ async function groupResultOnce(groupSha, reads) {
   // HEADGREEN merges the whole group on the head's status alone: every earlier entry's own queue commit is judged here too,
   // with its own D489 comparison (macrevb-1445-1).
   const members = await Promise.all(steps.slice(0, -1).map(async (s) => ({ pr: s.pr, sha: s.sha, ...(await queueEvidence(s.sha, reads)) })));
-  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members });
-  return { group: steps.map((s) => s.pr), ...result };
+  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members, queueMac });
+  return { group: steps.map((s) => s.pr), queueMac, ...result };
 }
 
 // Scheduled catch-up: a merge-queue head whose gate status is still missing or pending (its event was lost, or its

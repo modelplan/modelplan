@@ -172,6 +172,8 @@ const (
 	CodeCodexCustomProvider           Code = "codex_custom_provider" // D232: Codex uses Bedrock or a custom provider
 	CodeTeamUnsupported               Code = "team_unsupported"      // D232: team/enterprise usage not on this endpoint
 	CodeNoPlan                        Code = "no_plan"
+	CodeUnsupportedClient             Code = "unsupported_client" // owner 50: the provider retired this tool for the account (Gemini CLI consumer tiers)
+	CodeOptionRejected                Code = "option_rejected"    // A24: the installed tool rejected an option the reader passes (Kiro --agent-engine)
 	CodeOther                         Code = "other"
 	CodeReadersOff                    Code = "readers_off"
 	CodeNoConsent                     Code = "no_consent"

@@ -127,10 +127,14 @@ func TestSurplusAtTopEffortSuggestsNothingOrStrongerModel(t *testing.T) {
 	}
 }
 
-func TestSurplusFarFromResetIsQuiet(t *testing.T) {
-	// Far below pace after half the window: headroom spend, but the reset is not soon.
-	if es := derive(t, nil, fixtureDigest(), claude("medium", 20, 140*time.Minute, 300)); len(es) != 0 {
-		t.Fatalf("events = %v", types(es))
+func TestSurplusAnywhereInTheCycleSpendsAndOnPaceIsQuiet(t *testing.T) {
+	// Usage far behind time (80% left, 47% of the window to go): room to spare, wherever the reset is.
+	if es := derive(t, nil, fixtureDigest(), claude("medium", 20, 140*time.Minute, 300)); len(es) != 1 || es[0].Type != ResetSoonSurplus {
+		t.Fatalf("slower than time = %v", types(es))
+	}
+	// On pace (45% left, 47% to go): nothing to say.
+	if es := derive(t, nil, fixtureDigest(), claude("medium", 55, 140*time.Minute, 300)); len(es) != 0 {
+		t.Fatalf("on pace = %v", types(es))
 	}
 }
 
@@ -204,7 +208,7 @@ func TestPublicResetOnlyFreshAndForCodexUsers(t *testing.T) {
 	if len(es) != 1 || es[0].Type != PublicReset || es[0].Public.ID != "r-fresh" || es[0].Source != "codex" {
 		t.Fatalf("codex = %+v", es)
 	}
-	if es := derive(t, nil, d, claude("medium", 20, 3*time.Hour, 300)); len(es) != 0 {
+	if es := derive(t, nil, d, claude("medium", 40, 3*time.Hour, 300)); len(es) != 0 {
 		t.Fatalf("claude only = %v", types(es))
 	}
 }
@@ -364,7 +368,7 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 		}
 	}
 	// The same announcement for a Claude Code user is not theirs.
-	if es := derive(t, nil, d, claude("medium", 20, 3*time.Hour, 300)); len(es) != 0 {
+	if es := derive(t, nil, d, claude("medium", 40, 3*time.Hour, 300)); len(es) != 0 {
 		t.Fatalf("claude = %v", types(es))
 	}
 }
@@ -433,7 +437,13 @@ func TestAnnouncedResetThatAlreadyLandedIsNotSpentAhead(t *testing.T) {
 	s = Load(t.TempDir())
 	derive(t, s, d, codex("medium", now.Add(-time.Minute), 48, weekReset))
 	es = Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", landed, 2, weekReset)}}, Digest: d, State: s, Now: landed})
-	if len(es) != 1 || es[0].Type != SwitchBack {
+	var back []Event
+	for _, e := range es {
+		if e.Type != ResetSoonSurplus { // the restored week is itself room to spare
+			back = append(back, e)
+		}
+	}
+	if len(back) != 1 || back[0].Type != SwitchBack {
 		t.Fatalf("cleared in place = %+v", es)
 	}
 	// Spending more in the same week is not a reset.
