@@ -193,7 +193,7 @@ test("AUD-03: a ci-ok that is disabled or rejects the wake never blocks the merg
 test("AUD-03: the wake reaches the stacked groups: a group_sha dispatch refreshes the groups above it, and ci-ok accepts the dispatch inputs", () => {
   const evalSrc = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(evalSrc, /if \(ev\.inputs\?\.group_sha\) return refreshGroupAndLater\(/);
-  assert.match(evalSrc, /async function refreshGroupAndLater\(groupSha\) \{\n  await evaluateGroupAndPost\(groupSha\);\n  for \(const later of await laterQueueCommits\(groupSha\)\)/);
+  assert.match(evalSrc, /async function refreshGroupAndLater\(groupSha\) \{\n  await evaluateStack\(\[groupSha, \.\.\.\(await laterQueueCommits\(groupSha\)\)\]\);/);
   const okYml = readFileSync(new URL("../../.github/workflows/ci-ok.yml", import.meta.url), "utf8");
   assert.match(okYml, /\n  workflow_dispatch:\n    inputs:\n      group_sha:[\s\S]*?\n      pr:/);
 });

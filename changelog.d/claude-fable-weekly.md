@@ -1,1 +1,0 @@
-The Claude reader now shows model-scoped weekly windows such as Fable as their own extra rows, from both the flat seven_day_* fields and the newer scoped limits list; unknown future scopes appear under their own name.

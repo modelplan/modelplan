@@ -128,7 +128,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -285,6 +285,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.ZaiSubscriptionEstablished = report.ZaiSubscriptionEstablished
+		in.Established = report.Established
 		b.reported(report, in.Now)
 		projectionReport := report
 		if admission.Allows("codex", consent.Local) {
@@ -330,6 +331,12 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				// ReadPermitted still checks each scope and the row builder enforces
 				// tool denial and cleanup.
 				if selected.Backend == quota.BackendNative && selected.Blocked == "reader-consent-or-privacy" && admission.Allows(selected.Provider, consent.Local) {
+					continue
+				}
+				// b8-owner-37/38: ZCode's own sign-in is the route and waits for its permission or Keychain
+				// choice, or ZCode keeps nothing readable. "No key" is not the cause there: as a veto it hid
+				// that state behind "No GLM key found" and the key form. The source's fixed cause stands.
+				if selected.Provider == "zai" && selected.Blocked == "no-key" && quota.ZCodeSignInIsTheCause(p) {
 					continue
 				}
 				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: selected.Blocked})
@@ -551,7 +558,9 @@ func (b *SharedBackend) zcodeKeepsDetectedSource(keyEnv string) bool {
 		return false
 	}
 	fi, err := os.Lstat(quota.ZCodeProviderConfig(home))
-	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home)
+	// b8-owner-38: ZCode present without a complete sign-in layout or provider file is still ZCode's
+	// route (its row then says why nothing can be read); an absent environment key is no source.
+	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home) || quota.ZCodePresent(home)
 }
 
 func grantError(err error) error {

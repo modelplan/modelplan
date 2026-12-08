@@ -89,6 +89,13 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
   daily:bars(daily),hourly:bars(hourly),models:{today:models(c.models.today,total.today),last7d:models(c.models.recent7d,total.last7d),last30d:models(c.models.recent30d,total.last30d)}};
 }
 
+/** THE whole of a share (b8-owner-77/78, D515): the tokens of the window, the figure the cockpit's own 今天/7天/30天 line shows (the day buckets, unattributed use
+ *  included), for all tools or for one subscription. 0 when the view has none; the caller then falls back to the model rows' total. */
+export function windowTokens(view:CostView|null,range:'today'|'7d'|'30d',ref:string|null):number {
+ const k:CostRange=range==='today'?'today':range==='7d'?'last7d':'last30d';
+ return (ref===null?view?.total[k].tokens:view?.bySubscription.get(ref)?.[k].tokens)??0;
+}
+
 /** One subscription's ≈cost per range, or null when the view has none for it (no ≈$ is drawn). */
 export function subscriptionCost(view:CostView|null,ref:string|null|undefined):Readonly<Record<CostRange,EstCost|null>>|null {
  const s=ref?view?.bySubscription.get(ref):undefined;if(!s)return null;

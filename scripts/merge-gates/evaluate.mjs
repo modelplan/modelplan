@@ -10,14 +10,16 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync } from "node:fs";
 import { client } from "./github.mjs";
-import { PR_REUSE_MS, RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, readPr, sweepTargets, wakeHop, wakeNote, wakeTargets } from "./budget.mjs";
+import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, sweepTargets, wakeHop, wakeNote, wakeTargets } from "./budget.mjs";
+import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
+import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodex } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, postSettled, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -29,6 +31,8 @@ const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || un
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 const MAIN = "refs/remotes/origin/main";
+// D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
+const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
 
 function log(obj) {
@@ -39,11 +43,9 @@ function log(obj) {
 
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
-const wrote = new Set();
 async function post(sha, result) {
   log({ sha, ...result, dryRun });
   if (dryRun) return;
-  wrote.add(sha);
   await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: description(result.why), target_url: runUrl });
 }
 
@@ -110,7 +112,7 @@ async function readDataSync(pr) {
 // rules then judge the whole run as before (fail closed).
 async function readJobs(runs) {
   await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
-    try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
+    try { r.jobs = await gh.runJobs(r); }
     catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
   }));
 }
@@ -143,7 +145,7 @@ async function readPrGuiJobs(pr, runs) {
   const r = runs.filter(prGuiRunScope(pr)).sort((a, b) => b.id - a.id)[0];
   if (!r || r.status !== "completed" || r.conclusion !== "success") return;
   try {
-    r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500);
+    r.jobs = await gh.runJobs(r);
     const scope = r.jobs.find((j) => j.name === "gui-scope" && j.conclusion === "success");
     if (!scope) return;
     const all = await gh.all(`/check-runs/${scope.id}/annotations`, null, 100);
@@ -164,7 +166,9 @@ async function readGuiCover(groupSha, jobs) {
     const notes = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter((a) => a.title === GUI_COVER_TITLE && a.annotation_level === "notice");
     const record = notes.length === 1 ? parseCoverRecord(notes[0].message) : null;
     if (!record) return log({ group: groupSha, guiCover: `no single valid ${GUI_COVER_TITLE} record` }), null;
-    const [run, runJobs] = await Promise.all([gh.get(`/actions/runs/${record.runId}`), gh.all(`/actions/runs/${record.runId}/jobs?filter=latest`, "jobs", 500)]);
+    // D576: the run first, so its jobs are read for the attempt it names (a completed attempt's list is read once per process).
+    const run = await gh.get(`/actions/runs/${record.runId}`);
+    const runJobs = await gh.runJobs(run);
     const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
     log({ group: groupSha, guiCover: record.runId, coverSha: run.head_sha, contains });
     return { record, run, jobs: runJobs, contains };
@@ -179,7 +183,7 @@ async function readMacCovers(sha, queueRuns) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
     if (!Array.isArray(r.jobs)) {
-      try { r.jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
+      try { r.jobs = await gh.runJobs(r); }
       catch (e) { if (e instanceof RateLimitError) throw e; r.jobsUnreadable = true; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); continue; }
     }
     if (!macCovered(r.jobs)) continue;
@@ -192,7 +196,7 @@ async function readMacCover(sha, run, workflow) {
     for (const c of runs) {
       if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
       if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
-      const jobs = await gh.all(`/actions/runs/${c.id}/jobs?filter=latest`, "jobs", 500);
+      const jobs = await gh.runJobs(c);
       if (macCoverRunState(c, jobs, workflow).state !== SUCCESS) continue;
       log({ group: sha, macCover: c.id, workflow });
       return { run: c, jobs, contains: true };
@@ -210,7 +214,7 @@ async function readVisual(runs, scope, pr = null) {
   const run = visualRun(runs, scope);
   if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
   try {
-    const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", 500);
+    const jobs = await gh.runJobs(run);
     const job = jobs.find((j) => j.name === VISUAL_JOB) ?? null;
     const annotations = job?.conclusion === "success" ? await gh.all(`/check-runs/${job.id}/annotations`, null, 100) : undefined;
     const out = { run, job, annotations };
@@ -277,8 +281,13 @@ async function prResult(number, { strictGui = false } = {}) {
   return { pr, result };
 }
 
+// D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
+const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: moved, why: "re-evaluated on fresh reads (D576)" });
+
 async function evaluatePrAndPost(number) {
-  const { pr, result } = await prResult(number);
+  let read;
+  const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => (read = await prResult(number)).result, attemptsMoved({ pr: number }));
+  const { pr } = read;
   if (pr.state !== "open") return log({ pr: number, skipped: `PR is ${pr.state}` });
   // Never publish a verdict for a head that moved while we were reading: the newer event re-evaluates it.
   const now = await gh.get(`/pulls/${number}`);
@@ -294,11 +303,15 @@ async function readQueueCommit(sha) {
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
   const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
-  const desktopJobs = desktop ? await gh.all(`/actions/runs/${desktop.id}/jobs`, "jobs", 500) : null;
+  const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
-  await readJobs(queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop));
-  const guiCover = desktopJobs ? await readGuiCover(sha, desktopJobs) : null;
-  await readMacCovers(sha, queueRuns);
+  const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
+  // D314 hosted workflows in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  // No GUI or macOS cover is read in train mode (the gate does not judge one).
+  await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
+    log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
+  const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
+  if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
 }
 
@@ -330,25 +343,34 @@ async function readQueueVisual(sha, queueRuns) {
   return { visual, visualRequired };
 }
 
-// macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing.
-async function evaluateGroupAndPost(groupSha) {
-  await postSettled(() => groupResult(groupSha), (r) => post(groupSha, r));
+// macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
+// keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
+async function evaluateStack(shas) {
+  await settleStack(shas, (sha, reads) => groupResult(sha, reads), (sha, r) => post(sha, r), undefined,
+    (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }),
+    (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }));
 }
-
-const groupPrReads = new Map();
+const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 
 // A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
 // finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
 // finished first would stay pending.
 async function refreshGroupAndLater(groupSha) {
-  await evaluateGroupAndPost(groupSha);
-  for (const later of await laterQueueCommits(groupSha)) await evaluateGroupAndPost(later);
+  await evaluateStack([groupSha, ...(await laterQueueCommits(groupSha))]);
 }
 
-// The group commit's result to post, or null when there is nothing to post.
-async function groupResult(groupSha) {
-  // The settling reads after this process wrote the group's status must see fresh PR evidence (no cached PR reading).
-  const fresh = wrote.has(groupSha);
+// One queue commit's evidence: its own CI (readQueueCommit) and its D489 visual report. Read once per pass (group-pass.mjs).
+const queueEvidence = (sha, reads) => reads.once(queueKey(sha), async () => {
+  const own = await readQueueCommit(sha);
+  return { ...own, ...(await readQueueVisual(sha, own.queueRuns)) };
+});
+
+// The group commit's result to post, or null when there is nothing to post. reads: this pass's read set (group-pass.mjs).
+// D576 (Astra 02:24Z): a green result only on job lists of attempts their runs still name; otherwise evaluated again on a
+// fresh read set (group-pass.mjs greenOnCurrentAttempts).
+const groupResult = (groupSha, reads) =>
+  greenOnCurrentAttempts(gh.confirmJobAttempts, (fresh) => groupResultOnce(groupSha, fresh ? passReads() : reads), attemptsMoved({ group: groupSha }));
+async function groupResultOnce(groupSha, reads) {
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
   if (!G.ensure(cwd, groupSha)) return { state: FAILURE, why: "group commit not found" };
   if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" }), null;
@@ -361,26 +383,21 @@ async function groupResult(groupSha) {
     // The queue's merge commits are made and signed by GitHub; anything else is not the queue's merge.
     const meta = await gh.get(`/commits/${c}`);
     if (mergeProof.ok && !meta.commit?.verification?.verified) mergeProof = { ok: false, why: "group commit is not GitHub-signed" };
-    const pulls = (await gh.get(`/commits/${p[1]}/pulls`)).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
+    const pulls = (await reads.once(pullsKey(p[1]), () => gh.get(`/commits/${p[1]}/pulls`))).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
     if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
-    // The groups stacked on one another read the same PRs: reuse a reading made moments ago in this process.
-    const { result } = await readPr(groupPrReads, pulls[0].number, Date.now(), fresh, async () => await prResult(pulls[0].number, { strictGui: true }), PR_REUSE_MS);
+    // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
+    const { result } = await reads.once(prKey(pulls[0].number, p[1]), () => prResult(pulls[0].number, { strictGui: true }));
     if (result.head !== p[1]) return { state: FAILURE, why: `#${pulls[0].number} head moved` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c });
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
-  const head = await readQueueCommit(groupSha);
-  const { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId } = head;
+  const { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired } = await queueEvidence(groupSha, reads);
   // HEADGREEN merges the whole group on the head's status alone: every earlier entry's own queue commit is judged here too,
   // with its own D489 comparison (macrevb-1445-1).
-  const members = await Promise.all(steps.slice(0, -1).map(async (s) => {
-    const own = await readQueueCommit(s.sha);
-    return { pr: s.pr, sha: s.sha, ...own, ...(await readQueueVisual(s.sha, own.queueRuns)) };
-  }));
-  const { visual, visualRequired } = await readQueueVisual(groupSha, queueRuns);
-  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members });
-  return { group: steps.map((s) => s.pr), ...result };
+  const members = await Promise.all(steps.slice(0, -1).map(async (s) => ({ pr: s.pr, sha: s.sha, ...(await queueEvidence(s.sha, reads)) })));
+  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members, queueMac });
+  return { group: steps.map((s) => s.pr), queueMac, ...result };
 }
 
 // Scheduled catch-up: a merge-queue head whose gate status is still missing or pending (its event was lost, or its
@@ -491,9 +508,9 @@ try {
   else if (group) await evaluateGroupAndPost(group);
   else if (argv.includes("--sweep")) await sweepQueue();
   else await fromEvent();
-  log({ requests: gh.stats.requests, cached: gh.stats.cached });
+  log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
 } catch (e) {
-  log({ requests: gh.stats.requests, cached: gh.stats.cached });
+  log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
   if (e instanceof RateLimitError) {
     // Said plainly instead of a bare failure: the status keeps its last value until the wake (or the sweep) evaluates it again.
     // GitHub fired no cron for the sweep (zero scheduled runs ever), so the event itself is retried: merge-gates-wake.yml reads the

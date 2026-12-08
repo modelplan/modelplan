@@ -1,0 +1,1 @@
+Codex top-up credits now follow the reference reader: a positive balance shows even when Codex omits the has-credits flag, an unflagged zero or a malformed balance is ignored, and the main Codex bucket's wallet wins over an extra bucket's.
