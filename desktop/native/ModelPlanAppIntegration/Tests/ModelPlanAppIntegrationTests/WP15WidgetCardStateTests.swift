@@ -361,25 +361,37 @@ actor WP15Engine: EngineClient {
         XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")
     }
 
-    /// AUD-10 (headless, production mapping): wire peaks with the producer's status go through the provider's peak mapping into
-    /// the card's 接下来 rows; a tentative peak is worded "tentative" now and ahead, a confirmed one is not.
-    func testAUD10WirePeakStatusReachesTheCardRows() throws {
-        func peak(_ status: String) throws -> WireCockpitPeak {
-            let json = #"{"rowId":"codex","startsAt":"2026-11-26T22:00:00Z","endsAt":"2026-11-27T02:00:00Z","status":"\#(status)"}"#
+    /// AUD-10 (headless, production mapping, the real ZCode path): the producer's peak for the `zai` row (status tentative, always, D328)
+    /// reaches the ZCode member's card as the approved 接下来 lines: the state now, the upcoming "进入高峰（暂定）", and the next reset. A
+    /// peak of another row never leaks in, and a confirmed peak keeps its plain wording.
+    func testAUD10ZCodePeakReachesTheCardRows() throws {
+        func peak(_ row: String, _ status: String) throws -> WireCockpitPeak {
+            let json = #"{"rowId":"\#(row)","startsAt":"2026-12-08T22:00:00Z","endsAt":"2026-12-09T02:00:00Z","status":"\#(status)"}"#
             return try WireDecoder.decode(WireCockpitPeak.self, from: Data(json.utf8))
         }
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let iso = ISO8601DateFormatter()
-        func rows(_ status: String, now: String, english: Bool) throws -> [String] {
-            var input = DockInstrumentInput(id: "member", name: "Codex", windows: [])
+        func rows(_ member: String, _ wire: [WireCockpitPeak], now: String, english: Bool) -> [String] {
+            var input = DockInstrumentInput(id: "member", name: "ZCode", windows: [
+                .init(id: "five", period: .fiveHour, label: "5h", remainingPercent: 99, resetsAt: iso.date(from: "2026-12-09T02:20:00Z"), durationSeconds: 18000)])
             input.dataState = .fresh
             var row = DockContentRow(input: input, reason: "", nextStep: "")
-            row.peaks = EngineDockPeaks.windows([try peak(status)]); row.hasPeakRules = true
+            let mine = EngineDockPeaks.forMember(rowID: member, wire: wire)
+            row.peaks = mine.windows; row.hasPeakRules = mine.hasRules
             return row.cardNextRows(at: iso.date(from: now)!, english: english, calendar: utc).map(\.value)
         }
-        XCTAssertEqual(try rows("tentative", now: "2026-11-26T20:00:00Z", english: true), ["Next · Off-peak", "22:00 Peak starts (tentative) · lasts 4h"])
-        XCTAssertEqual(try rows("tentative", now: "2026-11-26T23:00:00Z", english: false).first, "接下来 · 高峰中（暂定） · 02:00 结束")
-        XCTAssertEqual(try rows("confirmed", now: "2026-11-26T20:00:00Z", english: true), ["Next · Off-peak", "22:00 Peak starts · lasts 4h"])
-        XCTAssertEqual(try rows("confirmed", now: "2026-11-26T23:00:00Z", english: true).first, "Next · In peak · ends 02:00")
+        let zai = [try peak("zai", "tentative")]
+        XCTAssertEqual(rows("zai", zai, now: "2026-12-08T21:37:00Z", english: false),
+                       ["接下来 · 闲时", "22:00 进入高峰（暂定） · 持续 4h", "明天 02:20 5小时额度重置"])
+        XCTAssertEqual(rows("zai", zai, now: "2026-12-08T21:37:00Z", english: true),
+                       ["Next · Off-peak", "22:00 Peak starts (tentative) · lasts 4h", "Tomorrow 02:20 5h reset"])
+        XCTAssertEqual(rows("zai", zai, now: "2026-12-08T23:00:00Z", english: false).first, "接下来 · 高峰中 · 02:00 结束", "the state line is not qualified")
+        // The same row spelled the engine's other ways, and the plan-wide rule with no window published at all.
+        XCTAssertEqual(rows("zcode", zai, now: "2026-12-08T21:37:00Z", english: true).first, "Next · Off-peak")
+        XCTAssertEqual(rows("zai", [], now: "2026-12-08T21:37:00Z", english: true).first, "Next · Off-peak")
+        // Another row's peak never reaches a ZCode card; a plan without peak rules has no state line.
+        XCTAssertEqual(rows("zai", [try peak("declared:Other", "tentative")], now: "2026-12-08T21:37:00Z", english: true), ["Next · Off-peak", "Tomorrow 02:20 5h reset"])
+        XCTAssertEqual(rows("codex", zai, now: "2026-12-08T21:37:00Z", english: true), ["Next", "Tomorrow 02:20 5h reset"])
+        XCTAssertEqual(rows("zai", [try peak("zai", "confirmed")], now: "2026-12-08T21:37:00Z", english: true)[1], "22:00 Peak starts · lasts 4h")
     }
 }

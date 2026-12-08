@@ -19,7 +19,7 @@ import {workingLampFaders} from './session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
 import {cautionItems} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText} from './prototype-data-adapter.js';
-import {historyView,resetHistory,usageStats,scopedCardUse} from './prototype-history.js';
+import {historyView,resetHistory,usageStats} from './prototype-history.js';
 import {costView,windowTokens} from './prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
 import {orderForPeriod,starAbility} from './model-order.js';
@@ -163,13 +163,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   const scopeMember=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)??null,scopeAccount=scopeMember?accountIds.get(scopeMember.key)??null:null;
   const members=new Set(scopedFaders(faders.map(f=>({id:f.id,accounts:f.accounts,sessions:(scopeBindings.get(f.id)??[]).map(sub=>({sub}))})),scopeAccount).map(f=>f.id));
   const shown=faders.filter(f=>members.has(f.id));
-  const rank=new Map(pins.map((id,i)=>[id,i])),period=scopedUse(rangeNow())??cardUsage(data?.history,rangeNow());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
- }
- // AUD-09: inside a subscription scope the cards' use and order are that subscription's own (the Models page's modelUseBySub), never the device's; a subscription
- // with no attributable usage shows none. Null in the All view (and for a scope that is not a member), where the device-wide use stands.
- function scopedUse(range:'today'|'7d'|'30d'):Map<string,CardUse>|null{
-  const member=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope);
-  return member?scopedCardUse(data,member.key,range,renderedNow||Date.now())?.use??new Map():null;
+  const rank=new Map(pins.map((id,i)=>[id,i])),period=cardUsage(data?.history,rangeNow());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
  }
  // CKP-MFD-50: a model's own 7-day use for the effort page title: its tokens and its share of everything recorded in those
  // seven days (local history only). Absent when the history does not rank the model. ≈$ joins with estimated cost (WP-06).
@@ -182,7 +176,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // this model in the range (the 7-day ledger), so a model in use without token history reads "no usage record".
  function cardInput(id:string,fixtureUse:unknown):{use:CardUse|null;recorded:boolean}{
   // b8-owner-77/78: the share is of the window's whole tokens, the Models page's own denominator (windowTokens), not of the model rows' sum.
-  const range=rangeNow(),u=(scopedUse(range)??cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null))).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
+  const range=rangeNow(),u=cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
   const use=u??(tokens!==null&&share!==null&&share<=1?{tokens,share,...(cost!==null?{cost}:{})}:null);
   const span=rangeNow()==='today'?86_400_000:rangeNow()==='7d'?7*86_400_000:30*86_400_000,now=renderedNow||Date.now();
   const recorded=(data?.details?.recentSessions??[]).some(x=>x.model===id&&now-Date.parse(x.lastObservedAt)<=span);

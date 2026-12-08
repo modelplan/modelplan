@@ -2,7 +2,7 @@
 import Foundation
 
 /// A published peak window of one subscription; `to` is nil when the publication shows no end.
-/// AUD-10: `tentative` is a window the producer did not confirm (unverified plan applicability or extra conditions); the card says so.
+/// AUD-10: `tentative` is a window the producer did not confirm; only the upcoming "Peak starts" line says so (glossary 高峰（暂定）), the state line stays "In peak / Off-peak".
 public struct DockPeakWindow: Equatable, Sendable {
     public var from: Date, to: Date?
     public var tentative: Bool
@@ -82,7 +82,6 @@ public enum DockNextBlock {
         if hasPeakRules {
             if let current = peaks.first(where: { $0.from <= now && ($0.to.map { $0 > now } ?? true) }) {
                 state = english ? "In peak" : "高峰中"
-                if current.tentative { state += english ? " (tentative)" : "（暂定）" }
                 if let end = current.to { let at = clock(end); state += english ? " · ends \(at)" : " · \(at) 结束" }
             } else { state = english ? "Off-peak" : "闲时" }
         }

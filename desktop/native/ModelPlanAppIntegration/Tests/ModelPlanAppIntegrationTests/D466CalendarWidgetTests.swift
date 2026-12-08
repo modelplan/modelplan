@@ -319,14 +319,14 @@ final class D466CalendarWidgetTests: XCTestCase {
         XCTAssertEqual(en, ["Next · In peak · ends 02:00", "Tomorrow 01:30 est. run-out", "Tomorrow 05:00 5h reset"])
     }
 
-    /// AUD-10: a peak the producer did not confirm is worded "tentative" on the card, in the state now and in the upcoming line,
-    /// as the cockpit's alert list says it; a confirmed peak keeps its plain wording.
-    func testAUD10TentativePeakIsQualifiedNowAndUpcoming() {
+    /// AUD-10: a peak the producer did not confirm is worded "tentative" on the upcoming line only (glossary 高峰（暂定）); the state line is the approved "In peak / Off-peak",
+    /// a confirmed peak keeps its plain wording.
+    func testAUD10TentativePeakIsQualifiedOnTheUpcomingLineOnly() {
         let facts = [DockNextFact(kind: .fiveHourReset, at: at("2026-11-27T05:00:00Z"))]
         let tentativeNow = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"), tentative: true)]
         let now = at("2026-11-26T23:00:00Z")
-        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: false, calendar: utc).first?.value, "接下来 · 高峰中（暂定） · 02:00 结束")
-        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: true, calendar: utc).first?.value, "Next · In peak (tentative) · ends 02:00")
+        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: false, calendar: utc).first?.value, "接下来 · 高峰中 · 02:00 结束")
+        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: true, calendar: utc).first?.value, "Next · In peak · ends 02:00")
         let later = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"), tentative: true)]
         let early = at("2026-11-26T20:00:00Z")
         XCTAssertEqual(DockNextBlock.rows(facts: [], peaks: later, hasPeakRules: true, now: early, english: false, calendar: utc).map(\.value),
