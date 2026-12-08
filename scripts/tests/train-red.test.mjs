@@ -474,3 +474,26 @@ test("CR-1796709538: TRAIN_RED_INCIDENT off (the default) writes nothing: no rer
   assert.ok(text.includes("vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'"));
   assert.ok(text.includes("TRAIN_RED_INCIDENT: " + ex("vars.TRAIN_RED_INCIDENT")));
 });
+
+test("CR-1796712137: TRAIN_RED_INCIDENT and TRAIN_REVERT unset: zero writes (no issue, comment, branch or PR) even for a provable culprit", async () => {
+  const x = writerFixture();
+  try {
+    const env = {}; // both switches unset, as main() reads them
+    const incidentOn = env.TRAIN_RED_INCIDENT === "on", revertOn = incidentOn && env.TRAIN_REVERT === "on";
+    const out = await runRed({ gh: x.w.gh, incidentOn, revertOn, tools: tools([x.plan.red, x.f.green]), readRange: x.range });
+    assert.equal(out, null, "no revert plan, so the revert job has nothing to run");
+    assert.deepEqual(x.w.writes, [], "no POST or PATCH at all");
+    assert.deepEqual(Object.keys(x.w.issues), [], "no issue");
+    assert.deepEqual(x.w.prs, [], "no PR");
+    assert.equal(x.remoteHas(REVERT_BRANCH(12, x.plan.sha)), false, "no branch");
+    // Control: with the switches on, the same history does produce an incident, a branch and a PR.
+    const plan = await withIncident(x);
+    assert.ok((await write(x, plan)).opened);
+    assert.ok(x.remoteHas(REVERT_BRANCH(12, x.plan.sha)));
+  } finally { x.done(); }
+  // And neither job can start in train-ok.yml while the switches are unset.
+  const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  const ifOf = (job) => text.split("\n  " + job + ":\n")[1].split("\n").find((l) => l.startsWith("    if: "));
+  assert.match(ifOf("red"), /vars\.TRAIN_RED_INCIDENT == 'on'/);
+  assert.match(ifOf("revert"), /vars\.TRAIN_RED_INCIDENT == 'on' && vars\.TRAIN_REVERT == 'on'/);
+});
