@@ -546,6 +546,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if tool == "codex" && scopeClass != consent.Bridge {
 		files = append(files, "codex-account.json")
 	}
+	if tool == "deepseek" {
+		files = append(files, "deepseek-baseline.json") // the separate peak file of an earlier build of this reader
+	}
 	for _, name := range files {
 		if err := os.Remove(filepath.Join(observed, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -698,6 +701,20 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	}
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)
+	}
+	if name == "native.json" {
+		// macrevb-1447-2: a prepaid balance and its since-top-up marks go with the provider's reading.
+		for _, key := range []string{"balances", "balanceMarks"} {
+			if len(doc[key]) == 0 || string(doc[key]) == "null" {
+				continue
+			}
+			var byProvider map[string]json.RawMessage
+			if json.Unmarshal(doc[key], &byProvider) != nil {
+				return errors.New("cached balances invalid")
+			}
+			delete(byProvider, tool)
+			doc[key], _ = json.Marshal(byProvider)
+		}
 	}
 	keys := []string{"providers"}
 	if name == "cycles.json" || name == "pace.json" {

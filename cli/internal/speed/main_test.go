@@ -5,15 +5,12 @@ import (
 	"testing"
 )
 
-// TestMain gives every test in the package a private HOME and config root, so the developer's consent file is never read.
-//
-// Guard: a fixture here is dated (2026-10-17) while the consent store records the real moment a
-// grant was made. A developer machine that granted local-history reading after that date made
-// Ledger.add drop every fixture turn as "started before the grant", so tests failed locally but
-// not in clean CI. No test may depend on the wall-clock distance to a fixed date, or on the
-// developer's own consent file. Tests that need a grant call grantLocalHistory.
+// TestMain gives the package's tests a private, empty HOME. Without it a test that does not set its
+// own HOME reads the developer's real ~/.config/modelplan/consent.json, whose grant time becomes the
+// ledgers' recording start and silently drops every fixture turn dated before it (locally only: CI
+// has no consent file).
 func TestMain(m *testing.M) {
-	home, err := os.MkdirTemp("", "speed-test-home")
+	home, err := os.MkdirTemp("", "speed-test-home-")
 	if err != nil {
 		panic(err)
 	}

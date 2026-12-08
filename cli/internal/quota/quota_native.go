@@ -140,6 +140,7 @@ type nativeSnap struct {
 	ObservedAt    time.Time                        `json:"observedAt"`
 	Providers     []codexbarEntry                  `json:"providers"`
 	Balances      map[string]*Credits              `json:"balances,omitempty"`
+	BalanceMarks  map[string]*balanceMarks         `json:"balanceMarks,omitempty"`
 	ZaiMembership map[string]*consent.CaptureStamp `json:"zaiMembership,omitempty"`
 }
 
@@ -365,10 +366,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
-		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}}
+		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
 	if old != nil {
 		for provider, c := range old.Balances {
 			s.Balances[provider] = c
+		}
+		for provider, m := range old.BalanceMarks {
+			s.BalanceMarks[provider] = m
 		}
 	}
 	if selected != nil {
@@ -529,15 +533,6 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "copilot" {
 			e.Source = "runtime"
 		}
-		if n.Balance != nil {
-			// Balances only, never the key. A definite failure clears the balance; a transient one keeps it, stale.
-			if e.Status == "ok" && bal != nil {
-				recordDeepSeekBalance(p.Cache, bal, now)
-				s.Balances[x.Provider] = bal
-			} else if !retainedBalance {
-				delete(s.Balances, x.Provider)
-			}
-		}
 		if x.Provider == "zai" && hasManual {
 			e.ManualKeyGeneration = generations["zai"] // S8: read with this pasted key
 			old := previous[x.Provider]
@@ -556,6 +551,18 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
+		}
+		if n.Balance != nil {
+			// Balances and their since-top-up marks only, never the key, bound to the key's reference
+			// (macrevb-1447-1). They are written once, in the fenced publish below (macrevb-1447-2). A definite
+			// failure clears them; a transient one keeps the same key's balance, stale.
+			if e.Status == "ok" && bal != nil {
+				s.BalanceMarks[x.Provider] = advanceBalanceMarks(s.BalanceMarks[x.Provider], e.SubscriptionRef, bal, now)
+				s.Balances[x.Provider] = bal
+			} else if !retainedBalance {
+				delete(s.Balances, x.Provider)
+				delete(s.BalanceMarks, x.Provider)
+			}
 		}
 		if e.Error != "" {
 			e.Error = clean(e.Error, home)
@@ -801,6 +808,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
 		case x.Provider == "cursor" && ok && (e.CursorState == "" || e.CursorState != cursorState()):
 			st.Status, st.Reason = "missing", "Cursor sign-in state changed or is unavailable; refresh required"
+		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p.Cache, x, e):
+			st.Status, st.Reason = "missing", "the DeepSeek key changed; refresh required"
 		case x.Provider == "minimax" && ok && !minimaxCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "MiniMax key, region or identity setting changed; refresh required"
 		case !ok && readingLost(p, x.Provider, by[x.Provider]):
