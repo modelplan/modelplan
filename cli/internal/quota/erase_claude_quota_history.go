@@ -36,13 +36,22 @@ func forgetClaudeLocalQuotaHistory(cache string) error {
 	return nil
 }
 
-// filterQuotaHistoryRows rewrites a quota-history ledger without the rows drop selects. A ledger no
-// build can read (history.Load and LoadPace ignore it) may hold such rows that cannot be told apart:
-// it goes, as in filterSavedLoginHistory.
+// errUnreadableQuotaLedger: a ledger exists but could not be read now; the cleanup is retried.
+var errUnreadableQuotaLedger = errors.New("quota history unreadable; retry cleanup")
+
+// filterQuotaHistoryRows rewrites a quota-history ledger without the rows drop selects. A ledger that
+// was read and no build can parse (history.Load and LoadPace ignore it) may hold such rows that cannot
+// be told apart: it goes, as in filterSavedLoginHistory. One that could not be read stays, and the
+// cleanup is retried.
 func filterQuotaHistoryRows(path string, drop func(map[string]json.RawMessage) bool) error {
 	b, status := readBounded(path, 4<<20)
 	if status == "missing" {
 		return nil
+	}
+	if status == "unreadable" {
+		// A permission or I/O error says nothing about the content: the ledger may be valid and hold
+		// other scopes' rows. Keep it and leave the cleanup owed (macrevb-1583-2).
+		return errUnreadableQuotaLedger
 	}
 	var doc map[string]json.RawMessage
 	var version int

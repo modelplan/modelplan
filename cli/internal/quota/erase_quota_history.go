@@ -75,6 +75,11 @@ func filterSavedLoginHistory(path, lastKey string) error {
 	if status == "missing" {
 		return nil
 	}
+	if status == "unreadable" {
+		// A permission or I/O error says nothing about the content: the ledger may be valid and hold
+		// other scopes' rows. Keep it and leave the cleanup owed (macrevb-1583-2).
+		return errUnreadableQuotaLedger
+	}
 	var doc map[string]json.RawMessage
 	var version int
 	var rows []map[string]json.RawMessage
