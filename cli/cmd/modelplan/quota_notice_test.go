@@ -418,3 +418,33 @@ func TestHookLowNoticeNamesTheStepToStarOnlyAboveIt(t *testing.T) {
 		t.Fatalf("at ★: %s", got)
 	}
 }
+
+func TestHookWaitNoticeCarriesNoStepDown(t *testing.T) {
+	h := newQuotaHookTest(t, "claude-code", "en")
+	h.publish(`"codex":["native-z"]`, `"codex":["native-z"],"claude-code":["native-z"]`,
+		`{"effort":"high","label":"High","ability":null,"cost":null`, `{"effort":"high","label":"High","ability":55,"cost":3`)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	// Above ★, a five-hour window nearly used up with 42 minutes to its reset, and an ample week:
+	// a wait, which must not suggest stepping down.
+	five, week := now.Add(42*time.Minute), now.Add(72*time.Hour)
+	used5, usedW := 92.0, 10.0
+	data := map[string]any{"schemaVersion": 1, "observedAt": now, "sessionKey": quota.SessionKey("thread-wait"),
+		"harness": map[string]any{"model": "native-z", "effort": "high"},
+		"windows": []quota.Window{
+			{Kind: "five_hour", UsedPercent: &used5, ResetsAt: &five, ResetMode: "fixed", ObservedAt: now},
+			{Kind: "weekly", UsedPercent: &usedW, ResetsAt: &week, ResetMode: "fixed", ObservedAt: now}}}
+	p := filepath.Join(h.st.Dir, "observed", "claude-code.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, publicationJSON(t, data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := h.prompt("thread-wait", now)
+	if !strings.Contains(got, "no need to cut work") {
+		t.Fatalf("no wait notice: %s", got)
+	}
+	if strings.Contains(got, "above ★") || strings.Contains(got, "step down") {
+		t.Fatalf("wait notice carries a step-down: %s", got)
+	}
+}

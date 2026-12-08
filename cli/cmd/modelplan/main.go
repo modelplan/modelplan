@@ -1066,7 +1066,11 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
 			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
-				fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
+				// A wait (a tight shorter window under a relaxed longer one) is no reason to step down:
+				// only a genuinely tight notice carries the step-down and cheaper-model hints.
+				if fact.Kind != "wait" {
+					fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
+				}
 				if !looked {
 					other, looked = otherPlanWithRoom(st, report, harness, now), true
 				}
