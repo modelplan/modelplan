@@ -23,6 +23,9 @@ import ModelPlanSettings
     var isInFront: Bool { get }
     /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
+    /// D641: the first-run tour's cockpit targets on screen; refreshed on request, empty when not shown.
+    var tourAnchorFrames: [String: CGRect] { get }
+    func refreshTourAnchors()
     /// The menu bar menu's "Attach to menu bar": the same switch as the detach / put-back key (true = attached).
     func setAttached(_ attached: Bool)
 }
@@ -32,6 +35,8 @@ public extension EngineRowsConsoleSurface {
     var isInFront: Bool { true }
     func setAttached(_ attached: Bool) {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
+    var tourAnchorFrames: [String: CGRect] { [:] }
+    func refreshTourAnchors() {}
     func applySettings(_ value: SettingsApplication) {}
     var isShowing: Bool { false }
     func requestClose() { hide() }
