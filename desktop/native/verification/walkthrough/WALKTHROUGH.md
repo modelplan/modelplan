@@ -8,6 +8,8 @@ acceptance: real readers, real tools and device checks stay with the booked runs
 
 ## Run it
 
+A scheduled run (daily, main's head) needs nothing: it walks the commit it was triggered at. For any other commit, dispatch:
+
 ```sh
 gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit> [-f run_id=<desktop run>]
 ```

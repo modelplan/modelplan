@@ -83,7 +83,7 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Widget expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Widget. Later steps still turn Auto-Collapse on and off and use Find Quota Widget on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
       "actions": [
         {
           "op": "key",
@@ -273,8 +273,8 @@
     },
     {
       "id": "widget-size-S",
-      "title": "Quota Widget size S",
-      "expected": "Settings > Quota Widget size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
+      "title": "Quota Gauges size S",
+      "expected": "Settings > Quota Gauges size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
       "requires": [
         "drag-snap"
       ],
@@ -357,8 +357,8 @@
     },
     {
       "id": "widget-size-L",
-      "title": "Quota Widget size L",
-      "expected": "Settings > Quota Widget size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
+      "title": "Quota Gauges size L",
+      "expected": "Settings > Quota Gauges size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
       "requires": [
         "drag-snap"
       ],
@@ -416,8 +416,8 @@
     },
     {
       "id": "widget-size-M",
-      "title": "Quota Widget size back to M",
-      "expected": "Settings > Quota Widget size M restores the default widget.",
+      "title": "Quota Gauges size back to M",
+      "expected": "Settings > Quota Gauges size M restores the default widget.",
       "requires": [
         "drag-snap"
       ],
@@ -483,7 +483,7 @@
     {
       "id": "status-menu-right",
       "title": "Status menu, right click",
-      "expected": "Right click shows the status menu with Show Quota Widget, Open Cockpit, Help, Settings and Quit.",
+      "expected": "Right click shows the status menu with Show Quota Gauges, Open Cockpit, Help, Settings and Quit.",
       "actions": [
         {
           "op": "click",
@@ -546,7 +546,7 @@
     {
       "id": "widget-shown-again",
       "title": "Widget shown again",
-      "expected": "Show Quota Widget brings the widget back at its snapped place.",
+      "expected": "Show Quota Gauges brings the widget back at its snapped place.",
       "requires": [
         "status-menu-right"
       ],
@@ -781,7 +781,7 @@
     {
       "id": "widget-out-again",
       "title": "Widget out again after the collapse steps",
-      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Widget brings it out, so the card, cockpit and size steps still see the whole widget.",
+      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Gauges brings it out, so the card, cockpit and size steps still see the whole widget.",
       "actions": [
         {
           "op": "key",
@@ -1222,7 +1222,7 @@
     {
       "id": "porthole-enlarged",
       "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged launch field (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
+      "expected": "A click on the porthole opens the enlarged Model Map (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
       "requires": [
         "porthole-open"
@@ -1230,7 +1230,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Open the 3D launch field · Or click anywhere on the field"
+          "target": "label:Open the Model Map · Or click anywhere on the view"
         },
         {
           "op": "wait",
@@ -1873,14 +1873,14 @@
     {
       "id": "cockpit-detach",
       "title": "Cockpit detached",
-      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Put back and the menu bar icon is no longer pressed (D88, G3-54).",
+      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Attach to menu bar and the menu bar icon is no longer pressed (D88, G3-54).",
       "requires": [
         "cockpit-reopen"
       ],
       "actions": [
         {
           "op": "click",
-          "target": "label:Detach"
+          "target": "label:Float as window"
         },
         {
           "op": "wait",
@@ -1900,7 +1900,7 @@
       },
       "checks": [
         {
-          "exists": "label:Put back"
+          "exists": "label:Attach to menu bar"
         }
       ],
       "requirement": "G3-43"
@@ -1955,7 +1955,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Put back"
+          "target": "label:Attach to menu bar"
         },
         {
           "op": "wait",
@@ -1972,7 +1972,7 @@
       "shot": {},
       "checks": [
         {
-          "exists": "label:Detach"
+          "exists": "label:Float as window"
         }
       ]
     },
