@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -341,6 +342,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	unlockSnapshot()
+	if old, ok := previous["opencodego"]; ok && old.Admission != nil && old.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+		// PRIV-11: this pass may replace or drop the cached store reading (a new read, a failure, a
+		// withdrawn admission). Mark a reference an older build made for it under the shared key basis
+		// first, so Forget of the store scope still finds it. Nothing is read. Busy: nothing is
+		// replaced in this pass, and the next pass marks it.
+		if err := markOpenCodeStoreRefs(p.Cache, []string{old.SubscriptionRef}, now); err != nil {
+			return err
+		}
+	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
 		ZaiMembership: zaiMembership(p.Cache, old, state)}
 	if selected != nil {
@@ -393,6 +403,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		readerCtx := productionReaderContext(ctx, p, x.Provider)
+		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
+		// the request. keyCtx binds the same fence to every outgoing key request (the read transport asks
+		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
+		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
+		fence := state.Fence()
+		keyCtx := readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(fence) })
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var hasManual bool
@@ -400,7 +416,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 		} else {
-			key = os.Getenv(x.KeyEnv)
+			if x.Provider != "opencodego" {
+				// PRIV-05 (D529): OpenCode Go resolves its permitted source first and loads only that
+				// source's key; a store-only grant never loads the configured key variable.
+				key = os.Getenv(x.KeyEnv)
+			}
 			mk, pasted, manualErr := loadManualKeyChecked(p.Cache, x.Provider)
 			hasManual = pasted
 			if manualErr != nil {
@@ -418,7 +438,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else if hasManual {
 				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
 				// the only one used; it goes only to the compiled official host of its region.
-				e, key = fetchManualKey(ctx, nativeClient, x.Provider, mk, now), mk.Key
+				e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, mk, now), mk.Key
 			} else if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
@@ -429,11 +449,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 					// D529: with its own consent, the key OpenCode saved in its store, held in memory for this one
 					// pinned request; the scope is checked live before the read and before the dispatch. It is not
 					// kept: the reference below is a keyed hash, as for a detected key.
-					e, key = fetchOpenCodeGoFromStore(ctx, nativeClient, state.Fence(), x.Region, now)
+					e, key = fetchOpenCodeGoFromStore(keyCtx, nativeClient, fence, x.Region, now)
 					stampScope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 				case openCodeGoFromEnv:
 					// D230: the configured key variable (OPENCODE_API_KEY by default) under the key scope.
-					e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+					key = os.Getenv(x.KeyEnv)
+					e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 					stampScope = consent.ScopeOpenCodeGoAccountUsageAPIKey
 				default:
 					key = ""
@@ -442,7 +463,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else {
 				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
-				e = n.Fetch(ctx, nativeClient, x.Region, key, now)
+				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
@@ -462,7 +483,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// the last valid reading and its timestamp). The sign-in, provider-file and pasted-key routes keep their
 		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
 		if e.Status != "ok" && !loginRoute && !hasManual && !legacyConfigRoute(p, x.Provider) {
-			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key) {
+			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope) {
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
 			}
@@ -501,7 +522,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
-			e.SubscriptionRef = assignSubscription(p.Cache, nativeIdentityBasis(x), key, now) // a key is one subscription
+			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
 		}
 		if e.Error != "" {
 			e.Error = clean(e.Error, home)
@@ -795,6 +816,20 @@ func applyNative(r *Report, p Paths, now time.Time) {
 	}
 }
 
+// openCodeStoreIdentityBasis (PRIV-11): a reference made for the key read from OpenCode's own store (D529) is
+// owned by that scope alone, so Forget of opencodego.account_usage.opencode_store finds and erases it by its
+// basis, and a key read under the key scope keeps its own reference.
+const openCodeStoreIdentityBasis = "api-key:opencodego:opencode-store"
+
+// nativeKeyBasis is nativeIdentityBasis for a read sent under scope (the stamp the route chose; "" when the
+// route does not decide it).
+func nativeKeyBasis(x Selection, scope string) string {
+	if x.Provider == "opencodego" && scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+		return openCodeStoreIdentityBasis
+	}
+	return nativeIdentityBasis(x)
+}
+
 func nativeIdentityBasis(x Selection) string {
 	if x.Provider == "kimi" || x.Provider == "minimax" {
 		return "api-key:" + x.Provider + ":" + x.Region
@@ -836,7 +871,7 @@ func readingSurvivesFailure(code string) bool {
 	switch code {
 	case "", "not_signed_in", "file_missing", "unsupported_login", "schema_changed", "runtime_missing", "consent_required", "consent_denied", "consent_changed",
 		"privacy_blocked", "off", "policy_pending", "not_admitted", "key_missing", "no_plan", "team_unsupported",
-		"codex_custom_provider", "region_refused":
+		"codex_custom_provider", "region_refused", "unsupported_client", "option_rejected":
 		return false
 	}
 	return true
@@ -918,10 +953,7 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 	if _, pasted, err := loadManualKeyChecked(p.Cache, x.Provider); err != nil || pasted {
 		return err == nil
 	}
-	key := ""
-	if x.KeyEnv != "" {
-		key = os.Getenv(x.KeyEnv)
-	}
+	key := nativeDetectedKey(p, x)
 	if !readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, key) {
 		return false
 	}
@@ -929,6 +961,19 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 		return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
 	}
 	return true
+}
+
+// nativeDetectedKey is the configured key variable's value, read only where that variable is the source
+// this admission permits (PRIV-05a): OpenCode Go under a store-only grant (D529) never loads it, so a
+// retained store reading is judged by its reading generation, as when the variable is unset.
+func nativeDetectedKey(p Paths, x Selection) string {
+	if x.KeyEnv == "" {
+		return ""
+	}
+	if x.Provider == "opencodego" && openCodeGoSource(p, x.KeyEnv) != openCodeGoFromEnv {
+		return ""
+	}
+	return os.Getenv(x.KeyEnv)
 }
 
 // readingGenerationAccepted (macrevb-1356-3, -6): the kept reading's consent reading generation is the
@@ -948,13 +993,13 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // legacyReadingSurvives: the cached reading may stand in for this failed read. It must be one this
 // admission may show, and for a detected key the reference of the key sent now must be the reading's own
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
-func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key string) bool {
+func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, scope string) bool {
 	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
 	}
 	if key != "" {
-		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == old.SubscriptionRef
+		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeKeyBasis(x, scope), key) == old.SubscriptionRef
 	}
 	return true
 }

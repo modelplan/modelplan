@@ -56,6 +56,7 @@ func downgradeZCode(t *testing.T, cache string) {
 			k.InputTokens = &n
 		}
 	}
+	l.SchemaVersion = 1 // a build before the schema bump wrote it
 	for i := range l.Rows {
 		if l.Rows[i].Source == "zcode" {
 			l.Rows[i].Parser = parserZCodeV1
@@ -78,7 +79,7 @@ func downgradeZCode(t *testing.T, cache string) {
 	}
 	var long LongLedger
 	if lb, err := os.ReadFile(LongPath(cache)); err == nil && json.Unmarshal(lb, &long) == nil {
-		long.ZCodeSplit = 0
+		long.SchemaVersion, long.ZCodeSplit = 1, 0
 		for i := range long.Rows {
 			inflate(&long.Rows[i].TokenKinds)
 		}
