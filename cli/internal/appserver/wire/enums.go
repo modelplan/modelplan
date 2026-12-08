@@ -212,6 +212,7 @@ const (
 	ForecastOnTrack   ForecastPace = "on_track"
 	ForecastSurplus   ForecastPace = "surplus"
 	ForecastExhausted ForecastPace = "exhausted"
+	ForecastFull      ForecastPace = "full" // may run over: 100% is full, not spent (D507)
 )
 
 type ForecastBasis string

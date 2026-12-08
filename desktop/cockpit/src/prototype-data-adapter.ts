@@ -68,6 +68,19 @@ export function runOutMinutes(data:WireCockpitData|null|undefined,rowId:string,a
  const at=Date.parse(f.runsOutAt),reset=window.resetsAt?Date.parse(window.resetsAt):Infinity;
  return at>now&&at<reset?(at-now)/60000:null;
 }
+// D507 step 3 / Pulse b22fcc3: the engine calls a current window "full" when its limit may run over; at 100% it is not used up.
+export function windowIsFull(data:WireCockpitData|null|undefined,rowId:string,account:WireAccount,window:WireWindow,now:number):boolean {
+ // AUD-07: the window's own fact serves an unbound reading (Copilot), which has no subscription ref for a forecast to key on.
+ if(window.full===true)return currentWindow(account,window,now);
+ const ref=account.subscriptionRef,f=ref?data?.details?.forecasts?.find(x=>x.source===rowId&&x.subscriptionRef===ref&&x.windowId===window.id):undefined;
+ return f?.pace==='full'&&currentWindow(account,window,now);
+}
+// The window as both desktop window adapters (the deck's subscription list and the engine table) show it. `full` is the
+// engine's fact that the limit may run over (AUD-07): the Subscription page must not call a full window used up.
+export function deckWindow(data:WireCockpitData|null|undefined,rowId:string,account:WireAccount,w:WireWindow,now:number,locale:'en'|'zh-CN',kind:string){
+ const shown=displayWindow(account,w,now),reset=w.resetsAt&&Number.isFinite(Date.parse(w.resetsAt))?Date.parse(w.resetsAt):null;
+ return {kind,label:locale==='en'?w.label.en:w.label.zh,remaining:shown?w.remainingPercent:null,resetIn:shown&&reset!==null&&reset>=now?(reset-now)/60000:null,resetAt:shown?reset:null,durationMinutes:typeof w.durationSeconds==='number'&&w.durationSeconds>0?w.durationSeconds/60:null,...runOutFields(runOutMinutes(data,rowId,account,w,now)),full:windowIsFull(data,rowId,account,w,now),elapsed:null};
+}
 /** The prototype's fields: a negative trend marks the window whose run-out the account's forecast names. */
 export const runOutFields=(minutes:number|null)=>({trend:minutes===null?null:-1,runOutMin:minutes});
 export const forecastOf=(windows:readonly {trend:number|null;runOutMin:number|null}[])=>{const w=windows.find(x=>x.trend!==null&&x.trend<0);return w?{runOutMin:w.runOutMin}:null;};

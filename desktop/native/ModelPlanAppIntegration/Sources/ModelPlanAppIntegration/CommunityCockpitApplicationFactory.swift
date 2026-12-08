@@ -99,6 +99,7 @@ import ModelPlanResources
                 if let verificationNotice {
                     return SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{ true },activate:{},requestNotice:verificationNotice,
                                                      noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultNoticeGrace,
+                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultSlowDeadline,
                                                      now:CommunityCockpitApplicationFactory.verificationConsoleNow ?? { CockpitMonotonicClock.nowMs() },
                                                      schedule:CommunityCockpitApplicationFactory.verificationConsoleSchedule ?? { CockpitScheduling.task($0, $1) })
                 }
@@ -117,6 +118,8 @@ import ModelPlanResources
                 events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
                 now: { composition.currentDate() })
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
+            // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
+            application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
@@ -141,6 +144,8 @@ import ModelPlanResources
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
+        owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -237,6 +242,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
+    /// D532 option B: the gear's update lamp opens Settings on About, where the update card lives.
+    var settingsUpdate: (() -> Void)?
+    /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
+    var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -350,15 +359,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .system:theme=NSApplication.shared.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .night:.day
         }
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
-            redBelow:snapshot.preferences.redBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted())
+            redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:snapshot.preferences.skin == .grey ? .grey:.graphite)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
-            reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted())
+            reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:e.skin == .grey ? .grey:.graphite)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -477,8 +486,17 @@ struct CockpitUnavailableNotice {
     /// G3-95: only a bundle that cannot be admitted or read is a reinstall problem. Every other cause is a state
     /// that can pass (engine, page, query), so the copy asks for a retry and the settings check instead.
     let bundleProblem: Bool
+    /// b8-owner-63: the engine did not answer within the long deadline (a busy Mac, an engine still starting or
+    /// restarting). The copy names that cause and never sends the user to tool authorization.
+    let slow: Bool
     let actions: [CockpitRecoveryAction] = [.settings, .dockReadings, .cancel]
-    init(history: Bool, bundleProblem: Bool = false) { self.history = history; self.bundleProblem = bundleProblem }
+    init(history: Bool, bundleProblem: Bool = false, slow: Bool = false) { self.history = history; self.bundleProblem = bundleProblem; self.slow = slow && !bundleProblem }
+    /// b8-owner-63: causes that mean the engine is slow, starting or restarting, not that the cockpit failed: an open that
+    /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
+    /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
+    static func isSlow(path: String) -> Bool {
+        ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
+    }
     private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
     /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).
     static func isBundleProblem(path: String) -> Bool {
@@ -508,6 +526,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// G3-66: how long a failed open may still recover before the notice appears.
     static let defaultNoticeGrace: Duration = .seconds(4)
     private let noticeGrace: Duration
+    /// b8-owner-63: how long a slow engine (see `CockpitUnavailableNotice.isSlow`) may take before the notice. Under a
+    /// busy Mac the engine's first context or the first read can take tens of seconds; the page stays open meanwhile.
+    static let defaultSlowDeadline: Duration = .seconds(60)
+    private let slowDeadline: Duration
     /// Counts successful page opens; a notice is dropped when one happened after the failure it was raised for.
     private var openCount = 0
     /// True when the latest thing that happened was a page open, false when it was a failure. A grace period only ends
@@ -546,9 +568,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
          activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
+         slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },
          schedule: @escaping CockpitArm = { CockpitScheduling.task($0, $1) }) {
-        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace
+        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=max(slowDeadline,noticeGrace)
         self.isForeground=isForeground;self.activate=activate;self.requestNotice=requestNotice
         self.now=now;self.schedule=schedule
         owner.coordinator?.onUnavailable = { [weak self] reason in self?.unavailable(path:reason.path) }
@@ -631,11 +654,13 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
+        case .openSettingsUpdate:owner.settingsUpdate?()
         case .openHistory:unavailable(path:"intent.openHistory",history:true)
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
@@ -799,10 +824,15 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             // macrevc-887-2: a failure that follows a pending open (open.noDelivery, then the bundle error when the first
             // context delivers it) is the more meaningful cause. It is named in the log and in the notice, without
             // restarting the grace period. A bundle problem is never replaced by a milder cause.
-            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath) {
+            // b8-owner-63: a slow cause (an engine still starting, a read that timed out) never replaces a real one; a real
+            // failure that follows a slow one replaces it and gets the short grace, not what is left of the long deadline.
+            let milder = CockpitUnavailableNotice.isSlow(path: path) && !CockpitUnavailableNotice.isSlow(path: noticePath)
+            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath), !milder {
                 CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(isForeground()) pageOpened=\(pageOpened) "
                     + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count) during-grace=true")
+                let escalates = CockpitUnavailableNotice.isSlow(path: noticePath) && !CockpitUnavailableNotice.isSlow(path: path)
                 noticePath = path
+                if escalates { armNotice(grace: noticeGrace, initiatedInForeground: isForeground()) }
             }
             // G3-95: a pending open that started this grace period spent no retry; a retryable failure that follows it
             // (a context the bridge could not use, a page that could not be made) gets the one quiet retry.
@@ -818,8 +848,14 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         if !history, !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path } // a bundle cause is never replaced by a milder one; the cause that starts the grace period; a later non-page cause replaces it above
         if history { presentNotice(history:true,initiatedInForeground:initiatedInForeground); return }
         scheduleOpenRetry(path:path)
+        // b8-owner-63: a slow engine gets the long deadline; the page stays open, says it is busy, and the read is retried.
+        armNotice(grace: CockpitUnavailableNotice.isSlow(path: path) ? slowDeadline : noticeGrace, initiatedInForeground: initiatedInForeground)
+    }
+    /// The notice grace timer of the current failure episode; a later arm replaces it.
+    private func armNotice(grace: Duration, initiatedInForeground: Bool) {
+        noticeTimer?.cancel()
         let epoch=openCount
-        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(noticeGrace)) { [weak self] in
+        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(grace)) { [weak self] in
             guard let self else { return }
             self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil
             guard !(self.openCount != epoch && self.lastEventWasOpen) else { return } // a page opened and nothing failed after it: recovered
@@ -843,19 +879,24 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     }
     private func presentNotice(history:Bool,initiatedInForeground:Bool) {
         let bundleProblem=CockpitUnavailableNotice.isBundleProblem(path:noticePath)
-        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen)")
-        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem)
+        let slow = !history && CockpitUnavailableNotice.isSlow(path:noticePath)
+        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen) slow=\(slow)")
+        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem,slow:slow)
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
         if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
         Task { @MainActor [weak self] in
             guard let self,initiatedInForeground else { return }
             let english=await owner.settingsStore.snapshot().preferences.language == .english
             let alert=NSAlert();alert.messageText=english ? "Cockpit unavailable" : "驾驶舱暂不可用"
+            // b8-owner-63: the copy names the cause it has. Nothing here is a tool-authorization failure, so none sends the
+            // user to check tool access.
             alert.informativeText=history
                 ? (english ? "History is unavailable in this candidate. Open Settings to check connected tools." : "当前候选版尚无历史窗口，请打开设置查看已连接工具。")
                 : notice.bundleProblem
-                ? (english ? "Check tool access in Settings, or reinstall this candidate if bundled content is missing." : "请在设置中检查工具授权；若缺少随附内容，请重新安装候选版。")
-                : (english ? "The cockpit could not open just now. Try again in a moment, or check tool access in Settings." : "驾驶舱刚才没能打开。请稍后再试，或在设置中检查工具授权。")
+                ? (english ? "Bundled cockpit content is missing or damaged. Reinstall this candidate." : "驾驶舱随附内容缺失或损坏，请重新安装候选版。")
+                : notice.slow
+                ? (english ? "The reading service has not answered for a minute; your Mac may be busy. The cockpit keeps trying on its own." : "读取服务一分钟没有回应，电脑可能较忙。驾驶舱会继续自动重试。")
+                : (english ? "The cockpit could not open just now. Try again in a moment." : "驾驶舱刚才没能打开，请稍后再试。")
             for action in notice.actions {
                 switch action {
                 case .settings:alert.addButton(withTitle:english ? "Open Settings" : "打开设置")

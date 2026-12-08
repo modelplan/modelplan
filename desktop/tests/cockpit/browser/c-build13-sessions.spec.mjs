@@ -43,7 +43,7 @@ test('B13 two subscriptions of the same tool leave an unbound session neutral',a
  row.accounts.push({...structuredClone(row.accounts[0]),subscriptionRef:'fedcba9876543210',accountLocator:'fedcba9876543210'});
  data.subscriptions.push({subscriptionRef:'fedcba9876543210',accounts:[{tool:'codex',account:structuredClone(row.accounts[1])}]});
  await open(page,data);
- expect(await page.locator('.ck-tape .t-observed .chip').evaluate(e=>getComputedStyle(e).getPropertyValue('--v').trim())).toBe('#c6ccd4');
+ expect(await page.locator('.ck-tape .t-observed .chip').evaluate(e=>getComputedStyle(e).getPropertyValue('--v').trim())).toBe('#c6ced7');
  const list=await channels(page);expect(list[0].name).toBe('Sol 6.1');expect(list[0].strip).toEqual(['#6aa8ff','#6aa8ff']);
 });
 

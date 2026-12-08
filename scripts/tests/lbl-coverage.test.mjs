@@ -154,14 +154,14 @@ test("LBL-2.2-12 quota is what is left (额度 · 剩余 / Quota · left)", todo
 });
 
 test("LBL-2.2-13 user-visible surface and part names (glossary)", todo("LBL-2.2-13"), () => {
-  const glossary = [["额度挂件", "Quota Widget"], ["驾驶舱", "Cockpit"], ["悬窗", "Window"], ["公共屏", "Main screen"],
-    ["推杆", "Fader"], ["注意灯", "Alert lamp"], ["点火钮", "Ignition"], ["细条", "Sliver"]];
+  const glossary = [["额度挂件", "Quota Widget"], ["驾驶舱", "Cockpit"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
+    ["推杆", "Fader"], ["告警灯", "Alert lamp"], ["点火钮", "Ignition"], ["细条", "Sliver"]];
   const missing = glossary.filter(([z]) => !zh.some((s) => s.includes(z)));
   assert.deepEqual(missing, []);
 });
 
 test("LBL-2.2-14 public reset wording, full and narrow", todo("LBL-2.2-14"), () => {
-  assert.ok(zh.some((s) => s.includes("预告")), "announced-reset wording (预告) missing");
+  assert.ok(zh.some((s) => s.includes("已公告")), "announced-reset wording (已公告, D519) missing");
   assert.ok(zh.some((s) => s.includes("已重置")), "confirmed-reset wording (已重置) missing");
 });
 
@@ -196,7 +196,7 @@ test("LBL-2.2-16 ALERT stays English on the lamp face in both languages", todo("
 
 test("LBL-2.2-17 speed and today figures name their basis in help", todo("LBL-2.2-17"), () => {
   assert.ok(zh.some((s) => s.includes("近 60 秒")), "last-60s basis caption missing");
-  assert.ok(zh.some((s) => s.includes("今日平均")), "today-average basis caption missing");
+  assert.ok(zh.some((s) => s.includes("今天平均")), "today-average basis caption missing");
   assert.ok(zh.some((s) => s.includes("平均")), "session-average basis caption missing");
 });
 

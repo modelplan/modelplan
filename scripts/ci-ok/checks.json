@@ -1,0 +1,38 @@
+{
+  "_doc": "WP3 (owner D551-D554, 2026-12-03): which workflow results each fail-closed check judges. ci-ok.yml runs two jobs, linux-ok and mac-ok, on every pull_request and merge_group event (no paths: filter, so both always report). Each judges the workflow runs and commit statuses of its class at the same SHA (and, in the merge queue, at every earlier entry of the group, because the ruleset merges a group on its head's checks). A workflow run not listed here is judged by linux-ok (fail closed); `ignore` lists the only runs neither check judges. scripts/tests/ci-ok.test.mjs checks this table against .github/workflows and QUEUE_WORKFLOWS.",
+  "workflows": {
+    ".github/workflows/ci.yml": "linux",
+    ".github/workflows/repo-checks.yml": "linux",
+    ".github/workflows/u11-cockpit.yml": "linux",
+    ".github/workflows/official-visuals.yml": "linux",
+    ".github/workflows/u11a-aggregate.yml": "linux",
+    ".github/workflows/u14-harness.yml": "linux",
+    ".github/workflows/transport-fuzz.yml": "linux",
+    ".github/workflows/review-label.yml": "linux",
+    ".github/workflows/desktop.yml": "mac",
+    ".github/workflows/dock-host-port.yml": "mac",
+    ".github/workflows/e2e-journey.yml": "mac",
+    ".github/workflows/mac-compile-runner-smoke.yml": "mac",
+    ".github/workflows/mac-compile-trigger.yml": "mac",
+    ".github/workflows/macos-distribution.yml": "mac",
+    ".github/workflows/official-dock.yml": "mac",
+    ".github/workflows/u10-candidate.yml": "mac",
+    ".github/workflows/u11-native.yml": "mac",
+    ".github/workflows/u14-engine-drive.yml": "mac",
+    ".github/workflows/u14-macos.yml": "mac",
+    ".github/workflows/u4-swift-wire.yml": "mac",
+    ".github/workflows/u4b-engine-client.yml": "mac",
+    ".github/workflows/u6-engine-store-core.yml": "mac",
+    ".github/workflows/u7-credential-agent.yml": "mac",
+    ".github/workflows/u7-helper-producer.yml": "mac",
+    ".github/workflows/verification-pointer-helper.yml": "mac"
+  },
+  "ignore": {
+    ".github/workflows/ci-ok.yml": "these two checks themselves",
+    ".github/workflows/merge-gates-probe.yml": "the old gate's event relay (rules.mjs SELF_WORKFLOWS); it tests nothing",
+    ".github/workflows/merge-gates.yml": "the old gate itself (rules.mjs SELF_WORKFLOWS)"
+  },
+  "statuses": {
+    "mac-compile": "mac"
+  }
+}

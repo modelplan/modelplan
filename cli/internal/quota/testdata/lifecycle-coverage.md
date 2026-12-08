@@ -13,7 +13,7 @@ Each case runs: first read, files rewritten unchanged, engine restart, read, tra
 | zai | API key (Z_AI_API_KEY) | timeout, http_5xx | covered |
 | zai | ZCode sign-in, no provider file | timeout, http_5xx | covered |
 | zai | ZCode sign-in, keyless provider file (G3-158) | timeout, http_5xx | known failure: lifecycle until #1348 (b8-owner-6) |
-| zai | ZCode provider file with a Coding Plan key | timeout, http_5xx | known failure: lifecycle until a follow-up re-reading ZCode's key route when its provider file changes (G3-21 keeps the old reading hidden; D506 backstop names it) |
+| zai | ZCode provider file with a Coding Plan key | timeout, http_5xx | known failure: lifecycle until never on its own: G3-21 keeps the numbers hidden from a provider-file rewrite until the read due at once settles the key; the ring and its reason stay (b8-owner-61, b8_owner_61_zcode_vanish_test.go) |
 | minimax | API key | timeout, http_5xx | covered |
 | opencodego | API key | timeout, http_5xx | covered |
 | antigravity | language server flags, GetUserStatus | http_5xx, network | covered |

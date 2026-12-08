@@ -77,6 +77,7 @@
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
           "D504PlentyHintTests",
+          "D516DockNoticeTokenTests",
           "D535BoundaryDotTests",
           "D544APIAccountTests",
           "D65ZeroQuotaTests",
@@ -183,6 +184,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
@@ -245,6 +247,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CrashLaunchHookJourneyTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
           "D377StatusAutoDisplayTests",

@@ -8,12 +8,25 @@ const expected = JSON.parse(await readFile(new URL('../../cli/internal/quota/tes
 
 test('prefers the CLI, falls back to the Skill reader, and keeps only the Codex account', async () => {
   const calls = [];
-  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push(cmd); if (cmd === 'modelplan') throw Error('ENOENT'); return JSON.stringify(expected); } });
+  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push(cmd); if (cmd === 'modelplan') throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); return JSON.stringify(expected); } });
   assert.deepEqual(calls, ['modelplan', 'python3']);
   assert.equal(q.status, 'ok');
   assert.equal(q.reader, 'python');
   assert.equal(q.account.source, 'codex');
   assert.equal(q.account.headroom, 'conserve');
+});
+
+// PRIV-04: an installed CLI is the consent authority; when it fails, times out or answers badly the
+// fallback reader (which cannot apply reader refusals) never runs.
+test('a failing CLI never falls back to the Python reader', async () => {
+  for (const fail of [Object.assign(Error('timeout'), { killed: true, signal: 'SIGTERM' }), Object.assign(Error('exit 1'), { code: 1 }), null]) {
+    const calls = [];
+    const q = await readQuota({ cli: 'modelplan', exec: async (cmd) => { calls.push(cmd); if (cmd !== 'modelplan') return JSON.stringify(expected); if (fail) throw fail; return '{"schemaVersion":2}'; } });
+    assert.deepEqual(calls, ['modelplan']);
+    assert.equal(q.status, 'unavailable');
+    assert.equal(q.reader, null);
+    assert.equal(q.account, null);
+  }
 });
 
 test('no reader means unavailable, never an invented quota', async () => {

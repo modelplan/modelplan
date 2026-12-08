@@ -27,7 +27,7 @@ public struct DockQuotaWindowInput: Sendable {
     public var isGeneral = true
     public var validity: DockWindowValidity = .inheritAggregate
     /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
-    /// decision 2 (D474, C9): the ring is amber only when this falls before the window's reset.
+    /// D539: a run-out before the reset is a warning even above the fixed threshold.
     public var runOutAt: Date?
     /// D544: false for an API account's balance ring, whose card shows the balance row instead of a quota row.
     public var showsCardRow = true
@@ -62,6 +62,8 @@ public struct DockInstrumentInput: Sendable {
     /// D544: an API account's money ("¥36.00"), shown as the readout when no window gives a percentage (the
     /// "balance only" basis, or no denominator yet). Nil for every subscription, whose readout stays "--".
     public var balanceReadout: String?
+    /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
+    public var fullWindowIDs: Set<String> = []
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
@@ -165,11 +167,9 @@ public enum DockInstrumentProjection {
     }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
-    /// D539: the default yellow line of the balance ring, in percent remaining (the red line is `redBelow`).
-    public static let defaultYellowBelow: Double = 50
-    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = 25, yellowBelow: Double = defaultYellowBelow) throws -> DockInstrumentReading {
+    public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow)) throws -> DockInstrumentReading {
         guard !input.id.isEmpty, input.windows.allSatisfy({!$0.id.isEmpty}), Set(input.windows.map(\.id)).count==input.windows.count else {throw DockLogicError.invalidCatalogue}
-        guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, (0...100).contains(redBelow) else {throw DockLogicError.invalidTime}
+        guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, yellowBelow.isFinite, (0...100).contains(redBelow), (0...100).contains(yellowBelow) else {throw DockLogicError.invalidTime}
         if let ring = input.pluginRing { return try DockPluginRingProjection.reading(input, ring: ring) }
         func value(_ w: DockQuotaWindowInput) -> Double? { admittedRemaining(w, in: input, now: now) }
         /// DOCK-3.2-50: a retained reading an hour old keeps its number but loses its colour.
@@ -177,17 +177,25 @@ public enum DockInstrumentProjection {
             guard let w, value(w) != nil, case .retained(let observed, _) = w.validity else { return false }
             return DockStaleRule.isDimmed(observedAt: observed, now: now)
         }
-        /// Master spec decision 2 (D474, C9): red at or under the red line (used up included); amber only when the estimate
-        /// runs out before the reset ("will be lost before you can use it"), never for "under 50 %"; otherwise normal.
-        /// A reserve item expiring soon never colours the ring (§4.1 reserve-line scope).
-        func status(_ r: Double?, _ w: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
-            guard let r, !dimmed(w) else{return .unknown}
-            if r <= redBelow { return .critical }
-            // D539 (macrev2-1464-1): a balance ring has no forecast to turn it amber, so it follows the percentage lines.
-            if w?.id == apiBalanceWindowID, r <= yellowBelow { return .warning }
-            if let w, let out = w.runOutAt, out.timeIntervalSinceReferenceDate.isFinite, out > now,
-               w.resetsAt.map({ out < $0 }) ?? true { return .warning }
-            return .normal
+        /// D507: a window that may run over is full at 100%, never red or amber.
+        func isFull(_ r: Double?, _ w: DockQuotaWindowInput?) -> Bool { (r ?? 1) <= 0 && w.map { input.fullWindowIDs.contains($0.id) } == true }
+        // D539 (one rule, QuotaColour.classify): the API balance ring has no forecast, so it turns amber at the shared yellow line like any window. Retained readings keep their number but carry no status colour.
+        func status(_ remaining: Double?, _ window: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
+            if isFull(remaining, window) { return .normal }
+            let fresh = window.map { w in
+                if case .retained = w.validity { return false }
+                return input.dataState == .fresh
+            } ?? false
+            let forecast = window.flatMap(\.runOutAt).map { out in
+                out.timeIntervalSinceReferenceDate.isFinite && out > now
+                    && (window?.resetsAt.map { out < $0 } ?? true)
+            } ?? false
+            switch QuotaColour.classify(remaining: remaining, fresh: fresh, forecast: forecast, red: redBelow, yellow: yellowBelow) {
+            case .none: return .unknown
+            case .normal: return .normal
+            case .warning: return .warning
+            case .critical: return .critical
+            }
         }
         let general=input.windows.filter(\.isGeneral)
         // Match the study's ringWindows ordering by typed window length. Restricted
@@ -216,7 +224,7 @@ public enum DockInstrumentProjection {
             (signal.observedOutput || (signal.observedInFlight && signal.expiresAt != nil)) &&
             (signal.expiresAt.map { now < $0 } ?? true)
         } == true && input.dataState == .fresh
-        func arc(_ w:DockQuotaWindowInput?) -> DockQuotaArc? {w.map{let r=value($0);return DockQuotaArc(windowID:$0.id,fraction:r.map{(input.showUsedPercent ? 100-$0:$0)/100},status:status(r,$0),remainingFraction:(r.map{$0/100}))}}
+        func arc(_ w:DockQuotaWindowInput?) -> DockQuotaArc? {w.map{let r=value($0),full=isFull(r,$0);return DockQuotaArc(windowID:$0.id,fraction:full ? 1 : r.map{(input.showUsedPercent ? 100-$0:$0)/100},status:status(r,$0),remainingFraction:full ? 1 : (r.map{$0/100}))}}
         return DockInstrumentReading(subscriptionID:input.id,name:input.name,alias:input.alias,vendorResourceKey:input.vendorResourceKey,duplicateAccountTag:input.duplicateAccountTag,
             outer:arc(outer),inner:arc(inner),selectedWindowID:selected?.id,selectedWindowLabel:selected?.label,
             selectedResetAt:selected.flatMap { value($0) == nil ? nil : $0.resetsAt },

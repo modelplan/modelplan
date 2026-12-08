@@ -23,6 +23,8 @@ public struct DockCardRow:Equatable,Sendable {
     public var secondLineTone:DockQuotaStatus = .unknown
     /// D504: the second line is the "resets soon, plenty left" hint, drawn in the cockpit teal (never red, amber or blue).
     public var secondLinePlenty:Bool=false
+    /// A time-bound event displayed with the notice ink in the Next block.
+    public var showsNoticeInk = false
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
@@ -39,7 +41,7 @@ public enum DockPlentyHint {
 }
 /// The second line of a quota row, before its colour is known (the projection colours it from the window's status).
 public struct DockCardSecondLine:Equatable,Sendable {
-    public enum Kind:Equatable,Sendable {case estimate,usedUp,plenty}
+    public enum Kind:Equatable,Sendable {case estimate,usedUp,plenty,full}
     public let kind:Kind,text:String
     public init(kind:Kind,text:String){self.kind=kind;self.text=text}
 }
@@ -72,8 +74,8 @@ public struct DockCardContent:Equatable,Sendable {
 
 public enum DockCardProjection {
     /// Reuse the canonical Dock quota truth/readout rules. Other facts/copy come from the validated owner.
-    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=25,at now:Date)throws->DockCardContent{
-        _=try DockInstrumentProjection.evaluate(input,now:now,redBelow:redBelow)
+    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),at now:Date)throws->DockCardContent{
+        _=try DockInstrumentProjection.evaluate(input,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
         if let ring=input.pluginRing{
             // A plugin card: its own rows, then its footer line; never quota windows.
             let footer=ring.cardFooter.isEmpty ? [] : [DockCardRow(id:"plugin.footer",kind:.footnote,label:"",value:ring.cardFooter)]
@@ -84,7 +86,7 @@ public enum DockCardProjection {
         for window in input.windows where window.showsCardRow{
             var scoped=input,cardWindow=window;cardWindow.isGeneral=true
             scoped.windows=[cardWindow];scoped.selectedWindowID=window.id
-            let reading=try DockInstrumentProjection.evaluate(scoped,now:now,redBelow:redBelow)
+            let reading=try DockInstrumentProjection.evaluate(scoped,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
             var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,label:window.label,value:reading.readout,detail:windowDetails[window.id] ?? "",remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(reading.outer?.fraction),tone:reading.status,emphasised:window.id == selectedWindowID)
             // Decision 1 / 2 (D474), D514: the run-out estimate is always the one run-out red (`RunOutWording.tone`); used up is red; "lasts" has no line (D522).
             if let second=windowSecondLines[window.id], reading.remainingPercent != nil {
@@ -93,6 +95,7 @@ public enum DockCardProjection {
                 case .estimate: row.secondLineTone = RunOutWording.tone
                 case .usedUp: row.secondLineTone = .critical
                 case .plenty: row.secondLineTone = .unknown; row.secondLinePlenty = true
+                case .full: row.secondLineTone = .unknown
                 }
             }
             rows.append(row)

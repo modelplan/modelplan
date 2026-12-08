@@ -348,7 +348,7 @@ var lcCases = []lcCase{
 	{tool: "zai", shape: "API key (Z_AI_API_KEY)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("zai")},
 	{tool: "zai", shape: "ZCode sign-in, no provider file", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(true, "")},
 	{tool: "zai", shape: "ZCode sign-in, keyless provider file (G3-158)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(true, zcodeStaleProviderFiles["no_selection"]), knownFail: "#1348 (b8-owner-6)"},
-	{tool: "zai", shape: "ZCode provider file with a Coding Plan key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(false, zcodeTemplateProvider), knownFail: "a follow-up re-reading ZCode's key route when its provider file changes (G3-21 keeps the old reading hidden; D506 backstop names it)"},
+	{tool: "zai", shape: "ZCode provider file with a Coding Plan key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(false, zcodeTemplateProvider), knownFail: "never on its own: G3-21 keeps the numbers hidden from a provider-file rewrite until the read due at once settles the key; the ring and its reason stay (b8-owner-61, b8_owner_61_zcode_vanish_test.go)"},
 	{tool: "minimax", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("minimax")},
 	{tool: "opencodego", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("opencodego")},
 	{tool: "antigravity", shape: "language server flags, GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityFlags("")},
