@@ -43,8 +43,8 @@ public struct DiagnosticsBundleInputs: Sendable {
 public enum DiagnosticsBundle {
     public static let title = SettingsText("Export diagnostics", "导出诊断包")
     public static let disclosure = SettingsText(
-        "The diagnostics file contains:\n• ModelPlan app and engine logs\n• ModelPlan crash reports from the last 14 days\n• Reader status reported by the engine (states and error codes only)\n• Session activity counts per tool (whether its log is watched, how many recent logs, how many turns in flight)\n• App, engine and macOS versions\n\nIt never contains API keys, tokens, sign-in cookies, prompts or replies, or account emails and ids. Text in a log that looks like a key or token is replaced before saving.\n\nNothing is uploaded: you choose where to save the file and whom to send it to.",
-        "诊断包包含：\n• ModelPlan 应用日志与引擎日志\n• 最近 14 天的 ModelPlan 崩溃报告\n• 引擎报告的读取状态（只有状态和错误代码）\n• 各工具的会话活动计数（是否在监听日志、近期日志数、进行中的回合数）\n• 应用、引擎与 macOS 版本\n\n其中不会包含 API 密钥、token、登录凭据、提示词或回复、账户邮箱或账户标识。日志里看起来像密钥或 token 的文字会在保存前被替换。\n\n不会上传：由你选择保存位置，也由你决定发给谁。")
+        "The diagnostics file contains:\n• ModelPlan app and engine logs\n• ModelPlan crash reports from the last 14 days\n• Reader status reported by the engine (states and error codes only)\n• App, engine and macOS versions\n\nIt never contains API keys, tokens, sign-in cookies, prompts or replies, or account emails and ids. Text in a log that looks like a key or token is replaced before saving.\n\nNothing is uploaded: you choose where to save the file and whom to send it to.",
+        "诊断包包含：\n• ModelPlan 应用日志与引擎日志\n• 最近 14 天的 ModelPlan 崩溃报告\n• 引擎报告的读取状态（只有状态和错误代码）\n• 应用、引擎与 macOS 版本\n\n其中不会包含 API 密钥、token、登录凭据、提示词或回复、账户邮箱或账户标识。日志里看起来像密钥或 token 的文字会在保存前被替换。\n\n不会上传：由你选择保存位置，也由你决定发给谁。")
     public static let chooseLocation = SettingsText("Choose Location…", "选择保存位置…")
     public static let cancel = SettingsText("Cancel", "取消")
     public static let failed = SettingsText("Could not export diagnostics. Nothing was saved.", "无法导出诊断包，未保存任何文件。")
@@ -173,7 +173,7 @@ public enum DiagnosticsBundle {
                            (both with rotated copies)
         \(crashFolder)/     ModelPlan .ips crash reports from the last 14 days, reduced to identity and versions, exception
                            type and codes, threads with stack frames, and binary images; application text and paths are dropped
-        \(doctorName)  `modelplan doctor readers --json`: reader states, activity counts and fixed error codes only
+        \(doctorName)  `modelplan doctor readers --json`: reader states and fixed error codes only
 
         Never included: API keys, tokens, cookies, prompt or reply text, account emails or ids.
         Every file was passed through a redaction step that replaces anything shaped like a key, token,

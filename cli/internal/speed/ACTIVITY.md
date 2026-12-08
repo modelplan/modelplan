@@ -43,11 +43,6 @@ conflicting session bindings remain unbound. The ZCode DB observer records no
 subscription reference, so ZCode binds through its one configured key instead. No
 provider-wide animation is substituted.
 
-The app-server's observer also records, per
-tool, whether its log is watched, how many recent logs it found and how many turns in flight were bound
-or unbound (fixed words and counts only, `observed/activity-diagnostics.json`, written on change);
-`modelplan doctor readers` prints that view without opening any log.
-
 Rows carry optional per-account activity with session/account references,
 binding verification, phase, original record time and expiry. Publication uses
 the existing consent epoch/generation fence. Recording-off, missing permission,

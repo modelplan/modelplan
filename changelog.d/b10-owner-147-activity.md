@@ -1,1 +1,1 @@
-A Claude Code local slash command (`/model`, `/compact`) no longer reads as a working turn for 90 seconds, and Codex tool-search calls count as tool work. `modelplan doctor readers` (and the diagnostics export) now shows what the app's activity observer last saw per tool: whether the log is watched, recent logs, and turns in flight bound or unbound to an account.
+A Claude Code local slash command (`/model`, `/compact`) no longer reads as a working turn for 90 seconds, and Codex tool-search calls count as tool work.
