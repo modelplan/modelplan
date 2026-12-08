@@ -1,8 +1,47 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class ProviderDiagnosticSummaryTests: XCTestCase {
+    private func rows() throws -> [String: RowsRow] {
+        let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures", isDirectory: true).standardizedFileURL
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        func row(_ id: String, state: String, code: String, accounts: [[String: Any]]) -> [String: Any] {
+            var value = template
+            value["id"] = id; value["vendorKey"] = id; value["name"] = ["en": id, "zh": id]
+            value["state"] = state; value["consent"] = "implicit"; value["surfaces"] = ["menu", "settings"]
+            value["accounts"] = accounts
+            value["reason"] = ["code": code, "text": ["en": "engine text", "zh": "engine text"]]
+            value["expiresAt"] = "2099-01-01T00:00:00Z"; value.removeValue(forKey: "stateAfterExpiry"); value.removeValue(forKey: "nextStep")
+            return value
+        }
+        let account = try XCTUnwrap(((template["accounts"] as? [[String: Any]]) ?? []).first)
+        projection["rows"] = [row("kiro", state: "failed", code: "read_failed", accounts: []),
+                              row("codex", state: "fresh", code: "ok", accounts: [account]),
+                              row("codex-failed", state: "failed", code: "read_failed", accounts: [])]
+        json["projection"] = projection
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        return Dictionary(uniqueKeysWithValues: snapshot.projection.rows.map { ($0.id, $0) })
+    }
+
+    /// D636: a tool that never produced a good reading is not "read before"; one that did is.
+    func testReadHistoryRemembersOnlyToolsThatProducedAReading() throws {
+        let all = try rows()
+        var history = ProviderReadHistory()
+        history.observe([try XCTUnwrap(all["kiro"])])
+        XCTAssertFalse(history.hasRead("kiro"), "A failing tool with no reading stays Settings-only")
+        history.observe([try XCTUnwrap(all["codex"])])
+        XCTAssertTrue(history.hasRead("codex"))
+        history.observe([try XCTUnwrap(all["kiro"])])
+        XCTAssertFalse(history.hasRead("kiro"))
+        history.reset()
+        XCTAssertFalse(history.hasRead("codex"), "Forget clears the history")
+    }
+
     func testOnlyProblemsAppearAndEachProviderHasOneLine() {
         let facts: [ProviderDiagnosticFact] = [
             .init(providerID: "a", name: "Codex", condition: .normal),
