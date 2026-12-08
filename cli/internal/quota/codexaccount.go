@@ -131,7 +131,24 @@ const (
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
 // that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
 // runtime scope it extends; a revoke of either withdraws it. Others need the runtime scope.
-func codexCaptureAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
+// PRIV-10: provenance alone is not enough for a saved-sign-in capture. The saved-sign-in scope must
+// also be admitted now, in the current mode: MODELPLAN_READERS=passive (or any mode that refuses a
+// credential scope) changes no persisted grant, so the watermarks above would still pass. A snapshot
+// that came through the saved sign-in (its stamp or its route) is withheld until it is admitted again.
+func codexCaptureAllowed(admission consent.Admission, snap *accountSnap) bool {
+	if snap == nil {
+		return true
+	}
+	stamp := snap.Admission
+	if snap.Route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+		if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
+			return false
+		}
+	}
+	return codexStampAllowed(admission.State(), stamp)
+}
+
+func codexStampAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
 	if stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
 		runtime := *stamp
 		runtime.Scope = consent.ScopeCodexRuntimeUsage
@@ -476,7 +493,7 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 		return false
 	}
 	s := loadAccount(cache)
-	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !codexCaptureAllowed(admission.State(), s.Admission) {
+	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !codexCaptureAllowed(admission, s) {
 		return false
 	}
 	for _, window := range s.Windows {
@@ -1234,7 +1251,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		return
 	}
 	s := loadAccount(cache)
-	if s != nil && !codexCaptureAllowed(admission.State(), s.Admission) {
+	if s != nil && !codexCaptureAllowed(admission, s) {
 		return
 	}
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
@@ -1245,7 +1262,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	var failed *accountSnap
 	if s != nil && s.Status != "ok" && s.Good != nil && !s.ObservedAt.After(now.Add(5*time.Minute)) &&
 		!s.Good.ObservedAt.After(now) && now.Sub(s.Good.ObservedAt) <= accountKeep &&
-		codexCaptureAllowed(admission.State(), s.Good.Admission) {
+		codexCaptureAllowed(admission, s.Good) {
 		failed, s = s, s.Good
 	}
 	// failureSource names the failed refresh; shown says whether the retained windows are the ones shown.
