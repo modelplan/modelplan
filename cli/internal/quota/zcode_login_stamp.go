@@ -4,6 +4,7 @@ package quota
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 )
 
@@ -107,13 +109,23 @@ func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal stri
 	if stamp == "" {
 		return "", ""
 	}
-	if admit != nil && !admit() {
-		return "", zcodeStampWithdrawn
+	if strings.HasPrefix(stamp, zcodeUnresolved) {
+		// Nothing derived is written for an unresolved stamp; only the route needs the live grant.
+		if admit != nil && !admit() {
+			return "", zcodeStampWithdrawn
+		}
+	} else {
+		// A04: the derived stamp commits under the consent fence, which asks admit again.
+		switch zcodeSaveLastStamp(cache, stamp, admit) {
+		case zcodeCommitWithdrawn:
+			return "", zcodeStampWithdrawn
+		case zcodeCommitFailed:
+			// Not persisted (lock busy, or a read-only process with nothing to lock): the stamp is
+			// still right for this projection, but it is not memoized, so the next one writes it.
+			return stamp, seal
+		}
 	}
 	zcodeStampMemo.Store(key, zcodeStampMemoEntry{meta: meta, stamp: stamp, seal: seal})
-	if !strings.HasPrefix(stamp, zcodeUnresolved) {
-		zcodeSaveLastStamp(cache, stamp)
-	}
 	return stamp, seal
 }
 
@@ -288,6 +300,76 @@ const zcodeSealsKept = 8
 
 var zcodeStampFileMu sync.Mutex
 
+// zcodeStampBeforeCommit is a test seam: it runs after a stamp write passed the caller's admission
+// checks and before zcodeStampCommit takes the consent fence.
+var zcodeStampBeforeCommit = func() {}
+
+type zcodeCommitResult int
+
+const (
+	zcodeCommitted zcodeCommitResult = iota
+	zcodeCommitWithdrawn
+	zcodeCommitFailed
+)
+
+// zcodeStampCommit persists something derived from ZCode's sign-in files (the last stamp or a
+// resolved seal) for a grant-bound caller (A04, follow-up to PRIV-07).
+//
+// Invariant: once a withdrawal of the saved-login scope (or its Keychain choice) commits in any
+// process, nothing derived under the old grant is written.
+//
+// write runs inside consent.Publish: the consent publication lock serializes it with every consent
+// commit, in this process and others, and admit (the live admission) is asked again inside that
+// lock, right before the write. A withdrawal that lands after the caller's earlier admit checks
+// either commits first (admit refuses inside the lock) or waits until the write is done (the write
+// was admitted before the withdrawal, like any reading published under the same lock). Publish compares the store against
+// the fence read just before locking; a consent commit in between, for any scope, returns
+// ErrChanged and the commit is tried again against the new store, where admit decides.
+//
+// Lock order: the consent publication lock, then zcodeStampFileMu. Nothing holds zcodeStampFileMu
+// while taking the consent lock, and consent commits (and their cleanup hooks, EraseScope) never
+// take zcodeStampFileMu, so the two cannot deadlock. nil admit (no grant-bound projection) writes
+// under zcodeStampFileMu alone, as before.
+func zcodeStampCommit(admit func() bool, write func()) zcodeCommitResult {
+	zcodeStampBeforeCommit()
+	if admit == nil {
+		zcodeStampFileMu.Lock()
+		defer zcodeStampFileMu.Unlock()
+		write()
+		return zcodeCommitted
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		withdrawn := false
+		current, _ := consent.Current()
+		err := consent.Publish(current.Fence(), func() error {
+			if !admit() {
+				withdrawn = true
+				return nil
+			}
+			zcodeStampFileMu.Lock()
+			defer zcodeStampFileMu.Unlock()
+			write()
+			return nil
+		})
+		switch {
+		case withdrawn:
+			return zcodeCommitWithdrawn
+		case err == nil:
+			return zcodeCommitted
+		case !errors.Is(err, consent.ErrChanged):
+			// Busy or not lockable: nothing was written; report a withdrawal if that is what it is.
+			if !admit() {
+				return zcodeCommitWithdrawn
+			}
+			return zcodeCommitFailed
+		}
+	}
+	if !admit() {
+		return zcodeCommitWithdrawn
+	}
+	return zcodeCommitFailed
+}
+
 func zcodeStampPath(cache string) string { return filepath.Join(cache, "observed", "zcode-login.json") }
 
 func loadZCodeStampFile(cache string) zcodeStampFile {
@@ -314,18 +396,23 @@ func zcodeSealStamp(cache, seal string) string {
 
 func zcodeLastStamp(cache string) string { return loadZCodeStampFile(cache).Last }
 
-func zcodeSaveLastStamp(cache, stamp string) {
-	if cache == "" {
-		return
+// zcodeSaveLastStamp records the last resolved stamp through zcodeStampCommit (admit: see there).
+func zcodeSaveLastStamp(cache, stamp string, admit func() bool) zcodeCommitResult {
+	if cache == "" || zcodeLastStamp(cache) == stamp {
+		// Nothing to write (unchanged: no write and no lock, so no watcher wake-up, G3-147).
+		if admit != nil && !admit() {
+			return zcodeCommitWithdrawn
+		}
+		return zcodeCommitted
 	}
-	zcodeStampFileMu.Lock()
-	defer zcodeStampFileMu.Unlock()
-	f := loadZCodeStampFile(cache)
-	if f.Last == stamp {
-		return // unchanged: no write, so no watcher wake-up (G3-147)
-	}
-	f.Last = stamp
-	saveZCodeStampFile(cache, f)
+	return zcodeStampCommit(admit, func() {
+		f := loadZCodeStampFile(cache)
+		if f.Last == stamp {
+			return
+		}
+		f.Last = stamp
+		saveZCodeStampFile(cache, f)
+	})
 }
 
 // zcodeRememberSeal records, after a read opened the store, which account its sealed values name.
@@ -345,25 +432,24 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 	if seal == "" || stamp == "" {
 		return "", ""
 	}
-	zcodeStampFileMu.Lock()
-	if admit != nil && !admit() {
-		zcodeStampFileMu.Unlock()
+	// A04: the seal commits under the consent fence, which asks admit again right before the write.
+	if zcodeStampCommit(admit, func() {
+		f := loadZCodeStampFile(cache)
+		kept := f.Seals[:0]
+		for _, s := range f.Seals {
+			if s.Seal != seal {
+				kept = append(kept, s)
+			}
+		}
+		f.Seals = append(kept, struct{ Seal, Stamp string }{seal, stamp})
+		if len(f.Seals) > zcodeSealsKept {
+			f.Seals = f.Seals[len(f.Seals)-zcodeSealsKept:]
+		}
+		f.Last = stamp
+		saveZCodeStampFile(cache, f)
+	}) != zcodeCommitted {
 		return "", ""
 	}
-	f := loadZCodeStampFile(cache)
-	kept := f.Seals[:0]
-	for _, s := range f.Seals {
-		if s.Seal != seal {
-			kept = append(kept, s)
-		}
-	}
-	f.Seals = append(kept, struct{ Seal, Stamp string }{seal, stamp})
-	if len(f.Seals) > zcodeSealsKept {
-		f.Seals = f.Seals[len(f.Seals)-zcodeSealsKept:]
-	}
-	f.Last = stamp
-	saveZCodeStampFile(cache, f)
-	zcodeStampFileMu.Unlock()
 	zcodeStampMemo.Delete(cache + "\x00" + dir)
 	return stamp, seal
 }
