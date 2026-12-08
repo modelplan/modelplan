@@ -302,8 +302,13 @@ func CodexSubscription(cache string, now time.Time) string {
 	return s.ref
 }
 
+// zcodeLoginBasis is the identity basis of ZCode's QR-code sign-in (D632).
+const zcodeLoginBasis = "zcode-login:zai"
+
 // ZCodeSubscription returns the recorded reference only while the same provider
 // file and consent scope are current. It reads metadata and sanitized cache only.
+// On ZCode's QR-code sign-in (D632) it is the sign-in's local reference while its
+// scope is allowed and the latest read resolved the account of the good reading.
 func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
 	if IdentityOff() {
 		return ""
@@ -311,7 +316,7 @@ func ZCodeSubscription(cache string, admission consent.Admission, now time.Time)
 	home, _ := os.UserHomeDir()
 	g, ok := defaultZCodeGrant(home, admission.State(), admission.Mode(), false)
 	if !ok || !g.StillValid() {
-		return ""
+		return zcodeSignInSubscription(cache, admission, now)
 	}
 	s := loadZaiConfigState(cache)
 	generation := readerGenerationID(g.Generation)
@@ -321,6 +326,37 @@ func ZCodeSubscription(cache string, admission consent.Admission, now time.Time)
 		return ""
 	}
 	return s.Good.SubscriptionRef
+}
+
+func zcodeSignInSubscription(cache string, admission consent.Admission, now time.Time) string {
+	scope := consent.ScopeZaiAccountUsageSavedLogin
+	state := admission.State()
+	if !state.AllowsScope(scope, admission.Mode()) || admission.CleanupPending(scope) {
+		return ""
+	}
+	s := loadZaiConfigState(cache)
+	if s.Good == nil || s.Good.SubscriptionRef == "" || s.GoodGeneration == "" || s.LoginGeneration != s.GoodGeneration ||
+		!state.CaptureAllowed(s.Good.Admission, scope) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) ||
+		subscriptionBasisOf(cache, s.Good.SubscriptionRef) != zcodeLoginBasis {
+		return ""
+	}
+	return s.Good.SubscriptionRef
+}
+
+// subscriptionBasisOf names the identity basis a reference was made under, "" when it is not known.
+func subscriptionBasisOf(cache, ref string) string {
+	b, status := readBounded(subscriptionsPath(cache), 256<<10)
+	var m subscriptionMap
+	if ref == "" || status != "" || json.Unmarshal(b, &m) != nil || m.SchemaVersion != 1 {
+		return ""
+	}
+	for _, item := range m.Refs {
+		if item.Ref == ref {
+			return item.Basis
+		}
+	}
+	return ""
 }
 
 func ClaudeSubscription(cache string) string {

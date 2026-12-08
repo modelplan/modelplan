@@ -296,12 +296,12 @@ func TestReview1284ReadOfAnotherAccountIsRejected(t *testing.T) {
 	if code != "" {
 		t.Fatalf("read: %s", code)
 	}
-	if gen, same := g.ConfigSource.Resolved(login); same || gen == "" {
+	if gen, _, same := g.ConfigSource.Resolved(login); same || gen == "" {
 		t.Fatalf("a read of account B was accepted for a grant built for A (gen %q)", gen)
 	}
 	writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
 	login, _ = readZCodeLogin(context.Background(), dir, keychain, time.Now())
-	if _, same := g.ConfigSource.Resolved(login); !same {
+	if _, _, same := g.ConfigSource.Resolved(login); !same {
 		t.Fatal("a read of the admitted account was rejected")
 	}
 }

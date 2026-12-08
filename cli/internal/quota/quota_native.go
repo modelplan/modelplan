@@ -520,7 +520,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
+		// D369: ZCode's sign-in credential is never the basis of a reference. Its reference (D632) comes
+		// from the account stamp the read resolved, assigned with the typed cache (zaiconfig_state.go).
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
 		}
@@ -1343,7 +1344,7 @@ func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
 // zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still
 // the current route's subscription as far as this projection can tell: the aggregate entry's own
 // (a detected key's reference is looked up, never allocated) or, on ZCode's provider-file route, the
-// typed cache's last good reading. ZCode's sign-in keeps no reference (D369).
+// typed cache's last good reading. ZCode's sign-in carries its own local reference (D632) on the aggregate entry.
 func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 	if IdentityOff() {
 		return nil

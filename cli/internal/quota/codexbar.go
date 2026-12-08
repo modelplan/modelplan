@@ -379,6 +379,7 @@ type codexbarEntry struct {
 	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
 	// whether that was another account than the read was admitted for (macrev2-1284-5).
 	zcodeGeneration string
+	zcodeAccount    string // D632: the keyed account stamp the sign-in read resolved; never stored
 	zcodeMismatch   bool
 
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
