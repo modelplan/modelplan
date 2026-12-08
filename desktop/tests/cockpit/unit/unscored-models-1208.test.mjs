@@ -23,19 +23,19 @@ const pending={id:'p',name:'Pending One',developerId:'openai',recommended:'',eff
 const pub={contractVersion:1,models:[starred,noStar,pending]};
 const sess=model=>({sessionRef:'s-'+model,model,state:'running',lastObservedAt:new Date(Date.now()-6e4).toISOString()});
 
-test('a model without a ★ is listed on the faders with no recommended effort',()=>{
+test('D541 D637 a model without a ★ is listed on the faders with no recommended effort',()=>{
  const {faders}=publicationFaders(pub,[sess('b'),sess('p')],[],[],{now:Date.now()});
  const b=faders.find(f=>f.id==='b'),p=faders.find(f=>f.id==='p');
  assert.ok(b,'a scored model without ★ is a fader');assert.equal(b.rec,'');assert.equal(b.noRec,true);assert.equal(b.e.length,3);
  assert.ok(p,'a model with no efforts is a fader');assert.equal(p.rec,'');assert.equal(p.noRec,true);assert.equal(p.e.length,0);
  assert.equal(faders.find(f=>f.id==='a').rec,'Med');assert.equal(faders.find(f=>f.id==='a').noRec,undefined);
 });
-test('a model without a ★ shows no fake ★ and its highest effort (website effortFor parity)',()=>{
+test('D637 a model without a ★ shows no fake ★ and its highest effort (website effortFor parity)',()=>{
  const m=fieldModel(noStar);
  assert.equal(m.rec,'');assert.deepEqual(m.sel,['High',33,.9,10]);
  assert.equal(fieldModel(starred).rec,'Med');
 });
-test('a tentative effort is not placed on the HUD or chart coordinates but stays in the list',()=>{
+test('D637 a tentative effort is not placed on the HUD or chart coordinates but stays in the list',()=>{
  const tent={id:'t',name:'Synthetic t',developerId:'openai',recommended:'high',efforts:[eff('high','High',90,.05,{star:true,provisional:true})]};
  const normal={id:'n',name:'Synthetic n',developerId:'openai',recommended:'high',efforts:[eff('high','High',50,.3,{star:true})]};
  const d=sampleWithDetails();d.details.publishedModels=[normal,tent];
@@ -46,14 +46,14 @@ test('a tentative effort is not placed on the HUD or chart coordinates but stays
  assert.ok(ids(frontierFleetOf(short,d,'all')).includes('n'),'a tentative model does not beat a normal one');
  assert.ok(ids(fleetOf(short,d,'all',Date.now(),10,Infinity)).includes('t'),'the list keeps it');
 });
-test('the HUD hover has no rank; the strings say ★ effort, ability and cost',()=>{
+test('D637 the HUD hover has no rank; the strings say ★ effort, ability and cost',()=>{
  assert.equal(t('host.hudFacts',{e:'Med',a:'40.0',c:'$0.20'}),'★Med · 能力 40.0 · $0.20/任务');
  assert.equal(t('host.hudBasis'),'按能力与成本的前沿');
  assert.match(t('host.hudFactsNoStar',{e:'High',a:'33.0',c:'$0.90'}),/High（无推荐档位）/);
 });
 const view=(over={})=>({now:Date.now(),accounts:[],models:[],listModels:[{id:'a',name:'Alpha',short:'Alpha',rec:'Med',e:[['Low',30,.1,10],['Med',40,.2,10]]},{id:'b',name:'Beta',short:'Beta',rec:'',e:[['Low',20,.1,10],['High',33,.9,10]]}],
  knownIds:['a','b','p'],modelRanking:{recent7d:{top:[{name:'a',tokens:100},{name:'p',tokens:80},{name:'ghost-x',tokens:60},{name:'b',tokens:5}],tokens:245}},sessionRanking:[],...over});
-test('the Models list lists every used model: unscored and unlisted rows, ordered by tokens, without a ★ or an ability',()=>{
+test('D541 D637 the Models list lists every used model: unscored and unlisted rows, ordered by tokens, without a ★ or an ability',()=>{
  const {rows}=usageRows(view(),{range:'7d',scope:null});
  assert.deepEqual(rows.map(r=>r.m.id),['a','p','ghost-x','b']);
  assert.equal(rows[1].m.unscored,true);assert.ok(!rows[1].m.unlisted);
