@@ -23,8 +23,13 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
+  /// D641: the first-run tour's cockpit targets on screen (shutter, expand, cap); `refreshTourAnchors()` updates them.
+  var tourAnchorFrames: [String: CGRect] { get }
+  func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
+  /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
+  var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
   var entersWithRack: Bool { get }
   /// CKP-SHELL-20: build and load the page without showing it or taking focus.
@@ -79,7 +84,10 @@ public extension CockpitPageSurface {
   var onRenderVerified: (() -> Void)? { get { nil } set {} }
   var onDisplayAbandoned: (() -> Void)? { get { nil } set {} }
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
+  var tourAnchorFrames: [String: CGRect] { [:] }
+  func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
+  var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
   func requestClose() { discard() }
@@ -387,8 +395,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onShellChanged: (() -> Void)?
   /// D88: the presented page's detach / put-back key, for the one-time hints.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
+  /// D641: the presented page's tour targets.
+  public var tourAnchorFrames: [String: CGRect] { presented ? page?.tourAnchorFrames ?? [:] : [:] }
+  public func refreshTourAnchors() { if presented { page?.refreshTourAnchors() } }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
+  /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
+  public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 
   public init(downstream: (any EngineClientEventConsumer)? = nil, makePage: @escaping PageFactory) {
     self.downstream = downstream

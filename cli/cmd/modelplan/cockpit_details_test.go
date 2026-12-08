@@ -64,6 +64,17 @@ func TestCockpitDetailsReserveThresholdAndFence(t *testing.T) {
 	if err != nil || !slices.Contains(data.Sources, "reset-events") || len(data.ResetEvents) != 0 {
 		t.Fatalf("empty verified reset source lost: %#v, %v", data, err)
 	}
+	// macrev2-1484-6: the legacy details path never carries AIhot fallback events.
+	at := now.Truncate(time.Second)
+	mixed := []rows.ResetEvent{
+		{Version: 1, ID: "p", Source: rows.ResetSource{Kind: "publication", PublicationID: "0123456789abcdef01234567"}, PublishedAt: at, ExpiresAt: at},
+		{Version: 1, ID: "f", Source: rows.ResetSource{Kind: "aihot-fallback", PublicationID: "000000000000000000000000"}, PublishedAt: at, ExpiresAt: at},
+	}
+	view.ResetEvents = &mixed
+	data, err = (sharedCockpit{}).cockpitDetails(context.Background(), view, queries.CockpitAdmission{Stamp: stamp}, map[string][]wire.CockpitAccount{ref: {}})
+	if err != nil || len(data.ResetEvents) != 1 || data.ResetEvents[0].ID != "p" {
+		t.Fatalf("legacy cockpit details carried a fallback event: %#v, %v", data.ResetEvents, err)
+	}
 	// Legacy grouped cards can exceed the wire bound; the new facts and legacy
 	// indicator must both expose truncation rather than silently implying zero.
 	for i := 0; i < 65; i++ {

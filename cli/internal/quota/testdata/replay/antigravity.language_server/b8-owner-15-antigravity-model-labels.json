@@ -150,6 +150,23 @@
       }
     },
     {
+      "id": "ag-ls-distinct-labels",
+      "step": "read",
+      "check": "distinct_labels",
+      "want": {}
+    },
+    {
+      "id": "ag-ls-no-other-limit",
+      "step": "read",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "Other limit",
+          "其他限额"
+        ]
+      }
+    },
+    {
       "id": "ag-ls-no-secret",
       "step": "read",
       "check": "no_text",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Sol workflow reviewer (pr-review-sol.yml, owner D352 change 1): pure functions, no I/O. It moves the official Sol
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
-// the coordinator's sol-consult.sh policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
+// the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
 import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
@@ -201,8 +201,8 @@ export function extractRecord(body) {
   return out.join("\n");
 }
 
-// Verbatim the policy /home/dev/coordinator/sol-consult.sh prepends (D340, rules R18-R20 of gate-rules.md). Keep the
-// two in step: the workflow lane must review by the same policy as an interactive Sol consult.
+// Verbatim the reviewer policy text that the maintainers' consult wrapper prepends. Keep the
+// two in step: the workflow lane must review by the same policy as an interactive consult.
 export function solPolicy(base, sha) {
   return `Consult policy (sol-consult.sh, rules R18-R20 of rules/gate-rules.md; the wrapper adds it, do not skip it).
 - Scope: the delta since ${base || "the first commit"} up to ${sha} (git diff ${base || "<root>"}..${sha} in the checkout). Unchanged code is reopened only for a demonstrated material defect or an invalidated assumption, and then say why it was missed before.
@@ -338,7 +338,7 @@ export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents =
     for (const c of contents) brief.push("", `### ${c.path}`, fence(c.text));
   }
   if (omitted.length) brief.push("", "## Changed files not included (size budget, binary or deleted)", fence(omitted.join("\n")));
-  // Same shape as sol-consult.sh: the policy first, then the brief.
+  // Same shape as the consult wrapper: the policy first, then the brief.
   return `${solPolicy(d.base, d.head)}\n\n--- Brief ---\n${brief.join("\n")}\n`;
 }
 
@@ -375,7 +375,7 @@ export function validatorProblems(body) {
   return problems;
 }
 
-// The model's answer, canonicalised as sol-consult.sh does (trailing whitespace dropped). Not ok unless the last line is
+// The model's answer, canonicalised as the consult wrapper does (trailing whitespace dropped). Not ok unless the last line is
 // exactly "VERDICT: merge|block" (marker-looking lines before it are defused), an unquoted "Record: <sha>" block for this head
 // precedes it, and a block names at least one labelled blocker (what the coordinator's validator will demand of the comment).
 export function parseAnswer(text, head, priorIds = []) {

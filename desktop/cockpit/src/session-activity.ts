@@ -36,7 +36,7 @@ const sessionKey=(s:Pick<WireCockpitSession,'subscriptionRef'|'sessionRef'>)=>
 type Row=WireCockpitData['projection']['rows'][number];
 type Account=Row['accounts'][number];
 
-// b9-owner-80: the Quota Widget ring spins from the account's own verified activity, with no session binding. The
+// b9-owner-80: the Quota Gauges ring spins from the account's own verified activity, with no session binding. The
 // nozzle and lamp read the same verdict: the latest end among this account's live turns, or null when none is live.
 // The Dock's admission rules: a current reading, a verified binding to this very subscription, a record that is not
 // in the future, and a turn still inside its expiry (a finished turn holds for one two-second observer interval).
@@ -71,6 +71,9 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
   // A running session lights its own lamp only when its model maps to a fader in the current publication; one with no
   // model ('unknown') or a model with no fader lights nothing, so it does not suppress the fallback (macrev2-1489-3).
   if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref&&!!s.model&&s.model!=='unknown'&&faders.some(f=>f.id===s.model)))continue;
+  // AUD-02: an unknown-model running session with a readable modelDisplay lights its own unlisted fader (publication-faders.ts), so the
+  // fallback must not also light the published faders of that subscription.
+  if((data.details?.sessions??[]).some(s=>s.state==='running'&&s.subscriptionRef===ref&&s.model==='unknown'&&!!s.modelDisplay&&faders.some(f=>f.id==='unlisted:'+s.modelDisplay)))continue;
   let model:string|null=null,latest=-Infinity;
   for(const s of sessions){
    if(s.subscriptionRef!==ref||!s.model||s.model==='unknown')continue;
@@ -82,6 +85,16 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
   for(const f of targets)out.set(f.id,[...(out.get(f.id)??[]),ref]);
  }
  return out;
+}
+
+// macrevb-1542-1 (AUD-02): an unlisted fader suppresses the fallback only while it is in the rendered deck. `deck(lamps)` renders
+// the deck for a lamp set and returns its fader ids; an unlisted fader the deck leaves out (pin order, scope, display limit)
+// is dropped from the candidates and the fallback is recomputed. The same map comes back when nothing is dropped.
+export function workingLampFadersForDeck(data:WireCockpitData,now:number,faders:ReadonlyArray<{readonly id:string;readonly accounts:readonly string[]}>,deck:(lamps:Map<string,string[]>)=>ReadonlyArray<string>):Map<string,string[]> {
+ const first=workingLampFaders(data,now,faders);
+ const shown=new Set(deck(first));
+ const visible=faders.filter(f=>!f.id.startsWith('unlisted:')||shown.has(f.id));
+ return visible.length===faders.length?first:workingLampFaders(data,now,visible);
 }
 
 /** The accounts the widget's verdict marks working at `now`: the cockpit re-renders when this changes with the clock. */
