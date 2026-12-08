@@ -19,7 +19,7 @@ import {workingLampFaders} from './session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
 import {cautionItems} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow} from './prototype-data-adapter.js';
-import {historyView,resetHistory,usageStats} from './prototype-history.js';
+import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
 import {costView,windowTokens} from './prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
 import {orderForPeriod,starAbility} from './model-order.js';
@@ -176,7 +176,9 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // this model in the range (the 7-day ledger), so a model in use without token history reads "no usage record".
  function cardInput(id:string,fixtureUse:unknown):{use:CardUse|null;recorded:boolean}{
   // b8-owner-77/78: the share is of the window's whole tokens, the Models page's own denominator (windowTokens), not of the model rows' sum.
-  const range=rangeNow(),u=cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
+  // macrevc-1585-1: inside a subscription scope the card reads that subscription's own use and whole, as the Models page does (scopedCardUsage), never the device-wide use.
+  const range=rangeNow(),scoped=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)?.account.subscriptionRef??null;
+  const u=(scope!=='all'?(scoped?scopedCardUsage(data,scoped,range,renderedNow||Date.now()).get(id):undefined):cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id))??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
   const use=u??(tokens!==null&&share!==null&&share<=1?{tokens,share,...(cost!==null?{cost}:{})}:null);
   const span=rangeNow()==='today'?86_400_000:rangeNow()==='7d'?7*86_400_000:30*86_400_000,now=renderedNow||Date.now();
   const recorded=(data?.details?.recentSessions??[]).some(x=>x.model===id&&now-Date.parse(x.lastObservedAt)<=span);
