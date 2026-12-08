@@ -53,14 +53,14 @@ public struct HelpCatalog: Sendable {
             title = copy("练习", "Practice")
             basis = copy("这里只练习本地操作，不会改变真实会话。", "This is a local practice preview that leaves real sessions unchanged.")
         case .ignition:
-            title = copy("点火钮", "Ignition")
+            title = copy("启动键", "Launch button")
             basis = copy("点按打开驾驶舱。", "Tap to open the Cockpit.") // C03, D59: in v1 a hold opens it the same way; hold-to-ignite is v1.1
         case .sliver:
             title = copy("细条", "Sliver")
-            basis = copy("靠近这里稍停可显示额度挂件，右键可打开菜单。", "Rest near this edge to reveal the Quota Widget or right-click for its menu.")
+            basis = copy("靠近这里稍停可显示额度仪表，右键可打开菜单。", "Rest near this edge to reveal the Quota Gauges or right-click for its menu.")
         case .dockMove:
-            title = copy("移动额度挂件", "Move the Quota Widget")
-            basis = copy("拖动背景或端部握柄可移动整个额度挂件，松手即贴到所在显示器的左、右、上或下边缘。", "Drag the background or end grips to move the whole Quota Widget, then release it on the left, right, top or bottom edge of any display.")
+            title = copy("移动额度仪表", "Move the Quota Gauges")
+            basis = copy("拖动背景或端部握柄可移动整个额度仪表，松手即贴到所在显示器的左、右、上或下边缘。", "Drag the background or end grips to move the whole Quota Gauges, then release it on the left, right, top or bottom edge of any display.")
         case .pinned:
             title = copy("已钉住", "Pinned")
             basis = copy("按 Esc 或点别处取消，卡片不会随指针移动而关闭。", "Press Esc or click elsewhere to release the card.")
@@ -68,8 +68,8 @@ public struct HelpCatalog: Sendable {
             title = copy("告警灯", "Alert lamp")
             basis = copy("按一下查看全部提醒并停止闪烁。", "Press to see all alerts and stop the flashing.")
         case .shutter:
-            title = copy("舷窗开关", "Window shutter")
-            basis = copy("拖到另一端或按一下，收起或展开舷窗。", "Drag to the other end or press to fold or expand the Window.")
+            title = copy("舷窗开关", "Porthole shutter")
+            basis = copy("拖到另一端或按一下，收起或展开舷窗。", "Drag to the other end or press to fold or expand the Porthole.")
         case .pin:
             title = copy("驾驶舱钉住", "Pin the Cockpit")
             basis = copy("钉住后，点别处也会保持驾驶舱打开。", "When pinned, the Cockpit stays open when you click elsewhere.")
@@ -132,10 +132,10 @@ public struct HelpCatalog: Sendable {
             title = copy("额度 · 剩余", "Quota · left")
             basis = copy("数字是这个喷口选定周期的剩余额度，圈也表示剩余。", "This number is quota left in the nozzle's selected window, and the rings also show quota left.")
         case .nozzle:
-            title = copy("额度挂件喷口 · 订阅", "Quota Widget nozzle · subscription")
+            title = copy("额度仪表喷口 · 订阅", "Quota Gauges nozzle · subscription")
             basis = context.nozzleLocation == .overflow
                 ? copy("悬停查看额度卡片，点按刷新；更多订阅暂不支持拖动排序，可用 ⌥ 加方向键移动一位。", "Hover for the quota card or click to refresh; overflow items cannot be dragged in v1; use Option arrows to move one place.")
-                : copy("悬停查看额度卡片，点按刷新，拖动喷口可移动整个额度挂件；也可用 ⌥ 加方向键移动一位。", "Hover for the quota card, click to refresh, or drag to move the whole Quota Widget; Option arrows move one place.")
+                : copy("悬停查看额度卡片，点按刷新，拖动喷口可移动整个额度仪表；也可用 ⌥ 加方向键移动一位。", "Hover for the quota card, click to refresh, or drag to move the whole Quota Gauges; Option arrows move one place.")
         case .page:
             title = copy("订阅页", "Subscription page")
             basis = copy("翻页不会改变已选订阅。", "Changing pages keeps your subscription selection.")
@@ -167,7 +167,7 @@ public struct HelpCatalog: Sendable {
             title = copy("会话", "Session")
             basis = copy("按一下在公共屏查看这次会话。", "Press to view this session on the Main screen.")
         case .bank:
-            title = copy("推杆翻组", "Fader bank")
+            title = copy("档位推杆翻组", "Effort slider bank")
             basis = copy("每组三个模型；按左右键或 [ ] 翻组。", "Each bank holds three models; use the arrow keys or [ ] to change banks.")
         case .option:
             title = copy("公共屏选项", "Main-screen option")

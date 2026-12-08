@@ -131,7 +131,7 @@ test('the official porthole opens the field by click and keyboard',async({page})
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
  const port=page.locator('.ck-port'),key=page.locator('.port-big[data-bigfield]');await expect(port).not.toHaveAttribute('tabindex');await expect(port).not.toHaveAttribute('role','button');
- await expect(key).toHaveAttribute('aria-label',/^Open the 3D launch field/);
+ await expect(key).toHaveAttribute('aria-label',/^Open the Model Map/);
  await port.click();await key.focus();await page.keyboard.press('Enter');
  expect(await page.evaluate(()=>window.posted.filter(m=>m.type==='action'&&m.action==='openField').length)).toBe(2);
 });
@@ -184,7 +184,7 @@ const opens=page=>page.evaluate(()=>window.posted.filter(m=>m.type==='action'&&m
 test('D63 the ⤢ key opens the field, with a label that says the field itself also opens it',async({page})=>{
  await openCockpit(page);
  const key=page.locator('.ck-port [data-bigfield]');await expect(key).toBeVisible();await expect(key).toHaveText('⤢');
- await expect(key).toHaveAttribute('aria-label','Open the 3D launch field · Or click anywhere on the field');
+ await expect(key).toHaveAttribute('aria-label','Open the Model Map · Or click anywhere on the view');
  expect(await key.evaluate(e=>{const s=getComputedStyle(e);return [s.right,s.top,s.width,s.height];})).toEqual(['44px','79px','22px','22px']);
  await key.click();expect(await opens(page)).toEqual([null]);
 });

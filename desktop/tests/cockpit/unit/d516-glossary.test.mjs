@@ -31,7 +31,14 @@ const BANNED=[
  ['unknown cell is —','zh',/^未知$/],['unknown cell is —','en',/^(unknown|\?)$/],
  ['official news verbs (#25)','zh',/预告|已预告|官方[^·]*预计/],['tentative peak (#24)','zh',/未确认|现在闲时|回到闲时/],
  ['settings link (#21)','zh',/打开设置 ›|打开 设置|在设置检查/],
- ['porthole','zh',/悬窗/],['recommended has no space (C4)','any',/★ (Low|Med|High|XHigh|Max)\b|★ \{(e|rec)\}/],
+ ['porthole','zh',/悬窗/],
+ ['D641 Tour','zh',/新手引导|引导|向导|教程/],['D641 Tour','en',/\bonboarding tour\b|\bwalkthrough\b|\btutorial\b/i],
+ ['D638 Quota Gauges','zh',/额度挂件|(?<!额度)挂件/],['D638 Quota Gauges','en',/Quota Widget/],
+ ['D638 Launch button','zh',/点火/],['D638 Launch button','en',/\b[Ii]gnition\b|ignite/],
+ ['D638 Attach to menu bar / Float as window','zh',/挂在菜单栏下|放回|分离|解绑/],['D638 Attach to menu bar / Float as window','en',/\bPut back\b|\bDetach\b/],
+ ['D638 Model Map','zh',/发射场/],['D638 Model Map','en',/launch field|3D field/i],
+ ['D638 Effort sliders','zh',/(?<!档位)推杆(?!帽)/],['D638 Effort sliders','en',/\b[Ff]aders?\b/],
+ ['D638 Porthole in English','en',/\bWindow shutter\b|the Window\b/],['recommended has no space (C4)','any',/★ (Low|Med|High|XHigh|Max)\b|★ \{(e|rec)\}/],
  ['keychain (#20)','zh',/需要允许读取钥匙串|钥匙串许可被拒绝|钥匙串被拒绝/],
  ['bank (no spaces form)','zh',/第\d+组/],
 ];
@@ -48,6 +55,13 @@ test('D516 glossary: no registered cockpit string uses a banned variant',()=>{
   }
  }
  assert.deepEqual(hits,[]);
+});
+test('D638 the renamed user-visible names are the ones the cockpit tables use',()=>{
+ const z=tables['zh-CN'],e=tables.en;
+ assert.match(z['host.helpTitle'],/档位推杆/);assert.match(e['host.helpTitle'],/Effort slider/);
+ assert.equal(z['host.detachAria'],'独立窗口');assert.equal(e['host.detachAria'],'Float as window');
+ assert.equal(z['host.attach'],'贴在菜单栏');assert.equal(e['host.attach'],'Attach to menu bar');
+ assert.match(z['host.portBig'],/模型星图/);assert.match(e['host.portBig'],/Model Map/);
 });
 test('D516 glossary: calendar, plugins and engine name the weekly and 5h windows the same way (C1, C7)',()=>{
  const z=tables['zh-CN'];
@@ -66,7 +80,7 @@ test('D516 glossary: native sources use none of the retired variants',async()=>{
  const {execFileSync}=await import('node:child_process');const {readFileSync}=await import('node:fs');
  const root=new URL('../../../native/',import.meta.url);
  const files=execFileSync('git',['ls-files','*.swift'],{cwd:root,encoding:'utf8'}).split('\n').filter(f=>f&&!/(^|\/)(Tests|LogicChecks|InstrumentProof|ContractChecks)\//.test(f));
- const BAN=[/暂无/,/今日/,/\d日用量/,/个在跑/,/"5 小时/,/悬窗/,/注意灯/,/-day usage/,/"预告|预告 /,/重置次数 "|"重置次数/,/\{t\}后重置|\\\(t\)后重置/];
+ const BAN=[/暂无/,/今日/,/\d日用量/,/个在跑/,/"5 小时/,/悬窗/,/额度挂件/,/点火[钮键]/,/发射场/,/注意灯/,/-day usage/,/"预告|预告 /,/重置次数 "|"重置次数/,/\{t\}后重置|\\\(t\)后重置/];
  const hits=[];
  for(const f of files){const s=readFileSync(new URL(f,root),'utf8');
   s.split('\n').forEach((line,i)=>{if(/^\s*(\/\/|\*)/.test(line))return;const code=line.replace(/\s\/\/ .*$/,'');for(const rx of BAN)if(rx.test(code))hits.push(f+':'+(i+1)+' '+rx);});}
