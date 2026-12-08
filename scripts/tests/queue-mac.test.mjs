@@ -375,7 +375,8 @@ test("TRAIN_LINUX covers every job a merge group can start that is not a train l
     const linux = new Map(Q.TRAIN_LINUX.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
       const cond = ifOf(lines);
-      const inGroup = !cond || groupOnly.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
+      // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
+      const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!linux.has(key), `${wf} ${key}: listed but not a group Linux job`); continue; }
       const e = linux.get(key);
       assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_LINUX`);
@@ -472,7 +473,7 @@ function realScope(path, job, id, commits, { base = "parent", dropOutputs = [] }
   sh("git", "checkout", "-q", movedBase);
   sh("git", "merge", "-q", "--no-ff", "-m", "group", "pr");
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, EVENT: "merge_group" } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   const outputs = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("=")).filter(([k]) => !dropOutputs.includes(k)));
   const steps = [];

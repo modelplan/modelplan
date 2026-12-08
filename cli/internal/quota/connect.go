@@ -502,8 +502,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
+	if tool == "opencodego" {
+		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
+		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
+		// the store scope still finds them.
+		if err := markOpenCodeStoreRefs(p.Cache, openCodeStoreStampedRefs(p.Cache), time.Now()); err != nil {
+			return err
+		}
+	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}

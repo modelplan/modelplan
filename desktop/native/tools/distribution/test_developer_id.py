@@ -150,7 +150,8 @@ class FakeMac:
 
 
 def make_app(directory):
-    app = Path(directory) / 'release-app/ModelPlan.app'
+    # Resolved like sign_app resolves it: on macOS TMPDIR (/var/folders) is a symlink to /private/var/folders.
+    app = Path(directory).resolve() / 'release-app/ModelPlan.app'
     contents = app / 'Contents'
     for sub in ('MacOS', 'Helpers', 'Resources', 'Frameworks/Synthetic.framework/Versions/A'):
         (contents / sub).mkdir(parents=True)
@@ -434,6 +435,22 @@ class NotaryLog(unittest.TestCase):
             self.assertNotIn(hidden, text)
         self.assertIn('unexpected', devid.notary_findings(json.dumps({'status': 'made-up <script>'}), runner.redact))
         self.assertEqual(devid.notary_findings('not json', runner.redact), 'notary log: unreadable')
+
+
+class SymlinkedTemporaryRoot(unittest.TestCase):
+    """macOS runners keep TMPDIR under /var/folders, a symlink to /private/var/folders; sign_app resolves the app path
+    (the bundle it signs is the real one), so the fixture must name the same resolved app the tool signs."""
+
+    def test_signing_under_a_symlinked_root_seals_the_resolved_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / 'real'; real.mkdir()
+            link = Path(directory) / 'link'; link.symlink_to(real)
+            app, pin = make_app(link)
+            mac = FakeMac(app)
+            devid.setup_keychain(trusted_env(), link, mac, fetch_ca=lambda: SYNTH_CA)
+            devid.sign_app(app, trusted_env(), link, mac, pin_file=pin)
+            self.assertEqual(mac.signed[-1], app)
+            self.assertIn('app-seal', mac.snapshots)
 
 
 class Notarization(unittest.TestCase):

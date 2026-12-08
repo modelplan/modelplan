@@ -50,6 +50,12 @@ protected keys outside the `sign` job's step-level `env` bindings. A failed keyc
 restore or delete fails the cleanup step. A rejected notarization prints only the
 status, summary and issues from Apple's log, redacted.
 
+Deployment rule for the `macos-release` and `macos-update` environments: branch `main`
+only, no tag rule (verified via the deployment-branch-policies API on 2026-12-08, owner
+change). The workflow's job gates and `developer_id.authorize` refuse every other ref
+(tests: `test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag`,
+`test_actions_are_pinned_and_no_tag_reaches_a_job`).
+
 1. `keychain`: imports the Developer ID Application identity from
    `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned
    Developer ID G2 intermediate into a temporary keychain, and requires exactly one
