@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# TG-04 (D615b): the main train (push and main dispatch, owner-Mac legs) is reported here too, one row per workflow+commit+job.
 # D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs (scripts/merge-gates/hosted.mjs) no longer gate merges.
 # They keep running on main through each workflow's own main trigger; whenever one of those workflows finishes on a
 # main commit, this job rereads the newest main run of every such workflow and keeps ONE issue labelled
@@ -25,6 +26,7 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - main train
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -38,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   report:
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') || (github.event.workflow_run.name == 'main train' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -46,7 +48,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: scripts/merge-gates
+          sparse-checkout: |
+            scripts/merge-gates
+            scripts/train
       - run: node scripts/merge-gates/post-merge.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}

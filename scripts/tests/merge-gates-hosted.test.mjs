@@ -265,12 +265,14 @@ test("post-merge workflow: valid shape, follows exactly the workflows that hold 
   assert.deepEqual([...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ["workflow_run", "workflow_dispatch"], "runs main's copy only");
   assert.match(on, /^ {4}branches: \[main\]$/m);
   const names = [...on.matchAll(/^ {6}- (.+)$/gm)].map((m) => m[1]).sort();
-  const want = Hs.HOSTED_WORKFLOWS.map((p) => /^name: (.+)$/m.exec(wfText(p))[1].trim()).sort();
+  const want = [...Hs.HOSTED_WORKFLOWS, P.TRAIN_WORKFLOW].map((p) => /^name: (.+)$/m.exec(wfText(p))[1].trim()).sort();
   assert.deepEqual(names, want, "workflow_run names match each workflow's name:");
   const perms = text.slice(text.indexOf("\npermissions:"), text.indexOf("\nconcurrency:"));
   assert.deepEqual(perms.split("\n").filter((l) => /write/.test(l)).map((l) => l.trim()), ["issues: write"], "no statuses or checks write");
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(text, /github\.event\.workflow_run\.event == 'push' && github\.event\.workflow_run\.head_branch == 'main'/);
+  assert.match(text, /github\.event\.workflow_run\.name == 'main train' && github\.event\.workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.head_branch == 'main'/, "a main dispatch of the train is reported");
+  assert.match(text, /sparse-checkout: \|\n {12}scripts\/merge-gates\n {12}scripts\/train\n/, "the script reads the train policy");
   assert.ok(!readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8").includes("post-merge hosted legs"), "the gate never follows it");
   // Full YAML parse where PyYAML is available (skipped otherwise; the shape checks above always run).
   const py = spawnSync("python3", ["-c", "import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert d['jobs']['report']['runs-on'] == 'ubuntu-latest'; assert True in d or 'on' in d", join(root, path)], { encoding: "utf8" });
@@ -298,7 +300,8 @@ test("post-merge report: picks main's newest real run, lists red hosted legs wit
   assert.deepEqual(P.plan(null, rows).action, "create");
   assert.deepEqual(P.plan(null, []).action, "none");
   assert.deepEqual(P.plan({ body }, rows), { action: "update", fresh: [] });
-  assert.equal(P.plan({ body }, [{ ...rows[0], job_id: 1 }]).fresh.length, 1, "a new red job is announced");
+  assert.equal(P.plan({ body }, [{ ...rows[0], job_id: 1 }]).fresh.length, 0, "a rerun of the same failure is not announced again");
+  assert.equal(P.plan({ body }, [{ ...rows[0], job_id: 1, sha: "c".repeat(40) }]).fresh.length, 1, "a failure at a new commit is announced");
   assert.equal(P.plan({ body }, []).action, "close");
 });
 
@@ -370,4 +373,48 @@ test("post-merge report: rows reconcile by workflow path and retired workflows d
   assert.deepEqual(names(P.carryOver([row("app-smoke", DESKTOP), row("app-smoke", ".github/workflows/gone.yml")], [])), ["app-smoke"], "a retired workflow's row is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([row("retired-leg", DESKTOP)], [])), [], "a retired leg is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([{ ...row("app-smoke", undefined), path: undefined }], [{ ...run, name: "desktop" }])), [], "legacy row without path groups by name");
+});
+
+// TG-04: the main train's legs (push and main dispatch) reach the same post-merge-red issue; one claimable row per failure.
+const TRAIN = ".github/workflows/train.yml@refs/heads/main";
+const OWNER = { labels: ["self-hosted", "macOS", "ARM64", "modelplan-mac-gui"], runner_group_name: "modelplan-mac" };
+const NATIVE = "train-native / native (macos-latest)", HEADLESS = "train-native-headless / native-headless (macos-latest)";
+const trainRun = (id, event, over = {}) => ({ id, path: TRAIN, name: "main train", event, head_branch: "main", status: "completed", conclusion: "failure", head_sha: H, run_attempt: 1, html_url: `https://x/run/${id}`, ...over });
+const rowNames = (rows) => rows.map((r) => r.job).sort();
+
+test("train report: the train's own owner legs are legs this report speaks for", () => {
+  assert.ok(P.TRAIN_LEGS.includes(NATIVE) && P.TRAIN_LEGS.includes(HEADLESS));
+  const r = trainRun(10, "push");
+  const rows = P.redRows(r, [job(NATIVE, "failure", OWNER), job(HEADLESS, "success", SELF), linux("plan"), job("hosted-ci / claude-code-macos", "failure")]);
+  assert.deepEqual(rowNames(rows), [NATIVE], "only train legs; a hosted-* call of another workflow is that workflow's own report");
+  assert.deepEqual([rows[0].attempt, rows[0].event, rows[0].path], [1, "push", ".github/workflows/train.yml"]);
+  assert.deepEqual(rowNames(P.redRows(trainRun(11, "push"), [job("not-a-leg", "failure", OWNER)])), []);
+});
+
+test("train report: a main push and a main dispatch each produce a row; cancelled-only runs produce none", () => {
+  const runs = [trainRun(1, "push"), trainRun(2, "workflow_dispatch"), trainRun(3, "pull_request"), trainRun(4, "push", { head_branch: "feature/x" }),
+    trainRun(5, "push", { conclusion: "cancelled" }), trainRun(6, "workflow_dispatch", { conclusion: "skipped" }), trainRun(7, "push", { status: "in_progress", conclusion: null })];
+  assert.deepEqual(P.pickTrainRuns(runs).map((r) => r.id), [1, 2], "main push and main dispatch, finished, not cancelled or skipped");
+  const push = P.reconcileChain([], [{ run: trainRun(1, "push"), jobs: [job(NATIVE, "failure", OWNER)] }]);
+  assert.deepEqual(push.map((r) => [r.job, r.event]), [[NATIVE, "push"]]);
+  const dispatch = P.reconcileChain([], [{ run: trainRun(2, "workflow_dispatch", { head_sha: BASE }), jobs: [job(HEADLESS, "timed_out", SELF)] }]);
+  assert.deepEqual(dispatch.map((r) => [r.job, r.event]), [[HEADLESS, "workflow_dispatch"]]);
+  const cancelled = P.reconcileChain([], [{ run: trainRun(3, "push"), jobs: [job(NATIVE, "cancelled", OWNER), job(HEADLESS, "cancelled", SELF)] }]);
+  assert.deepEqual(cancelled, [], "cancelled-only: no task");
+  assert.deepEqual(P.plan(null, cancelled), { action: "none", fresh: [] });
+  assert.equal(P.plan(null, push).action, "create");
+});
+
+test("train report: the same failure is recorded and announced once; a later success clears it; a cancelled run keeps it", () => {
+  const red = { run: trainRun(1, "push"), jobs: [job(NATIVE, "failure", OWNER)] };
+  const again = { run: trainRun(2, "workflow_dispatch", { run_attempt: 2 }), jobs: [job(NATIVE, "failure", OWNER)] };
+  const rows = P.reconcileChain([], [red, again]);
+  assert.equal(rows.length, 1, "push and dispatch at one commit, then a rerun: one row");
+  assert.equal(rows[0].run_id, 2);
+  assert.equal(rows[0].attempt, 2);
+  const body = P.renderBody(rows, "modelplan/modelplan");
+  assert.equal(P.plan({ body }, P.reconcileChain(rows, [{ run: trainRun(3, "push"), jobs: [job(NATIVE, "failure", OWNER)] }])).fresh.length, 0, "same commit, same job: not announced again");
+  assert.deepEqual(rowNames(P.reconcileChain(rows, [{ run: trainRun(4, "push"), jobs: [job(NATIVE, "cancelled", OWNER)] }])), [NATIVE], "a cancelled run keeps the row");
+  assert.deepEqual(rowNames(P.reconcileChain(rows, [{ run: trainRun(5, "push", { conclusion: "success" }), jobs: [job(NATIVE, "success", OWNER)] }])), [], "a later success clears it");
+  assert.deepEqual(rowNames(P.reconcileChain(rows, [{ run: trainRun(1, "push"), jobs: [job(NATIVE, "success", OWNER)] }])), [NATIVE], "an older success does not clear a newer failure");
 });

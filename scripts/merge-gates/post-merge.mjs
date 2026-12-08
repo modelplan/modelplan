@@ -10,8 +10,20 @@
 // a commit status: a red hosted leg never stops the merge line; the coordinator turns the issue into a fix-main task.
 //
 //   node scripts/merge-gates/post-merge.mjs [--dry-run]     needs GITHUB_TOKEN (issues: write) and GITHUB_REPOSITORY
+import { readFileSync } from "node:fs";
 import { client } from "./github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS, isHostedMacLeg } from "./hosted.mjs";
+
+// TG-04 (test-gap design D615b): the main train's own legs (scripts/train/policy.json: the owner-Mac legs and the two
+// hosted macos-15 legs it carries) are reported through the same issue. Their runs are main pushes AND main dispatches;
+// the hosted table above never saw either (it reads hosted push runs of its own workflows only).
+const TRAIN_POLICY = JSON.parse(readFileSync(new URL("../train/policy.json", import.meta.url), "utf8"));
+export const TRAIN_WORKFLOW = TRAIN_POLICY.workflow;
+export const TRAIN_LEGS = Object.freeze(TRAIN_POLICY.legs.map((l) => l.job));
+const isTrainLeg = (path, job) => String(path ?? "").split("@")[0] === TRAIN_WORKFLOW && TRAIN_LEGS.includes(String(job?.name ?? ""));
+// A leg this report speaks for: a hosted table leg, or a main-train leg.
+const isLeg = (path, job) => isHostedMacLeg(path, job) || isTrainLeg(path, job);
+const RUNS_PER_EVENT = 3;
 
 export const LABEL = "post-merge-red";
 export const TITLE = "Post-merge: hosted macOS leg red on main";
@@ -26,11 +38,19 @@ export function pickRun(runs) {
     .sort((a, b) => b.id - a.id)[0] ?? null;
 }
 
+// The main-train runs that speak: per trigger (push, dispatch) the newest few finished runs on main, oldest first, so a
+// later run's qualifying success clears an earlier red and a cancelled-only run (no red job, no success) changes nothing.
+export function pickTrainRuns(runs, perEvent = RUNS_PER_EVENT) {
+  const ok = [...runs].filter((r) => (r.event === "push" || r.event === "workflow_dispatch") && r.head_branch === "main" && r.status === "completed" && COUNTED.has(r.conclusion));
+  const picked = ["push", "workflow_dispatch"].flatMap((ev) => ok.filter((r) => r.event === ev).sort((a, b) => b.id - a.id).slice(0, perEvent));
+  return picked.sort((a, b) => a.id - b.id);
+}
+
 // The red rows of one run: its hosted legs that failed or timed out.
 export function redRows(run, jobs) {
-  return jobs.filter((j) => isHostedMacLeg(run.path, j) && j.status === "completed" && RED.has(j.conclusion)).map((j) => ({
+  return jobs.filter((j) => isLeg(run.path, j) && j.status === "completed" && RED.has(j.conclusion)).map((j) => ({
     job_id: j.id, job: j.name, conclusion: j.conclusion, workflow: run.name, path: runPath(run), run_id: run.id,
-    sha: run.head_sha, url: j.html_url ?? run.html_url, test: null,
+    attempt: run.run_attempt ?? 1, event: run.event ?? null, sha: run.head_sha, url: j.html_url ?? run.html_url, test: null,
   }));
 }
 
@@ -51,16 +71,28 @@ export function redRows(run, jobs) {
 // carry = workflow had no counted run: keep only rows still in the table | retired workflow or leg -> drop.
 const runPath = (run) => String(run.path ?? "").split("@")[0];
 const belongs = (r, run) => (r.path ? r.path === runPath(run) : r.workflow === run.name);
-const inTable = (r) => HOSTED_MAC_LEGS.some((l) => l.name.test(String(r.job)) && (!r.path || l.workflow === r.path));
+const inTable = (r) => HOSTED_MAC_LEGS.some((l) => l.name.test(String(r.job)) && (!r.path || l.workflow === r.path))
+  || (TRAIN_LEGS.includes(String(r.job)) && (!r.path || r.path === TRAIN_WORKFLOW));
 export function reconcile(prevRows, run, jobs) {
   const mine = prevRows.filter((r) => belongs(r, run));
   const newer = new Set(mine.filter((r) => r.run_id > run.id).map((r) => r.job));
   const red = redRows(run, jobs).filter((r) => !newer.has(r.job));
   const redNames = new Set(red.map((r) => r.job));
-  const cleared = (r) => jobs.some((j) => j.name === r.job && isHostedMacLeg(run.path, j) && j.status === "completed" && GREEN.has(j.conclusion));
+  const cleared = (r) => jobs.some((j) => j.name === r.job && isLeg(run.path, j) && j.status === "completed" && GREEN.has(j.conclusion));
   const kept = mine.filter((r) => inTable(r) && !redNames.has(r.job) && (r.run_id > run.id || !cleared(r)));
   return [...red, ...kept];
 }
+
+// Several runs of one workflow, oldest first: each run reconciles the rows the earlier ones left. pairs: [{run, jobs}].
+export function reconcileChain(prevRows, pairs) {
+  let rows = prevRows;
+  for (const { run, jobs } of pairs) rows = [...rows.filter((r) => !belongs(r, run)), ...reconcile(rows, run, jobs)];
+  return rows;
+}
+
+// One failure = workflow path + commit + job. A rerun attempt, or a push and a dispatch at the same commit, is the same
+// failure: it is recorded once (the row keeps the attempt that failed) and announced once.
+export const failureKey = (r) => [r.path || r.workflow, r.sha, r.job].join("|");
 
 // Previous rows of workflows that had no counted run on main this time: unknown, so unchanged.
 export const carryOver = (prevRows, seenRuns) => prevRows.filter((r) => inTable(r) && !seenRuns.some((run) => belongs(r, run)));
@@ -86,8 +118,8 @@ const esc = (s) => String(s).replaceAll("|", "\\|").replaceAll("<", "&lt;").repl
 export function renderBody(rows, repo) {
   const table = rows.map((r) => `| [\`${r.sha.slice(0, 12)}\`](https://github.com/${repo}/commit/${r.sha}) | ${esc(r.workflow)} | ${esc(r.job)} (${r.conclusion}) | ${esc(r.test ?? "")} | [run ${r.run_id}](${r.url}) |`);
   return [
-    "GitHub-hosted macOS legs no longer gate merges (D314). They run on every main commit; this issue lists the ones",
-    "that are red on main right now. It is rewritten by `post-merge-hosted.yml` and closed when every hosted leg is green.",
+    "GitHub-hosted macOS legs no longer gate merges (D314), and the main train (owner-Mac legs, push and dispatch) runs after",
+    "the merge. This issue lists the legs of both that are red on main right now. It is rewritten by `post-merge-hosted.yml` and closed when every hosted leg is green.",
     "It does not stop the merge line: the coordinator turns it into a fix-main task.",
     "",
     "| Commit | Workflow | Job | First failing test | Run |",
@@ -101,8 +133,8 @@ export function renderBody(rows, repo) {
 // What to do with the issue: {action: "none"|"create"|"update"|"close", fresh: rows not in the previous state}.
 export function plan(open, rows) {
   if (!open) return { action: rows.length ? "create" : "none", fresh: rows };
-  const before = new Set(parseState(open.body).map((r) => r.job_id));
-  const fresh = rows.filter((r) => !before.has(r.job_id));
+  const before = new Set(parseState(open.body).map(failureKey));
+  const fresh = rows.filter((r) => !before.has(failureKey(r)));
   if (!rows.length) return { action: "close", fresh: [] };
   return { action: "update", fresh };
 }
@@ -119,6 +151,14 @@ async function main() {
   const prev = parseState(open?.body);
   const known = new Map(prev.map((r) => [r.job_id, r.test]));
   const rows = [], seen = [];
+  // Fill the first failing test of a row not in the issue yet (log of its job; the failed step names it otherwise).
+  const fill = async (row, jobs) => {
+    row.test = known.get(row.job_id) ?? row.test ?? null;
+    if (row.test) return;
+    let log = "";
+    try { log = await (await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${row.job_id}/logs`, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, "user-agent": "modelplan-post-merge" } })).text(); } catch { /* no log: the step name stands in */ }
+    row.test = firstFailure(log, jobs.find((j) => j.id === row.job_id));
+  };
   for (const wf of HOSTED_WORKFLOWS) {
     const file = wf.split("/").pop();
     const run = pickRun(await gh.all(`/actions/workflows/${file}/runs?branch=main&event=push&status=completed`, "workflow_runs", 50));
@@ -126,15 +166,26 @@ async function main() {
     const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", 500);
     seen.push(run);
     for (const row of reconcile(prev, run, jobs)) {
-      row.test = known.get(row.job_id) ?? null;
-      if (!row.test) {
-        let log = "";
-        try { log = await (await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${row.job_id}/logs`, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, "user-agent": "modelplan-post-merge" } })).text(); } catch { /* no log: the step name stands in */ }
-        row.test = firstFailure(log, jobs.find((j) => j.id === row.job_id));
-      }
+      await fill(row, jobs);
       rows.push(row);
     }
     say({ workflow: wf, run: run.id, sha: run.head_sha, red: rows.filter((r) => r.run_id === run.id).map((r) => r.job) });
+  }
+  // The main train: the newest few finished main runs of each trigger (push and dispatch), oldest first.
+  {
+    const file = TRAIN_WORKFLOW.split("/").pop();
+    const runs = [];
+    for (const event of ["push", "workflow_dispatch"]) runs.push(...await gh.all(`/actions/workflows/${file}/runs?branch=main&event=${event}&status=completed`, "workflow_runs", 50));
+    const pairs = [];
+    for (const run of pickTrainRuns(runs)) pairs.push({ run, jobs: await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", 500) });
+    if (!pairs.length) say({ workflow: TRAIN_WORKFLOW, run: "none on main" });
+    else {
+      seen.push(...pairs.map((p) => p.run));
+      const jobs = pairs.flatMap((p) => p.jobs);
+      const mine = reconcileChain(prev.filter((r) => belongs(r, pairs[0].run)), pairs).filter((r) => belongs(r, pairs[0].run));
+      for (const row of mine) { await fill(row, jobs); rows.push(row); }
+      say({ workflow: TRAIN_WORKFLOW, runs: pairs.map((p) => `${p.run.id}/${p.run.event}`), red: mine.map((r) => `${r.job}@${r.sha.slice(0, 12)}`) });
+    }
   }
   rows.push(...carryOver(prev, seen));
   const p = plan(open, rows);
@@ -151,7 +202,7 @@ async function main() {
     if (p.fresh.length) await gh.post(`/issues/${open.number}/comments`, { body: news(p.fresh) });
   } else if (p.action === "close") {
     await gh.patch(`/issues/${open.number}`, { body });
-    await gh.post(`/issues/${open.number}/comments`, { body: "Every hosted macOS leg is green on main again; closing." });
+    await gh.post(`/issues/${open.number}/comments`, { body: "Every reported macOS leg is green on main again; closing." });
     await gh.patch(`/issues/${open.number}`, { state: "closed", state_reason: "completed" });
   }
   // A race between two first reports can open a second issue; keep the oldest.
