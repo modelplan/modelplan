@@ -1,1 +1,0 @@
-Antigravity now asks every language server it finds instead of giving up when Antigravity IDE and the app both run one: a refusal from one server means "not this one", and the next is tried. The reading also shows the plan name (the Google AI tier, such as Ultra) when Antigravity reports it.

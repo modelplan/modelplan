@@ -325,6 +325,28 @@ test('showAllModels (D135) is an optional boolean on load and appearance; off by
  }finally{console.warn=original;}
 });
 
+test('skin (D604) is an optional graphite|grey colourway on load and appearance; absent means graphite; anything else is rejected',()=>{
+ for(const [input,expected] of [['grey','grey'],['graphite','graphite'],[undefined,'graphite']]){
+  const seen=[],view={clear(){},configure(){},updateAppearance(){},skin(value){seen.push(value);},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  const extra=input===undefined?{}:{skin:input};
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,...extra}),source),true);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,...extra}),source),true);
+  assert.deepEqual(seen,[expected,expected]);
+ }
+ for(const bad of ['Grey','slate','',1,true,null,{}]){
+  const view={clear(){},configure(){},updateAppearance(){},skin(){throw Error('a rejected message must not reach the view');},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{skin:'grey'}}),source),false);
+ }
+ // A view without the optional hook keeps working (older pages).
+ const view={clear(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+ const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+ assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:'grey'}),source),true);
+});
+
 test('pinnedModels (D136): restored from load before configure, reported after each long-press, strictly validated',()=>{
  const order=[],events=[];
  const view={clear(){},configure(){order.push('configure');},restorePins(ids){order.push(['pins',ids]);},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
