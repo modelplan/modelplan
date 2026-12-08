@@ -144,6 +144,9 @@ public enum CockpitIntent: Equatable, Sendable {
   case cautionAck([String])
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
+  /// D612: the subscription order the page made (a key drag, Alt+Shift+Arrow, or the one-time 7-day sort), member keys first to last.
+  /// Only a host that sent `orderEdit` in its load takes it; the app saves it as Settings' order (the widget and Settings share it).
+  case memberOrder([String])
   case openWebsite(CockpitWebsiteLink)
   /// Plugin columns (macrevc-844-1): the plugins the page runs now; the host samples exactly these. Accepted while the
   /// page is hidden too (it reports [] when it stops showing them).
@@ -397,6 +400,8 @@ public final class CockpitBridgeState {
   public var ackedCautions: [String] = []
   /// D136: favourite model ids restored from the app's own file; sent on load.
   public var pinnedModels: [String] = []
+  /// D612: the host saves the order the page reports (`memberOrder`); the load says so (`orderEdit`) and the page posts it only then.
+  public var acceptsOrder = false
   /// Plugin columns: the host sent its plugin state (`plugins`); only then may it push readings or accept the page's
   /// plugin actions. The page keeps its negotiation across a clear, so this does too.
   public private(set) var pluginsSent = false
@@ -491,6 +496,7 @@ public final class CockpitBridgeState {
     // G3-56: sent only when there is something to restore, so a page that has none sees the unchanged contract.
     if CockpitCautionIdentities.valid(ackedCautions), !ackedCautions.isEmpty { extra["ackedCautions"] = ackedCautions }
     if CockpitCautionIdentities.valid(pinnedModels), Set(pinnedModels).count == pinnedModels.count, !pinnedModels.isEmpty { extra["pinnedModels"] = pinnedModels }
+    if acceptsOrder { extra["orderEdit"] = true }
     // D244: likewise the saved member order; absent means the engine's default order.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
@@ -807,7 +813,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels" || action == "memberOrder"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -845,6 +851,11 @@ public final class CockpitBridgeState {
       case "pinnedModels":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count else { throw CockpitBridgeError.invalidMessage }
         intent = .pinnedModels(ids)
+      case "memberOrder":
+        // D612: whole saved order, one scope key each (no `all`, no repeats), every one a member the page was sent.
+        guard acceptsOrder, let ids = m["ids"] as? [String], !ids.isEmpty, CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count,
+          ids.allSatisfy({ $0 != "all" && scopeMembers.contains($0) }) else { throw CockpitBridgeError.invalidMessage }
+        intent = .memberOrder(ids)
       case "pluginsRunning":
         // D124 (macrevb-1104-4): a stop is always taken; a start only from a shown page, so a report that was posted before
         // a hide and arrives after it cannot start sampling.

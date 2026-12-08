@@ -1652,6 +1652,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public func windowDidMove(_ notification: Notification) { syncPassThrough() }
   public func setAckedCautions(_ ids:[String]) { bridge.ackedCautions = ids }
   public func setPinnedModels(_ ids:[String]) { bridge.pinnedModels = ids }
+  public func setAcceptsOrder(_ on:Bool) { bridge.acceptsOrder = on }
   /// Plugin columns (macrevc-844-1): the saved plugin choices (canonical JSON). Sent on ready, after every clear that
   /// leaves the page usable, on change and when the page is shown again; the queue keeps only the newest one.
   /// macrevb-1104-3 / macrevd-1104-2: `pluginsAccepted` is the state the page confirmed (its receive returned true, or
