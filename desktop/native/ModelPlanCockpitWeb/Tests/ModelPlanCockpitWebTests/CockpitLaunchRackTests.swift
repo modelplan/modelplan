@@ -129,15 +129,15 @@ final class CockpitLaunchRackTests: XCTestCase {
     XCTAssertEqual(edge.frame.maxX, 1728)
   }
 
-  /// D538: changing the status title moves the centre with the item and keeps the same 30 pt boom.
+  /// b10-owner-165: the boom is one fixed 42 pt (the build 6 logo-only width) whatever the status item shows; it never
+  /// follows the item's width (logo only 28, with the percentage 52/60, the squeezed/no-logo 24) and is never wider.
   @MainActor func testVisibleBoomKeepsTheCompactWidthAcrossStatusItemSizes() {
     let logoAnd63Percent: CGFloat = 52
-    for slot in [28, logoAnd63Percent, 60, 45, 28] {
+    XCTAssertEqual(CockpitDockingBoom.visibleWidth, 42, "the pinned logo-only floor")
+    for slot in [24, 28, logoAnd63Percent, 60, 45, 28] {
       let icon = CGRect(x: 900, y: 1080, width: slot, height: 37)
       let frame = CockpitLaunchRack.frame(icon: icon)
-      XCTAssertEqual(frame.width, 30)
-      XCTAssertGreaterThanOrEqual(frame.width / logoAnd63Percent, 0.55)
-      XCTAssertLessThanOrEqual(frame.width / logoAnd63Percent, 0.60)
+      XCTAssertEqual(frame.width, 42)
       XCTAssertEqual(frame.midX, icon.midX, accuracy: 0.5)
       XCTAssertEqual(frame.maxY, icon.minY)
       XCTAssertEqual(frame.height, CockpitDockingBoom.length)
