@@ -166,14 +166,14 @@ func TestOpenCodeAmbiguousBucketKeepsItsParser(t *testing.T) {
 func intermediateZCode(t *testing.T, cache string) {
 	t.Helper()
 	l := readPerfFile(t, cache)
-	l.Reconciled = nil
+	l.Reconciled, l.SchemaVersion = nil, 1 // written before the schema bump
 	for i := range l.Rows {
 		l.Rows[i].Parser = parserZCodeV1
 	}
 	writePerfFile(t, cache, l)
 	var long LongLedger
 	if lb, err := os.ReadFile(LongPath(cache)); err == nil && json.Unmarshal(lb, &long) == nil {
-		long.ZCodeSplit = 0
+		long.SchemaVersion, long.ZCodeSplit = 1, 0
 		lb, _ = json.Marshal(long)
 		os.WriteFile(LongPath(cache), lb, 0o600)
 	}
