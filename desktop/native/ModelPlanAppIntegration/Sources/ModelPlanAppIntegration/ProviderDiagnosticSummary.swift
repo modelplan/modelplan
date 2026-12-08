@@ -49,7 +49,7 @@ enum ProviderDiagnosticSummary {
 /// that needs more than local logs (its saved login, runtime or a network call; local-log scopes
 /// are allowed without a prompt, D240).
 /// The engine offers it on the menu surface only: consent unset, no values, no reader run and,
-/// like every unreadable tool, no Quota Widget ring (G3-38, owner D76). Choosing the line opens
+/// like every unreadable tool, no Quota Gauges ring (G3-38, owner D76). Choosing the line opens
 /// Settings › Subscriptions, where the tool's own switch grants its scope.
 struct DetectedToolOffer: Equatable, Sendable {
     let rowID: String
