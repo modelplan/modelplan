@@ -18,24 +18,6 @@ import (
 // ccusage@58866ba6 rust/adapters/opencode (tokens kept apart from the reported total). Our own
 // stored-ledger migration: the references only fix the row semantics.
 
-func readPerfFile(t *testing.T, cache string) PerfLedger {
-	t.Helper()
-	var l PerfLedger
-	b, err := os.ReadFile(PerfPath(cache))
-	if err != nil || json.Unmarshal(b, &l) != nil {
-		t.Fatal(err)
-	}
-	return l
-}
-
-func writePerfFile(t *testing.T, cache string, l PerfLedger) {
-	t.Helper()
-	b, _ := json.Marshal(l)
-	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // AUD-04: OpenCode usage saved by the writer before #1433 counted the part of a reported total the
 // buckets leave unexplained as generated output. Rows whose source rows are still in the database are
 // replaced by the current accounting; a row the database no longer holds keeps the old figure and
