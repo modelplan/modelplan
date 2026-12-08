@@ -197,7 +197,9 @@ const pageSide = (m, side) => {
   const items = pages.flatMap(l => l.accounts.map((a, j) => ({...a, k: (l.from ?? 0) + j + 1})));
   const adj = m.leds[m.page + side];
   const first = adj && adj.accounts.length ? (adj.from ?? 0) + 1 : null, last = first == null ? null : first + adj.accounts.length - 1;
-  return {items, first, last, alert: items.filter(a => a.status)};
+  // D612: the plugin columns (Calendar, Resources) on the pages of that side; the hover card names them on its last row.
+  const plugins = pages.flatMap(l => l.plugins || []);
+  return {items, first, last, plugins, alert: items.filter(a => a.status)};
 };
 const pageKey = (m, side, total) => {
   const s = pageSide(m, side);
@@ -206,8 +208,11 @@ const pageKey = (m, side, total) => {
   const alerts = s.alert.map(a => t('eng.pgAlertName', {k: a.k, name: a.name}));
   const lvl = a => t(a.status === 'red' ? 'eng.lvLow' : 'eng.lvMid');
   const title = s.first == null ? label : t(side > 0 ? 'eng.pgCardNext' : 'eng.pgCardPrev', {a: s.first, b: s.last});
-  const facts = s.items.slice(0, s.items.length > 6 ? 5 : 6).map(a => [a.k + ' ' + a.name, a.remaining == null ? '' : Math.round(a.remaining) + '%', a.status ? lvl(a) : ''].filter(Boolean).join(' · '));
-  if (s.items.length > 6) facts.push(t('eng.pgMore', {n: s.items.length - 5}));
+  // At most six rows: the plugin names take the last one, and a longer list ends with "N more" in place of its sixth.
+  const rows = s.plugins.length ? 5 : 6, shown = s.items.length > rows ? rows - 1 : s.items.length;
+  const facts = s.items.slice(0, shown).map(a => [a.k + ' ' + a.name, a.remaining == null ? '' : Math.round(a.remaining) + '%', a.status ? lvl(a) : ''].filter(Boolean).join(' · '));
+  if (s.items.length > rows) facts.push(t('eng.pgMore', {n: s.items.length - shown}));
+  if (s.plugins.length) facts.push(s.plugins.join(' · '));
   const chevron = side > 0 ? 'M.75 .75 3.25 3.5 .75 6.25' : 'M3.25 .75 .75 3.5 3.25 6.25';
   return `<button type="button" class="eng-pk eng-pk-${side > 0 ? 'next' : 'prev'}${alerts.length ? ' alert' : ''}" data-bpage="${side}" data-mat="part" `
     + `aria-label="${esc(label)}" aria-description="${esc([range, ...alerts].filter(Boolean).join(', '))}" data-hc="${esc(title)}" data-hc-key="pager:${side}" data-hc-facts="${esc(facts.join('\n'))}" data-hc-basis="">`

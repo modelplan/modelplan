@@ -450,6 +450,18 @@ import ModelPlanWire
     XCTAssertEqual(intents, [.pinnedModels(["model-b", "model-a"])]); XCTAssertTrue(failures.isEmpty)
     page.discard()
   }
+  /// D612: a host that saves the page's subscription order says so in `load` (`orderEdit`); one that does not never does.
+  func testLoadSaysOrderEditOnlyForAHostThatSavesTheOrder() throws {
+    let shell = CockpitShellState(closed: false, attached: true, forcedClosed: false, tier: .tall)
+    let plain = try page(); plain.verificationNoWindowShell = shell
+    let first = try plain.bridge.load(.init(theme: .night, locale: .en, profile: .full), shell: shell)
+    XCTAssertNil((try XCTUnwrap(JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any]))["orderEdit"])
+    plain.discard()
+    let saving = try page(); saving.setAcceptsOrder(true); saving.verificationNoWindowShell = shell
+    let second = try saving.bridge.load(.init(theme: .night, locale: .en, profile: .full), shell: shell)
+    XCTAssertEqual((try XCTUnwrap(JSONSerialization.jsonObject(with: Data(second.utf8)) as? [String: Any]))["orderEdit"] as? Bool, true)
+    saving.discard()
+  }
   /// G3-56: the acknowledged caution identities go to the page in `load`, and a press comes back as an intent.
   func testAcknowledgedCautionsAreRestoredInLoadAndComeBackAsAnIntent() throws {
     let ids = [#"["0000000000000001","session:18000:main:main","red"]"#], pressed = ids + [#"["0000000000000001","session:604800:main:main","amber"]"#]

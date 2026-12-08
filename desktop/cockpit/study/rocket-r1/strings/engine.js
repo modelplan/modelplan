@@ -150,7 +150,9 @@ register('eng', {
   pgAlertName: ['aria', '{k} 号 {name} 有提醒', '{k} {name} has an alert'],
   pgCardNext: ['text', '下一页 · {a}–{b}', 'Next · {a}–{b}'],
   pgCardPrev: ['text', '上一页 · {a}–{b}', 'Previous · {a}–{b}'],
-  pgMore: ['text', '还有 {n} 个', '{n} more'],});
+  pgMore: ['text', '还有 {n} 个', '{n} more'],
+  // The ALERT list's tail for a subscription that is on another page of the strip.
+  pgOn: ['text', '在第 {p} 页', 'on page {p}'],});
 
 // Extra quotas (专项): the name with its period, shared by the engine table, the hover card, the Main screen and the
 // alerts (core.js builds the label). In a narrow column the name shrinks to a short tag (F·周, MCP).

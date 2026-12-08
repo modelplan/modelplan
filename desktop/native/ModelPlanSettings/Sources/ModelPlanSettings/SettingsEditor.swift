@@ -268,6 +268,7 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         // move among the other stable members without saving temporary keys.
         let ids: [String]
         if case .moveSubscription = edit { ids = context.subscriptions.filter { !$0.isUnstable }.map(\.id) }
+        else if case .setOrder = edit { ids = context.subscriptions.filter { !$0.isUnstable }.map(\.id) }
         else { ids = context.subscriptions.map(\.id) }
         let kind: SettingsCommittedEdit.Kind
         if case .resetHints = edit { kind = .resetHelpHints } else { kind = .preferences }

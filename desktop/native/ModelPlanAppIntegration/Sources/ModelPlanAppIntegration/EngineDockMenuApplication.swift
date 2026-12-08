@@ -92,6 +92,12 @@ struct StatusNoticePresentation {
     /// must still open then. Account data stays withdrawn (the paused store shows none) and reader actions stay gated.
     /// Review 11-24 macrevb-1215-3: before the lifecycle exists, the pre-lifecycle OS watcher is the gate, with the
     /// same setup exception as the lifecycle's pause.
+    /// D612: the order the cockpit page made (a key drag, Alt+Shift+Arrow or its one-time 7-day sort), saved as Settings' subscription
+    /// order, the one the widget and Settings share. Subscriptions Settings cannot place yet (unverified) are dropped.
+    public func applyCockpitOrder(_ ids: [String]) {
+        let editor = settings.editor
+        Task { _ = try? await editor.commit(SettingsB21Edit.setOrder(ids)) }
+    }
     var settingsAvailable: Bool {
         !terminating && (setupActive || (!earlyOSPaused
             && (!lifecyclePaused || (lifecycleController != nil && dockPresentationGateOpen))))
@@ -757,6 +763,15 @@ struct StatusNoticePresentation {
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] _ in Task { await self?.composition.refresh() } }
+        // D612: "Sort by recent use, once": the subscriptions Settings can place, most used over the last 7 days first, saved as the one
+        // shared order (the cockpit, the widget and this list). Nothing is re-sorted later.
+        scopeConsentEntry.view.rowActions.resortByUse = { [weak self] in
+            guard let self else { return }
+            let editor = self.settings.editor
+            let refs = editor.context.subscriptions.filter { !$0.isUnstable }.map(\.id)
+            let order = CockpitRecentUse.order(self.composition.store.snapshot.cockpit, refs: refs)
+            Task { _ = try? await editor.commit(SettingsB21Edit.setOrder(order)) }
+        }
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil

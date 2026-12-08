@@ -8,11 +8,11 @@ import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
 import { mountPrototypeHelp } from './prototype-help.js';
 import { prototypeFrame } from './prototype-frame.js';
 import { cockpitLayout } from './prototype-layout.js';
-import { renderPrototypeEngine } from './prototype-engine.js';
+import { renderPrototypeEngine,pageCapacity } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
 import { mountPrototypeTape } from './prototype-tape.js';
-import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
+import { cockpitMembers,memberOrder,recentUseOrder,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
 import { thrustState } from './thrust.js';
 import { mountPrototypeBase } from './prototype-base.js';
 import { cautionItems,counted,lights,readWindows,type CautionItem } from './caution.js';
@@ -28,8 +28,9 @@ const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,classNa
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
 /** B1: how long a page keeps its last local history across replies whose history read was unavailable. */
+const SORTED_KEY='modelplan.cockpit.subsSortedOnce';
 export const HISTORY_HOLD_MS=10*60*1000;
-export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}}):CockpitView {
+export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}},reportOrder:(ids:string[])=>boolean=()=>false):CockpitView {
  let locale:Appearance['locale']='en',disposed=false,active=false,reduceMotion=false;
  let nativeShell:ShellState|null=null;
  // D459 (owner, 2026-11-26): the engine flames are the cockpit's own thrust, not subscription output (the bells'
@@ -369,18 +370,27 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
    throw error;
   }
  }
+ // D612: the first time the strip has more subscriptions than a page holds and the user has not ordered them, they are sorted once by
+ // their last 7 days of use and that order is saved (the host shares it with Settings and the widget). Once per machine, only when
+ // the host took the order (a host that cannot save it leaves the flag alone), and never over an order the user already has.
+ function firstOverflowSort(data:WireCockpitData){
+  if(memberOrder().length>0||cockpitMembers(data).length<=pageCapacity(locale))return;
+  try{if(localStorage.getItem(SORTED_KEY)==='1')return;}catch{return;}
+  const order=recentUseOrder(data);if(!order||!reportOrder(order))return;
+  setMemberOrder(order);try{localStorage.setItem(SORTED_KEY,'1');}catch{/* private mode: it may sort again next time */}
+ }
  function renderInto(data:WireCockpitData,now:number){
   preserveFocus(()=>{
-   const previousData=lastData;lastData=data;lastRenderedAt=now;
+   firstOverflowSort(data);const previousData=lastData;lastData=data;lastRenderedAt=now;
    if(disposed)throw Error('closed');const before=displayedState();const priorPage=Number(frame.engine.querySelector('[data-page][aria-current="true"]')?.getAttribute('data-page')??NaN);const priorButton=frame.engine.querySelector<HTMLButtonElement>('.ek[aria-pressed="true"]');const selectedScope=nativeShell?.scope??priorButton?.dataset.scope??'all';const unstable=(previousData?cockpitMembers(previousData):[]).some(m=>m.key===selectedScope&&m.unstable)||cockpitMembers(data).some(m=>m.key===selectedScope&&m.unstable);const priorScope=unstable?'':selectedScope==='all'?'':selectedScope;if(unstable){retiredUnstableScopes.add(selectedScope);if(nativeShell)nativeShell={...nativeShell,scope:'all'};}detachEngineHover?.();detachEngineHover=null;applyScope=null;engineRange=null;pluginHostOf(root)?.hold();dropEngineTips();frame.engine.replaceChildren();
-   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,yellowBelow);
+   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,yellowBelow,order=>{if(!active||disposed)return false;setMemberOrder(order);reportOrder(order);const last=lastReceived??lastData;if(last)renderData(last,lastRenderedAt);return true;});
    // No widget subscription yet (every row still lacks a dock surface): the engine says so, but admitted sessions and
    // the publication's faders stay visible (post-merge sample 11-11, #847 finding 1).
    if(!engine){
     // A routine refresh must not reset an open alert list: when the deck still has something to show (details, or list-only
     // alerts) it is kept and repainted from the new data; only a projection with nothing left clears it.
     const keep=!!data.details||cautionItems(data,now,redBelow(),yellowBelow()).length>0;
-    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';root.dataset.engineWait='';painted=true;stopWait();headerRange.dim(false);frame.engine.append(engine.table);engine.fit();plugins.display(data,now);applyScope=engine.applyScope;pageEngine=engine.pageBy;memberAt=engine.memberAt;detachEngineHover=engine.detachHover;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
+    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';root.dataset.engineWait='';painted=true;stopWait();headerRange.dim(false);frame.engine.append(engine.table);engine.fit();plugins.display(data,now);applyScope=engine.applyScope;pageEngine=engine.pageBy;memberAt=engine.memberAt;deck.pageNotes(engine.pageNote);detachEngineHover=engine.detachHover;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
    if(before!==displayedState())pulse();
   },true);
   // D466: every surface has read the clock; now record what this paint put on screen. Only the first paint after the
