@@ -424,3 +424,34 @@ func TestLevelNoticeForAStartingThread(t *testing.T) {
 		t.Fatal("a line without a reading")
 	}
 }
+
+// A compacted or resumed thread gets the notice rebuilt from the pace now: a wait stays a wait,
+// and a window that recovered is not told to step down (P1 on the first push).
+func TestQuotaResendFollowsThePaceNowNotTheMark(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 92, 42*time.Minute, 300) // 8% left, 14% of the window to go: tight
+	w := a.Windows[0]
+	w.Kind, w.UsedPercent, w.WindowMinutes, w.ResetsAt = "weekly", f(30), 10080, at(5040*time.Minute)
+	a.Windows = append(a.Windows, w)
+	quota.Evaluate(&a, now)
+	var told bool
+	for _, n := range s.QuotaNotices("thread", &a, now) {
+		told = told || n.Kind == "wait"
+	}
+	if !told {
+		t.Fatal("fixture: no wait notice")
+	}
+	r := s.QuotaResend("thread", &a, now)
+	if r == nil || r.Kind != "wait" || r.Longer != "weekly" || r.Window != "five_hour" {
+		t.Fatalf("compaction right after a wait: %+v", r)
+	}
+	// 25 idle minutes later the five-hour window is on pace itself: nothing to step down to.
+	later := now.Add(25 * time.Minute)
+	quota.Evaluate(&a, later)
+	if a.Windows[0].Pace == "tight" {
+		t.Fatalf("fixture: still tight (%s)", a.Windows[0].Pace)
+	}
+	if r := s.QuotaResend("thread", &a, later); r != nil {
+		t.Fatalf("recovered window replayed: %+v", r)
+	}
+}

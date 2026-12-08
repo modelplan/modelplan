@@ -1142,7 +1142,9 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 	if source == "compact" || source == "resume" {
 		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
 			d, _, _ := publication.Load(st)
-			n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
+			if n.Kind == "low" {
+				n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
+			}
 			if level != nil && level.Window == n.Window {
 				level = nil // the resent line already says where that window stands
 			}
