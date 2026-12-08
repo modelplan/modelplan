@@ -13,7 +13,7 @@ import ModelPlanWire
   private let source = CockpitMessageSource(mainFrame: true, origin: "modelplan-cockpit://bundle")
   private func reply(_ raw: String, type: String, sequence: Int, extra: [String: Any] = [:]) throws -> String {
     var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
-    for key in ["data", "appearance", "shell", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "showUsedPercent", "showAllModels", "ackedCautions", "pinnedModels", "nowUnixMs", "reason"] { value[key] = nil }
+    for key in ["data", "appearance", "shell", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "yellowBelow", "showUsedPercent", "showAllModels", "ackedCautions", "pinnedModels", "nowUnixMs", "reason"] { value[key] = nil }
     value["type"] = type; value["sequence"] = String(sequence)
     if type == "ready" { value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"] }
     for (key, field) in extra { value[key] = field }
@@ -43,6 +43,15 @@ import ModelPlanWire
     let load = try page.bridge.load(.init(theme: .night, locale: .en, profile: .full), shell: shell)
     _ = try page.bridge.accept(reply(load, type: "ready", sequence: 1), source: source)
     try page.verificationConfirmVisible()
+  }
+  func testMemberRefreshStateIsCarriedByTheCurrentShell() throws {
+    let page = try page()
+    page.verificationNoWindowShell = CockpitShellState(closed: false, attached: true, forcedClosed: false, tier: .tall)
+    page.updateMemberRefreshInFlight(true)
+    XCTAssertEqual(page.verificationShellState?.refreshing, true)
+    page.updateMemberRefreshInFlight(false)
+    XCTAssertEqual(page.verificationShellState?.refreshing, false)
+    page.discard()
   }
   func testDisplayCompletionBeforeRenderedDefersAppearanceForBothReceiptOrders() throws {
     for reportBeforeRendered in [true, false] {

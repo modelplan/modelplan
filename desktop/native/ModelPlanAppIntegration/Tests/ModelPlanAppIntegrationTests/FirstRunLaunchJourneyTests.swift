@@ -54,7 +54,7 @@ private actor LaunchEngine: EngineClient {
 }
 
 /// First run v1 (owner OK 2026-11-12, D216; FR-9-09/10/11/12): the guide window comes first, the reader fills it in,
-/// Done is the one consent, and the Quota Widget, the cockpit prewarm and the menu bar follow the setup state.
+/// Done is the one consent, and the Quota Gauges, the cockpit prewarm and the menu bar follow the setup state.
 /// Every test goes through the normal entry (`EngineRowsEntry.make`, `beginSetupAtLaunch`, the real first-run window).
 @MainActor final class FirstRunLaunchJourneyTests: XCTestCase {
     private func captures() -> URL {
@@ -143,13 +143,13 @@ private actor LaunchEngine: EngineClient {
         // The reader starts behind the window; the window and the page stay as they are, and the widget stays away.
         startLifecycle(app)
         XCTAssertEqual(firstRunWindows().count, 1, "the launch's own withdrawal does not hide the guide")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Widget before Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Gauges before Done")
         await launch.engine.release()
         try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(firstRunWindows().count, 1, "the reader's arrival does not re-prepare the page")
         XCTAssertTrue(done.isEnabled, "Done opens at the handshake")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Widget: it waits for Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Gauges: it waits for Done")
         // Done saves the one consent, closes the window and brings the widget, with data.
         done.performClick(nil)
         try await wait { !app.setupActive }

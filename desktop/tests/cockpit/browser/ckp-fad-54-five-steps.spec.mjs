@@ -14,7 +14,7 @@ const effort=(e,ability,cost,star=false)=>({effort:e,label:e,star,ability,cost,t
 function throttleData(){
  const data=visualFixture().data;
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-11-12T00:00:00Z',source:'client',truncated:false,models:[
-  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',33.9,.13),effort('medium',39.8,.25,true),effort('high',42.8,.38),effort('xhigh',46,.63),effort('max',47.5,1.06)]},
+  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',63.9,.13),effort('medium',69.8,.25,true),effort('high',72.8,.38),effort('xhigh',76,.63),effort('max',77.5,1.06)]},
   {id:'opus',name:'Opus 5.5',developerId:'anthropic',recommended:'medium',efforts:[effort('low',45.6,1.2),effort('medium',55.4,2.9,true),effort('high',58.1,3.95),effort('xhigh',60.1,7.5),effort('max',62.4,13)]},
   {id:'glm',name:'GLM-5.3',developerId:'zhipu',recommended:'max',efforts:[effort('max',40,1,true)]},
  ]};
@@ -58,10 +58,10 @@ const card=(page,name)=>page.locator('.fd-ch:not(.empty)').filter({has:page.loca
 // The visible text lines of a card; the effort line's two parts are spaced by layout (a flex gap), so join them with a space.
 const lines=ch=>ch.locator('.fd-strip').evaluate(s=>[...s.children].filter(e=>!e.matches('.st-vend,.cd-bar,.st-pin')).map(e=>e.matches('.cd-eff')&&e.children.length?[...e.children].map(c=>c.textContent.trim()).join(' '):e.textContent.trim()));
 const solSession=(n,effort,rate,state='running',minutesAgo=1)=>({sessionRef:String(n).padStart(16,'0'),source:'codex',subscriptionRef:null,model:'sol',effort,projectLabel:'p'+n,lastObservedAt:new Date(Date.parse(NOW)-minutesAgo*60e3).toISOString().replace('.000Z','Z'),state,rate});
-const row=(page,level)=>page.locator(`.sc-l[data-level="${level}"]`).evaluate(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;});
+const row=(page,level)=>page.locator(`.sc-l[data-level="${level}"]`).first().evaluate(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;});
 const centre=l=>l.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};});
 
-test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "212M 17%", effort line; one session lamp under "Sessions"',async({page})=>{
+test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "212M 17%", effort line; one session lamp, no heading (D467)',async({page})=>{
  await open(page);
  const sol=card(page,'Sol 6.1');
  await expect(sol.locator('.fd-strip')).toHaveAttribute('data-card','normal');
@@ -73,13 +73,12 @@ test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in
  // Opus current XHigh, ★ Med: "XHigh ★Med" is 10 characters → "XHigh".
  expect((await lines(card(page,'GLM-5.3')))[1]).toBe('96M');
  expect((await lines(card(page,'Opus 5.5'))).at(-1)).toBe('XHigh');
- // Lamps: Sol and Opus run (lit, in the subscription colour), GLM is idle but used (dim). The row label reads Sessions.
- await expect(page.locator('.fd-scale .sc-led')).toHaveText('Sessions');
+ // Lamps: Sol and Opus run (lit, in the subscription colour), GLM is idle but used (dim). The row has no label (D467).
+ await expect(page.locator('.fd-scale .sc-led')).toHaveText('');
  await expect(sol.locator('.fd-indicator')).toHaveAttribute('data-state','live');
  await expect(card(page,'GLM-5.3').locator('.fd-indicator')).toHaveAttribute('data-state','used');
- // No card line overflows its card, tall and short (CKP-FAD-57: lines tighten, never overlap).
- for(const tier of ['tall','compact']){
-  if(tier==='compact')await open(page,{tier});
+ // No card line overflows its card (CKP-FAD-57: lines tighten, never overlap; D444: one layout).
+ for(const tier of ['tall']){
   const bad=await page.locator('.fd-ch:not(.empty) .fd-strip').evaluateAll(list=>list.flatMap(s=>{const box=s.getBoundingClientRect(),kids=[...s.children].filter(e=>!e.matches('.st-vend,.st-pin')).map(e=>e.getBoundingClientRect());
    return kids.flatMap((r,i)=>[...(r.right>box.right+.5||r.bottom>box.bottom+.5?['out']:[]),...(i&&r.top<kids[i-1].bottom-.5?['overlap']:[])]);}));
   expect(bad,tier).toEqual([]);
@@ -94,7 +93,7 @@ test('CKP-FAD-52 an unaliased long model name and a long usage line stay within 
  const long=card(page,'Future');
  await expect(long).toHaveCount(1);
  for(const line of await lines(long))expect([...line].length,line).toBeLessThanOrEqual(9);
- expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted');
+ expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted · Max');
  for(const ch of await page.locator('.fd-ch:not(.empty)').all())for(const line of await lines(ch))expect([...line].length,line).toBeLessThanOrEqual(9);
 });
 
@@ -103,9 +102,34 @@ test('CKP-FAD-55 the lamp reads every verified session: a running session at pos
  await open(page,{sol:many});
  const lamp=card(page,'Sol 6.1').locator('.fd-indicator');
  await expect(lamp).toHaveAttribute('data-state','live');
- expect(await lamp.evaluate(e=>e.style.getPropertyValue('--lamp'))).toMatch(/^#/); // bound to the one subscription here; the unbound case is in model-card.test.mjs
+ const [live,ink]=await lamp.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
+ expect(live,'D505: the live lamp is the pale LCD ink (white-cyan), never a subscription brand colour').toBe(ink);
+ expect(live).not.toBe('rgb(79, 209, 165)');
  await open(page,{sol:[solSession(1,'high',null,'idle')]});
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('data-state','used');
+});
+
+for(const [locale,one,two,off] of [['zh-CN','1 个会话运行中','2 个会话运行中','没有运行中的会话'],['en','1 session running','2 sessions running','no session running']])
+test('D467 (G3-164) the session row has no label, and each lamp is named and has a tooltip ('+locale+')',async({page})=>{
+ await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
+ await expect(page.locator('.fd-scale .sc-led')).toHaveText('');
+ await expect(page.locator('.fd-scale')).not.toContainText(/会话|Sessions/);
+ const sol=card(page,'Sol 6.1').locator('.fd-indicator'),glm=card(page,'GLM-5.3').locator('.fd-indicator');
+ await expect(sol).toHaveAttribute('title','Sol 6.1 · '+one);
+ expect(await sol.getAttribute('aria-label')).toMatch(new RegExp('^Sol 6\\.1 · '+one));
+ await expect(glm).toHaveAttribute('title','GLM-5.3 · '+off);
+ expect(await glm.getAttribute('aria-label')).toMatch(new RegExp('^GLM-5\\.3 · '+off));
+ // The count follows every running session, two here.
+ await open(page,{locale,sol:[solSession(1,'high',null,'running'),solSession(2,'high',null,'running',2),solSession(3,'high',null,'idle',3)]});
+ await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('title','Sol 6.1 · '+two);
+});
+
+for(const [locale,caption] of [['en','Lamp = a session is running'],['zh-CN','灯 = 有会话运行中']])
+test('D467 / CKP-STRIP-07 the Option help map names the lamp ('+locale+')',async({page})=>{
+ await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
+ await page.keyboard.down('Alt');
+ await expect(page.locator('#help-map [data-target=".fd-indicator"]')).toContainText(caption);
+ await page.keyboard.up('Alt');
 });
 
 test('CKP-FAD-53 a refused render leaves the held current effort where it was committed, inside the 1.5x band (macrevb-1052-3)',async({page})=>{
@@ -135,7 +159,7 @@ test('CKP-FAD-51 unused and zh: dimmed card "未使用 / ★Med", dashed lever',
  await expect(opus.locator('.fd-cap')).toHaveClass(/\bunused\b/);
  await expect(opus.locator('.fd-indicator')).toHaveAttribute('data-state','off');
  expect((await lines(card(page,'Sol 6.1')))[1]).toBe('212M');
- await expect(page.locator('.fd-scale .sc-led')).toHaveText('会话');
+ await expect(page.locator('.fd-scale .sc-led')).toHaveText('');
 });
 
 test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
@@ -153,7 +177,7 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  await expect(screen).toHaveCount(1);
  expect(await screen.evaluate(e=>{const s=getComputedStyle(e);return [s.animationName,s.animationDuration];})).toEqual(['cd-page-in','0.15s']);
  await expect(page.locator('.mfd-pk')).toHaveClass(/\bdark\b/);
- await expect(page.locator('.mfd-vk .vk-back')).toHaveCount(1);
+ await expect(page.locator('.mfd-vk .vk-back')).toHaveCount(0); // D405/D387: no back key on the strip
  expect(await page.locator('#cockpit').getAttribute('data-sel-model')).toBe('sol');
  // 3 drag to XHigh: the blue ghost follows the pointer; the real lever does not move.
  const t=await centre(travel),high=await row(page,'High'),xhigh=await row(page,'XHigh');
@@ -163,11 +187,12 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  // macrevb-1052-4: with the pointer still down the card already shows the tentative effort.
  await page.mouse.move(t.x,xhigh,{steps:2});
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','Trying']);
+ // owner choice 11-29 (option B): the card's foot is the reference line, then one signed value per line (the arrows are drawn, so only the digits show): ability 4 %, cost $66 %
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  await page.mouse.move(t.x,xhigh+2,{steps:2});await page.mouse.up(); // released near XHigh: snaps to it
  await expect(travel).toHaveAttribute('data-trial','XHigh');
  await expect(strip).toHaveAttribute('data-card','try');
- expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High','Trying']);
+ expect(await lines(sol)).toEqual(['Sol 6.1','Try XHigh','Now High4%$66%']);
  expect(await lever.getAttribute('data-frame')).toBe(frame);
  // 4 release: nothing changes; the trial stays.
  await page.waitForTimeout(400);
@@ -203,21 +228,6 @@ test('CKP-FAD-54 re-dragging an open trial: the card follows the pointer, also b
  await page.mouse.up();
  await expect(strip).toHaveAttribute('data-card','normal');
  await expect(travel).toHaveAttribute('data-trial','');
-});
-
-// D337 (closes D190): on the short cockpit the card's trial readout is letters, not colour alone: "A97 C59" / "能97 费59" (shares of the top effort).
-for(const [locale,text,tryLine] of [['en','A97 C59','Try XHigh'],['zh-CN','能97 费59','试 XHigh']])
-test('D337 short cockpit: the trial card reads ability and cost with letters ('+locale+'), within 9 characters',async({page})=>{
- await open(page,{locale,tier:'compact'});
- const sol=card(page,'Sol 6.1'),strip=sol.locator('.fd-strip'),travel=sol.locator('[role=slider]');
- await strip.click();await travel.focus();await page.keyboard.press('ArrowUp');
- await expect(strip).toHaveAttribute('data-card','try');
- const got=await lines(sol);
- expect(got[1]).toBe(tryLine);expect(got[3]).toBe(text);
- for(const l of got)expect([...l].length,l).toBeLessThanOrEqual(9);
- expect(await strip.getAttribute('aria-label')).toMatch(/XHigh/); // the full accessible text stays
- await page.keyboard.press('Escape');
- await expect(strip).toHaveAttribute('data-card','normal');
 });
 
 // macrevc-1052-1: the card's use, share and cost follow the app's range (shell.range), through the normal bridge.
@@ -283,24 +293,15 @@ test('CKP-FAD-14 hovering a fader shows the blue dashed what-if box at the level
  await expect(peek).not.toHaveClass(/\bon\b/);
 });
 
-test('CKP-FAD-57 short cockpit: the fader lever scales to 0.825 of the tall one',async({page})=>{
- await open(page);
- const tall=await card(page,'Sol 6.1').locator('.fd-cap').boundingBox();
- await open(page,{tier:'compact'});
- const short=await card(page,'Sol 6.1').locator('.fd-cap').boundingBox();
- expect(short.width/tall.width).toBeGreaterThan(.8);expect(short.width/tall.width).toBeLessThan(.85);
- expect(short.height/tall.height).toBeGreaterThan(.8);expect(short.height/tall.height).toBeLessThan(.85);
-});
-
 test('G3-134 an unlisted model with a readable name gets a card: its name, "Unlisted", no lever, and clicking it opens nothing',async({page})=>{
  await open(page,{unlisted:true});
  const card3=card(page,'Sol 6.2');
  await expect(card3).toHaveCount(1);
  await expect(card3.locator('.fd-strip')).toHaveAttribute('data-card','unlisted');
- expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted']);
+ expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted','Max']);
  await expect(card3.locator('.fd-cap')).toBeHidden();
  await expect(card3.locator('.fd-indicator')).toHaveAttribute('data-state','used'); // its session is idle
- expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted');
+ expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted · Max');
  // macrevb-1052-5: no lever means no slider: out of the keyboard and accessibility trees, no out-of-range aria-valuenow.
  const slider=card3.locator('.fd-travel');
  await expect(slider).toBeHidden();await expect(slider).toHaveAttribute('tabindex','-1');await expect(slider).not.toHaveAttribute('role','slider');
@@ -310,4 +311,32 @@ test('G3-134 an unlisted model with a readable name gets a card: its name, "Unli
  await expect(page.locator('.fd-ch.sel')).toHaveCount(0);
  // The published models keep their cards.
  await expect(card(page,'Sol 6.1')).toHaveCount(1);
+});
+
+test('a new model inherits its bound provider colour and running session light',async({page})=>{
+ const send=await open(page,{unlisted:true});
+ const data=cardData({unlisted:true});
+ Object.assign(data.details.sessions[2],{source:'codex',subscriptionRef:data.projection.rows[0].accounts[0].subscriptionRef,modelDisplay:'Future Codex',state:'running'});
+ expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),send('display',{data}))).toBe(true);
+ const future=card(page,'Future'),known=card(page,'Sol 6.1');
+ await expect(future.locator('.fd-indicator')).toHaveAttribute('data-state','live');
+ // D505: the live lamp is the pale LCD ink (white-cyan), whatever the provider.
+ const lit=e=>{const p=document.createElement('i');p.style.color='var(--lcd-ink)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;};
+ for(const lamp of [future.locator('.fd-indicator'),known.locator('.fd-indicator')]){const [c,ink]=await lamp.evaluate(lit);expect(c).toBe(ink);expect(c).not.toBe('rgb(79, 209, 165)');}
+ expect(await future.locator('.st-vend b').first().evaluate(e=>e.style.getPropertyValue('--v')),'the card strip still carries the provider colour').toMatch(/^#/);
+});
+
+test('unlisted session gets segments only from explicitly verified bindings across account changes',async({page})=>{
+ const send=await open(page,{unlisted:true}),data=cardData({unlisted:true}),row=data.projection.rows[0],first=row.accounts[0].subscriptionRef,second='fedcba9876543210';
+ const account=structuredClone(row.accounts[0]);account.subscriptionRef=second;account.accountLocator=second;row.accounts.push(account);
+ data.subscriptions.push({subscriptionRef:second,accounts:[{tool:row.id,account:structuredClone(account)}]});
+ const session=data.details.sessions[2];Object.assign(session,{source:'codex',subscriptionRef:null,modelDisplay:'Future Codex',state:'running'});
+ const display=async()=>expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),send('display',{data}))).toBe(true);
+ const future=card(page,'Future');await display();await expect(future.locator('.fd-indicator')).toHaveAttribute('data-state','live');await expect(future.locator('.st-vend b')).toHaveCount(0);
+ row.accounts.pop();data.subscriptions=data.subscriptions.filter(s=>s.subscriptionRef!==second);await display();
+ await expect(future.locator('.fd-indicator')).toHaveAttribute('data-state','live');await expect(future.locator('.st-vend b')).toHaveCount(0);
+ session.subscriptionRef=first;await display();await expect(future.locator('.st-vend b')).toHaveCount(1);
+ row.accounts.push(account);data.subscriptions.push({subscriptionRef:second,accounts:[{tool:row.id,account:structuredClone(account)}]});
+ data.details.sessions.push({...session,sessionRef:'0000000000000004',subscriptionRef:first},{...session,sessionRef:'0000000000000005',subscriptionRef:second});
+ await display();await expect(future.locator('.st-vend b')).toHaveCount(2);
 });

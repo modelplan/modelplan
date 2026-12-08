@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"strings"
 	"time"
@@ -59,9 +60,10 @@ type readerMetadata struct {
 
 // Stable metadata is projected explicitly, never a persisted raw vendor payload.
 type readerPlanDetails struct {
-	Minutes int        `json:"minutes"`
-	ResetAt *time.Time `json:"resetAt,omitempty"`
-	Unified bool       `json:"unified"`
+	MeasuredMinutes int        `json:"measuredMinutes,omitempty"`
+	Minutes         int        `json:"minutes"`
+	ResetAt         *time.Time `json:"resetAt,omitempty"`
+	Unified         bool       `json:"unified"`
 }
 
 // readerFailure retains only a bounded reader code and the per-profile attempt
@@ -312,7 +314,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 // signInFailure: failures a new sign-in can fix.
 func signInFailure(code string) bool {
 	switch code {
-	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "not_signed_in", "http_401", "http_403":
+	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "unsupported_client", "not_signed_in", "http_401", "http_403":
 		return true
 	}
 	return false
@@ -471,6 +473,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
+	// Every credentialed dispatch of this read rechecks the live grant (review 11-24 #3).
+	call = readers.WithLiveAdmission(call, g.StillValid)
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	if g.StillValid != nil && !g.StillValid() {
@@ -743,8 +747,8 @@ func readerGatesNext(cache, provider string, next time.Time, attempt bool) (time
 		if status != "" || json.Unmarshal(b, &gate) != nil || gate.SchemaVersion != 1 {
 			return time.Time{}, false
 		}
-		if gate.NextAttemptAt.After(next) {
-			next = gate.NextAttemptAt
+		if at := antigravityClamp(cache, provider, gate.NextAttemptAt); at.After(next) {
+			next = at
 		}
 	}
 	return next, true
@@ -799,8 +803,8 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
-		if w.WindowMinutes > 0 {
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
+		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds
 		}
@@ -899,6 +903,8 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
+			a.retained = e.Status != "ok" && e.Status != "busy"
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve

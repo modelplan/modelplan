@@ -24,7 +24,7 @@ public struct CockpitPluginSettingSpec: Equatable, Sendable {
 public struct CockpitPluginDefinition: Equatable, Sendable {
     public let id: String
     public let title: SettingsText
-    /// CKP-PLG-54: the one sentence shown beside the toggle in Settings › Subscriptions › Plugins. The same words as the
+    /// CKP-PLG-54: the one sentence shown beside the toggle in Settings › Plugins. The same words as the
     /// page's `plugin.<id>Summary` string (desktop/cockpit/study/rocket-r1/strings/plugins.js).
     public let summary: SettingsText
     /// A white line-art SF Symbol that stands for the page's icon in Settings.
@@ -51,18 +51,19 @@ public enum CockpitPluginCatalogue {
                                 symbol: "dot.square", defaultEnabled: false, settings: [
             CockpitPluginSettingSpec(key: "intervalSeconds", minimum: 3, maximum: 30, defaultValue: 10, title: .init("Update interval", "更新间隔")),
         ], frameworkOnly: true),
-        /// v1.1 calendar (D137/D138/D140/D141/D145, CKP-PLG-06/07): default on; no settings. The page shapes its data from
+        /// v1.1 calendar (D137/D138/D140/D141/D145, CKP-PLG-06/07): default on; no settings. D466: the 日历 is a fixed MFD tab, so it
+        /// is not listed in Settings (kept in the catalogue so a saved state and the card's `pluginScreen` for it stay valid). The page shapes its data from
         /// the display data the app already sends, so the app samples nothing for it.
         CockpitPluginDefinition(id: "calendar", title: .init("Calendar", "日历"),
                                 summary: .init("Peaks and resets for the next 12 hours; open for 7 days.", "未来 12 小时的高峰和重置，点开看 7 天。"),
-                                symbol: "calendar", defaultEnabled: true, settings: []),
+                                symbol: "calendar", defaultEnabled: true, settings: [], frameworkOnly: true),
         // D324: the resource plugin, default on. The column samples every 2, 5 or 10 s while it is shown
         // (ModelPlanResources ResourceCadence snaps other saved values to these); the widget and the hidden case
         // have fixed cadences (10 s / 60 s) and are not settings.
         CockpitPluginDefinition(id: "resources", title: .init("Resources", "资源占用"),
                                 summary: .init("CPU, memory and disk of this Mac; sampled only while shown.", "显示这台 Mac 的 CPU、内存和磁盘，只在看得见时采样。"),
                                 symbol: "waveform.path.ecg.rectangle", defaultEnabled: true, settings: [
-            CockpitPluginSettingSpec(key: "intervalSeconds", minimum: 2, maximum: 10, defaultValue: 5, title: .init("Sampling interval", "采样间隔"),
+            CockpitPluginSettingSpec(key: "intervalSeconds", minimum: 2, maximum: 10, defaultValue: 5, title: .init("While the Resources column is shown, every", "资源栏显示时 每"),
                                      choices: [2, 5, 10]),
         ]),
     ]

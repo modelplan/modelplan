@@ -35,6 +35,9 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if !admission.State().AllowsScope(scope, admission.Mode()) {
 		return plan, nil
 	}
+	if !zaiScopeMatches(p, scope) {
+		return plan, nil
+	}
 	switch definition.Class {
 	case consent.Local:
 		if definition.Tool == "codex" {
@@ -124,13 +127,24 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 			}
 		}
 	}
+	if definition.Tool == "antigravity" && antigravityRetryDue(p) {
+		next = time.Time{} // Settings Retry: the read is due now
+	}
 	switch definition.Tool {
 	case "copilot":
 		next = laterRefreshTime(next, loadCopilotState(p.Cache).NextAt)
 	case "antigravity":
-		next = laterRefreshTime(next, loadAntigravityState(p.Cache).NextAt)
+		if !antigravityRetryDue(p) {
+			next = laterRefreshTime(next, loadAntigravityState(p.Cache).NextAt)
+		}
 	case "zai":
 		next = laterRefreshTime(next, loadZaiConfigState(p.Cache).NextAt)
+		// b8-owner-61 (macrevb-1413-1): a moved ZCode route generation (a reseal, a provider-file
+		// rewrite) is read at the one-minute floor, not behind the old deadlines; the dispatcher
+		// admits it the same way (refreshNativeSelected, zcodeGenerationRetryDue).
+		if at, ok := zcodeGenerationRetryAt(p); ok {
+			next = at
+		}
 	}
 	plan.At = laterRefreshTime(now, next)
 	if p.Cache == "" {

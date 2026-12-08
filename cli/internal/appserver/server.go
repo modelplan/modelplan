@@ -59,6 +59,12 @@ type Server struct {
 	backend                                         Backend
 	mu                                              sync.Mutex
 	refreshMu                                       sync.Mutex
+	retryMu                                         sync.Mutex
+	retryTimer                                      *time.Timer
+	retryBackoff                                    time.Duration
+	retryPending                                    bool
+	grantsMu                                        sync.Mutex // guards grants
+	grants                                          int        // consent changes in flight; an ending session waits for them
 	initialized, initializing, subscribed, stopping bool
 	rowsPending                                     bool
 	session                                         string
@@ -118,6 +124,7 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 	s.started = time.Now()
 	defer s.stop()
 	s.out = newOutbound(s.ctx, s.stop, out, s.config.WriteTimeout, s.mayEmit)
+	s.out.commit = s.commitPrivate
 	writerDone := make(chan struct{})
 	go s.out.run(writerDone)
 	closerDone := make(chan struct{})
@@ -141,14 +148,28 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 		}
 	}()
 	go func() {
+		// A failed rebuild is retried with a bounded backoff: a change notification or an
+		// Account Today expiry wake is consumed when it is delivered, so dropping the error
+		// would leave the previous view on screen until some unrelated change (review 11-24 #7).
+		// Every failing path, including a failed publication inside refresh, goes through
+		// retryRefresh, so no failure re-queues an immediate wake.
+		defer s.refreshSucceeded()
 		for {
 			select {
 			case <-s.ctx.Done():
 				return
 			case <-s.refreshWake:
 				ctx, cancel := context.WithTimeout(s.ctx, s.config.RequestTimeout)
-				_ = s.refresh(ctx)
+				err := s.refresh(ctx)
 				cancel()
+				if s.ctx.Err() != nil {
+					return
+				}
+				if err == nil {
+					s.refreshSucceeded()
+					continue
+				}
+				s.retryRefresh()
 			}
 		}
 	}()
@@ -160,6 +181,7 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 			<-closerDone
 			<-writerDone
 			<-readDone
+			s.awaitGrants()
 			return nil
 		case frame, ok := <-frames:
 			if !ok {
@@ -200,6 +222,26 @@ func (s *Server) cancelAll() {
 		delete(s.credentials, key)
 	}
 }
+
+// grantDrain bounds how long an ending session waits for consent changes in flight. A consent
+// writer waits up to a second for the publication lock, so a Deny that was waiting behind a
+// frame write still becomes durable before the process exits (#1262 macrevb-1262-1).
+const grantDrain = 3 * time.Second
+
+// awaitGrants returns once no consent change is in flight, or after grantDrain.
+func (s *Server) awaitGrants() {
+	deadline := time.Now().Add(grantDrain)
+	for {
+		s.grantsMu.Lock()
+		n := s.grants
+		s.grantsMu.Unlock()
+		if n == 0 || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (s *Server) isCurrent(stamp Stamp) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,6 +259,22 @@ func (s *Server) mayEmit(stamp Stamp) error {
 	}
 	if !s.isCurrent(stamp) {
 		return ProtocolError{wire.CodeConsentChanged}
+	}
+	return nil
+}
+
+// commitPrivate writes a whole private frame while holding the shared publication lock,
+// after a final check of the authoritative consent fence (review 11-24 #1, sampling 11-25).
+// An error before write runs means no byte of the frame was written.
+func (s *Server) commitPrivate(stamp Stamp, write func() error) error {
+	if !s.isCurrent(stamp) {
+		return ProtocolError{wire.CodeConsentChanged}
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, s.config.WriteTimeout)
+	defer cancel()
+	if err := s.backend.Publish(ctx, stamp, write); err != nil {
+		s.scheduleRefresh()
+		return err
 	}
 	return nil
 }
@@ -303,7 +361,13 @@ func (s *Server) dispatch(r wire.Request) {
 		control := len(p.Deny) > 0 || len(p.Forget) > 0
 		s.start(r, false, control, false, func(ctx context.Context) (Reply, error) {
 			defer s.holdCredentialForGrant(p)()
+			s.grantsMu.Lock()
+			s.grants++
+			s.grantsMu.Unlock()
 			result, err := s.backend.Grant(ctx, p)
+			s.grantsMu.Lock()
+			s.grants--
+			s.grantsMu.Unlock()
 			if err != nil && !result.Receipt.Committed {
 				stamp := result.Stamp
 				if stamp.Epoch == "" {
@@ -465,6 +529,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, cockpitModelsContextKey{}, s.clientCapabilities[CapabilityCockpitModelsV1])
 	base = context.WithValue(base, cockpitSessionsContextKey{}, s.clientCapabilities[CapabilityCockpitSessionsV1])
 	base = context.WithValue(base, cockpitPeaksContextKey{}, s.clientCapabilities[CapabilityCockpitPeaksV1])
+	base = context.WithValue(base, cockpitPeakCalendarContextKey{}, s.clientCapabilities[CapabilityCockpitPeakCalendarV1])
 	base = context.WithValue(base, cockpitHistoryContextKey{}, s.clientCapabilities[CapabilityCockpitHistoryV1])
 	base = context.WithValue(base, accountTodayContextKey{}, s.clientCapabilities[CapabilityAccountTodayV1])
 	ctx, cancel := context.WithTimeout(base, timeout)
@@ -534,8 +599,9 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				}
 				if reply.subscribe {
 					s.subscribed = true
+					s.armAccountTodayDeadline(s.view)
 					reply.Scopes = s.view.Scopes
-					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1])}
+					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1])}
 				}
 				s.out.dataMessage(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data), reply.Stamp, true, func(err error) { s.sendError(r.ID, errorCode(err)) })
 				return nil
@@ -666,11 +732,64 @@ func (s *Server) scheduleRefresh() {
 	default:
 	}
 }
+
+// Retry delays for a failed change-driven rebuild: 250 ms doubling to 30 s.
+const (
+	refreshRetryFirst = 250 * time.Millisecond
+	refreshRetryMax   = 30 * time.Second
+)
+
+// retryRefresh queues one wake after the next backoff step. While a retry is already pending a
+// further failure only waits for it, so a failure reported twice (by refresh and by its worker)
+// does not escalate and never wakes the worker immediately.
+func (s *Server) retryRefresh() {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if s.retryPending {
+		return
+	}
+	s.retryBackoff = nextRefreshBackoff(s.retryBackoff)
+	s.retryPending = true
+	s.retryTimer = time.AfterFunc(s.retryBackoff, func() {
+		s.retryMu.Lock()
+		s.retryPending = false
+		s.retryMu.Unlock()
+		s.scheduleRefresh()
+	})
+}
+
+// refreshSucceeded resets the backoff and drops a pending retry: the view is current.
+func (s *Server) refreshSucceeded() {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	s.retryBackoff = 0
+	s.retryPending = false
+	if s.retryTimer != nil {
+		s.retryTimer.Stop()
+		s.retryTimer = nil
+	}
+}
+
+func nextRefreshBackoff(previous time.Duration) time.Duration {
+	if previous <= 0 {
+		return refreshRetryFirst
+	}
+	if next := previous * 2; next < refreshRetryMax {
+		return next
+	}
+	return refreshRetryMax
+}
+
 func (s *Server) refresh(ctx context.Context) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
 	return s.readView(ctx, false)
 }
+
+// RefreshAfterChange runs the refresh the serve loop starts after a backend change signal: the
+// view token capture, then the backend Get, with no reuse. The idle-work gates (D397) call it
+// in place of the loop so every cost of a change-driven refresh is measured.
+func (s *Server) RefreshAfterChange(ctx context.Context) error { return s.refresh(ctx) }
 
 // ViewReuse is a backend that can tell whether a view it built is still what Get would build
 // now (WP-17). ViewToken is taken just before a Get; ViewCurrent(token) is true only while
@@ -696,6 +815,18 @@ func (s *Server) refreshForRequest(ctx context.Context) error {
 	defer s.refreshMu.Unlock()
 	return s.readView(ctx, true)
 }
+
+// armAccountTodayDeadline follows the subscriber projection accepted for
+// delivery. Called with s.mu held so an earlier publish cannot arm a later view.
+func (s *Server) armAccountTodayDeadline(view View) {
+	if !s.clientCapabilities[CapabilityAccountTodayV1] {
+		return
+	}
+	if backend, ok := s.backend.(interface{ armAccountTodayDeadline(time.Time) }); ok {
+		backend.armAccountTodayDeadline(view.accountTodayDeadline)
+	}
+}
+
 func (s *Server) readView(ctx context.Context, reuse bool) error {
 	var v View
 	var token any
@@ -731,8 +862,14 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if !reused {
 		s.viewToken = token
 	}
+	// Scheduling metadata does not constitute a new wire projection.
+	old.accountTodayDeadline = v.accountTodayDeadline
 	changed := !reflect.DeepEqual(old, v)
 	if !changed && !s.rowsPending {
+		s.view.accountTodayDeadline = v.accountTodayDeadline
+		if s.subscribed {
+			s.armAccountTodayDeadline(v)
+		}
 		s.mu.Unlock()
 		return nil
 	}
@@ -748,6 +885,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	linksEnabled := s.clientCapabilities[CapabilityResetEventLinksV1]
 	todayEnabled := s.clientCapabilities[CapabilityAccountTodayV1]
 	forecastEnabled := s.clientCapabilities[CapabilityCockpitForecastV1]
+	fallbackEnabled := s.clientCapabilities[CapabilityResetEventFallbackV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
 			op.timer.Stop()
@@ -767,9 +905,10 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			s.mu.Lock()
 			if s.sequence == seq {
 				s.rowsPending = false
+				s.armAccountTodayDeadline(v)
 			}
 			s.mu.Unlock()
-			s.out.rowsMessage(notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled)}), v.Stamp, func(error) {
+			s.out.rowsMessage(notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled)}), v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {
 					s.rowsPending = true
@@ -779,7 +918,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			})
 			return nil
 		}); err != nil {
-			s.scheduleRefresh()
+			s.retryRefresh()
 			return err
 		}
 	}

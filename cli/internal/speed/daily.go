@@ -3,6 +3,7 @@ package speed
 import (
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/localday"
 	"os"
 	"path/filepath"
@@ -34,6 +35,9 @@ type LongLedger struct {
 	// TrimmedFrom: once the size limit dropped the oldest days, the first local day kept whole.
 	TrimmedFrom string  `json:"trimmedFrom,omitempty"`
 	Rows        []Daily `json:"rows"`
+	// ZCodeSplit: 2 once the ZCode days were normalised for the cache split (zcode-db/2).
+	ZCodeSplit int  `json:"zcodeSplit,omitempty"`
+	zsplit     bool // normalised on this load: the next write keeps it
 }
 
 // LongPath is the ledger file.
@@ -43,15 +47,22 @@ func LongPath(cache string) string { return filepath.Join(cache, "observed", "da
 // the file is there but cannot be used (unreadable, too large, another schema or no Since); it is
 // then left as it is.
 func LoadLong(cache string) (l LongLedger, ok bool) {
-	b, err := os.ReadFile(LongPath(cache))
+	b, err := idlework.ReadFile(LongPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return LongLedger{SchemaVersion: 1}, true
+		return LongLedger{SchemaVersion: LedgerSchema, ZCodeSplit: 2}, true
 	}
 	if err != nil || len(b) > maxLongFile {
 		return LongLedger{}, false
 	}
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
-		return LongLedger{}, false
+	idlework.Decode()
+	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
+		return LongLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
+	}
+	if l.SchemaVersion == 1 { // migrated once, here; schema 2 is never split again (see LedgerSchema)
+		if l.ZCodeSplit < 2 {
+			l.splitZCodeDaily()
+		}
+		l.SchemaVersion, l.ZCodeSplit, l.zsplit = LedgerSchema, 2, true
 	}
 	return l, true
 }
@@ -73,7 +84,7 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 	}
 	changed := l.merge(roll)
 	b, dropped := l.prune(now)
-	if !created && !changed && !dropped {
+	if !created && !changed && !dropped && !l.zsplit {
 		return nil
 	}
 	return write(LongPath(cache), b)

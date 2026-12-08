@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 
 /// The edits released for this Settings increment. Other catalogue rows remain unavailable for editing.
 public enum SettingsB20Edit: Equatable, Sendable {
     case theme(SettingsTheme), size(SettingsSize), motion(AccessibilityPreference), transparency(AccessibilityPreference)
     case percentageMode(PercentageMode), showPercentages(Bool), percentagePin(String, PercentagePin)
-    case redBelow(Int), sliverAlert(Bool), showAllModels(Bool)
+    case redBelow(Int), yellowBelow(Int), sliverAlert(Bool), showAllModels(Bool), skin(SettingsSkin)
 
     public static let keys: Set<SettingKey> = [
-        .theme, .size, .motion, .transparency, .percentageMode, .showPercentages, .percentagePin, .redBelow, .sliverAlert, .showAllModels,
+        .theme, .size, .motion, .transparency, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow, .sliverAlert, .showAllModels, .skin,
     ]
 
     public init(key: SettingKey, value: String, subscriptionID: String? = nil) throws {
@@ -24,8 +25,10 @@ public enum SettingsB20Edit: Equatable, Sendable {
                 self = .percentagePin(id, v); return
             }
         case .redBelow: if let v = Int(value), SettingsPreferences.redBelowChoices.contains(v) { self = .redBelow(v); return }
+        case .yellowBelow: if let v = Int(value), QuotaColour.yellowChoices.contains(v) { self = .yellowBelow(v); return }
         case .sliverAlert: if let v = Bool(value) { self = .sliverAlert(v); return }
         case .showAllModels: if let v = Bool(value) { self = .showAllModels(v); return }
+        case .skin: if let v = SettingsSkin(rawValue: value) { self = .skin(v); return }
         default: break
         }
         throw SettingsError.invalidPreference
@@ -39,9 +42,13 @@ public enum SettingsB20Edit: Equatable, Sendable {
         case .transparency(let v): p.transparency = v
         case .percentageMode(let v): p.percentageMode = v
         case .showPercentages(let v): p.showPercentages = v
-        case .redBelow(let v): p.redBelow = v
+        case .redBelow(let v):
+            p.redBelow = v
+            p.yellowBelow = p.effectiveYellowBelow
+        case .yellowBelow(let v): p.yellowBelow = v
         case .sliverAlert(let v): p.sliverAlert = v
         case .showAllModels(let v): p.showAllModels = v
+        case .skin(let v): p.skin = v
         case .percentagePin(let id, let v):
             var setting = p.subscriptionSettings[id] ?? .init()
             setting.percentagePin = v
@@ -71,7 +78,38 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
 @MainActor public final class SettingsEditor {
     public let store: SettingsStore
     public let connections: SettingsConnectionController
-    public private(set) var snapshot: SettingsSnapshot?
+    private var committedSnapshot: SettingsSnapshot?
+    private static let unavailableZCodeID = "zai#unknown"
+    // This association belongs to this app session. The anonymous row and the
+    // saved settings never need a copy of the account reference.
+    private var lastZCodeMemberID: String?
+    /// Saved next to the anonymous station's hide only when no ZCode account was known when it was hidden.
+    /// The first sole account to arrive takes the hide over and the marker is removed in that same transaction.
+    /// A hide made while an account is known never writes it, so it never transfers to a different account.
+    public static let anonymousZCodeHideMarker = "zai#unknown#first-account"
+    /// The account taking over a marked anonymous hide. Until the takeover is saved, every presented snapshot
+    /// already shows that account hidden, so no publication (Dock, menu, Settings) shows it in between.
+    private var anonymousCarryID: String?
+    static let anonymousCarryAttempts = 200
+    public var snapshot: SettingsSnapshot? { committedSnapshot.map(presented) }
+    /// The one projection every publication uses (`snapshot`, commit receipts to `onCommit`, committed-edit
+    /// observers and the values `commit` returns): a pending takeover of the anonymous hide is applied, the
+    /// marker is never shown, and the anonymous station follows the session's ZCode account. A raw store
+    /// document is never handed to a consumer.
+    private func presented(_ committedSnapshot: SettingsSnapshot) -> SettingsSnapshot {
+        var preferences = committedSnapshot.preferences
+        if preferences.subscriptions.hiddenIDs.remove(Self.anonymousZCodeHideMarker) != nil, let anonymousCarryID {
+            preferences.subscriptions.hiddenIDs.insert(anonymousCarryID)
+        }
+        if let lastZCodeMemberID {
+            if preferences.subscriptions.hiddenIDs.contains(lastZCodeMemberID) {
+                preferences.subscriptions.hiddenIDs.insert(Self.unavailableZCodeID)
+            } else {
+                preferences.subscriptions.hiddenIDs.remove(Self.unavailableZCodeID)
+            }
+        }
+        return .init(revision: committedSnapshot.revision, preferences: preferences)
+    }
     public private(set) var environment: SettingsEnvironment
     public private(set) var context: SettingsPageContext
     public private(set) var isSaving = false
@@ -101,6 +139,10 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         if firstRunPresentation?.id == id { firstRunPresentation = nil; notifyChange() }
     }
     public private(set) var lastCommitDeliveryFailure: SettingsCommitDeliveryFailure?
+    #if DEBUG
+    /// Checks only: runs once after the next save's store write and before its receipt reaches this editor.
+    public var storeReceiptBarrierForChecks: (@MainActor () async -> Void)?
+    #endif
     private let commitObserverLimit: Duration
     private lazy var commitObservers = SettingsCommitObservers(limit: commitObserverLimit) { [weak self] failure in
         self?.lastCommitDeliveryFailure = failure
@@ -115,11 +157,19 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         self.commitObserverLimit = commitObserverLimit
         self.store = store; self.context = context; self.environment = environment
         self.connections = SettingsConnectionController(service: connectionService)
+        rememberZCodeMember(in: context)
     }
     public var effective: EffectiveSettings? { snapshot.map { EffectiveSettings($0.preferences, environment: environment) } }
     private func accept(_ candidate: SettingsSnapshot) {
         // A suspended reload must not replace a newer commit/reload that resumed first.
-        if candidate.revision >= (snapshot?.revision ?? 0) { snapshot = candidate }
+        if candidate.revision >= (committedSnapshot?.revision ?? 0) { committedSnapshot = candidate }
+        // Every newly accepted document (launch restore, reload, any commit or a rejected one's re-read) decides the
+        // takeover again: a removed marker ends it, a marker that landed after the account arrived starts it.
+        if committedSnapshot?.preferences.subscriptions.hiddenIDs.contains(Self.anonymousZCodeHideMarker) != true {
+            anonymousCarryID = nil
+        } else {
+            carryAnonymousHideIfNeeded()
+        }
     }
     public func observeChanges(_ observer: @escaping () -> Void) -> UUID {
         let id = UUID(); changeObservers[id] = observer; return id
@@ -144,10 +194,59 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
     public private(set) var isDeliveringContextUpdate = false
     public func update(context: SettingsPageContext) {
         self.context = context
+        rememberZCodeMember(in: context)
         if context.statusItemNotice == nil { statusItemNoticeDismissed = false }
         isDeliveringContextUpdate = true
         defer { isDeliveringContextUpdate = false }
         notifyChange()
+    }
+    private func rememberZCodeMember(in context: SettingsPageContext) {
+        let members = context.subscriptions.filter {
+            $0.tool == "zai" && !$0.isUnstable && $0.id != Self.unavailableZCodeID
+        }
+        // Empty or unavailable deliveries cannot replace the last known membership.
+        guard !members.isEmpty else { return }
+        lastZCodeMemberID = members.count == 1 ? members.first?.id : nil
+        carryAnonymousHideIfNeeded()
+    }
+    /// Invariant: a hide made on the anonymous station while no account was known applies to the first known
+    /// account before that account's first publication, and a concurrent save never drops it. The presented
+    /// snapshot takes it over synchronously (callers forward that snapshot in the same main-actor turn); the
+    /// durable takeover is queued and retried behind any save in flight.
+    private func carryAnonymousHideIfNeeded() {
+        guard anonymousCarryID == nil, let member = lastZCodeMemberID,
+              committedSnapshot?.preferences.subscriptions.hiddenIDs.contains(Self.anonymousZCodeHideMarker) == true else { return }
+        anonymousCarryID = member
+        Task { [weak self] in await self?.persistAnonymousCarry(to: member) }
+    }
+    /// Whether a shown takeover of the anonymous hide is not saved yet.
+    public var hasUnsavedAnonymousHideTakeover: Bool {
+        anonymousCarryID != nil && committedSnapshot?.preferences.subscriptions.hiddenIDs.contains(Self.anonymousZCodeHideMarker) == true
+    }
+    /// Quit waits here so the hide stays bound to the account it was already shown on: an unsaved takeover
+    /// would leave the marker unbound and let a different first account claim it on the next launch.
+    /// Bounded: a save in flight releases within its own two-second observer limit.
+    public func finishAnonymousHideTakeover(timeout: Duration = .seconds(4)) async {
+        let deadline = ContinuousClock.now + timeout
+        while hasUnsavedAnonymousHideTakeover, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    private func persistAnonymousCarry(to member: String) async {
+        let marker = Self.anonymousZCodeHideMarker, fallbackID = Self.unavailableZCodeID
+        for _ in 0..<Self.anonymousCarryAttempts {
+            guard anonymousCarryID == member,
+                  committedSnapshot?.preferences.subscriptions.hiddenIDs.contains(marker) == true else { break }
+            if !isSaving {
+                // Decided against the stored document: an unhide or a known-account choice that removed the
+                // marker first wins, and this write then changes nothing.
+                if (try? await transact(subscriptionID: nil, edit: { preferences in
+                    guard preferences.subscriptions.hiddenIDs.remove(marker) != nil else { return }
+                    preferences.subscriptions.hiddenIDs.formUnion([member, fallbackID])
+                })) != nil { break }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
     /// The host's live read of the macOS login item. An explicit login choice is decided against it,
     /// not against the observation cached when the app started; nil keeps that cached observation.
@@ -174,7 +273,38 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         else { ids = context.subscriptions.map(\.id) }
         let kind: SettingsCommittedEdit.Kind
         if case .resetHints = edit { kind = .resetHelpHints } else { kind = .preferences }
-        let committed = try await transact(subscriptionID: edit.subscriptionID, kind: kind) { try edit.apply(to: &$0, catalogue: ids) }
+        // The unavailable station is an anonymous presentation fallback for the sole
+        // ZCode member. Save its display choice with the normal toggle, in the same
+        // local preferences transaction, without attaching an account to that station.
+        let fallbackVisibility: Bool?
+        let editsUnavailableZCode = edit.subscriptionID == Self.unavailableZCodeID
+        if case .visible(let id, let visible) = edit,
+           context.subscriptions.filter({ $0.tool == "zai" }).map(\.id) == [id] {
+            fallbackVisibility = visible
+        } else {
+            fallbackVisibility = nil
+        }
+        let fallbackID = Self.unavailableZCodeID
+        // Invariant: a hide choice persists across the station's availability changes. When the account is
+        // known, a station edit is saved on both keys in one transaction and the association is kept.
+        let carriedID: String? = (editsUnavailableZCode && fallbackVisibility != nil) ? lastZCodeMemberID : nil
+        // Only a hide made with no account known may later pass to an account (the first one). Any other
+        // visibility choice for the ZCode station or its sole account clears that pending takeover.
+        let marksAnonymousHide = editsUnavailableZCode && fallbackVisibility == false && carriedID == nil
+        let marker = Self.anonymousZCodeHideMarker
+        let committed = try await transact(subscriptionID: edit.subscriptionID, kind: kind,
+                                           editsUnavailableZCodeVisibility: editsUnavailableZCode && fallbackVisibility != nil && carriedID == nil) { preferences in
+            try edit.apply(to: &preferences, catalogue: ids)
+            if let fallbackVisibility {
+                try SettingsB21Edit.visible(fallbackID, fallbackVisibility).apply(to: &preferences, catalogue: ids)
+                if let carriedID {
+                    if fallbackVisibility { preferences.subscriptions.hiddenIDs.remove(carriedID) }
+                    else { preferences.subscriptions.hiddenIDs.insert(carriedID) }
+                }
+                if marksAnonymousHide { preferences.subscriptions.hiddenIDs.insert(marker) }
+                else { preferences.subscriptions.hiddenIDs.remove(marker) }
+            }
+        }
         let intent: SettingsHostIntent?
         switch edit {
         case .login(let enabled):
@@ -236,6 +366,7 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         return result
     }
     private func transact(subscriptionID: String?, quotaPreviewID: String? = nil, kind: SettingsCommittedEdit.Kind = .preferences,
+                          editsUnavailableZCodeVisibility: Bool = false,
                           edit: @escaping @Sendable (inout SettingsPreferences) throws -> Void) async throws -> SettingsSnapshot {
         if let id = subscriptionID {
             guard let member = context.subscriptions.first(where: { $0.id == id }), !member.isUnstable else {
@@ -243,19 +374,22 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
             }
         }
         let unstable = Set(context.subscriptions.filter(\.isUnstable).map(\.id))
-        return try await persist(quotaPreviewID: quotaPreviewID, kind: kind, operation: { [store] revision in
+        return try await persist(quotaPreviewID: quotaPreviewID, kind: kind,
+                                 editsUnavailableZCodeVisibility: editsUnavailableZCodeVisibility, operation: { [store] revision in
             try await store.update(expectedRevision: revision) { preferences in
                 preferences.subscriptionSettings = preferences.subscriptionSettings.filter { !unstable.contains($0.key) }
                 preferences.subscriptions = .init(order: preferences.subscriptions.order.filter { !unstable.contains($0) },
                                                    hiddenIDs: preferences.subscriptions.hiddenIDs.subtracting(unstable))
                 try edit(&preferences)
             }
-        }, snapshot: { $0 })
+        }, snapshot: { $0 }, present: { self.presented($0) })
     }
     private func persist<Value: Sendable>(expectedRevision: UInt64? = nil, quotaPreviewID: String? = nil,
         kind: SettingsCommittedEdit.Kind = .preferences,
+        editsUnavailableZCodeVisibility: Bool = false,
         operation: @escaping @Sendable (UInt64) async throws -> Value,
-        snapshot receipt: @escaping @Sendable (Value) -> SettingsSnapshot) async throws -> Value {
+        snapshot receipt: @escaping @Sendable (Value) -> SettingsSnapshot,
+        present: (Value) -> Value = { $0 }) async throws -> Value {
         guard !isSaving else { throw SettingsEditorError.editInProgress }
         guard let before = snapshot else { throw SettingsEditorError.notLoaded }
         if let expectedRevision, expectedRevision != before.revision {
@@ -265,15 +399,23 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         defer { isSaving = false; notifyChange() }
         do {
             let result = try await operation(expectedRevision ?? before.revision)
+            #if DEBUG
+            if let barrier = storeReceiptBarrierForChecks { storeReceiptBarrierForChecks = nil; await barrier() }
+            #endif
             let committed = receipt(result)
+            if editsUnavailableZCodeVisibility && context.subscriptions.contains(where: { $0.id == Self.unavailableZCodeID }) {
+                lastZCodeMemberID = nil
+            }
             accept(committed)
             if let quotaPreviewID { lastChangedSubscriptionID = quotaPreviewID }
-            onCommit?(committed, EffectiveSettings(committed.preferences, environment: environment))
-            let transaction = SettingsCommittedEdit(before: before, after: committed, kind: kind, origin: store)
+            // The receipt is published through the presented projection, never as the raw stored document.
+            let shown = presented(committed)
+            onCommit?(shown, EffectiveSettings(shown.preferences, environment: environment))
+            let transaction = SettingsCommittedEdit(before: before, after: shown, kind: kind, origin: store)
             // Keep the reset boundary until acknowledgment or terminal delivery failure. A deadline
             // never turns this already-successful store commit into a fake save failure/retry.
             await commitObservers.deliver(transaction)
-            return result
+            return present(result)
         } catch {
             // An external writer on this same actor may have advanced. Show its current truth, never retry over it.
             accept(await store.snapshot())

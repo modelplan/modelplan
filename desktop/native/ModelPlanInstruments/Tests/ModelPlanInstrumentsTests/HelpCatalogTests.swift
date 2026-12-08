@@ -41,7 +41,7 @@ final class HelpCatalogTests: XCTestCase {
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.reserve).title, "储备")
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.credits).title, "点数")
         XCTAssertEqual(HelpCatalog(.chinese).explanation(.recommended).title, "★推荐")
-        XCTAssertEqual(HelpCatalog(.english).explanation(.window).title, "Window")
+        XCTAssertEqual(HelpCatalog(.english).explanation(.window).title, "Porthole")
         XCTAssertTrue(HelpCatalog(.english).explanation(.screen).body.contains("Destinations"))
     }
 
@@ -124,20 +124,20 @@ final class HelpCatalogTests: XCTestCase {
         XCTAssertTrue(en.explanation(.effort).body.contains("session unchanged"))
         XCTAssertTrue(en.explanation(.effortLCD).body.contains("hold to pin"))
         XCTAssertTrue(en.explanation(.nozzle, context: .init(nozzleLocation: .overflow)).body.contains("cannot be dragged"))
-        XCTAssertTrue(en.explanation(.nozzle).body.contains("drag to move the whole Quota Widget"))  // G3-111 / D244: a nozzle drag moves the whole widget
+        XCTAssertTrue(en.explanation(.nozzle).body.contains("drag to move the whole Quota Gauges"))  // G3-111 / D244: a nozzle drag moves the whole widget
         XCTAssertFalse(en.explanation(.nativeSetting).body.contains("browser"))
     }
 
     func testQuotaWidgetHelpUsesTheDecidedSurfaceNameInEachLanguage() {
         for language in [InstrumentLanguage.chinese, .english] {
-            let name = language == .chinese ? "额度挂件" : "Quota Widget"
+            let name = language == .chinese ? "额度仪表" : "Quota Gauges"
             let catalog = HelpCatalog(language)
             let map = HelpMapCatalog(language)
             for topic in [HelpTopic.sliver, .dockMove, .nozzle] {
                 let explanation = catalog.explanation(topic)
                 let copy = explanation.title + " " + explanation.body
                 XCTAssertTrue(copy.contains(name))
-                XCTAssertFalse(copy.contains(language == .chinese ? "Quota Widget" : "额度挂件"))
+                XCTAssertFalse(copy.contains(language == .chinese ? "Quota Gauges" : "额度仪表"))
             }
             for region in [HelpMapRegion.dockMove, .sliver] {
                 XCTAssertTrue(map.sentence(region).contains(name))
@@ -147,7 +147,7 @@ final class HelpCatalogTests: XCTestCase {
                 + (map.entries(for: .cockpit) + map.entries(for: .dock)).map(\.sentence)
             for copy in allCopy {
                 XCTAssertNil(copy.range(of: #"\bDock\b"#, options: [.regularExpression, .caseInsensitive]))
-                XCTAssertNil(copy.range(of: #"(?<!额度)挂件"#, options: .regularExpression))
+                XCTAssertNil(copy.range(of: #"挂件"#, options: .regularExpression))
             }
         }
     }
@@ -165,7 +165,7 @@ final class HelpCatalogTests: XCTestCase {
                 XCTAssertFalse(entry.sentence.isEmpty); XCTAssertFalse(entry.sentence.contains("\n"))
             }
         }
-        XCTAssertEqual(HelpMapCatalog(.english).metaphor, "Engine = subscription · Fader = model · Glow = working now")
+        XCTAssertEqual(HelpMapCatalog(.english).metaphor, "Engine = subscription · Effort slider = model · Glow = working now")
         XCTAssertEqual(map.menuTitle, "说明…"); XCTAssertTrue(map.dismissal.contains("Esc"))
     }
 

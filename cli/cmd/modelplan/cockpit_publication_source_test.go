@@ -343,8 +343,10 @@ func TestReportedModelsMapUnderEachToolKey(t *testing.T) {
 		{ID: "gpt", HarnessIDs: map[string][]string{"copilot": {"gpt-5.1"}}},
 	}}
 	published := []wire.CockpitPublicationModel{{ID: "flash"}, {ID: "gpt"}}
-	if got := reportedPublishedModels(d, reportedHarnessKey("native:gemini"), []string{"gemini-2.5-flash", "gpt-5.1"}, published); !reflect.DeepEqual(got, []string{"flash"}) {
-		t.Fatalf("got %v: an id maps only under its own tool key", got)
+	// b8-owner-14 (supersedes "an id maps only under its own tool key"): the tool key picks the reviewed alias first,
+	// but a model's identity is the same whichever tool reports it; an id no published model claims maps to nothing.
+	if got := reportedPublishedModels(d, reportedHarnessKey("native:gemini"), []string{"gemini-2.5-flash", "gpt-5.1", "gpt-5.2"}, published); !reflect.DeepEqual(got, []string{"flash", "gpt"}) {
+		t.Fatalf("got %v", got)
 	}
 	// No harnessIds published for the tool yet: nothing maps, the plan list stays.
 	if reportedPublishedModels(d, reportedHarnessKey("native:grok"), []string{"grok-build-1"}, published) != nil {

@@ -486,10 +486,10 @@ private actor P1SyntheticEngine: EngineClient {
         XCTAssertFalse(observed.recovering)
         XCTAssertEqual(placement.edge, .right)
         XCTAssertEqual(placement.frame.maxX, screen.usableFrame.maxX, accuracy: 0.01)
-        // Owner decision 11-06: one checkable Show Quota Widget item; its checkmark is the saved switch.
-        let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Widget" }, "The status menu must offer the switch")
+        // Owner decision 11-06: one checkable Show Quota Gauges item; its checkmark is the saved switch.
+        let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" }, "The status menu must offer the switch")
         XCTAssertTrue(showDock.isEnabled); XCTAssertEqual(showDock.state, .on)
-        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Widget" })
+        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .off })
         let editor = entry.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.autoHide(true))
@@ -531,7 +531,7 @@ private actor P1SyntheticEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(entry.composition.dock.currentMenuBarPreferences).showDock)
         XCTAssertEqual(entry.composition.dock.edgePresentation?.state, .expanded)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度挂件" && $0.isEnabled && $0.state == .on })
+        XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度仪表" && $0.isEnabled && $0.state == .on })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "自动收起" && $0.state == .on })
         XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title.contains("隐藏") })
         _ = try await editor.commit(SettingsB21Edit.language(.english))
@@ -770,7 +770,7 @@ extension P1ExactPlacementTests {
         print(report.joined(separator: "\n"))
     }
 
-    /// SET-9: each Quota Widget setting changes the running widget; nothing is relaunched.
+    /// SET-9: each Quota Gauges setting changes the running widget; nothing is relaunched.
     /// The red threshold drives the ring's red band, not only the number.
     func testWidgetSettingsChangeTheRunningWidget() async throws {
         let rows = try synthetic([Station(id: "live", vendorKey: "openai", name: "Codex", accounts: 1, remaining: 20)])
@@ -802,7 +802,8 @@ extension P1ExactPlacementTests {
             }
             return count
         }
-        // The default threshold (25) makes 20% red; 15 makes the same reading amber; back to red.
+        // The default threshold (25) makes 20% red; 15 makes the same reading amber, not normal: since D539 (#1424) the
+        // warning threshold is shared and never below 40, so 20% stays inside the warning band (red 15 < 20 <= 40). Then back to red.
         XCTAssertEqual(try reading().status, .critical)
         XCTAssertEqual(try reading().outer?.status, .critical)
         let red = try ringRedPixels()

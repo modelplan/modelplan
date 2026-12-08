@@ -132,7 +132,7 @@ import ModelPlanWire
         view.readerKeys = StoredKeyBackend(present: false)
         try await loadEntry(view, "opencodego")
         let status = try XCTUnwrap(text(view, "scope.settings.status.opencodego"))
-        XCTAssertTrue(status.hasPrefix("An OpenCode Go sign-in was found"), status)
+        XCTAssertTrue(status.hasPrefix("An OpenCode Go key was found in OpenCode"), status)
         XCTAssertTrue(status.contains("OPENCODE_API_KEY") && status.contains("add it below"), status)
         XCTAssertNil(text(view, "scope.settings.nokey.opencodego"), "#954's key line already says why; no second no-key line")
         // Without the entry (no reader_key engine), #954's line is unchanged.

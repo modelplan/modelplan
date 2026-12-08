@@ -20,7 +20,7 @@ import ModelPlanEngineClient
         let entry=app(store);await entry.prepare()
         addTeardownBlock { @MainActor in entry.composition.dock.close() }
         await entry.setDockShown(false,commit:{ _ in throw WriteFailed() })
-        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Widget. Check Settings and try again.")
+        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Gauges. Check Settings and try again.")
         let kept=await store.snapshot()
         XCTAssertTrue(kept.preferences.showDock)
         await entry.setDockShown(false)
@@ -145,7 +145,7 @@ import ModelPlanEngineClient
                 XCTAssertTrue(dock.allSatisfy { $0.keyEquivalent.isEmpty }, "no item in the widget menu carries a shortcut")
                 let titles=try XCTUnwrap(entry.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
                 // MENU-50: the fixed items end the menu.
-                XCTAssertEqual(Array(titles.suffix(3)),en ? ["Settings…","Help…","Quit ModelPlan"]:["设置…","说明…","退出 ModelPlan"])
+                XCTAssertEqual(Array(titles.suffix(4)),en ? ["Settings…","Help…","Send Feedback…","Quit ModelPlan"]:["设置…","说明…","发送反馈…","退出 ModelPlan"])
                 XCTAssertFalse(titles.contains { $0.contains(" / ") })
             }
             entry.composition.dock.close()

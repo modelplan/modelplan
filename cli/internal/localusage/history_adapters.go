@@ -21,10 +21,12 @@ type HistoryCounts struct {
 	Total      *int64 `json:"totalTokens,omitempty"`
 }
 type historyDatum struct {
+	Copilot     *copilotRecord
 	ID, Model   string
 	At          time.Time
 	Counts      HistoryCounts
 	Unallocated string
+	KimiCode    bool
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
@@ -64,6 +66,26 @@ func (c *HistoryCounts) add(x HistoryCounts) {
 	sum(&c.Reasoning, x.Reasoning)
 	sum(&c.Total, x.Total)
 }
+func kimiZero(v ...*int64) bool {
+	for _, p := range v {
+		if p != nil && *p != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// The four counts distinguish a missing counter from a reported zero.
+func kimiSignature(timestamp int64, counts HistoryCounts) string {
+	n := func(p *int64) int64 {
+		if p == nil {
+			return -1
+		}
+		return *p
+	}
+	return fmt.Sprintf("%d:%d:%d:%d:%d", timestamp, n(counts.Input), n(counts.Output), n(counts.CacheRead), n(counts.CacheWrite))
+}
+
 func historyStamp(raw json.RawMessage) time.Time {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -80,6 +102,19 @@ func historyModel(s string) string {
 	s = cleanModel(s)
 	return s
 }
+
+// ccusage@56b9a7b6 (Grok parser) recognizes the xAI routing prefixes. The
+// remaining reported ID still identifies the exact model variant.
+func historyGrokModel(s string) string {
+	if prefix, tail, ok := strings.Cut(s, "/"); ok {
+		switch strings.ToLower(prefix) {
+		case "xai", "x-ai":
+			s = tail
+		}
+	}
+	return historyModel(s)
+}
+
 func historyAllowed(tool, rel string) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
@@ -93,9 +128,12 @@ func historyAllowed(tool, rel string) bool {
 	case "droid":
 		return len(p) == 2 && strings.HasSuffix(name, ".settings.json")
 	case "kimi":
-		return len(p) == 3 && name == "wire.jsonl"
+		// Legacy Kimi CLI: <group>/<session>/wire.jsonl. Kimi Code: <wd>/<session>/agents/<agent>/wire.jsonl.
+		return name == "wire.jsonl" && (len(p) == 3 || (len(p) == 5 && p[2] == "agents"))
 	case "copilot":
 		return len(p) == 2 && name == "events.jsonl"
+	case "copilot-otel":
+		return strings.HasSuffix(name, ".jsonl")
 	case "grok":
 		return (len(p) == 2 || len(p) == 3) && (name == "usage.json" || name == "summary.json")
 	case "qwen":
@@ -106,7 +144,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 2, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -122,10 +160,16 @@ func historyDepth(tool string) int {
 	return -1
 }
 
+// historyKimiCode reports a Kimi Code wire log (<wd>/<session>/agents/<agent>/wire.jsonl), with or without a store index.
+func historyKimiCode(rel string) bool {
+	p := strings.Split(filepath.ToSlash(rel), "/")
+	return len(p) >= 5 && p[len(p)-3] == "agents"
+}
+
 func historySession(tool, rel string) string {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
-	if tool == "copilot" || tool == "kimi" || tool == "grok" {
+	if tool == "copilot" || tool == "grok" {
 		return p[len(p)-2]
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(name, ".settings.json"), filepath.Ext(name))
@@ -169,33 +213,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		return out, nil
 	case "amp":
-		var r struct {
-			Messages []struct {
-				Role  string          `json:"role"`
-				ID    json.RawMessage `json:"messageId"`
-				Usage *struct {
-					Model      string `json:"model"`
-					At         string `json:"timestamp"`
-					Input      *int64 `json:"inputTokens"`
-					Output     *int64 `json:"outputTokens"`
-					CacheRead  *int64 `json:"cacheReadInputTokens"`
-					CacheWrite *int64 `json:"cacheCreationInputTokens"`
-				} `json:"usage"`
-			} `json:"messages"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Messages) > 50000 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for _, m := range r.Messages {
-			if m.Role != "assistant" || m.Usage == nil || len(m.ID) == 0 {
-				continue
-			}
-			u := m.Usage
-			at, _ := time.Parse(time.RFC3339Nano, u.At)
-			out = append(out, historyDatum{ID: string(m.ID), Model: historyModel(u.Model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}})
-		}
-		return out, nil
+		return decodeAmpHistory(b)
 	case "droid":
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
@@ -224,6 +242,10 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		if json.Unmarshal(b, &header) != nil {
 			return nil, fmt.Errorf("malformed history")
 		}
+		if header.Type == "metadata" && state.Protocol == "kimi-code" {
+			// Kimi Code's metadata line is not versioned like the legacy one; ccusage ignores it.
+			return nil, nil
+		}
 		if header.Type == "metadata" {
 			switch header.Protocol {
 			case "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10":
@@ -234,7 +256,18 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			}
 		}
 		var r struct {
-			At      float64 `json:"timestamp"`
+			At float64 `json:"timestamp"`
+			// Kimi Code usage.record: time is epoch milliseconds, usageScope "turn" is one request
+			// ("session" records are cumulative and would count the same tokens again).
+			Time  float64 `json:"time"`
+			Scope string  `json:"usageScope"`
+			Model string  `json:"model"`
+			Usage *struct {
+				Input  *int64 `json:"inputOther"`
+				Output *int64 `json:"output"`
+				Read   *int64 `json:"inputCacheRead"`
+				Write  *int64 `json:"inputCacheCreation"`
+			} `json:"usage"`
 			Message struct {
 				Type    string `json:"type"`
 				Payload struct {
@@ -244,12 +277,32 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 						Output *int64 `json:"output"`
 						Read   *int64 `json:"input_cache_read"`
 						Write  *int64 `json:"input_cache_creation"`
+						Total  *int64 `json:"total"`
 					} `json:"token_usage"`
 				} `json:"payload"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(b, &r) != nil {
 			return nil, fmt.Errorf("unsupported history")
+		}
+		if header.Type == "usage.record" {
+			if r.Scope != "turn" || r.Usage == nil {
+				return nil, nil
+			}
+			u := r.Usage
+			if kimiZero(u.Input, u.Output, u.Read, u.Write) {
+				return nil, nil
+			}
+			at := time.Time{}
+			if r.Time >= 1e11 && r.Time < 1e14 {
+				at = time.UnixMilli(int64(r.Time)).UTC()
+			}
+			model := r.Model
+			if i := strings.LastIndex(model, "/"); i >= 0 {
+				// "<provider>/<id>": the provider is the user's own endpoint name (Pulse KimiCLIStore.swift:34-39).
+				model = model[i+1:]
+			}
+			return []historyDatum{{KimiCode: true, Model: historyModel(model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
 		}
 		if r.Message.Type != "StatusUpdate" || r.Message.Payload.Usage == nil {
 			return nil, nil
@@ -261,51 +314,9 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			at = time.UnixMilli(int64(r.At * 1000)).UTC()
 		}
 		// StatusUpdate has no model: do not splice session settings into old steps.
-		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
 	case "copilot":
-		var r struct {
-			Type string          `json:"type"`
-			At   json.RawMessage `json:"timestamp"`
-			Data struct {
-				Models map[string]struct {
-					Usage struct {
-						Input     *int64 `json:"inputTokens"`
-						Output    *int64 `json:"outputTokens"`
-						Read      *int64 `json:"cacheReadTokens"`
-						Write     *int64 `json:"cacheWriteTokens"`
-						Reasoning *int64 `json:"reasoningTokens"`
-					} `json:"usage"`
-				} `json:"modelMetrics"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(b, &r) != nil {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		at := historyStamp(r.At)
-		if r.Type == "session.start" {
-			if !at.IsZero() {
-				state.StartDay = at.Format("2006-01-02")
-			}
-			return nil, nil
-		}
-		// assistant.usage is ephemeral in the pinned first-party schema. Only durable
-		// shutdown totals are admitted; cumulative checkpoints aren't added to them.
-		if r.Type != "session.shutdown" {
-			return nil, nil
-		}
-		if len(r.Data.Models) > 256 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for id, m := range r.Data.Models {
-			d := historyDatum{ID: "shutdown/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: m.Usage.Input, Output: m.Usage.Output, CacheRead: m.Usage.Read, CacheWrite: m.Usage.Write, Reasoning: m.Usage.Reasoning}}
-			if at.IsZero() || state.StartDay == "" || state.StartDay != at.Format("2006-01-02") {
-				d.At = time.Time{}
-				d.Unallocated = "session_spans_unknown_or_multiple_days"
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return decodeCopilotEvent(b, state, "")
 	case "grok":
 		var summary struct {
 			Info     json.RawMessage `json:"info"`
@@ -383,7 +394,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				if only != nil {
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -391,7 +402,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				continue
 			}
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -406,6 +417,9 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 // Projection discovery visits only projects/<encoded-project>, never other
 // Claude stores. Existing count-reader path rules retain their own bounds.
 func historyDescend(tool, rel string, depth int) bool {
+	if tool == "copilot-otel" {
+		return depth < 4
+	}
 	if tool == projectionTool && depth == 0 {
 		return rel == "projects"
 	}

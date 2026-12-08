@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,10 +90,10 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if err != nil {
 		return nil, nil, errors.New("Copilot output unavailable")
 	}
-	if cmd.Start() != nil {
+	if toolcli.Start(cmd) != nil {
 		return nil, nil, &copilotRPCError{"not_detected"}
 	}
-	defer func() { _ = in.Close(); _ = out.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
 	raw, models, err := copilotRPC(out, in, true)
 	if err == nil && len(raw) > 0 {
 		// The quota answered: a deadline that expires during the optional models.list stage only costs the
@@ -249,6 +250,9 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			Remaining *float64 `json:"remainingPercentage"`
 			Reset     string   `json:"resetDate"`
 			Unlimited bool     `json:"isUnlimitedEntitlement"`
+			// SDK AccountQuotaSnapshot: overage counts requests beyond the entitlement; the bool says whether use may continue.
+			Overage        *float64 `json:"overage"`
+			OverageAllowed *bool    `json:"overageAllowedWithExhaustedQuota"`
 		} `json:"quotaSnapshots"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
@@ -278,6 +282,22 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 				used := float64(*q.Used) / float64(*q.Limit) * 100
 				w.UsedPercent = &used
 			}
+			// A seat above its allowance (350/300) is 100% plus an honest overrun, never 117%.
+			if w.UsedPercent != nil && *w.UsedPercent > 100 {
+				hundred := 100.0
+				w.UsedPercent = &hundred
+			}
+			var over float64
+			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
+				over = float64(*w.Requests.Used - *q.Limit)
+			}
+			if o := finite(q.Overage, 0, math.MaxFloat64); o != nil && *o > over {
+				over = *o
+			}
+			if over > 0 {
+				w.Requests.Over = &over
+			}
+			w.OverageAllowed = q.OverageAllowed
 		} else if q.Unlimited || (q.Limit != nil && *q.Limit == -1) {
 			if w.Requests == nil {
 				w.Requests = &RequestUsage{}

@@ -18,7 +18,7 @@ public enum T2DockSkin {
         let sourceSize = d <= 44 ? 44 : 52
         let layers = names.map { "\($0)-\(sourceSize)px@3x.webp" }
         let available = Dictionary(uniqueKeysWithValues: rows.map { ($0.subscriptionID, $0) })
-        var logos = ["openai":"logo-openai", "claude":"logo-claude", "cursor":"logo-cursor", "copilot":"logo-copilot", "kimi":"logo-kimi", "deepseek":"logo-deepseek", "opencode":"logo-opencode",
+        var logos = ["openai":"logo-openai", "claude":"logo-claude", "cursor":"logo-cursor", "copilot":"logo-copilot", "kimi":"logo-kimi", "deepseek":"logo-deepseek", "opencode":"logo-opencode-outline",
                      "gemini":"logo-gemini", "grok":"logo-grok", "x":"logo-x", "qwen":"logo-qwen", "minimax":"logo-minimax", "xiaomi":"logo-xiaomi",
                      "kiro":"logo-kiro", "amp":"logo-amp", "antigravity":"logo-antigravity", "droid":"logo-droid",
                      "zhipu":"logo-zhipu", "glm":"logo-zhipu", "zai":"logo-zhipu"]

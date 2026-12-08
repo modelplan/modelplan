@@ -19,10 +19,10 @@ test('WP-10 the header places ALERT, the porthole switch, the date keys and the 
  await open(page);
  const alert=await rel(page,'.ck-head .caution'),port=await rel(page,'[data-shutter]');
  near(alert.x,190,1);expect(alert.width).toBe(44);expect(alert.height).toBe(32);
- near(port.x,248.17);near(port.width,91.67);near(port.height,30);near(port.y,-2);
+ near(port.x,248.17);near(port.width,91.67);near(port.height,30);near(port.y,-3);
  const head=await page.locator('.ck-head').boundingBox();near(port.x+port.width/2,head.width/2);
  const keys=[];for(const k of ['today','7d','30d'])keys.push(await rel(page,`[data-range-key="${k}"] .rk-cap`));
- [353.5,389.83,426.17].forEach((x,i)=>{near(keys[i].x,x);near(keys[i].width,34.33);near(keys[i].height,17);near(keys[i].y,11.5);});
+ [353.5,389.83,426.17].forEach((x,i)=>{near(keys[i].x,x);near(keys[i].width,34.33);near(keys[i].height,17);near(keys[i].y,10.5);});
  for(let i=1;i<3;i++)near(keys[i].x-(keys[i-1].x+keys[i-1].width),2);
  const buttons=[];for(const s of ['[data-settings]','[data-detach]','[data-close]'])buttons.push(await rel(page,s));
  [474,512,550].forEach((x,i)=>{near(buttons[i].x,x);expect(buttons[i].width).toBe(32);expect(buttons[i].height).toBe(32);});
@@ -83,7 +83,9 @@ test('WP-10 the porthole switch has the same frame open and closed, a click togg
  expect([b.open.opacity,b.closed.opacity]).toEqual([0,1]);
  // the frame is identical in both states: same box, same layer geometry, same size of art
  const geometry=f=>({x:f.x,y:f.y,w:f.w,h:f.h,open:{...f.open,image:0,opacity:0},closed:{...f.closed,image:0,opacity:0}});
- expect(geometry(b)).toEqual(geometry(a));
+ // S3 (2026-12-01): the closed shell's key row sits 0.5 pt lower than the open one (the plate starts 1 pt lower), so only y differs, by exactly that.
+ expect(geometry({...b,y:0})).toEqual(geometry({...a,y:0}));
+ expect(a.y).toBeCloseTo(-3,2);expect(b.y).toBeCloseTo(-2.5,2);
  expect(a.open.size).toBe(a.closed.size);expect(parseFloat(a.open.size)).toBeCloseTo(91.67,1);
  expect(a.cursor).toBe('pointer');
  expect(await page.locator('[data-shutter] .shutter-thumb').count()).toBe(0);
@@ -213,10 +215,18 @@ test('WP-10 the header tab order is ALERT, porthole switch, the selected date ke
 });
 
 // macrev2-1056-3: the community edition keeps its art-free one-row header; the date keys are an official-edition control.
-test('WP-10 the community edition header stays one row and shows no date keys',async({page})=>{
- const {execFileSync}=await import('node:child_process'),{createServer}=await import('node:http'),{readFile}=await import('node:fs/promises'),{resolve,extname}=await import('node:path'),{fileURLToPath}=await import('node:url');
+test.describe('community header',()=>{
+// Building is setup, not part of the page's 30-second interaction budget. On a
+// busy runner a synchronous build can consume that budget before navigation.
+test.beforeAll(async()=>{
+ test.setTimeout(90_000);
+ const {execFile}=await import('node:child_process'),{promisify}=await import('node:util'),{fileURLToPath}=await import('node:url');
  const cockpit=fileURLToPath(new URL('../../../cockpit/',import.meta.url));
- execFileSync(process.execPath,['build.mjs'],{cwd:cockpit,stdio:'ignore'});
+ await promisify(execFile)(process.execPath,['build.mjs'],{cwd:cockpit});
+});
+test('WP-10 the community edition header stays one row and shows no date keys',async({page})=>{
+ const {createServer}=await import('node:http'),{readFile}=await import('node:fs/promises'),{resolve,extname}=await import('node:path'),{fileURLToPath}=await import('node:url');
+ const cockpit=fileURLToPath(new URL('../../../cockpit/',import.meta.url));
  const root=resolve(cockpit,'.tmp/community'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml','.json':'application/json'};
  const server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http://x').pathname,file=resolve(root,'.'+(path==='/'?'/index.html':path));res.setHeader('Content-Type',mime[extname(file)]??'text/plain');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -233,9 +243,10 @@ test('WP-10 the community edition header stays one row and shows no date keys',a
   for(const s of ['[data-shutter]','[data-settings]','[data-detach]','[data-close]'])await expect(page.locator(s)).toBeVisible();
  }finally{server.close();}
 });
+});
 
-// macrevb-1056-5: the date label line starts 3 pt above the header content box, as in the R3 mock (y -3).
-test('WP-10 the date label line box starts at header y -3',async({page})=>{
+// macrevb-1056-5: the date label line started 3 pt above the header content box, as in the R3 mock (y -3); S3 (2026-12-01) moved the key row up 1 pt (y -4).
+test('WP-10 the date label line box starts at header y -4 (S3: the key row moved up 1 pt)',async({page})=>{
  await open(page);
- for(const k of ['today','7d','30d']){const l=await rel(page,`[data-range-key="${k}"] .rk-label`);near(l.y,-3,0.6);}
+ for(const k of ['today','7d','30d']){const l=await rel(page,`[data-range-key="${k}"] .rk-label`);near(l.y,-4,0.6);}
 });

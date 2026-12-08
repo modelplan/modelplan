@@ -1,0 +1,180 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "b8-owner-15-antigravity-model-labels",
+  "route": "antigravity.language_server",
+  "report": "b8-owner-15 (build 7, main 3eb0c168): Antigravity reports its models as opaque enums (MODEL_PLACEHOLDER_M...), so the model cards show raw ids instead of the published models",
+  "clock": "2026-11-30T12:00:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914): the user-status source is the reader's own in-memory GetUserStatus response (Format live); account fields are dropped, model ids and picker labels are kept as written",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "antigravity",
+      "files": [
+        {
+          "source": "user-status",
+          "output": "antigravity/user-status.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "cascadeModelConfigData",
+              "kind": "struct"
+            },
+            {
+              "name": "clientModelConfigs",
+              "kind": "struct"
+            },
+            {
+              "name": "label",
+              "kind": "label"
+            },
+            {
+              "name": "model",
+              "kind": "model"
+            },
+            {
+              "name": "modelOrAlias",
+              "kind": "struct"
+            },
+            {
+              "name": "quotaInfo",
+              "kind": "struct"
+            },
+            {
+              "name": "remainingFraction",
+              "kind": "struct"
+            },
+            {
+              "name": "resetTime",
+              "kind": "time"
+            },
+            {
+              "name": "userStatus",
+              "kind": "struct"
+            }
+          ],
+          "droppedKeyCount": 1
+        }
+      ]
+    },
+    "shapes": {
+      "user-status": {
+        "userStatus": {
+          "cascadeModelConfigData": {
+            "clientModelConfigs": [
+              {
+                "label": "Gemini 4 Hydrogen (Medium)",
+                "modelOrAlias": {
+                  "model": "MODEL_PLACEHOLDER_M501"
+                },
+                "quotaInfo": {
+                  "remainingFraction": 0.5,
+                  "resetTime": "43200s"
+                }
+              },
+              {
+                "label": "Claude Opus 5.5 (Thinking)",
+                "modelOrAlias": {
+                  "model": "MODEL_PLACEHOLDER_M402"
+                },
+                "quotaInfo": {
+                  "remainingFraction": 0.5,
+                  "resetTime": "43200s"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "synthetic": {
+    "note": "Synthetic values in the captured shape: two picker models behind opaque enums, both with a 12-hour reset; the dropped account field (email) is a canary.",
+    "responses": {
+      "GetUserStatus": {
+        "userStatus": {
+          "email": "replay-email-canary",
+          "cascadeModelConfigData": {
+            "clientModelConfigs": [
+              {
+                "label": "Gemini 4 Hydrogen (Medium)",
+                "modelOrAlias": {
+                  "model": "MODEL_PLACEHOLDER_M501"
+                },
+                "quotaInfo": {
+                  "remainingFraction": 0.6,
+                  "resetTime": "2026-12-01T00:00:00Z"
+                }
+              },
+              {
+                "label": "Claude Opus 5.5 (Thinking)",
+                "modelOrAlias": {
+                  "model": "MODEL_PLACEHOLDER_M402"
+                },
+                "quotaInfo": {
+                  "remainingFraction": 0.3,
+                  "resetTime": "2026-12-01T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "read",
+      "do": "refresh",
+      "at": "0m",
+      "show": "1m"
+    }
+  ],
+  "expect": [
+    {
+      "id": "ag-ls-windows",
+      "step": "read",
+      "check": "windows",
+      "want": {
+        "count": 2
+      }
+    },
+    {
+      "id": "ag-ls-model-slugs",
+      "step": "read",
+      "check": "reported_models",
+      "want": {
+        "includes": [
+          "claude-opus-5.5",
+          "gemini-4-hydrogen"
+        ]
+      }
+    },
+    {
+      "id": "ag-ls-distinct-labels",
+      "step": "read",
+      "check": "distinct_labels",
+      "want": {}
+    },
+    {
+      "id": "ag-ls-no-other-limit",
+      "step": "read",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "Other limit",
+          "其他限额"
+        ]
+      }
+    },
+    {
+      "id": "ag-ls-no-secret",
+      "step": "read",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "replay-email-canary"
+        ]
+      }
+    }
+  ]
+}

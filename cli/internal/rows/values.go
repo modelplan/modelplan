@@ -155,7 +155,7 @@ func role(kind string) (Role, Text) {
 
 // Only reviewed public IDs cross the rows trust boundary. An unrecognized
 // explicit scope becomes a sanitized unknown-scoped marker.
-var scopedModels = map[string]bool{"opus": true, "sonnet": true, "gemini-2.5-pro": true, "gemini-2.5-flash": true, "unknown": true}
+var scopedModels = map[string]bool{"opus": true, "sonnet": true, "fable": true, "gemini-2.5-pro": true, "gemini-2.5-flash": true, "unknown": true}
 
 func modelScope(ids []string) (*ModelScope, bool) {
 	if ids == nil {
@@ -200,16 +200,19 @@ func windowValidUntil(account Account, window Window) *time.Time {
 
 func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 	result := []Window{}
+	others, other := otherModelCount(raw), 0
 	for _, v := range raw {
 		scope, ok := modelScope(v.ModelIDs)
 		if !ok {
 			continue
 		}
-		r, label := role(v.Kind)
+		r, _ := role(v.Kind)
 		key := limitKey(v.Limit)
 		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
-		if key == "other" {
-			label = Text{EN: "Other limit", ZH: "其他限额"}
+		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
+		if isOtherModel(v, scope, key) {
+			other++
+			label = otherModelLabel(other, others)
 		}
 		mode := ResetModeUnknown
 		switch v.ResetMode {
@@ -234,6 +237,7 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			source = &value
 		}
 		w := Window{Forecast: v.Forecast, Source: source, ModelScope: scope, ID: string(r) + ":" + durationKey + ":" + key + ":" + poolKey(v.Pool), Role: r, DurationSeconds: duration, Label: label, LimitKey: key, PoolKey: poolKey(v.Pool), ResetMode: mode, RemainingPercent: finite(v.RemainingPercent, 0, 100), ResetsAt: knownTime(v.ResetsAt), ObservedAt: observed(v.ObservedAt, now)}
+		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
 		result = append(result, w)
 	}

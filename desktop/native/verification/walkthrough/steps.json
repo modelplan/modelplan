@@ -83,7 +83,7 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Widget expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Widget. Later steps still turn Auto-Collapse on and off and use Find Quota Widget on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
       "actions": [
         {
           "op": "key",
@@ -273,8 +273,8 @@
     },
     {
       "id": "widget-size-S",
-      "title": "Quota Widget size S",
-      "expected": "Settings > Quota Widget size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
+      "title": "Quota Gauges size S",
+      "expected": "Settings > Quota Gauges size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
       "requires": [
         "drag-snap"
       ],
@@ -357,8 +357,8 @@
     },
     {
       "id": "widget-size-L",
-      "title": "Quota Widget size L",
-      "expected": "Settings > Quota Widget size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
+      "title": "Quota Gauges size L",
+      "expected": "Settings > Quota Gauges size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
       "requires": [
         "drag-snap"
       ],
@@ -416,8 +416,8 @@
     },
     {
       "id": "widget-size-M",
-      "title": "Quota Widget size back to M",
-      "expected": "Settings > Quota Widget size M restores the default widget.",
+      "title": "Quota Gauges size back to M",
+      "expected": "Settings > Quota Gauges size M restores the default widget.",
       "requires": [
         "drag-snap"
       ],
@@ -483,7 +483,7 @@
     {
       "id": "status-menu-right",
       "title": "Status menu, right click",
-      "expected": "Right click shows the status menu with Show Quota Widget, Open Cockpit, Help, Settings and Quit.",
+      "expected": "Right click shows the status menu with Show Quota Gauges, Open Cockpit, Help, Settings and Quit.",
       "actions": [
         {
           "op": "click",
@@ -546,7 +546,7 @@
     {
       "id": "widget-shown-again",
       "title": "Widget shown again",
-      "expected": "Show Quota Widget brings the widget back at its snapped place.",
+      "expected": "Show Quota Gauges brings the widget back at its snapped place.",
       "requires": [
         "status-menu-right"
       ],
@@ -781,7 +781,7 @@
     {
       "id": "widget-out-again",
       "title": "Widget out again after the collapse steps",
-      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Widget brings it out, so the card, cockpit and size steps still see the whole widget.",
+      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Gauges brings it out, so the card, cockpit and size steps still see the whole widget.",
       "actions": [
         {
           "op": "key",
@@ -1099,7 +1099,7 @@
     {
       "id": "cockpit-widget-visible",
       "title": "Widget stays with the cockpit open",
-      "expected": "With the cockpit open the widget is still there; the cockpit may cover it (D49, G3-41).",
+      "expected": "With the cockpit open the widget is still there; it is drawn above the cockpit and the cockpit never covers it (D49, G3-41).",
       "requires": [
         "cockpit-open"
       ],
@@ -1122,6 +1122,9 @@
       ],
       "actions": [
         {
+          "op": "brightDesktop"
+        },
+        {
           "op": "closeShutter"
         },
         {
@@ -1143,6 +1146,9 @@
       "checks": [
         {
           "on": "label:Porthole shutter"
+        },
+        {
+          "noGaps": "window"
         }
       ]
     },
@@ -1216,7 +1222,7 @@
     {
       "id": "porthole-enlarged",
       "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged launch field (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
+      "expected": "A click on the porthole opens the enlarged Model Map (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
       "requires": [
         "porthole-open"
@@ -1224,7 +1230,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Open the 3D launch field · Or click anywhere on the field"
+          "target": "label:Open the Model Map · Or click anywhere on the view"
         },
         {
           "op": "wait",
@@ -1289,7 +1295,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "title^:1 "
+          "target": "label~:· No. 1 ·"
         },
         {
           "op": "wait",
@@ -1409,8 +1415,8 @@
     },
     {
       "id": "j-page-subscription",
-      "title": "MFD page Subscription",
-      "expected": "The Subscription page key lights and the page shows its own content.",
+      "title": "MFD page Plans",
+      "expected": "The Plans page key lights (the key reads Plans, not Subscription: V1-FINAL 14) and the page shows its own content.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1421,7 +1427,7 @@
         },
         {
           "op": "click",
-          "target": "label:Subscription"
+          "target": "label:Plans"
         },
         {
           "op": "wait",
@@ -1440,7 +1446,7 @@
       },
       "checks": [
         {
-          "on": "label:Subscription"
+          "on": "label:Plans"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1524,7 +1530,7 @@
     {
       "id": "j-opt-grid",
       "title": "Overview option key Bars | Grid",
-      "expected": "Back on Overview, the Bars | Grid key shows Grid not lit; pressing it changes nothing and the bars stay (CKP-MFD-62, WP-12).",
+      "expected": "Back on Overview, pressing the Bars | Grid key lights Grid and swaps the bars for the day-by-hour heatmap, or its no-hourly-record line when none exists; its hint now names the heatmap (CKP-MFD-62, D390).",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1540,6 +1546,20 @@
         {
           "op": "wait",
           "seconds": 1
+        },
+        {
+          "op": "when",
+          "absent": "label^:Bars | Grid",
+          "then": [
+            {
+              "op": "click",
+              "target": "label:Overview"
+            },
+            {
+              "op": "wait",
+              "seconds": 1.5
+            }
+          ]
         },
         {
           "op": "click",
@@ -1570,7 +1590,7 @@
     {
       "id": "j-press-strip",
       "title": "Press a fader name strip",
-      "expected": "Pressing a fader name strip opens that model's comparison on the MFD (Compare · model, Current, Try, Rec).",
+      "expected": "Pressing a fader name strip opens that model's effort page on the MFD (Effort · model: ability, cost and time per effort, with the Fast key). The ‹ back key is gone (D405, D387); the way back is covered by j-compare-back and j-esc-compare.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
@@ -1589,12 +1609,12 @@
         },
         {
           "op": "awaitStable",
-          "target": "label~:Press to compare on the Main screen",
+          "target": "label~:Click to open the effort page",
           "quiet": 3
         },
         {
           "op": "click",
-          "target": "label~:Press to compare on the Main screen"
+          "target": "label~:Click to open the effort page"
         },
         {
           "op": "wait",
@@ -1616,7 +1636,7 @@
           "exists": "label:ModelPlan Cockpit"
         },
         {
-          "exists": "label~:Back to"
+          "exists": "label~:ability (left axis) and cost per task (right axis) by effort"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1624,7 +1644,7 @@
     {
       "id": "j-compare-back",
       "title": "Return from the comparison",
-      "expected": "The back key (or Back to Overview) ends the comparison and Overview lights again.",
+      "expected": "Pressing the same strip again ends the effort page (D405: the ‹ back key is gone; a page key, Esc, the same card or empty fader space returns) and Overview lights again.",
       "prototype": "feature journey (D75)",
       "requires": [
         "j-press-strip"
@@ -1636,6 +1656,7 @@
         {
           "op": "clickFirst",
           "targets": [
+            "label~:Click to open the effort page",
             "label~:Back to Overview",
             "label^:‹",
             "label^:Back"
@@ -1723,7 +1744,7 @@
         },
         {
           "op": "click",
-          "target": "label~:Press to compare on the Main screen"
+          "target": "label~:Click to open the effort page"
         },
         {
           "op": "wait",
@@ -1852,14 +1873,14 @@
     {
       "id": "cockpit-detach",
       "title": "Cockpit detached",
-      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Put back and the menu bar icon is no longer pressed (D88, G3-54).",
+      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Attach to menu bar and the menu bar icon is no longer pressed (D88, G3-54).",
       "requires": [
         "cockpit-reopen"
       ],
       "actions": [
         {
           "op": "click",
-          "target": "label:Detach"
+          "target": "label:Float as window"
         },
         {
           "op": "wait",
@@ -1879,7 +1900,7 @@
       },
       "checks": [
         {
-          "exists": "label:Put back"
+          "exists": "label:Attach to menu bar"
         }
       ],
       "requirement": "G3-43"
@@ -1934,7 +1955,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Put back"
+          "target": "label:Attach to menu bar"
         },
         {
           "op": "wait",
@@ -1951,7 +1972,7 @@
       "shot": {},
       "checks": [
         {
-          "exists": "label:Detach"
+          "exists": "label:Float as window"
         }
       ]
     },
@@ -2000,7 +2021,7 @@
     {
       "id": "air-1440x900",
       "title": "Cockpit at 1440x900, Dock at the bottom",
-      "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and fits between the menu bar and the Dock (G3-39). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
+      "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and its body fits between the menu bar and the Dock (G3-39); the flame-only strip under the bell row may hang below the visible area (D500). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
       "prototype": "desktop/cockpit/study/rocket-r1",
       "actions": [
         {
@@ -2042,7 +2063,7 @@
       },
       "checks": [
         {
-          "fits": "window-of:label:ModelPlan Cockpit"
+          "bodyFits": "window-of:label:ModelPlan Cockpit"
         },
         {
           "nonblank": "label:ModelPlan Cockpit"
@@ -2053,7 +2074,7 @@
     {
       "id": "air-1470x956",
       "title": "Cockpit at 1470x956, Dock at the bottom",
-      "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit fits between the menu bar and the Dock (G3-39). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
+      "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit body fits between the menu bar and the Dock (G3-39); only the flame-only strip under the bell row may hang below (D500). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
       "actions": [
         {
           "op": "toggleCockpit",
@@ -2094,7 +2115,7 @@
       },
       "checks": [
         {
-          "fits": "window-of:label:ModelPlan Cockpit"
+          "bodyFits": "window-of:label:ModelPlan Cockpit"
         },
         {
           "nonblank": "label:ModelPlan Cockpit"

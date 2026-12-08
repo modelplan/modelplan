@@ -17,6 +17,7 @@ import ModelPlanSettings
     func hide() { showing = false }
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
+    var isInFront: Bool { !behindOtherWindows }
     func requestClose() { closes += 1; showing = false; onShowingChanged?() }
     /// The page's own close (the title strip's close key, an outside click).
     func closeFromPage() { showing = false; onShowingChanged?() }
@@ -53,7 +54,7 @@ import ModelPlanSettings
         let app = try await makeApp()
         pressIgnition(app)
         let console = try XCTUnwrap(console)
-        XCTAssertEqual(console.opens, [false], "the first press opens, with the ignition's own entrance")
+        XCTAssertEqual(console.opens, [true], "attached ignition uses the menu-bar rack entrance")
         pressIgnition(app)
         XCTAssertEqual(console.closes, 1, "a press on the open attached cockpit closes it")
         XCTAssertEqual(console.opens.count, 1, "and does not open it again")
@@ -112,6 +113,22 @@ import ModelPlanSettings
         XCTAssertTrue(console.isShowing)
     }
 
+    /// b9-owner-81: the menu bar icon on a detached cockpit that is open but covered brings it to the front (like the
+    /// red ignition) instead of closing it; one already in front still toggles closed (G3-40).
+    func testStatusIconBringsCoveredDetachedCockpitToFront() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        pressIgnition(app)
+        let console = try XCTUnwrap(console)
+        console.detached = true; console.behindOtherWindows = true
+        app.toggleConsole()
+        XCTAssertEqual(console.closes, 0, "a covered detached cockpit is not closed by the icon")
+        XCTAssertFalse(console.behindOtherWindows, "it is brought to the front")
+        XCTAssertTrue(console.isShowing)
+        app.toggleConsole()
+        XCTAssertEqual(console.closes, 1, "in front: the icon toggles it closed")
+    }
+
     /// Detached and closed from its title strip: the next press opens it again (at its last position: the shell
     /// session keeps the detached place, see `CockpitIgnitionVisibilityTests`).
     func testClosedDetachedOpensOnPress() async throws {
@@ -122,7 +139,7 @@ import ModelPlanSettings
         console.detached = true
         console.closeFromPage()
         pressIgnition(app)
-        XCTAssertEqual(console.opens.count, 2)
+        XCTAssertEqual(console.opens, [true, false], "a detached reopen does not use the rack")
         XCTAssertTrue(console.isShowing)
     }
 
@@ -135,6 +152,7 @@ import ModelPlanSettings
         let press = try XCTUnwrap(app.composition.dock.pressIgnition)
         press(onSecondDisplay)
         XCTAssertEqual(app.cockpitOpenPoint, onSecondDisplay)
+        XCTAssertEqual(console?.opens, [true], "a widget press on another display still uses the rack entrance")
         press(CGPoint(x: 10, y: 10))
         XCTAssertEqual(console?.closes, 1)
         XCTAssertEqual(app.cockpitOpenPoint, onSecondDisplay, "closing keeps the last open's display")

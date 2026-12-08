@@ -102,7 +102,9 @@ const englishTokensAllowed = ["ALERT", "MCP", "Codex", "GLM", "ZCode", "Z.ai", "
   "Go", "Node.js", "api.z.ai", "z.ai", "open.bigmodel.cn", "bigmodel.cn", "opencode.ai"];
 const englishPhrasesAllowed = ["Claude Code", "ModelPlan", "Model Plan", "Intel",
   // environment variable names the user must type exactly (never translated)
-  "OPENCODE_API_KEY"];
+  "OPENCODE_API_KEY",
+  // owner 11-22 (D380 follow-up): the GLM pasted-key copy keeps "key" as written
+  "API key", "粘贴 key", "获取 key"];
 test("LBL-2.2-07 no English inside the Chinese UI except ALERT, model names and units", todo("LBL-2.2-07"), () => {
   const bad = [];
   for (const p of pairs) {
@@ -133,11 +135,11 @@ test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () =
   for (const p of pairs) {
     if (/Cockpit/i.test(p.en)) assert.match(p.zh, /驾驶舱/, `${p.at}`);
     if (p.zh.includes("驾驶舱")) assert.match(p.en, /Cockpit/i, `${p.at}`);
-    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Widget/, `${p.at}`);
+    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Gauges/, `${p.at}`);
   }
 });
 
-test("LBL-2.2-11 reset count wording; never 重置卡 / reset cards", todo("LBL-2.2-11"), () => {
+test("LBL-2.2-11 reset count wording (D428: 额外重置次数 / banked resets); never 重置卡 / reset cards", todo("LBL-2.2-11"), () => {
   for (const p of pairs) {
     assert.doesNotMatch(p.zh, /重置卡/, `${p.at}`);
     assert.doesNotMatch(p.en, /reset cards?/i, `${p.at}`);
@@ -152,14 +154,14 @@ test("LBL-2.2-12 quota is what is left (额度 · 剩余 / Quota · left)", todo
 });
 
 test("LBL-2.2-13 user-visible surface and part names (glossary)", todo("LBL-2.2-13"), () => {
-  const glossary = [["额度挂件", "Quota Widget"], ["驾驶舱", "Cockpit"], ["悬窗", "Window"], ["公共屏", "Main screen"],
-    ["推杆", "Fader"], ["注意灯", "Alert lamp"], ["点火钮", "Ignition"], ["细条", "Sliver"]];
+  const glossary = [["额度仪表", "Quota Gauges"], ["驾驶舱", "Cockpit"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
+    ["档位推杆", "Effort sliders"], ["告警灯", "Alert lamp"], ["启动键", "Launch button"], ["细条", "Sliver"]];
   const missing = glossary.filter(([z]) => !zh.some((s) => s.includes(z)));
   assert.deepEqual(missing, []);
 });
 
 test("LBL-2.2-14 public reset wording, full and narrow", todo("LBL-2.2-14"), () => {
-  assert.ok(zh.some((s) => s.includes("预告")), "announced-reset wording (预告) missing");
+  assert.ok(zh.some((s) => s.includes("已公告")), "announced-reset wording (已公告, D519) missing");
   assert.ok(zh.some((s) => s.includes("已重置")), "confirmed-reset wording (已重置) missing");
 });
 
@@ -191,7 +193,7 @@ test("LBL-2.2-16 ALERT stays English on the lamp face in both languages", todo("
 
 test("LBL-2.2-17 speed and today figures name their basis in help", todo("LBL-2.2-17"), () => {
   assert.ok(zh.some((s) => s.includes("近 60 秒")), "last-60s basis caption missing");
-  assert.ok(zh.some((s) => s.includes("今日平均")), "today-average basis caption missing");
+  assert.ok(zh.some((s) => s.includes("今天平均")), "today-average basis caption missing");
   assert.ok(zh.some((s) => s.includes("平均")), "session-average basis caption missing");
 });
 
@@ -203,9 +205,9 @@ test("LBL-2.2-18 language setting offers Chinese and English", todo("LBL-2.2-18"
 test("LBL-2.2-19 default UI language on first launch", { todo: notCatalog("LBL-2.2-19", "M6") }, () => {});
 test("LBL-2.2-20 each surface renders in one language with glossary terms", { todo: notCatalog("LBL-2.2-20", "M6") }, () => {});
 
-test("LBL-2.2-21 额度挂件 / Quota Widget everywhere user-visible", todo("LBL-2.2-21"), () => {
+test("LBL-2.2-21 额度仪表 / Quota Gauges everywhere user-visible", todo("LBL-2.2-21"), () => {
   for (const p of pairs) {
-    if (p.zh.includes("挂件")) assert.match(p.zh, /额度挂件/, `${p.at}: 挂件 without 额度挂件`);
-    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Widget/, `${p.at}: widget name not canonical`);
+    if (p.zh.includes("挂件")) assert.match(p.zh, /额度仪表/, `${p.at}: 挂件 without 额度仪表`);
+    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Gauges/, `${p.at}: widget name not canonical`);
   }
 });

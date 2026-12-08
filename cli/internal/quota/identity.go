@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -65,6 +67,10 @@ type subscriptionItem struct {
 	Ref    string    `json:"ref"`
 	Basis  string    `json:"basis"`
 	LastAt time.Time `json:"lastAt"`
+	// OpenCodeStore (PRIV-11): a reference made under the shared OpenCode Go key basis before the
+	// store scope (D529) had its own, and since seen carrying a store reading. Forget of that scope
+	// erases it; nothing else reads the mark.
+	OpenCodeStore bool `json:"openCodeStore,omitempty"`
 }
 
 func subscriptionID(key []byte, basis, identity string) string {
@@ -169,6 +175,81 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	return it.Ref
 }
 
+// markOpenCodeStoreRefs (PRIV-11) marks the shared-basis items among refs as seen with a store
+// reading, so Forget of the store scope finds them after that reading is replaced or revoked. It
+// never reads a credential: refs come from cached readings, or from a lookup by a key the caller
+// already holds for its own read.
+func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
+	want := map[string]bool{}
+	for _, r := range refs {
+		if r != "" {
+			want[r] = true
+		}
+	}
+	if cache == "" || len(want) == 0 {
+		return nil
+	}
+	shared := nativeIdentityBasis(Selection{Provider: "opencodego"})
+	pending := func(m subscriptionMap) bool {
+		for _, it := range m.Refs {
+			if want[it.Ref] && it.Basis == shared && !it.OpenCodeStore {
+				return true
+			}
+		}
+		return false
+	}
+	if m, ok := readSubscriptionMap(cache); !ok || !pending(m) {
+		return nil // nothing to mark (an unreadable map is Forget's to report), so no lock or write
+	}
+	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	if !ok {
+		return errors.New("identity cleanup busy")
+	}
+	defer unlock()
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
+		return nil
+	}
+	changed := false
+	for id, it := range m.Refs {
+		if want[it.Ref] && it.Basis == shared && !it.OpenCodeStore {
+			it.OpenCodeStore = true
+			m.Refs[id] = it
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(subscriptionsPath(cache), append(out, '\n'))
+}
+
+// openCodeStoreStampedRefs: the references carried by cached OpenCode Go readings stamped with the
+// store scope (native.json).
+func openCodeStoreStampedRefs(cache string) []string {
+	b, status := readBounded(nativePath(cache), 4<<20)
+	if status != "" {
+		return nil
+	}
+	var doc struct {
+		Providers []codexbarEntry `json:"providers"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return nil
+	}
+	var refs []string
+	for _, e := range doc.Providers {
+		if e.Provider == "opencodego" && e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && e.SubscriptionRef != "" {
+			refs = append(refs, e.SubscriptionRef)
+		}
+	}
+	return refs
+}
+
 func randomBytes(n int) []byte {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -212,31 +293,41 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 
 // CodexSubscription: the reference of the account in the recent Codex account reading, "" when
 // unknown. ClaudeSubscription: the one the status line recorded for Claude Code.
+// Both read their cache file only when its metadata moved (cache_memo.go).
 func CodexSubscription(cache string, now time.Time) string {
-	s := loadAccount(cache)
-	if s == nil || s.Status != "ok" || now.Sub(s.ObservedAt) > accountKeep || IdentityOff() {
+	s, ok := codexAccountBinding(cache)
+	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
 		return ""
 	}
-	return s.SubscriptionRef
+	return s.ref
 }
 
-// ZCodeSubscription: the account of the Coding Plan key ZCode is configured with, as the last
-// successful reading recorded it. Cache only; "" when ZCode has no such reading.
-func ZCodeSubscription(cache string) string {
+// ZCodeSubscription returns the recorded reference only while the same provider
+// file and consent scope are current. It reads metadata and sanitized cache only.
+func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
+	if IdentityOff() {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	g, ok := defaultZCodeGrant(home, admission.State(), admission.Mode(), false)
+	if !ok || !g.StillValid() {
+		return ""
+	}
 	s := loadZaiConfigState(cache)
-	if s.Good == nil || IdentityOff() {
+	generation := readerGenerationID(g.Generation)
+	if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
+		!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
 		return ""
 	}
 	return s.Good.SubscriptionRef
 }
 
 func ClaudeSubscription(cache string) string {
-	b, status := readBounded(snapshotPath(cache), 64<<10)
-	var s ccSnapshot
-	if status != "" || json.Unmarshal(b, &s) != nil || s.Identity == nil || IdentityOff() {
+	if IdentityOff() {
 		return ""
 	}
-	return s.Identity.Ref
+	return claudeSnapshotRef(cache)
 }
 
 // ---- Claude Code: the account metadata Claude Code keeps beside its settings. Only

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Foundation
 import OSLog
 import CoreGraphics
 import ModelPlanCore
+import ModelPlanCockpitWeb
 import ModelPlanShell
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
@@ -202,23 +204,54 @@ struct DockHelpInteraction: Equatable {
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
     private func reportVisibility(_ visible: Bool, expanded: Bool = false) {
-        reportWidgetShown(visible && expanded)
+        reportWidgetShown(visible && expanded && panel?.occlusionState.contains(.visible) == true)
         guard visible != isVisible else { return }
         isVisible = visible; visibilityChanged?()
     }
+    #if DEBUG
+    /// D397: drives the hidden/occluded transition the panel's occlusion notification reports.
+    func reportWidgetShownForChecks(_ shown: Bool) { reportWidgetShown(shown) }
+    #endif
     private func reportWidgetShown(_ shown: Bool) {
         guard shown != isWidgetShown else { return }
-        isWidgetShown = shown; widgetShownChanged?(shown)
+        isWidgetShown = shown
+        if !shown {
+            workingDriver?.stop()
+        } else if model?.inputs.contains(where: { $0.working != nil }) == true {
+            // A hidden or collapsed surface retired its layers. Reattach only
+            // when there is still admitted activity to draw.
+            rebuild()
+        }
+        widgetShownChanged?(shown)
     }
     /// macrevb-1096-4: a plugin ring's card as it is now (rows, footer, action); nil keeps the rows of the last redraw.
     public var livePluginCard: ((String) -> DockPluginCard?)?
     /// macrevb-1096-6, D371 B4e: a plugin card's footer row ("在驾驶舱查看") opens that plugin's big screen. Nil opens the cockpit.
     public var pluginScreenRequested: ((String) -> Void)?
+    /// D376: "Turn Off <plugin>…" on a plugin ring's and its card's right-click menu, given the ring's Dock ID
+    /// ("plugin:resources"). The open card is closed first. Nil: no such item.
+    public var pluginCloseRequested: ((String) -> Void)?
+    /// D376: that item's title for a plugin ring's Dock ID ("关闭资源占用…"); nil when the plugin cannot be turned off now.
+    public var pluginCloseTitle: ((String) -> String?)?
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
+    /// Master spec §7.4 (D473): what a press does now, said only by the tooltip and the accessibility label. The app sets
+    /// it on every cockpit visibility change (open, close, detach, put back).
+    public var ignitionCockpitState: IgnitionCockpitState = .closed {
+        didSet { if ignitionCockpitState != oldValue { applyIgnitionLabel() } }
+    }
+    private func applyIgnitionLabel() {
+        let text = ignitionCockpitState.text.value(preferences.language)
+        consoleButton.toolTip = text
+        consoleButton.setAccessibilityLabel(text)
+    }
+    /// The ignition's tooltip and accessibility label now (for checks).
+    var ignitionLabelForChecks: (toolTip: String?, accessibility: String?) {
+        (consoleButton.toolTip, consoleButton.accessibilityLabel())
+    }
     /// D204 (G3-94): the ignition's frame on screen while it is on the widget; the cockpit does not treat a press there
     /// as an outside click.
     public var ignitionScreenFrame: CGRect? {
@@ -277,6 +310,14 @@ struct DockHelpInteraction: Equatable {
     private var lastPlacementObservation: PlacementObservation?
     private let appearance: Appearance?
     private var attention = DockAttentionState()
+    /// D466 / DOCK-3.7-05: the shared news clock; the host records the first look at an item when a card that shows it
+    /// opens (master spec §3.3: not on widget reveal, not on cockpit opening). The content provider owns the ticking.
+    public var newsClock: DockNewsClockStore?
+    private func recordNewsLook(ids: [String]) {
+        guard let newsClock else { return }
+        let keys = attentionSignals.filter { ids.contains($0.id) }.compactMap { $0.reset?.newsKey }
+        newsClock.look(keys, at: currentDate())
+    }
     private var attentionSignals: [DockSubscriptionSignal] = []
     private var attentionWasExpanded = false
     private var locateLayer: CAShapeLayer?
@@ -295,7 +336,7 @@ struct DockHelpInteraction: Equatable {
             }
         }
     }
-    /// D56 Find Quota Widget: while the spotlight runs the widget stays expanded, may show over a
+    /// D56 Find Quota Gauges: while the spotlight runs the widget stays expanded, may show over a
     /// full-screen app on the current Space, and offers no hint. Releasing it lets the normal
     /// auto-collapse rules apply again.
     var spotlightHold = false {
@@ -370,7 +411,18 @@ struct DockHelpInteraction: Equatable {
     public private(set) var menuNotice: DockNotice?
     /// The menu owner connects DockNoticeIndicatorView; no notification ledger is duplicated here.
     public var menuNoticeDidChange: ((DockNotice?, Bool) -> Void)?
+    /// The pointer dots follow the news clock's first look (master spec §5.1): applied before every attention projection.
+    private func applyNewsLooks() {
+        guard let newsClock else { return }
+        try? attention.acknowledgeLooked(attentionSignals, looked: { newsClock.clock.hasBeenLooked($0) }, at: currentDate())
+    }
+    /// A look recorded elsewhere (the cockpit page's `newsLook`): the pointer dots catch up now, not at the next refresh.
+    public func newsLooksChanged() {
+        guard !retired else { return }
+        applyNewsLooks(); publishAttention(); edge.refresh()
+    }
     private func publishAttention() {
+        applyNewsLooks()
         guard let projection = try? attention.project(attentionSignals, stationBySubscription: geometry.noticeStationBySubscription,
                                                        sliverAlerts: preferences.sliverAlert, at: currentDate()) else { menuNotice = nil; menuNoticeDidChange?(nil, false); return }
         menuNotice = projection.menuNotice
@@ -395,6 +447,13 @@ struct DockHelpInteraction: Equatable {
     /// Observe real CA installation before a detached offscreen tree is flushed.
     @_spi(DockResourceChecks) public var workingEffectsDidConfigureForChecks: (() -> Void)?
     @_spi(DockResourceChecks) public var workingEffectRotationPeriodsForChecks: [String:Double] { workingDriver?.rotationPeriods ?? [:] }
+    /// G3-91: the running spin animation of each ring; a refresh keeps the same object (it is never re-added).
+    @_spi(DockResourceChecks) public var workingEffectRotationAnimationsForChecks: [String: CAAnimation] { workingDriver?.rotationAnimations ?? [:] }
+    /// Owner build-6 item +g: each ring's flame animation and the pose order it steps through (seamless when every
+    /// neighbouring pair, including last-to-first, is a captured neighbour).
+    @_spi(DockResourceChecks) public var workingEffectFrameAnimationsForChecks: [String: CAKeyframeAnimation] { workingDriver?.frameAnimations ?? [:] }
+    @_spi(DockResourceChecks) public var workingEffectFramePoseOrdersForChecks: [String: [Int]] { workingDriver?.framePoseOrders ?? [:] }
+    @_spi(DockResourceChecks) public var workingEffectRotationBeginTimesForChecks: [String: CFTimeInterval] { workingDriver?.rotationBeginTimes ?? [:] }
     @_spi(DockResourceChecks) public var animatingWorkingEffectIDs: Set<String> { workingDriver?.animatingIDs ?? [] }
     @_spi(DockResourceChecks) public var workingEffectCycleSeconds: [String: Double] { workingDriver?.cycleSeconds ?? [:] }
     @_spi(DockResourceChecks) public func seekWorkingEffectsForChecks(_ seconds: Double) { workingDriver?.seekForCapture(seconds) }
@@ -424,9 +483,18 @@ struct DockHelpInteraction: Equatable {
     var detachedCardForChecks: DockCardView? { !createsNativePanels && !card.isHidden ? card : nil }
     /// Render passes run, full (resting) and carried (a press's edge-view preparation), for the carry checks.
     private(set) var fullRebuildPassesForChecks = 0, carriedRebuildPassesForChecks = 0
+    /// D397: in-place replacements whose reinstall equalled the last completed pass, kept without a full pass.
+    private(set) var keptReplacementsForChecks = 0
     /// G3-161: plugin ring updates that repainted only the ring (no rebuild pass).
     private(set) var ringOnlyRefreshesForChecks = 0
     var applicationForChecks: SettingsApplication? { application }
+    /// G3-161: official face paints across every view this host draws into.
+    var officialFacePaintsForChecks: Int {
+        var seen = Set<ObjectIdentifier>()
+        return ([dockView] + alternateViews + Array(edgeViews.values)).reduce(0) { total, view in
+            seen.insert(ObjectIdentifier(view)).inserted ? total + view.officialPaintsForChecks : total
+        }
+    }
     #endif
     func refreshPresence() { displayFollower.sample(); edge.refresh() }
     var isFollowingDisplay: Bool { displayFollower.isRunning }
@@ -576,13 +644,14 @@ struct DockHelpInteraction: Equatable {
         return true
     }
     #endif
-    /// The Quota Widget settings this host applies live from the committed preferences:
+    /// The Quota Gauges settings this host applies live from the committed preferences:
     /// `apply(_:)` repaints from them and re-binds the panels, so none needs a relaunch.
-    public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow]
+    public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
     private var preferences = SettingsPreferences()
     private var panelCollectionBehavior: NSWindow.CollectionBehavior {
         preferences.showOverFullscreen || spotlightHold ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.canJoinAllSpaces]
     }
+    private var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
     private var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
     private var memberSafePreferences: SettingsPreferences {
         preferences.withoutUnstableMemberChoices(model?.subscriptions ?? [])
@@ -596,6 +665,8 @@ struct DockHelpInteraction: Equatable {
     var officialFacesForChecks = 0
     var preparedEdgesForChecks: Set<DockEdge> { Set(edgeViews.keys) }
     var catalogueReportsForChecks = 0
+    /// The subscription IDs of every completed rebuild pass, in order (what each painted face showed).
+    var paintedSubscriptionIDsForChecks: [[String]] = []
     #endif
     private func reportCatalogue(_ subscriptions: [SettingsSubscription]) {
         #if DEBUG
@@ -612,6 +683,8 @@ struct DockHelpInteraction: Equatable {
     @_spi(DockResourceChecks) public var captureBackingScaleForChecks: Int?
     private var permitted = false, retired = false, retiring = false, rendering = false
     private weak var trackedDockMenu: NSMenu?
+    /// D376: the last menu built for one plugin ring; never kept as the widget's plain menu.
+    private weak var ringSpecificMenu: NSMenu?
     private var dockMenuGeneration: UInt64 = 0
     private var menuOpen: Bool { trackedDockMenu != nil }
     /// MENU-12: an actually open menu protects the widget; the flag is also cleared by AppKit's own
@@ -624,6 +697,21 @@ struct DockHelpInteraction: Equatable {
     private var rebuildPending = false
     /// A non-privacy content withdrawal arrived while the widget was pressed; it is applied after the press.
     private var withdrawHeldForPress = false
+    /// D397: what a completed resting pass drew. Two passes with equal keys draw the same face.
+    private struct PassKey: Equatable {
+        var rows: [DockInstrumentReading]
+        let catalogue: String
+        let menuStatusLines: [String]?, emptyText: String?
+        let notices: [String: DockNotice]
+        let display: DockDisplayArea?
+        let backingScale: Int
+        let preferences: Data?
+    }
+    private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
+    /// The last completed resting pass; nil once its face is retired or it fell back.
+    private var lastPassKey: PassKey?
+    /// D397: set by an in-place replacement's clear (G3-161 `retainingFace`), consumed by the next resting pass.
+    private var replacementRetained = false
     /// The placement the last drop committed, kept as the host's own until a Settings snapshot carries it.
     private var heldDrop: HeldDockDrop?
     /// T4: mouse-down monitors installed while a card is shown, and a press seen by them for the sample it starts.
@@ -940,7 +1028,7 @@ struct DockHelpInteraction: Equatable {
         }
         let rows = Dictionary(uniqueKeysWithValues: model.inputs.map { ($0.id, $0) })
         let entries = value.overflowIDs.compactMap { id -> DockOverflowEntry? in
-            guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow) else { return nil }
+            guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
             let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "使用 ⌥ 方向键调整此订阅的顺序。"
             return DockOverflowEntry(id: id, label: reading.alias ?? reading.name, value: reading.readout, dragHelp: help)
         }
@@ -1028,9 +1116,27 @@ struct DockHelpInteraction: Equatable {
         // macrevb-1096-6: a plugin card's header shows the plugin's line mark, the one its ring shows.
         if isPluginCard(id) { return Self.pluginCardMark }
         let view = interactionView
-        guard let key = view.presentedReadingsForChecks[id]?.vendorResourceKey,
-              let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key] else { return nil }
-        return Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled)
+        guard let reading = view.presentedReadingsForChecks[id] else { return nil }
+        // macrev2-1348-2 (b8-owner-11): the card shows what the ring shows: the vendor's white mark, else the same white
+        // monogram (DockVendorFallback) in the standard mark box, never an empty slot.
+        if let key = reading.vendorResourceKey,
+           let resource = view.presentedSkinForChecks?.stations.first(where: { $0.subscriptionID == id })?.glyphs[key],
+           let mark = Self.cardMark(resource, zaiMarkEnabled: view.zaiMarkEnabled) { return mark }
+        return Self.cardMonogram(reading.name)
+    }
+    /// The ring's fallback monogram (DockVendorFallback.mark) drawn white in the card's square mark box.
+    static func cardMonogram(_ name: String) -> NSImage {
+        let side = cardMarkSize, text = DockVendorFallback.mark(name) as NSString
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            var size = side
+            func attributes() -> [NSAttributedString.Key: Any] { [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: NSColor.white] }
+            var bounds = text.size(withAttributes: attributes())
+            while (bounds.width > rect.width || bounds.height > rect.height) && size > 4 { size -= 0.5; bounds = text.size(withAttributes: attributes()) }
+            text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2), withAttributes: attributes())
+            return true
+        }
+        image.accessibilityDescription = text as String
+        return image
     }
     /// The resource plugin's line mark (DockPluginIcon, the ring's centre) for the card header, in the label ink.
     static let pluginCardMark: NSImage = {
@@ -1050,7 +1156,8 @@ struct DockHelpInteraction: Equatable {
     static func cardMark(_ resource: String, zaiMarkEnabled: Bool) -> NSImage? {
         let side = cardMarkSize
         guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
-              let glyph = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let fitted = try? store.fittedGlyph(resource, targetPixelSize: Int((side * 3).rounded(.up))),
+              let glyph = DockWhiteMark.whitened(fitted), // b8-owner-10: the card shows the ring's white mark
               glyph.width > 0, glyph.height > 0 else { return nil }
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
@@ -1077,6 +1184,7 @@ struct DockHelpInteraction: Equatable {
     private let container = StaticDockContainer()
     /// R64 D-9: the surface state last put on screen, so a sliver <-> expanded change can animate.
     private var presentedSurfaceState: DockSurfaceState?
+    private var presentedCarryLayout: DockEdgeLayout?
     private let collapseGhost = DockCollapseGhost()
     var collapseAnimatingForChecks: Bool { collapseGhost.animatingForChecks }
     var collapseCompletedForChecks: (() -> Void)? {
@@ -1134,7 +1242,7 @@ struct DockHelpInteraction: Equatable {
         consoleButton.target = self; consoleButton.action = #selector(ignitionPressed)
         consoleButton.setAccessibilityIdentifier("dock.ignition")
         consoleButton.onHelpFocusChanged = { [weak self] in self?.publishDockHelpInteraction() }
-        consoleButton.setAccessibilityLabel(EngineRowsText.openCockpit.value(preferences.language))
+        applyIgnitionLabel()
         // G3-23: the ignition cap shows the official red art at full strength, as in the prototype.
         // A disabled cockpit entry only disables the button; no dark veil is painted over it.
         container.addSubview(dockView); container.addSubview(consoleButton)
@@ -1151,6 +1259,7 @@ struct DockHelpInteraction: Equatable {
             return self.acceptsInstrumentAction(from: self.dockView, source: source)
         }
         dockView.onEscape = { [weak self] in self?.closeHeldCard() ?? false }
+        dockView.contextMenuForRing = { [weak self] id in self?.ringMenu(id) }
         for view in [dockView] + alternateViews {
             // G3-50: a shown card follows its ring when hover magnification moves it.
             view.onNozzlePosesChanged = { [weak self, weak view] in
@@ -1238,6 +1347,15 @@ struct DockHelpInteraction: Equatable {
     }
     public func apply(_ value: SettingsApplication) {
         guard !retired, value.snapshot.revision >= (application?.snapshot.revision ?? 0) else { return }
+        if value.reason == .context, heldDrop == nil, let old = application,
+           old.snapshot.revision == value.snapshot.revision, old.effective == value.effective {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            if let previous = try? encoder.encode(old.snapshot.preferences),
+               let next = try? encoder.encode(value.snapshot.preferences), previous == next {
+                application = value // retain current context for later consumers without rebuilding the Dock
+                return
+            }
+        }
         inputGeneration &+= 1
         application = value
         let oldReveal = preferences.revealMilliseconds
@@ -1253,8 +1371,8 @@ struct DockHelpInteraction: Equatable {
         // A panel keeps its Spaces behaviour until told otherwise, and the edge may not re-present.
         for window in [panel, cardPanel, overflowPanel] { window?.collectionBehavior = panelCollectionBehavior }
         if value.effective.reduceMotion { locateLayer?.removeAnimation(forKey: "locate-pulse") }
-        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "暂无本地订阅"
-        consoleButton.setAccessibilityLabel(EngineRowsText.openCockpit.value(preferences.language))
+        empty.stringValue = preferences.language == .english ? "No local subscriptions" : "还没有本地订阅"
+        applyIgnitionLabel()
         if !preferences.showDock { pendingUserReveal = false; clearLocateHighlight(); closeHeldCardEverywhere() }
         if preferences.revealMilliseconds != oldReveal {
             let saved = edge.preference
@@ -1308,8 +1426,11 @@ struct DockHelpInteraction: Equatable {
 
     /// Synchronously retire cached values and accessibility nodes before replacement.
     /// Reset notice acknowledgements only on a privacy withdrawal, not on a timer tick.
+    /// G3-161: with `retainingFace` (an in-place replacement with no card open) the catalogue, painted face, sliver and
+    /// overflow tray stay as they are; the reinstall repaints only what changed, and `completeDeferredWithdrawal`
+    /// withdraws them if no content is reinstalled in the same step. A presented card or privacy always retires them.
     @discardableResult
-    func withdrawAdmittedContent(privacy: Bool, keepingCardFor members: Set<String> = []) -> Bool {
+    func withdrawAdmittedContent(privacy: Bool, keepingCardFor members: Set<String> = [], retainingFace: Bool = false) -> Bool {
         guard !retired else { return false }
         if !privacy, edge.isBackgroundPressed {
             // G3-113 (Pulse rebuilds nothing during a drag): a replacement that lands while the widget is pressed
@@ -1318,6 +1439,7 @@ struct DockHelpInteraction: Equatable {
             return false
         }
         let keepCard = !privacy && cardPresentedGeneration != nil && (cardID.map(members.contains) ?? false)
+        replacementRetained = retainingFace && !privacy && !keepCard
         if keepCard {
             // Leave only an empty shell during the synchronous replacement.
             // Its old labels, AX nodes and action generation retire before recompute.
@@ -1331,14 +1453,33 @@ struct DockHelpInteraction: Equatable {
         workingSignals = [:]; attentionSignals = []
         if privacy { attention = DockAttentionState() }
         menuNotice = nil; menuNoticeDidChange?(nil, false)
-        if !keepCard { catalogueKey = ""; if !catalogueReportedEmpty { reportCatalogue([]) } }
+        // An in-place replacement keeps the catalogue too, so an unchanged reinstall reports nothing.
+        if retainingFace && !privacy && !keepCard { return false }
+        if !keepCard { withdrawCatalogue() }
+        retireAdmittedFace(privacy: privacy)
+        return keepCard
+    }
+    private func withdrawCatalogue() { catalogueKey = ""; if !catalogueReportedEmpty { reportCatalogue([]) } }
+    /// Finishes a withdrawal that kept the face for a reinstall that did not come: the catalogue and the face.
+    func completeDeferredWithdrawal() {
+        guard !retired else { return }
+        withdrawCatalogue(); retireAdmittedFace()
+    }
+    /// True when a replacement can keep the painted face until its reinstall: no card is open and no press holds it.
+    var canReplaceInPlace: Bool { !retired && cardPresentedGeneration == nil && !edge.isBackgroundPressed }
+    /// The visual half of a withdrawal: the face, sliver and overflow tray.
+    private func retireAdmittedFace(privacy: Bool = false) {
+        guard !retired else { return }
+        lastPassKey = nil; replacementRetained = false
         try? overflowTray.apply([]); overflowPanel?.orderOut(nil)
         // G3-98: a plain replacement keeps a ring click's hidden number so the landed value fades in (#906);
         // a privacy withdrawal drops it with everything else.
-        for view in [dockView] + alternateViews { view.retireOfficialPresentation(keepingRefreshHolds: !privacy) }
+        for view in [dockView] + alternateViews {
+            if privacy { view.discardPreparedAppearance?() }
+            view.retireOfficialPresentation(keepingRefreshHolds: !privacy)
+        }
         sliver.noticeMarks = []
         try? sliver.apply(image: nil, logicalSize: .zero, scale: 1, accessibilityLabel: "")
-        return keepCard
     }
 
     func finishCardReplacement() -> Bool {
@@ -1406,7 +1547,7 @@ struct DockHelpInteraction: Equatable {
         guard permitted, !retired, preferences.showDock, preferences.followActiveDisplay else {
             displayFollower.stop(); followedDisplayID = nil; return
         }
-        displayFollower.start(); displayFollower.sample()
+        displayFollower.start(externallySampled: true); displayFollower.sample()
     }
     private func rebuild() {
         guard !retired, !retiring, application != nil else { return }
@@ -1429,7 +1570,7 @@ struct DockHelpInteraction: Equatable {
     }
     private func rebuildPass(_ generation: UInt64, carriedTo: DockDisplayArea? = nil) {
         #if DEBUG
-        if carriedTo == nil { fullRebuildPassesForChecks += 1 } else { carriedRebuildPassesForChecks += 1 }
+        if carriedTo != nil { carriedRebuildPassesForChecks += 1 }
         #endif
         let displayFacts = sampleEnvironment()
         let topology = topology(of: displayFacts)
@@ -1457,7 +1598,7 @@ struct DockHelpInteraction: Equatable {
             var value = passPreferences.applying(to: input)
             value.unavailableReason=next.presentationRows[input.id]?.reason
             if let signal = workingSignals[input.id] { value.working = signal }
-            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow) else { return nil }
+            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
             if !createsNativePanels, let fixtureStatus = comparisonStatuses[input.id] { return reading.comparisonFixture(status: fixtureStatus) }
             return reading
         }
@@ -1478,6 +1619,35 @@ struct DockHelpInteraction: Equatable {
         let presentationNotices = Dictionary(uniqueKeysWithValues: attentionSignals.compactMap { signal in
             DockNoticeProjection.selected(for: signal, at: now).map { (signal.id, $0) }
         })
+        // D397 (energy-p0-1124): an in-place replacement (G3-161: the clear kept the painted face) that reinstalls
+        // exactly what the last completed pass drew keeps that pass. The face, geometry, edges and working effects
+        // it installed are still in place, so only the model and the attention the clear withdrew come back; an
+        // identical delivery then builds no geometry, renders no material and runs no full pass. Any difference (a
+        // reading or its countdown at this time, the catalogue, a notice, the display, the scale or a preference)
+        // runs the full pass below, which still repaints only changed readings.
+        var passKey: PassKey?
+        if carriedTo == nil {
+            passKey = PassKey(rows: rows, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
+                              notices: presentationNotices, display: display, backingScale: backingScale,
+                              preferences: try? Self.passKeyEncoder.encode(passPreferences))
+            let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
+            replacementRetained = false
+            if keep {
+                #if DEBUG
+                keptReplacementsForChecks += 1
+                #endif
+                publishAttention()
+                model = next
+                // macrevb-1220-2: the clear and this refresh advanced the input generation, so the Help surface, the
+                // interaction binding and the card are republished as after any resting pass.
+                finishRestingPass(generation, preferences: passPreferences, display: display, topology: topology, order: order)
+                return
+            }
+            lastPassKey = nil
+            #if DEBUG
+            fullRebuildPassesForChecks += 1
+            #endif
+        }
         for view in [dockView] + alternateViews {
             view.appearanceNotices = presentationNotices
             view.appearanceDisplaySize = display?.usableFrame.size
@@ -1496,7 +1666,7 @@ struct DockHelpInteraction: Equatable {
                 geometry.scaleRegistration(by: dockView.appliedGeometryScale)
             }
             else {
-                try dockView.applyCommunity(rows, locale: passPreferences.language.rawValue)
+                try dockView.applyCommunity(rows, locale: passPreferences.language.rawValue, showsPercentages: passPreferences.showPercentages)
                 geometry = .init(hoverRects: [dockView.bounds])
             }
         } catch {
@@ -1506,7 +1676,7 @@ struct DockHelpInteraction: Equatable {
                 lastAppearanceError = error
                 Logger(subsystem: "ai.modelplan.dock", category: "appearance").error("Official Dock appearance failed: \(String(describing: error), privacy: .private)")
             }
-            try? dockView.applyCommunity(rows, locale: passPreferences.language.rawValue)
+            try? dockView.applyCommunity(rows, locale: passPreferences.language.rawValue, showsPercentages: passPreferences.showPercentages)
             geometry = .init(hoverRects: [dockView.bounds])
         }
         guard passIsCurrent(generation) else { return }
@@ -1520,13 +1690,16 @@ struct DockHelpInteraction: Equatable {
                                      rotation: .working, provider: { _ in provider })
             } catch { driver.stop(); lastWorkingEffectError = error }
         } else { workingDriver?.stop() }
+        #if DEBUG
+        paintedSubscriptionIDsForChecks.append(rows.map(\.subscriptionID))
+        #endif
         workingEffectsDidConfigureForChecks?()
         publishAttention()
         model = next
         if appearanceFallback || (rows.isEmpty && appearance == nil) {
             let factor = passPreferences.size.nozzleDiameter / DockNozzleDiameters.current.medium
             dockView.setFrameSize(CGSize(width: 210 * factor, height: 60 * factor))
-            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Widget appearance unavailable" : "额度挂件外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
+            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Gauges appearance unavailable" : "额度仪表外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
             empty.setAccessibilityIdentifier("dock.empty-reader-status")
             empty.font = .systemFont(ofSize: 13 * factor)
             empty.frame = dockView.bounds.insetBy(dx: 10 * factor, dy: 10 * factor)
@@ -1579,6 +1752,7 @@ struct DockHelpInteraction: Equatable {
                     bindEmptyStation(to: view)
                     view.onAction = dockView.onAction
                     view.onEscape = dockView.onEscape
+                    view.contextMenuForRing = dockView.contextMenuForRing
                     view.permitsAction = { [weak self, weak view] _, source in
                         guard let self, let view else { return false }
                         return self.acceptsInstrumentAction(from: view, source: source)
@@ -1591,6 +1765,15 @@ struct DockHelpInteraction: Equatable {
         edgeGeometries = nextGeometries; edgeViews = nextViews
         appearanceDisplay = display
         if carriedTo != nil { return }
+        if !appearanceFallback { lastPassKey = passKey }
+        finishRestingPass(generation, preferences: passPreferences, display: display, topology: topology, order: order)
+    }
+    /// The presentation tail of a resting pass: sliver, edge preference, the card, and the edge presentation (which
+    /// republishes the generation-bound Help surface and interaction binding). A kept replacement (D397) runs it too:
+    /// it skips only the face, geometry and material, never this republication.
+    private func finishRestingPass(_ generation: UInt64, preferences passPreferences: SettingsPreferences, display: DockDisplayArea?,
+                                   topology: DockDisplayTopology, order: [String]) {
+        let selected = nativeEdge(passPreferences.dockEdge)
         if sliverPrepared {
             let logical = sliverLogicalSize
             // AppKit can round the owned window to whole backing pixels. A data-only
@@ -1620,16 +1803,24 @@ struct DockHelpInteraction: Equatable {
     }
     private func makeEdge(preference: DockEdgePreference = .init(), policy: DockVisibilityPolicy = .init()) -> DockEdgeController {
         let read: () -> DockEdgeEnvironment = { [weak self] in self?.environment() ?? .init(displays: [], layouts: []) }
+        let controller: DockEdgeController
         #if DEBUG
-        if let timing = visibilityTimingForChecks {
-            return DockEdgeController(preference: preference, policy: policy, clock: timing.clock,
-                                      scheduler: timing.scheduler, read: read, position: PulseDockPositioning.resolve)
-        }
+        let timing = visibilityTimingForChecks ?? (elapsedClock.flatMap { clock in edgeScheduling.map { (clock, $0) } })
+        #else
+        let timing = elapsedClock.flatMap { clock in edgeScheduling.map { (clock, $0) } }
         #endif
-        if let elapsedClock, let edgeScheduling {
-            return DockEdgeController(preference: preference, policy: policy, clock: elapsedClock, scheduler: edgeScheduling, read: read, position: PulseDockPositioning.resolve)
+        if let (clock, scheduler) = timing {
+            controller = DockEdgeController(preference: preference, policy: policy, clock: clock, scheduler: scheduler,
+                                            read: read, position: PulseDockPositioning.resolve)
+        } else {
+            controller = DockEdgeController(preference: preference, policy: policy, read: read, position: PulseDockPositioning.resolve)
         }
-        return DockEdgeController(preference: preference, policy: policy, read: read, position: PulseDockPositioning.resolve)
+        controller.onScheduledSample = { [weak self] in
+            guard let self, self.permitted, !self.retired else { return }
+            self.pointerSurface.sampleNow()
+            self.displayFollower.sample()
+        }
+        return controller
     }
     private func topology(of environment: DockEdgeEnvironment) -> DockDisplayTopology {
         .init(displays: environment.displays, primaryID: environment.primaryDisplayID)
@@ -1701,7 +1892,7 @@ struct DockHelpInteraction: Equatable {
         } else {
             value = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         }
-        value.isFloatingPanel = true; value.level = .floating; value.isOpaque = false
+        value.isFloatingPanel = true; value.level = CockpitWindowController.widgetLevel; value.isOpaque = false
         value.backgroundColor = .clear; value.hasShadow = false; value.hidesOnDeactivate = false
         value.isReleasedWhenClosed = false; value.collectionBehavior = panelCollectionBehavior
         return value
@@ -1744,7 +1935,7 @@ struct DockHelpInteraction: Equatable {
         }
     }
     private func makePointerSurface() -> PulsePanelPointerSurface {
-        let surface = PulsePanelPointerSurface(pointSource: pointerSampleSource)
+        let surface = PulsePanelPointerSurface(pointSource: pointerSampleSource, externallySampled: true)
         surface.onChange = { [weak self] _ in
             guard let self, self.permitted, !self.retired, !self.rendering else { return }
             // Local samples invalidate input observation. Resolve fresh global
@@ -1778,6 +1969,17 @@ struct DockHelpInteraction: Equatable {
         pointerSurface.setActive(true)
     }
     private func present(_ value: DockEdgePresentation) {
+        // During a carry, the same surface only needs to move. Keep its live menu, tracking areas,
+        // ignition art and backing store until the layout changes or the drag ends.
+        let carryLayout = value.moving ? value.placement?.layout : nil
+        if let carryLayout, carryLayout == presentedCarryLayout,
+           permitted, !retired, let panel, panel.isVisible, panel.contentView === container,
+           let frame = value.paintedFrame, frame.size == panel.frame.size {
+            if panel.frame.origin != frame.origin { panel.setFrameOrigin(frame.origin) }
+            publishPlacementObservation(value)
+            return
+        }
+        presentedCarryLayout = nil
         defer {
             // The controller is still sampling during onPresent. Apply a queued
             // reveal after this delivery so its own reveal intent can be sampled.
@@ -1820,7 +2022,7 @@ struct DockHelpInteraction: Equatable {
         if value.state == .sliver, previousState == .expanded, panel.contentView === container, !value.moving {
             collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion)
         } else if value.state == .expanded { collapseGhost.stop() }
-        panel.level = value.moving ? .statusBar : .floating
+        panel.level = value.moving ? .statusBar : CockpitWindowController.widgetLevel
         panel.setFrame(frame, display: false)
         panel.collectionBehavior = panelCollectionBehavior
         let content: NSView
@@ -1846,7 +2048,8 @@ struct DockHelpInteraction: Equatable {
         // environment's `carrying`; it is never re-placed under a moving widget.
         bindPointerInput(value, content: content)
         // Keep the AppKit tracking instance attached while the surface redraws.
-        let contextualMenu = trackedDockMenu ?? menu()
+        // D376: a plugin ring's own menu stays with its ring; the view's plain menu is the widget menu.
+        let contextualMenu = trackedDockMenu.flatMap { $0 === ringSpecificMenu ? nil : $0 } ?? menu()
         content.menu = contextualMenu
         content.subviews.forEach { $0.menu = contextualMenu }
         #if MODELPLAN_DOCK_NATIVE_JOURNEY
@@ -1868,6 +2071,7 @@ struct DockHelpInteraction: Equatable {
             DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion); revealAnimationsForChecks += 1
         }
         presentedSurfaceState = panel.isVisible ? value.state : nil
+        presentedCarryLayout = panel.isVisible ? carryLayout : nil
         if panel.isVisible, value.state == .expanded, !attentionWasExpanded { acknowledgeDockReveal() }
         attentionWasExpanded = panel.isVisible && value.state == .expanded
         if panel.isVisible { pulsePresentedNotices(value) }
@@ -1895,6 +2099,7 @@ struct DockHelpInteraction: Equatable {
     }
     @objc private func dockHelpOcclusionChanged(_ notification: Notification) {
         guard let current = edge.presentation else { withdrawDockHelpSurface(); return }
+        reportVisibility(panel?.isVisible == true, expanded: current.state == .expanded)
         publishDockHelpSurface(current)
     }
     func isCurrentDockHelpSurface(_ value: DockHelpSurface) -> Bool {
@@ -2103,7 +2308,7 @@ struct DockHelpInteraction: Equatable {
         func ink(_ role:DockQuotaStatus) -> DockInk {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
-            switch role { case .warning: fallback = .systemYellow; case .critical: fallback = .systemRed; case .normal,.unknown: fallback = .secondaryLabelColor }
+            switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
             guard let rgb=fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }
@@ -2123,6 +2328,7 @@ struct DockHelpInteraction: Equatable {
         guard !retired else { throw DockArtworkError.invalidManifest }
         do {
             let geometry = presentationGeometry
+            applyNewsLooks()
             let projection = try attention.project(attentionSignals, stationBySubscription: geometry.noticeStationBySubscription,
                                                    sliverAlerts: preferences.sliverAlert, at: currentDate())
             var marks = [String: DockSliverNoticeMark]()
@@ -2141,7 +2347,32 @@ struct DockHelpInteraction: Equatable {
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }
     }
-    func menu() -> NSMenu {
+    /// D376: the right-click menu of the ring `id`: a plugin ring's is "Turn Off <plugin>…", a separator, then the widget
+    /// menu unchanged. Nil for a subscription ring (it keeps the plain widget menu).
+    func ringMenu(_ id: String) -> NSMenu? {
+        pluginCloseItem(id) == nil ? nil : menu(ringID: id)
+    }
+    /// D376: "Turn Off <plugin>…" for a plugin ring's Dock ID, while the widget can act and the app wired the close.
+    private func pluginCloseItem(_ id: String) -> DockMenuPresentationItem? {
+        guard permitted, !lifecycleSuspended, ResourceDockBridge.pluginID(dockID: id) != nil,
+              let request = pluginCloseRequested, let title = pluginCloseTitle?(id) else { return nil }
+        return .init(title: title, accessibilityID: "dock.menu.closePlugin", action: { [weak self] in
+            // The card goes away when the confirmation opens.
+            self?.closeHeldCardEverywhere()
+            request(id)
+        })
+    }
+    /// D376: the plugin card's right-click menu: the one "Turn Off <plugin>…" item.
+    func pluginCardMenu(_ id: String) -> NSMenu? {
+        guard let item = pluginCloseItem(id) else { return nil }
+        let component = DockSliverMenu(labels: [:], handlers: [:])
+        // Hold the menu before handing it its delegate: after retainWithMenu the component keeps it only weakly.
+        let menu = component.menu
+        component.retainWithMenu()
+        component.replace(with: [item])
+        return menu
+    }
+    func menu(ringID: String? = nil) -> NSMenu {
         let component = DockSliverMenu(labels: [:], handlers: [:])
         component.owner = self
         let menu = component.menu
@@ -2166,6 +2397,8 @@ struct DockHelpInteraction: Equatable {
         }
         let available = permitted && !lifecycleSuspended
         var items: [DockMenuPresentationItem] = []
+        let closePlugin = ringID.flatMap(pluginCloseItem)
+        if let closePlugin { items.append(closePlugin); items.append(.init(title: nil)) }
         if lifecycleSuspended {
             items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
             items.append(.init(title: nil))
@@ -2187,6 +2420,7 @@ struct DockHelpInteraction: Equatable {
         items.append(.init(title: quit, accessibilityID: "dock.menu.quit",
                            target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))))
         component.replace(with: items)
+        if closePlugin != nil { ringSpecificMenu = menu }
         return menu
     }
     public func menuWillOpen(_ menu: NSMenu) {
@@ -2225,7 +2459,9 @@ struct DockHelpInteraction: Equatable {
     }
     func acknowledgeDockReveal() {
         guard permitted, !retired else { return }
-        try? attention.acknowledge(.dockRevealed, signals: attentionSignals, at: currentDate())
+        // Master spec C6 / §3.3 / §5.1 (D474): revealing the widget is not a look at the news (with D114 it is always
+        // revealed, so news would clear unseen), and the pointer dots now follow the look too. Only a card that shows
+        // the item records one (`showCard`); the dots clear from it.
         publishAttention()
     }
     /// D49: the widget stays in place while the cockpit is open; only its transient card and highlight go.
@@ -2235,7 +2471,7 @@ struct DockHelpInteraction: Equatable {
         closeHeldCardEverywhere()
     }
 
-    /// `highlight: false` is the Find Quota Widget reveal: its spotlight draws the ring instead.
+    /// `highlight: false` is the Find Quota Gauges reveal: its spotlight draws the ring instead.
     func revealForUser(highlight: Bool = true) {
         guard !retired, preferences.showDock else { return }
         pendingUserReveal = true; pendingRevealHighlights = highlight
@@ -2276,14 +2512,17 @@ struct DockHelpInteraction: Equatable {
     }
     public func acknowledgeCockpitOpening() {
         guard cockpitEntryEnabled, !retired else { return }
-        try? attention.acknowledge(.cockpitOpening, signals: attentionSignals, at: currentDate())
+        // Master spec C6 (D474): opening the cockpit is no blanket look and clears no pointer dot; the page posts
+        // `newsLook` for the items drawn on its visible page or listed in the opened alert list (CockpitNewsBridge records
+        // them, then `newsLooksChanged`).
         publishAttention()
     }
     /// D204 (G3-94): the ignition toggles an attached cockpit and brings a detached one to the front (the app decides).
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
         guard let pressIgnition else { openConsole(); return }
-        closeHeldCardEverywhere(); pressIgnition(NSEvent.mouseLocation)
+        // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
+        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }
@@ -2315,7 +2554,7 @@ struct DockHelpInteraction: Equatable {
             // D327: a plugin card has its own rows and footer (cadence, pressure); no source age or quota windows.
             let pluginContent = try DockCardProjection.content(input: Self.livePluginInput(input, live: livePluginCard?(id)), revision: application?.snapshot.revision ?? 0,
                 enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
-                dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, at: now)
+                dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
         var projected = memberSafePreferences.applying(to: input)
@@ -2331,12 +2570,12 @@ struct DockHelpInteraction: Equatable {
                 additionalRows: Self.usedUpRows(projected, at: now, language: language),
                 links: currentCardSourceLinks(for: id, at: now), enterLabel: enterLabel, dismissLabel: dismissLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, at: now)
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
-        let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow).selectedWindowID
+        let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
-        var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language)
+        var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language, full: row.fullWindowIDs)
         if unreadable {
             // DOCK-3.8-53: one cause sentence and the one step to fix it; the button is "重新读取" (below).
             if !row.reason.isEmpty { additional.append(.init(id: "cause", kind: .event, label: "", value: row.reason)) }
@@ -2345,8 +2584,9 @@ struct DockHelpInteraction: Equatable {
             // V1-FINAL §12: a kept reading says quietly why it is not new; no badge, no alert.
             additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
         }
-        if !loading, !unreadable,
-           let alert = DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, redBelow: effectiveRedBelow, now: now) {
+        let footerAlert = loading || unreadable ? nil
+            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
+        if footerAlert != nil {
             // DOCK-3.8-52: a reset the user can spend is the one thing to do now, so its reserve line brightens.
             if row.hasResetAvailable(at: now) {
                 additional = additional.map { r in
@@ -2355,26 +2595,30 @@ struct DockHelpInteraction: Equatable {
                         emphasised: true, pill: r.pill, hint: r.hint) : r
                 }
             }
-            // A used-up window already has its own D65 line under the readout; the footer does not say it twice.
-            if !alert.usedUp {
-                additional.append(.init(id: "alert", kind: .alert, label: "", value: Self.cardAlertSentence(alert, name: projected.name, now: now, language: language),
-                                        tone: alert.severity == .critical ? .critical : .warning))
-            }
         }
+        // D466 section 5: the "接下来" block (the same lines as the cockpit strip hover: next timed items in 24 h). In an
+        // alert state with nothing in 24 h it is left out, because the footer sentence already says it (§3.2).
+        if !loading, !unreadable, !kept {
+            additional.append(contentsOf: row.cardNextRows(at: now, english: english, inAlert: footerAlert != nil))
+        }
+        // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
+        // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
         let readAgain = WidgetCardText.readAgain.value(language)
         var action = row.actionLabel
         if unreadable && action.isEmpty { action = readAgain } else if !unreadable && action == readAgain { action = "" }
-        let content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
+        var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
                 stateLabel: "",
                 windowDetails: loading ? [:] : row.cardRowDetails(at: now, language: language),
+                windowSecondLines: loading ? [:] : row.cardRowSecondLines(at: now, language: language),
                 additionalRows: additional,
                 links: currentCardSourceLinks(for: id, at: now),
                 enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, at: now)
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
+        content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)
         guard loading else { return content }
         // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
         let placeholders = content.rows.map { r -> DockCardRow in
@@ -2386,27 +2630,21 @@ struct DockHelpInteraction: Equatable {
                                enterLabel: content.enterLabel, dismissLabel: content.dismissLabel, actionLabel: content.actionLabel,
                                cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
     }
-    /// DOCK-3.8-52: the footer is the shared alert sentence (ALR-50, WP-11 `AlertSentence`), the same words as the lamp,
-    /// the alert list and the menu line: "Claude 5h 9% · out ~40m · resets in 2h00".
-    static func cardAlertSentence(_ alert: DockCardAlert, name: String, now: Date, language: SettingsLanguage) -> String {
-        func minutes(_ date: Date?) -> Double? {
-            guard let date else { return nil }
-            let seconds = date.timeIntervalSince(now)
-            return seconds.isFinite && seconds > 0 ? ceil(seconds / 60) : nil
-        }
-        return AlertSentence.quota(subscription: SettingsText(name, name), window: SettingsText(alert.label, alert.label),
-                                   remaining: alert.remaining, runOutMinutes: minutes(alert.runOutAt),
-                                   resetMinutes: minutes(alert.resetsAt)).text.value(language)
-    }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
         guard !retired, model?.inputs.isEmpty ?? true, let reason = emptyStationReason?(), !reason.isEmpty else { return nil }
+        // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
+        let language = preferences.language
+        let noReading = reason == WidgetCardText.noReadingYet.value(language)
+        var rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)]
+        if noReading { rows.append(DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: WidgetCardText.noReadingYetHint.value(language))) }
         let content = DockCardContent(subscriptionID: Self.emptyCardID, revision: application?.snapshot.revision ?? 0, name: "ModelPlan",
-            rows: [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)],
-            enterLabel: EngineRowsText.contextSettings.value(preferences.language), dismissLabel: EngineRowsText.contextClose.value(preferences.language))
+            rows: rows,
+            enterLabel: (noReading ? WidgetCardText.openSubscriptions : EngineRowsText.contextSettings).value(language),
+            dismissLabel: EngineRowsText.contextClose.value(language))
         try content.validate()
         return content
     }
@@ -2427,9 +2665,14 @@ struct DockHelpInteraction: Equatable {
         var value = passPreferences.applying(to: input)
         value.unavailableReason = model.presentationRows[input.id]?.reason
         if let signal = workingSignals[input.id] { value.working = signal }
-        guard let reading = try? DockInstrumentProjection.evaluate(value, now: currentDate(), redBelow: effectiveRedBelow),
+        guard let reading = try? DockInstrumentProjection.evaluate(value, now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow),
               (try? dockView.replaceReading(reading)) == true else { return false }
         var inputs = model.inputs; inputs[index] = input
+        // macrevb-1220-1: the face now shows this ring, so the last pass's key does too; an identical delivery that
+        // follows is still a kept replacement (D397).
+        if var key = lastPassKey, let i = key.rows.firstIndex(where: { $0.subscriptionID == reading.subscriptionID }) {
+            key.rows[i] = reading; lastPassKey = key
+        }
         self.model = CommunityDockSnapshot(inputs: inputs, subscriptions: model.subscriptions, presentationRows: model.presentationRows,
                                            unavailableReason: model.unavailableReason, readerDiagnostics: model.readerDiagnostics,
                                            emptyDiagnostic: model.emptyDiagnostic)
@@ -2455,8 +2698,8 @@ struct DockHelpInteraction: Equatable {
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
     /// D65: one plain line per general window at 0 % (shown numbers only), under the readout.
-    static func usedUpRows(_ input: DockInstrumentInput, at now: Date, language: SettingsLanguage) -> [DockCardRow] {
-        input.windows.filter(\.isGeneral).compactMap { window in
+    static func usedUpRows(_ input: DockInstrumentInput, at now: Date, language: SettingsLanguage, full: Set<String> = []) -> [DockCardRow] {
+        input.windows.filter(\.isGeneral).filter { !full.contains($0.id) }.compactMap { window in
             guard DockInstrumentProjection.admittedRemaining(window, in: input, now: now) == 0 else { return nil }
             let minutes = window.resetsAt.flatMap { $0 > now ? Int(($0.timeIntervalSince(now) / 60).rounded(.up)) : nil }
             let text = EngineRowsText.quotaUsedUp(period: window.period, label: window.label, resetMinutes: minutes).value(language)
@@ -2481,7 +2724,7 @@ struct DockHelpInteraction: Equatable {
         }
         cardGeneration &+= 1
         let token = cardGeneration
-        cardID = Self.emptyCardID; cardPresentedRevision = content.revision; cardPresentedGeneration = inputGeneration; card.isHidden = false
+        cardID = Self.emptyCardID; cardPresentedRevision = content.revision; cardPresentedGeneration = inputGeneration; card.isHidden = false; card.menu = nil
         card.appearance = NSAppearance(named: (application?.effective.darkAppearance ?? true) ? .darkAqua : .aqua)
         card.permitsAction = { [weak self] id, _ in
             guard let self else { return false }
@@ -2515,6 +2758,9 @@ struct DockHelpInteraction: Equatable {
         cardGeneration &+= 1
         let token = cardGeneration, feed = inputGeneration
         cardID = id; cardPresentedRevision = content.revision; cardPresentedGeneration = feed; card.isHidden = false
+        recordNewsLook(ids: [id])
+        // The look clears the pointer dots for this item (§5.1); the sliver applies it when it is next drawn.
+        publishAttention()
         installOutsidePressMonitors()
         card.appearance = NSAppearance(named: (application?.effective.darkAppearance ?? true) ? .darkAqua : .aqua)
         card.permitsAction = { [weak self] id, revision in self?.cardIsCurrent(id, revision: revision, token: token, feed: feed) == true }
@@ -2561,6 +2807,8 @@ struct DockHelpInteraction: Equatable {
             try card.apply(content, style: style, brandImage: cardBrandImage(id), enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
                            cockpitGlyph: CockpitEntryGlyph.image)
         } catch { dismissCard(); return }
+        // D376: a plugin card's right-click is "Turn Off <plugin>…"; a subscription card has no menu.
+        card.menu = pluginCardMenu(id)
         if interactionController?.isActive != true { scheduleFallbackCardLeave() }
         // M-1: the ring whose card is open glows (only on the presented edge view).
         for view in edgeViews.values where view !== interactionView { view.setHotNozzle(nil) }
@@ -2688,7 +2936,7 @@ struct DockHelpInteraction: Equatable {
         fallbackCardLeaveTask?.cancel(); fallbackCardLeaveTask = nil
         removeOutsidePressMonitors()
         cardGeneration &+= 1; cardID = nil; cardPresentedRevision = nil; cardPresentedGeneration = nil
-        card.isHidden = true
+        card.isHidden = true; card.menu = nil
         card.dispose(); cardPanel?.orderOut(nil)
         dockView.setHotNozzle(nil); edgeViews.values.forEach { $0.setHotNozzle(nil) }
         if let current = edge.presentation { publishDockHelpSurface(current) }

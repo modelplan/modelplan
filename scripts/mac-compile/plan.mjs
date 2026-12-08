@@ -16,7 +16,7 @@
 //   full suite is the GUI and headless legs' job (desktop.yml, native-test-partition.json).
 // Usage: node scripts/mac-compile/plan.mjs <base> <head> (base: the merge base of main and the PR head), in a clone
 // that has both commits. Prints one TSV row per package:
-// dir, scratch name, mode (filter | skip | build-tests), filter pattern, skip pattern.
+// dir, scratch name, mode (filter | skip | build-tests), filter pattern, skip pattern, extra swiftc flags (- for none).
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,9 @@ export const ROOT = "desktop/native";
 // queue (a shared compile Mac delivers other events first; GUI CI runs them). GeneratedDecoderTests and
 // GeneratedConsentPortTests are frozen (#315); hosted CI skips them too.
 export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTests", "CockpitContextMenuAndReloadTests", "GeneratedDecoderTests", "GeneratedConsentPortTests"]);
+// D480 (11-27): hosted macos-15 measures SettingsB5GridTests a consistent +7 px off (it passes on the owner's GUI runner), so the
+// hosted pool (compile-hosted, D486) never runs these classes; the owner pool and the GUI legs still do.
+export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
 // Past this many touched classes a "targeted" run is just the broad suite again, which overran the 45 minute limit.
@@ -86,8 +89,9 @@ export function plan(changed, files, read) {
 // -DMODELPLAN_TEST_ONLY_SPI on its dependencies, which only trusted-mac.yml passes.
 export const NOT_STANDALONE = Object.freeze(["desktop/native/verification"]);
 
-// Seed run (owner dispatch on main): every package a PR run can build, each built with its tests (never run) in its own
-// scratch. Left out: NOT_STANDALONE, and sub-packages whose sources the root package already declares as its own targets
+// Seed run (owner dispatch on main): every row a PR run can schedule (withTestTargets), each built with its tests (never run)
+// in its own scratch and the same flags, so a PR row always finds its warm products. The verification host is built too, with
+// the SPI flag it needs. Left out: sub-packages whose sources the root package already declares as its own targets
 // (declared by the root and depending on it, so a standalone build fails with "conflicting name": ModelPlanCockpitShell,
 // ModelPlanField; run 44422368763).
 export function seedPlan(files, read) {
@@ -99,30 +103,116 @@ export function seedPlan(files, read) {
     // Both: the root declares this directory's sources as its own targets, and the package depends on the root.
     return rootPaths.some((p) => p.startsWith(rel + "/")) && /\.package\([^)]*path:\s*"\.\."/.test(read(`${dir}/Package.swift`));
   };
-  return plan(swift, files, read)
-    .filter((r) => !NOT_STANDALONE.includes(r.dir) && !embedded(r.dir))
-    .map((r) => ({ ...r, mode: "build-tests", filter: "" }));
+  return withTestTargets(plan(swift, files, read)
+    .filter((r) => !embedded(r.dir))
+    .map((r) => ({ ...r, mode: "build-tests", filter: "" })), files, swift, read, { seed: true });
+}
+
+// The merge group (trusted-mac.yml) builds test targets a PR's touched-package list never reaches: a source change in one
+// package can break the tests or host of a package that depends on it (#1051/#1103: AppIntegration's tests; a Selection-
+// only change breaking a root-only test caller; a Settings-only change breaking the wired verification host). A PR whose
+// test targets do not compile must fail mac-compile, so every package that depends (transitively) on a changed package is
+// built too, tests built and never run. The graph comes from the Package.swift files, not a hand list: a `.package(...
+// path:)` dependency is an edge, and so is a root target whose `path:` lies inside a sub-package directory (the root
+// compiles those sources as its own targets). SwiftPM allows an import only along these edges, so they are the import graph.
+// The merge group also compiles AppIntegration and the verification host with -DMODELPLAN_TEST_ONLY_SPI, which switches
+// extra test-only code on (U11WiredAdapter failed #1252 for lack of it), so those two are built in that configuration
+// too (the verification host only in it); the seed builds the same rows.
+export const SPI_FLAG = "-DMODELPLAN_TEST_ONLY_SPI";
+export const SPI_PACKAGES = Object.freeze([`${ROOT}/${LIMITED_PACKAGE}`, ...NOT_STANDALONE]);
+
+// dependents: package dir -> Set of package dirs that directly depend on it.
+export function dependencyGraph(files, read) {
+  const packages = new Set(files.filter((f) => /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
+  const dependents = new Map([...packages].map((d) => [d, new Set()]));
+  for (const dir of packages) {
+    const text = read(`${dir}/Package.swift`) ?? "";
+    for (const m of text.matchAll(/\.package\([^)]*?path:\s*"([^"]+)"/g)) {
+      const dep = path.posix.normalize(path.posix.join(dir, m[1]));
+      if (dep !== dir && dependents.has(dep)) dependents.get(dep).add(dir);
+    }
+    if (dir === ROOT) {
+      for (const m of text.matchAll(/path:\s*"([^"]+)"/g)) {
+        for (const sub of packages) if (sub !== ROOT && sub.startsWith(ROOT + "/") && m[1].startsWith(sub.slice(ROOT.length + 1) + "/")) dependents.get(sub).add(ROOT);
+      }
+    }
+  }
+  return { packages, dependents };
+}
+
+// Packages that depend, directly or not, on any package owning a changed Swift file (the touched ones included).
+export function dependentClosure(changed, files, read) {
+  const { packages, dependents } = dependencyGraph(files, read);
+  const seen = new Set();
+  const queue = changed.filter((f) => f.endsWith(".swift")).map((f) => ownerPackage(f, packages)).filter(Boolean);
+  while (queue.length) {
+    const d = queue.pop();
+    if (seen.has(d)) continue;
+    seen.add(d);
+    queue.push(...dependents.get(d));
+  }
+  return seen;
+}
+
+export function withTestTargets(rows, files, changed, read, { seed = false } = {}) {
+  const { dependents } = dependencyGraph(files, read);
+  const embedded = (dir) => {
+    if (dir === ROOT || !dir.startsWith(ROOT + "/")) return false;
+    // Both: the root declares this directory's sources as its own targets, and the package depends on the root.
+    return dependents.get(dir)?.has(ROOT) && dependents.get(ROOT)?.has(dir);
+  };
+  const out = rows.map((r) => (NOT_STANDALONE.includes(r.dir) ? { ...r, scratch: r.dir.replaceAll("/", "_") + "_spi", flags: SPI_FLAG } : r)); // one scratch name per (package, flags)
+  const skip = NEVER_RUN.join("|");
+  const add = (dir, flags) => {
+    const scratch = dir.replaceAll("/", "_") + (flags ? "_spi" : "");
+    if (!out.some((r) => r.dir === dir && (r.flags || "") === (flags || ""))) out.push({ dir, scratch, mode: "build-tests", filter: "", skip, ...(flags ? { flags } : {}) });
+  };
+  const closure = seed ? new Set(files.filter((f) => /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f))) : dependentClosure(changed, files, read);
+  for (const dir of [...closure].sort()) {
+    if (!dir.startsWith(ROOT + "/") && dir !== ROOT) continue; // other trees (clients/swift...) have their own CI; here only their dependents matter
+    if (embedded(dir)) continue;
+    if (!NOT_STANDALONE.includes(dir)) add(dir);
+    if (SPI_PACKAGES.includes(dir)) add(dir, SPI_FLAG);
+  }
+  return out;
+}
+
+// The rows for the hosted pool: HOSTED_NEVER_RUN classes leave every filter and join every skip pattern. A filter left
+// empty only builds its tests.
+export function forHosted(rows) {
+  return rows.map((r) => {
+    const keep = r.filter && r.filter !== "-" ? r.filter.split("|").filter((c) => !HOSTED_NEVER_RUN.includes(c)).join("|") : r.filter;
+    const mode = r.mode === "filter" && !keep ? "build-tests" : r.mode;
+    return { ...r, filter: keep, mode, skip: [...new Set([...String(r.skip).split("|").filter(Boolean), ...HOSTED_NEVER_RUN])].join("|") };
+  });
 }
 
 export function toTsv(rows) {
-  return rows.map((r) => [r.dir, r.scratch, r.mode, r.filter || "-", r.skip].join("\t")).join("\n");
+  return rows.map((r) => [r.dir, r.scratch, r.mode, r.filter || "-", r.skip, r.flags || "-"].join("\t")).join("\n");
 }
 
+// Trees whose Package.swift files form the dependency graph (desktop/native packages depend on these).
+const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
+
 function main(argv) {
+  const hosted = argv.includes("--hosted");
+  argv = argv.filter((a) => a !== "--hosted");
   const seed = argv[0] === "--seed";
   const [base, head] = seed ? [null, argv[1]] : argv;
   if (!head || (!seed && !base)) throw new Error("usage: plan.mjs <base> <head> | plan.mjs --seed <head>");
   const git = (...a) => execFileSync("git", a, { encoding: "utf8", maxBuffer: 64 << 20 });
   const list = (...a) => git(...a).split("\0").filter(Boolean);
   if (seed) {
-    const all = list("ls-tree", "-r", "-z", "--name-only", head, "--", ROOT);
+    const all = list("ls-tree", "-r", "-z", "--name-only", head, "--", ...TREES);
     process.stdout.write(toTsv(seedPlan(all, (f) => git("show", `${head}:${f}`))) + "\n");
     return;
   }
-  const changed = list("diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRD", base, head, "--", ROOT);
-  const files = list("ls-tree", "-r", "-z", "--name-only", head, "--", ROOT);
+  const changed = list("diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRD", base, head, "--", ...TREES);
+  const files = list("ls-tree", "-r", "-z", "--name-only", head, "--", ...TREES);
   // PR files are only read as text (git show), never checked out or run here.
-  const rows = plan(changed, files, (f) => git("show", `${head}:${f}`));
+  const read = (f) => git("show", `${head}:${f}`);
+  const owner = withTestTargets(plan(changed, files, read), files, changed, read);
+  const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }
 

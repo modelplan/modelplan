@@ -218,7 +218,7 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1"] + (withCredentials ? ["credentials"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1"] + (withCredentials ? ["credentials"] : [])
     }
 
     func launch() {
@@ -506,14 +506,22 @@ public actor ProcessEngineClient: EngineClient {
         // ordered delivery and consent fence; a cancelled caller only detaches, the bootstrap keeps going.
         if timeout == nil, grant == nil, prepared == nil, method == "rows/subscribe" || method == "consent/get",
            let key = pending.first(where: { $0.value.method == method && $0.value.purpose == .bootstrap && $0.value.continuation == nil })?.key {
+            let processID = child!.id
             let cancellation = RequestCancellation()
-            return try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    pending[key]?.continuation = continuation
-                    coalescedRequests += 1
-                    cancellation.install { [weak self] in Task { await self?.detachCoalesced(key) } }
-                }
-            } onCancel: { cancellation.cancel() }
+            do {
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { continuation in
+                        pending[key]?.continuation = continuation
+                        coalescedRequests += 1
+                        cancellation.install { [weak self] in Task { await self?.detachCoalesced(key) } }
+                    }
+                } onCancel: { cancellation.cancel() }
+            } catch EngineClientError.rpc(let code, _) where method == "rows/subscribe" && code == WireErrorCode.busy {
+                // The background retry cannot complete this caller. Fall through to one ordinary
+                // subscription so the lifecycle can reach readiness on this same session.
+                if Task.isCancelled { throw EngineClientError.interrupted(.notSent) }
+                guard handshaken, child?.id == processID, epochProbe == nil, !epochUncertain else { throw EngineClientError.notReady }
+            }
         }
         let parameters = try wireJSON(params)
         if let grant, let userAction { try registerIntent(grant, action: userAction) }

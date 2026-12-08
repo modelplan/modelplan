@@ -69,7 +69,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "Fixed failure code behind a failed state (reader_error:<code> or runtime_missing); absent otherwise."
+            "description": "Fixed failure code behind a failed state (reader_error:<code>, runtime_missing, or reading_lost: a subscription read under the current consent that the report no longer joins); absent otherwise."
           },
           "failures": {
             "type": "array",

@@ -36,20 +36,34 @@ import ModelPlanWire
     private var observer: UUID?
     private var buttons: [NSButton] = []
     private var wrappingLabels: [NSTextField] = []
+    /// G3-155: the ZCode opt-in checkbox wraps its promise inside the card column; layout() pins its height to
+    /// the wrapped cell height (an NSButton cell does not re-derive its height from a pinned width).
+    private var wrappingButtons: [NSButton] = []
+    private var wrappingButtonHeights: [ObjectIdentifier: NSLayoutConstraint] = [:]
+    private var wrappingWidthUpdateScheduled = false
     private var keySection: ReaderKeySection?
     /// D87 slice 6/7: the Subscriptions rows. Nil context keeps the plain per-tool list (first run, direct drives).
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
     private var rowsView: SubscriptionRowsView?
     private var notInstalledExpanded = false
+    /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
+    private var expandedDetails: Set<String> = []
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
+    /// The row whose ⌥↑ / ⌥↓ move is in flight: the keyboard selection returns to it after the list is redrawn.
+    private var keyboardRowID: String?
+    private var keyboardMoveAt = Date.distantPast
     /// Key-only tools whose "Add key" fix was pressed: their key entry stays open on the row.
     private var keyEntryOpen: Set<String> = []
     /// Providers whose entry is already on a row in the current render (one view can sit in one place).
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
+    /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
+    var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
+    var restartOps: ToolAppRestart.Ops = ToolAppRestart.live
     /// The accepted rows the key entries last refreshed their status for.
     private var keyStatusRowsRevision = 0
     /// D90: the optional manual key area. Set by the app when the engine supports it.
@@ -84,6 +98,21 @@ import ModelPlanWire
             self.highlightedRowID = nil; self.render()
         }
     }
+    /// b8-owner-55 (D549): the cockpit's empty state opens Settings › Subscriptions here. `supported` expands the supported,
+    /// not installed list; `detected` scrolls to the detected, not added section; a tool id marks that tool's row for a few
+    /// seconds, as a widget card's reason does.
+    public func revealConnectTarget(_ key: String) {
+        guard compactTools else { return }
+        switch key {
+        case "supported":
+            if !notInstalledExpanded { notInstalledExpanded = true; render() }
+            layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
+        case "detected":
+            layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.detected.heading")
+        default:
+            revealSubscriptionRow(key)
+        }
+    }
     /// Show or hide the per-path rows of the compact Settings page.
     public func setPathDetailsExpanded(_ expanded: Bool) {
         guard pathDetailsExpanded != expanded else { return }
@@ -104,16 +133,39 @@ import ModelPlanWire
         buttons = []
         rowsView?.retire(); rowsView = nil
         keySection?.dismiss()
+        wrappingLabels.removeAll(); wrappingButtons.removeAll(); wrappingButtonHeights.removeAll()
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
     }
     public func suspend() { retirePresentation();controller.clearAcceptedPrivateState() }
-    /// Wrapping labels take the column width so long copy wraps instead of spilling (G3-25/26).
     public override func layout() {
         super.layout()
-        for label in wrappingLabels {
-            let width = label.bounds.width
-            if width > 0, abs(label.preferredMaxLayoutWidth - width) > 0.5 {
-                label.preferredMaxLayoutWidth = width; label.invalidateIntrinsicContentSize()
+        guard !wrappingWidthUpdateScheduled, !(wrappingLabels.isEmpty && wrappingButtons.isEmpty) else { return }
+        wrappingWidthUpdateScheduled = true
+        // Updating a label's preferred width dirties intrinsic sizing. Let AppKit finish laying out
+        // the window before using the resolved widths so the update cannot restart that layout pass.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.wrappingWidthUpdateScheduled = false }
+            // A resize can leave the descendants dirty after the stack's own layout callback.
+            self.layoutSubtreeIfNeeded()
+            for label in self.wrappingLabels {
+                let width = floor(label.bounds.width)
+                if width > 0, label.preferredMaxLayoutWidth != width {
+                    label.preferredMaxLayoutWidth = width
+                }
+            }
+            // Wrapping checkbox cells settle the same way, in this deferred pass: while the pinned height disagrees with the wrapped
+            // cell height at the current width, move the height constraint (equal → no further invalidation).
+            for button in self.wrappingButtons {
+                let width = button.bounds.width
+                guard width > 0, let cell = button.cell else { continue }
+                let wrapped = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height
+                if let pinned = self.wrappingButtonHeights[ObjectIdentifier(button)] {
+                    if abs(pinned.constant - wrapped) > 0.5 { pinned.constant = wrapped }
+                } else {
+                    let pinned = button.heightAnchor.constraint(equalToConstant: wrapped)
+                    pinned.isActive = true; self.wrappingButtonHeights[ObjectIdentifier(button)] = pinned
+                }
             }
         }
     }
@@ -148,6 +200,41 @@ import ModelPlanWire
         addArrangedSubview(row)
     }
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
+    /// D371 (opus-r7): a Settings row. Name and note on the left, the button(s) on the right, a thin line below.
+    private func settingsRow(_ title: SettingsText, note: SettingsText?, buttons rowButtons: [NSView], id: String) {
+        let name = NSTextField(wrappingLabelWithString: title.value(language))
+        name.font = .systemFont(ofSize: 13, weight: .semibold)
+        wrappingLabels.append(name)
+        var copyViews: [NSView] = [name]
+        var notes: [NSTextField] = []
+        if let note {
+            let field = NSTextField(wrappingLabelWithString: note.value(language))
+            field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor
+            wrappingLabels.append(field); notes.append(field); copyViews.append(field)
+        }
+        let copy = NSStackView(views: copyViews); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing = 3
+        copy.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        copy.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for field in [name] + notes {
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.widthAnchor.constraint(equalTo: copy.widthAnchor).isActive = true
+        }
+        let controls = NSStackView(views: rowButtons)
+        controls.orientation = .horizontal; controls.alignment = .centerY; controls.distribution = .fill; controls.spacing = 8
+        for button in rowButtons {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        // Give the buttons their natural widths and the copy the remaining space. The
+        // labels' preferred widths then affect their height without resizing the column.
+        let row = NSStackView(views: [copy, controls])
+        row.orientation = .horizontal; row.alignment = .centerY; row.distribution = .fill; row.spacing = 16
+        row.edgeInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
+        row.setAccessibilityIdentifier(id)
+        addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        let line = SettingsGrid.divider()
+        addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
     private func button(_ text: SettingsText, id: String, enabled: Bool = true,
                         action: @escaping @MainActor () async -> Void) -> ScopeConsentButton {
         let value = ScopeConsentButton(title: text.value(language), id: id, invoke: action)
@@ -158,10 +245,17 @@ import ModelPlanWire
         let value = ConnectionButton(title: text.value(language), identifier: id, invoke: action)
         value.isEnabled = enabled; buttons.append(value); return value
     }
+    static func scopeTitleName(forTool tool: String) -> String? {
+        ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
+         "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+    }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
-        let name = ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
-                    "zai": "Z.ai", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][scope.tool]
+        // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
+        let name = Self.scopeTitleName(forTool: scope.tool)
         let tool = name.map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
+        if scope.scope == ZCodeSavedLogin.scope { return Self.zcodeOptInTitle }
+        if scope.scope == OpenCodeStoredKey.scope { return Self.openCodeStoreTitle }
+        if scope.scope == CodexSavedLogin.scope { return Self.codexSavedLoginTitle }
         if ScopeConsentController.separateOptInScopes.contains(scope.scope) {
             // D232: the separate refresh choice names the endpoint it reaches.
             return .init(tool.english + " · Renew the Gemini CLI sign-in when it lapses (Google's token endpoint; the new token stays in memory)",
@@ -315,7 +409,7 @@ import ModelPlanWire
         case .waitingForEngine: line(FirstRunCopy.waitingForReader, id: prefix + "reads." + id)
         case .reading: line(FirstRunCopy.reading, id: prefix + "reads." + id)
         case .slowReading(let seconds): line(FirstRunCopy.readingSlow(seconds), id: prefix + "reads." + id)
-        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: .systemOrange)
+        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: UIToken.hintNormal)
         case .notRead: line(FirstRunCopy.notRead, id: prefix + "reads." + id)
         case .read, .readAfterDone, .signInNeeded, .unsupportedLogin, .notReadable:
             // An unsupported login is not read at all, so its card says only why (D52). A supported tool
@@ -324,7 +418,7 @@ import ModelPlanWire
                 line(tool.promptsKeychain ? FirstRunCopy.keychainLine : FirstRunCopy.detected, id: prefix + "reads." + id)
             }
             if let block = tool.block {
-                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.hintNormal)
             } else if tool.detected, !tool.canRead {
                 // Only browser-session or unrecognised paths: never describe a read that will not happen.
                 line(Self.unreadableLine, id: prefix + "status." + id)
@@ -333,10 +427,39 @@ import ModelPlanWire
         // D90 / FR-9-05: first run keeps its single consent; a detected key-only tool says where a key can be added later.
         if ReaderKeyProvider(rawValue: id) != nil, tool.detected { line(Self.firstRunKeyLine, id: prefix + "keylater." + id) }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows (the card replaced toolRow here).
+        // The Keychain prompt is already said by the row's own keychain line above: say it once.
+        let saidKeychain = tool.promptsKeychain && tool.detected && tool.block != .unsupportedLogin && !tool.scopes.isEmpty
+            && [.read, .readAfterDone, .signInNeeded, .unsupportedLogin, .notReadable].contains(status)
         if tool.detected, tool.block == nil {
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
-            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+            if !(saidKeychain && !pre.needsAttention && pre.text.english == SubscriptionRowModel.keychainPromptLine.english) {
+                line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.hintNotice : .secondaryLabelColor)
+            }
+        }
+        // G3-155: ZCode's QR-code sign-in is its own choice, off until ticked; the tool's box never allows it.
+        if let optIn = controller.firstRunOptIn(forTool: id) {
+            let optInTitle = optIn.scope == OpenCodeStoredKey.scope ? Self.openCodeStoreOptInTitle : Self.zcodeOptInTitle
+            let optInBox = synchronousButton(optInTitle, id: prefix + "optin." + id, enabled: controller.canMutate) { [weak self] in
+                guard let self else { return }
+                self.controller.chooseFirstRunOptIn(optIn.scope, chosen: !self.controller.isFirstRunOptInChosen(optIn.scope))
+            }
+            optInBox.setButtonType(.switch); optInBox.state = controller.isFirstRunOptInChosen(optIn.scope) ? .on : .off
+            // The promise wraps inside the card column like the lines above: one title-wide line drags the
+            // column and the wrapped status line above it never settles its height (the G345 "cut off").
+            optInBox.translatesAutoresizingMaskIntoConstraints = false
+            optInBox.font = .systemFont(ofSize: 12); optInBox.lineBreakMode = .byWordWrapping
+            optInBox.cell?.truncatesLastVisibleLine = false; optInBox.cell?.wraps = true
+            optInBox.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            optInBox.setAccessibilityLabel(optInTitle.value(language))
+            // Add the box to the column before pinning it to the column: activating a constraint between views that
+            // share no ancestor raises an NSException (PR #1153 abort in G3153FirstRunDefaultsTests).
+            column.addArrangedSubview(optInBox); wrappingButtons.append(optInBox)
+            optInBox.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        // D564: new installs see the default-on Codex saved sign-in on the consent page.
+        if id == "codex", controller.codexSavedLoginScope?.defaultCheck == true {
+            line(Self.codexSavedLoginFirstRunLine, id: prefix + "savedlogin." + id)
         }
         let right = NSStackView(); right.orientation = .vertical; right.alignment = .trailing; right.spacing = 2
         right.translatesAutoresizingMaskIntoConstraints = false
@@ -407,7 +530,7 @@ import ModelPlanWire
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
         if !tool.detected {
             line(SettingsText("Not installed. ModelPlan reads it once it is installed on this Mac and you turn it on here.",
-                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: .systemOrange)
+                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: UIToken.hintNormal)
         }
         // D90: in Settings a detected key-only tool carries the optional key entry on its own row.
         let keyEntry: ReaderKeyEntryView? = {
@@ -416,9 +539,9 @@ import ModelPlanWire
         }()
         var keyMissingShown = false
         if let block = tool.block {
-            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.hintNormal)
         } else if tool.detected, tool.keyMissing, let missing = Self.keyMissingLine(tool, keyEntry: keyEntry != nil) {
-            line(missing, id: prefix + "status." + id, color: .systemOrange); keyMissingShown = true
+            line(missing, id: prefix + "status." + id, color: UIToken.hintNormal); keyMissingShown = true
         } else if tool.detected, !tool.canRead {
             // Only browser-session or unrecognised paths: never describe a read that will not happen.
             line(Self.unreadableLine, id: prefix + "status." + id)
@@ -430,9 +553,9 @@ import ModelPlanWire
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
                 if !controller.isToolReading(id) {
                     if keyEntry.entry.status.present {
-                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: UIToken.hintNormal)
                     } else if !keyMissingShown {
-                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: UIToken.hintNormal)
                     }
                 }
                 column.addArrangedSubview(keyEntry)
@@ -440,11 +563,31 @@ import ModelPlanWire
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
         }
+        // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
+        if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
+            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: UIToken.hintNotice)
+            let allow = synchronousButton(Self.openCodeStoreOfferButton, id: prefix + "storedKey.allow." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestOpenCodeStoredKey(forTool: id, allow: true)
+            }
+            let decline = synchronousButton(Self.openCodeStoreDeclineButton, id: prefix + "storedKey.deny." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestOpenCodeStoredKey(forTool: id, allow: false)
+            }
+            let offer = NSStackView(views: [allow, decline]); offer.orientation = .horizontal; offer.spacing = 6
+            column.addArrangedSubview(offer)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows.
         if !settings, tool.detected, tool.block == nil {
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
-            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.hintNotice : .secondaryLabelColor)
+        }
+        // b8-owner-30: a row that reads but never decided its local history says so and offers it right here.
+        if settings, tool.detected, controller.undecidedHistoryScope(forTool: id) != nil {
+            line(Self.historyOfferLine, id: prefix + "history." + id, color: UIToken.hintNotice)
+            let offer = synchronousButton(Self.historyOfferButton, id: prefix + "history.allow." + id, enabled: controller.canMutate) { [weak self] in
+                self?.controller.requestAllowHistory(forTool: id)
+            }
+            column.addArrangedSubview(offer)
         }
         let row = NSStackView(views: [box, mark, column]); row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
         row.setAccessibilityIdentifier(prefix + "row." + id)
@@ -453,7 +596,7 @@ import ModelPlanWire
         column.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -(Self.boxWidth + Self.markSize + 2 * row.spacing)).isActive = true
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
-    /// when no checked mark is available (as on the Quota Widget, G3-32).
+    /// when no checked mark is available (as on the Quota Gauges, G3-32).
     private func markView(_ tool: String) -> NSView {
         let view: NSView
         if let image = markImage?(tool) {
@@ -473,8 +616,8 @@ import ModelPlanWire
         view.heightAnchor.constraint(equalToConstant: Self.markSize).isActive = true
         return view
     }
-    /// Display names follow the engine's row titles.
-    static func toolName(_ tool: String) -> SettingsText {
+    /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
+    public static func toolName(_ tool: String) -> SettingsText {
         let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
                      "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
                      "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
@@ -493,6 +636,33 @@ import ModelPlanWire
     static func hasOpenCodeGoSubscription(_ tool: FirstRunTool) -> Bool { ToolKeyLines.hasOpenCodeGoSubscription(tool) }
     /// G3-105 / #954 / D90: see `ToolKeyLines.keyMissingLine` (nonisolated, so the row model can use it too).
     static func keyMissingLine(_ tool: FirstRunTool, keyEntry: Bool = false) -> SettingsText? { ToolKeyLines.keyMissingLine(tool, keyEntry: keyEntry) }
+    /// G3-155 (D369): ZCode's QR-code / OAuth sign-in, a read of the saved login; off until ticked. The promise is the D369
+    /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
+    /// b8-owner-37: the tick also allows the sign-in's Keychain read (D380), so the line says macOS may ask once.
+    static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
+                                              "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。")
+    /// D529: OpenCode's stored OpenCode Go key, read only with this consent, in memory for the quota request, never kept.
+    /// macrevb-1388-8: the copy names where the key goes (OpenCode's own usage endpoint, opencode.ai) instead of promising
+    /// that nothing leaves the Mac.
+    static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (sent only to opencode.ai to look up quota; never stored)",
+                                                 "OpenCode Go · 读取 OpenCode 已保存的密钥（只发送给 opencode.ai 查询额度，不保存）")
+    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
+                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）")
+    static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, sends it only to opencode.ai to look up quota, and never stores it.",
+                                                     "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只发送给 opencode.ai 查询额度，不会保存。")
+    static let openCodeStoreOfferButton = SettingsText("Read the key OpenCode saved…", "读取 OpenCode 已保存的密钥…")
+    static let openCodeStoreDeclineButton = SettingsText("Don't read it", "不读取")
+    /// b9-owner-105: the D35-revised wording for Codex's saved sign-in (own checkbox, off until ticked).
+    static let codexSavedLoginTitle = SettingsText("Codex \u{00B7} Read Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) to ask \(CodexSavedLogin.host) for usage and banked resets; never refreshed, stored or sent elsewhere",
+                                                   "Codex \u{00B7} 读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读）向 \(CodexSavedLogin.host) 查询用量和额外重置次数；不刷新、不保存、不发往别处")
+    /// D564: the one-time Settings notice and the first-run line for the default-on Codex saved sign-in.
+    static let codexSavedLoginNotice = SettingsText("ModelPlan now reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) and sends it only to \(CodexSavedLogin.host) to look up usage. You can turn it off here at any time.",
+                                                    "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
+    static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
+                                                          "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
+    static let historyOfferLine = SettingsText("Local history is not being read, so this tool's usage tab and 7/30-day views stay empty.",
+                                               "本机历史记录尚未读取，所以这个工具的用量页和 7/30 天视图是空的。")
+    static let historyOfferButton = SettingsText("Also read its local history…", "同时读取它的本机历史记录…")
     static let unreadableLine = SettingsText("ModelPlan can't read this tool's sign-in on this Mac yet.", "暂不支持读取这个工具在本机的登录。")
     private static let noKeychain = SettingsText(" No Keychain prompt.", "不会弹出钥匙串授权。")
     private static let mayAskKeychain = SettingsText(" macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
@@ -518,8 +688,8 @@ import ModelPlanWire
             base = .init("Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
                          "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。")
         case "opencodego":
-            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY).",
-                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量时，也读取 OpenCode Go 额度。")
+            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
+                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。")
         case "zai":
             base = .init("Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
                          "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。")
@@ -560,11 +730,24 @@ import ModelPlanWire
             // One sentence pair with the engine rows (rows.NotSignedInText): first run, Settings and the menu agree.
             return .init("Not signed in to " + name.english + ". ModelPlan reads it after you sign in.",
                          "未登录 " + name.chinese + "。登录后会自动读取。")
+        case .unsupportedLogin where ["zai", "zcode", "glm"].contains(tool):
+            // Owner 11-22: the pasted-key route still reads the quota (the row's "Paste key…" opens the D90 field).
+            return ReaderCauseTable.zcodeUnreadable.reason
         case .unsupportedLogin:
+            // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); this says only that no readable
+            // sign-in was found, never "unsupported".
+            if tool == "zai" {
+                return .init("No readable GLM sign-in found in ZCode, so nothing is read.",
+                             "没有在 ZCode 里找到可读取的 GLM 登录，因此不读取。")
+            }
             return .init("Signed in with an account ModelPlan cannot read yet, so nothing is read.",
                          "这种账号登录方式暂不支持读取，因此不读取。")
         }
     }
+    /// D380: the same words as the engine row (rows.ZCodeKeychainText); a test pins them.
+    public static let zcodeKeychainLine = SettingsText(
+        "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+        "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。")
     private func keychainAllowButton() -> ScopeConsentButton {
         button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
@@ -576,18 +759,37 @@ import ModelPlanWire
         rowsView?.retire(); rowsView = nil
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
         wrappingLabels = []
+        wrappingButtons = []; wrappingButtonHeights = [:]
         if let keySection, controller.rowsRevision != keyStatusRowsRevision {
             keyStatusRowsRevision = controller.rowsRevision; keySection.refreshStatus()
         }
         if firstRun { renderFirstRunChooser(); return }
         let rowsMode = compactTools && rowsContext != nil
         if rowsMode, let context = rowsContext { renderSubscriptionRows(context); gap() }
-        label(.init("Reading permissions", "读取权限"), heading: true)
-        label(Self.activityDisclosure, secondary: true)
-        if controller.needsKeychainAccess {
+        // D371: in Settings the reading permission, the two tool plugins and the read paths are rows (name and note on the
+        // left, the button on the right, a thin line between), under one heading. The first-run page keeps its own layout.
+        if rowsMode { label(.init("Read access and tool plugins", "读取和工具插件"), heading: true) }
+        else {
+            label(.init("Reading permissions", "读取权限"), heading: true)
+            label(Self.activityDisclosure, secondary: true)
+        }
+        if controller.needsKeychainAccess && !rowsMode {
             label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")
             line([keychainAllowButton()])
+        }
+        if controller.needsZCodeKeychainAccess {
+            // D380: one sentence with the engine row (rows.ZCodeKeychainText), including the "Always Allow" hint.
+            label(Self.zcodeKeychainLine)
+            arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
+            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: "zai") }])
+        }
+        if controller.codexSavedLoginNoticePending {
+            // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
+            label(Self.codexSavedLoginNotice)
+            arrangedSubviews.last?.setAccessibilityIdentifier("scope.notice.codexSavedLogin")
+            line([button(.init("Keep on", "保持开启"), id: "scope.notice.codexSavedLogin.keep", enabled: controller.canMutate) { [weak self] in await self?.controller.keepCodexSavedLogin() },
+                  synchronousButton(.init("Turn off", "关闭"), id: "scope.notice.codexSavedLogin.off", enabled: controller.canMutate) { [weak self] in self?.controller.turnOffCodexSavedLogin() }])
         }
         switch controller.notice {
         case .none: break
@@ -601,15 +803,36 @@ import ModelPlanWire
         let inspect = button(.init("Check current permissions", "检查当前权限"), id: "scope.inspect", enabled: controller.canInspect) { [weak self] in await self?.controller.inspectConsent() }
         if firstRun { line([inspect]) }
         else {
-            line([inspect, button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }])
+            let diagnostics = button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }
+            if rowsMode {
+                settingsRow(.init("Reading permissions", "读取权限"), note: Self.activityDisclosure, buttons: [inspect, diagnostics], id: "scope.row.permissions")
+                if controller.needsKeychainAccess {
+                    label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
+                    arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")
+                    line([keychainAllowButton()])
+                }
+            } else { line([inspect, diagnostics]) }
         }
         if !firstRun, let report = controller.diagnosticsPresentation { label(report, secondary: true) }
         // SET-9-20: Copy diagnostics belongs to About, not this consent surface.
         if !firstRun {
-            gap()
-            label(.init("Tool plugins", "工具插件"), heading: true)
-            line([synchronousButton(.init("Install Codex plugin…", "安装 Codex 插件…"), id: "scope.plugin.codex", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.codex) },
-                  synchronousButton(.init("Install Claude Code plugin…", "安装 Claude Code 插件…"), id: "scope.plugin.claude", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.claudeCode) }])
+            let installTitle: SettingsText = SettingsText("Install…", "安装…")
+            let codexTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Codex plugin…", "安装 Codex 插件…")
+            let claudeTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Claude Code plugin…", "安装 Claude Code 插件…")
+            let installCodex = synchronousButton(codexTitle, id: "scope.plugin.codex", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.codex) }
+            let installClaude = synchronousButton(claudeTitle, id: "scope.plugin.claude", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.claudeCode) }
+            if rowsMode {
+                installCodex.setAccessibilityLabel(language == .english ? "Install Codex plugin" : "安装 Codex 插件")
+                installClaude.setAccessibilityLabel(language == .english ? "Install Claude Code plugin" : "安装 Claude Code 插件")
+                settingsRow(.init("Codex plugin", "Codex 插件"), note: SettingsText("See quota and the recommended tier inside Codex.", "在 Codex 里直接看额度和推荐档位。"),
+                            buttons: [installCodex], id: "scope.row.plugin.codex")
+                settingsRow(.init("Claude Code plugin", "Claude Code 插件"), note: SettingsText("See quota and the recommended tier inside Claude Code.", "在 Claude Code 里直接看额度和推荐档位。"),
+                            buttons: [installClaude], id: "scope.row.plugin.claude")
+            } else {
+                gap()
+                label(.init("Tool plugins", "工具插件"), heading: true)
+                line([installCodex, installClaude])
+            }
             switch controller.pluginPhase {
             case .idle: break
             case .confirmation(let id, let tool):
@@ -649,7 +872,7 @@ import ModelPlanWire
         default: break
         }
         if facts.scopes.isEmpty {
-            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "暂无已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
+            label(.init("No saved or detected reading paths are available. Choose Check current permissions after connecting the engine.", "还没有已保存或已检测的读取路径，连接引擎后可点“检查当前权限”。"))
         }
         if compactTools {
             if !rowsMode {
@@ -659,10 +882,18 @@ import ModelPlanWire
                 }
                 gap()
             }
-            if !facts.scopes.isEmpty { line([synchronousButton(pathDetailsExpanded ? .init("Hide reading paths", "收起读取路径") : .init("Show reading paths and saved permissions", "展开读取路径与已保存权限"),
-                                    id: "scope.details.toggle") { [weak self] in
-                guard let self else { return }; self.setPathDetailsExpanded(!self.pathDetailsExpanded)
-            }]) }
+            if !facts.scopes.isEmpty {
+                let shortTitle: SettingsText = pathDetailsExpanded ? SettingsText("Hide", "收起") : SettingsText("Show", "展开")
+                let longTitle: SettingsText = pathDetailsExpanded ? SettingsText("Hide reading paths", "收起读取路径") : SettingsText("Show reading paths and saved permissions", "展开读取路径与已保存权限")
+                let toggle = synchronousButton(rowsMode ? shortTitle : longTitle, id: "scope.details.toggle") { [weak self] in
+                    guard let self else { return }; self.setPathDetailsExpanded(!self.pathDetailsExpanded)
+                }
+                if rowsMode {
+                    toggle.setAccessibilityLabel(pathDetailsExpanded ? SettingsWords.text("Hide reading paths", "收起读取路径", language)
+                                                                     : SettingsWords.text("Show reading paths and saved permissions", "展开读取路径与已保存权限", language))
+                    settingsRow(SettingsText("Reading paths and saved permissions", "读取路径与已保存权限"), note: nil, buttons: [toggle], id: "scope.row.paths")
+                } else { line([toggle]) }
+            }
         }
         for scope in facts.scopes where !compactTools || pathDetailsExpanded {
             let id = scope.scope
@@ -676,7 +907,7 @@ import ModelPlanWire
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
             } else if !scope.retired, !scope.detected, facts.scopes.contains(where: { $0.tool == scope.tool && $0.detected && !$0.retired }) {
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
-                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径暂无可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
+                label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
             } else if scope.retired || !scope.detected {
                 label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {
@@ -765,14 +996,25 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
-            keyEntryAvailable: readerKeys != nil, name: { Self.toolName($0) })
+            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
         mountedKeyEntries = []
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
         handlers.resetOrder = { [weak self] in self?.rowActions.resetOrder?() }
-        handlers.fix = { [weak self] row in self?.performFix(row) }
+        handlers.fix = { [weak self] row in self?.performFix(row.withCapabilityFix) }
+        handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
+        handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.toggleDetails = { [weak self] id in
+            guard let self else { return }
+            if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
+            self.render()
+        }
+        handlers.reportIssue = { [weak self] tool in
+            if let report = self?.rowActions.reportIssue { report(tool) }
+            else if let url = URL(string: "https://github.com/modelplan/modelplan/issues/new") { NSWorkspace.shared.open(url) }
+        }
         handlers.toggleNotInstalled = { [weak self] in
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
@@ -780,40 +1022,57 @@ import ModelPlanWire
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
-            fixAvailable: { [weak self] row in self?.canPerformFix(row) ?? false },
+            fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
-            keyEntry: { [weak self] row in self?.rowKeyEntry(row) }))
+            expandedDetails: expandedDetails,
+            keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
+            aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) }))
         rowsView = view
         addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if let keyboardRowID, Date().timeIntervalSince(keyboardMoveAt) < 3 { view.restoreKeyboardFocus(keyboardRowID) }
     }
     private func canPerformFix(_ row: SubscriptionRow) -> Bool {
         guard let fix = row.fix else { return false }
         switch fix.target {
-        case .allowKeychain: return controller.canMutate
+        case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
         case .retry: return rowActions.retry != nil
+        case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
+        case .restartTool: return restartAppURL(fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
+    }
+    /// Open the manual key entry on this row, then put the cursor in its field (D90).
+    private func openKeyEntry(_ row: SubscriptionRow) {
+        guard readerKeys != nil, let provider = ReaderKeyProvider(rawValue: row.tool) else { return }
+        fixNotices[row.id] = nil
+        keyEntryOpen.insert(row.tool); render()
+        readerKeySection()?.inlineEntry(for: provider).focusField()
     }
     /// One press, one fix. Every target is either handled here, by the host, or shown disabled.
     private func performFix(_ row: SubscriptionRow) {
         guard let fix = row.fix, canPerformFix(row) else { return }
         fixNotices[row.id] = nil
         switch fix.target {
-        case .allowKeychain: Task { await controller.allowKeychain() }
+        case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
-        case .addKey:
-            // Open the entry on this row, then put the cursor in its field.
-            keyEntryOpen.insert(row.tool); render()
-            if let provider = ReaderKeyProvider(rawValue: row.tool), let entry = readerKeySection()?.inlineEntry(for: provider) { entry.focusField() }
+        case .checkUpdate: rowActions.checkUpdate?()
+        case .addKey: openKeyEntry(row)
         case .installTool, .installNode, .explain:
             if let url = SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) { NSWorkspace.shared.open(url) }
         case .openTool:
-            if !SubscriptionFixLauncher.openApplication(for: row.tool) {
+            // G8: a fix may open another tool's app (Gemini's migration opens Antigravity).
+            if !SubscriptionFixLauncher.openApplication(for: fix.appTool ?? row.tool) {
                 fixNotices[row.id] = .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。"); render()
+            }
+        case .restartTool:
+            let tool = fix.appTool ?? row.tool
+            Task { @MainActor [weak self] in
+                guard let self, let notice = await SubscriptionFixLauncher.restart(tool: tool, appURL: .some(self.restartAppURL(tool)), ops: self.restartOps) else { return }
+                self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
         }
@@ -857,7 +1116,13 @@ public struct SubscriptionRowActions {
     /// A subscription id and -1 (up) or +1 (down).
     public var move: (@MainActor (String, Int) -> Void)?
     public var retry: (@MainActor (String) -> Void)?
+    /// b8-owner-56 / D531: check for a newer ModelPlan (the fix for a reading format that changed). Nil: the button is not drawn.
+    public var checkUpdate: (@MainActor () -> Void)?
+    /// D533: open the feedback channel for one tool's reading problem. Nil: "Report issue" is not drawn.
+    public var reportIssue: (@MainActor (String) -> Void)?
     public var resetOrder: (@MainActor () -> Void)?
+    /// D371: the editable alias field for a verified subscription's row (the window owns the field).
+    public var aliasField: (@MainActor (String) -> NSView?)?
     public init() {}
 }
 
@@ -872,19 +1137,42 @@ public struct SubscriptionRowActions {
             case "codex": return URL(string: "https://developers.openai.com/codex/cli")
             default: return nil
             }
-        case .explain: return tool == "kiro" ? URL(string: "https://kiro.dev/docs/cli/") : SettingsAbout.consentHelpURL
+        case .explain:
+            switch tool {
+            case "kiro": return URL(string: "https://kiro.dev/docs/cli/")
+            // G8 (macrevb-1407-2): Copilot has no app of its own; its sign-in lives in GitHub's Copilot docs.
+            case "copilot": return URL(string: "https://docs.github.com/copilot")
+            default: return SettingsAbout.consentHelpURL
+            }
         default: return nil
         }
     }
+    /// The app `.openTool` opens for a tool; nil when the tool has no app (Copilot), so the fix table never offers it.
+    static func appName(for tool: String) -> String? { appNames[tool] }
     private static let appNames = ["zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "claude": "Claude", "codex": "Codex",
-                                   "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini"]
-    static func openApplication(for tool: String) -> Bool {
-        guard let name = appNames[tool] else { return false }
+                                   "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini",
+                                   "antigravity": "Antigravity"]
+    /// The installed app for a tool, in /Applications or ~/Applications; nil when there is none.
+    static func appURL(for tool: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL? {
+        guard let name = appNames[tool] else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for folder in ["/Applications", home + "/Applications"] {
             let path = folder + "/" + name + ".app"
-            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            if exists(path) { return URL(fileURLWithPath: path) }
         }
-        return false
+        return nil
+    }
+    static func openApplication(for tool: String) -> Bool {
+        guard let url = appURL(for: tool) else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+    /// G8: the Settings `.restartTool` action. Quits and reopens the tool's app through ToolAppRestart; nil when that
+    /// worked, else the notice the row shows.
+    static func restart(tool: String, appURL url: URL?? = nil, ops: ToolAppRestart.Ops = ToolAppRestart.live) async -> SettingsText? {
+        switch await ToolAppRestart.restart(appAt: url ?? appURL(for: tool), ops: ops) {
+        case .reopened, .opened: return nil
+        case .didNotQuit: return .init("The app did not quit. Quit it yourself, then open it again.", "应用没有退出。请手动退出后再打开。")
+        case .notFound: return .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。")
+        }
     }
 }

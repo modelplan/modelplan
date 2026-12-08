@@ -151,7 +151,7 @@ func TestKiroRuntimeErrorOutput(t *testing.T) {
 						want, reason = "not_signed_in", "Kiro CLI is signed out (kiro-cli login)"
 					}
 					if name == "old_runtime" {
-						want, reason = "schema_changed", "Kiro CLI is too old for its usage call; update it"
+						want, reason = "schema_changed", kiroNoUsageCall
 					}
 					if e.Status != "error" || e.ErrorCode != want || e.Error != reason {
 						t.Error("collector lost fixed reason")

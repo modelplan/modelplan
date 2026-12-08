@@ -67,7 +67,7 @@ actor HeldClient: EngineClient {
   init(_ context: CockpitEngineContext) { state = CockpitBridgeState(context: context) }
   func ack(_ raw: String, _ type: String) {
     var value = try! JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any]
-    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
+    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["yellowBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
     if type == "ready" {
       value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
     }
@@ -605,6 +605,20 @@ extension CoordinatorTests {
     XCTAssertEqual(replacement.scopeUpdates.last?.1,false,"Scope reset publication follows synchronous private hiding")
     replacement.onIntent?(.scopeSelect("0123456789abcdef"));XCTAssertEqual(coordinator.selectedScope,"all")
     await coordinator.shutdown();await client.stop()
+  }
+  @MainActor func testHidingSelectedMemberResetsAndRejectsItsScope() async {
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    let ref = "0123456789abcdef"
+    coordinator.selectScope(ref)
+    XCTAssertEqual(coordinator.selectedScope, ref)
+    coordinator.updateAppearance(.init(theme: .night, locale: .en, profile: .full, hiddenMembers: [ref]))
+    XCTAssertEqual(coordinator.selectedScope, "all")
+    coordinator.selectScope(ref)
+    XCTAssertEqual(coordinator.selectedScope, "all")
+    coordinator.updateAppearance(.init(theme: .night, locale: .en, profile: .full))
+    coordinator.selectScope(ref)
+    XCTAssertEqual(coordinator.selectedScope, ref)
+    await coordinator.shutdown()
   }
   /// D371 B4e: a subscription card's footer row selects that subscription's scope (tab lit, engine table turned to it)
   /// through the coordinator, the same state as a tab click; an unknown key and a numbered fallback do nothing.

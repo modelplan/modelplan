@@ -5,7 +5,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {overview,overviewBars,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
+import {overview,overviewBars,alertList,alertSlot} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import {overviewCost} from '../../../cockpit/.tmp/compiled/src/overview-cost.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
@@ -42,6 +42,22 @@ test('WP-12 a day before the record draws nothing, a recorded day without cost k
  assert.doesNotMatch(g[2],/ov-bar|ov-stub/);
  assert.doesNotMatch(g[6-1],/ov-bar|ov-stub/);
 });
+test('b8-owner-46 after the record start a day without sessions keeps the 3 px stub; before it nothing',()=>{
+ const list=listOf([A,[4,null,null,null,null,null,null]]);
+ const recordStart=new Date(2026,9,29).getTime();
+ const g=svg=>[...svg.matchAll(/<g class="ov-bucket[^"]*"[^>]*>[\s\S]*?<\/g>/g)].map(m=>m[0]);
+ const a=g(overviewBars({now,accounts:[A],daily:[],recordStart,cost:{daily:[],hourly:[]}},ui,list));
+ assert.equal(a.length,7);
+ assert.match(a[0],/ov-bar/);
+ for(const i of [1,2,3,4,5,6])assert.match(a[i],/class="ov-stub"[^>]*height="3"/,'day '+i);
+ const late=g(overviewBars({now,accounts:[A],daily:[],recordStart:new Date(2026,9,31).getTime(),cost:{daily:[],hourly:[]}},ui,list));
+ assert.doesNotMatch(late[1],/ov-stub/);
+ assert.match(late[2],/ov-stub/);
+});
+test('b8-owner-46 the deck measures the overview chart area for bars too',async()=>{
+ const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ assert.doesNotMatch(src,/selected===0&&uiChart==='grid'\)\{const area=page\.querySelector<HTMLElement>\('\[data-fill="ov"\]'\)/);
+});
 test('WP-12 six subscriptions stack six layers in their own colours, no legend',()=>{
  const six=['A','B','C','D','E','F'].map((id,i)=>acc(id,'#'+String(i+1).repeat(6)));
  const list=six.map((a,i)=>({a,daily:dailyOf(a,[1+i,2,3,4,5,6,7])}));
@@ -59,19 +75,20 @@ test('WP-12 the hover note lists the day, its total and each subscription; the n
  assert.equal(tips.at(-1),'Nov 4 · ≈$84\nA ≈$20\nB ≈$64');
  assert.equal((svg.match(/ov-last/g)||[]).length,1);
 });
-test('WP-12 axis names the two ends only (7 days), plus the middle at 30 days, 24 hourly bars for Today',()=>{
+test('WP-12 axis labels under the slots (D536): every day at 7 days, every 7th at 30 days',()=>{
  const list=listOf([A,[1,2,3,4,5,6,7]]);
  const d={now,accounts:[A],daily:[],cost:{daily:[],hourly:[]}};
- assert.deepEqual([...overviewBars(d,ui,list).matchAll(/class="ov-ax"[^>]*>([^<]*)</g)].map(m=>m[1]),['−6d','Today']);
+ const axis=svg=>[...svg.matchAll(/class="ov-ax(?: cur)?"[^>]*>([^<]*)</g)].map(m=>m[1]);
+ assert.deepEqual(axis(overviewBars(d,ui,list)),['Thu','Fri','Sat','Sun','Mon','Tue','Today']);
  const month=overviewBars(d,{...ui,days:30},listOf([A,Array.from({length:30},(_,i)=>i+1)]));
- assert.deepEqual([...month.matchAll(/class="ov-ax"[^>]*>([^<]*)</g)].map(m=>m[1]),['−29d','−14d','Today']);
+ assert.deepEqual(axis(month),['10-07','10-14','10-21','10-28','Today']);
  assert.match(month,/data-buckets="30"/);
 });
-test('WP-12 totals row: ≈cost large, tokens beside it, "per day" on the right, no bars without price data',()=>{
+test('WP-12 totals row: tokens large (D464), ≈cost small beside it, "per day" on the right, no bars without price data',()=>{
  const withCost={now,accounts:[A],daily:[dailyOf(A,[10,0,0,0,0,0,0])],alerts:[],
   cost:{daily:[{...dailyOf(A,[100,50,50,0,0,0,183]),unpriced:days([0,0,0,0,0,0,167])}],hourly:[]}};
  const html=overview.render(withCost,ui);
- assert.match(html,/class="ov-total">≈\$383</);assert.match(html,/class="ov-per">≈\$55\/day</);
+ assert.match(html,/class="ov-usd">≈\$383</);assert.doesNotMatch(html,/class="ov-total">≈/);assert.match(html,/class="ov-per"><i>per day<\/i> <em>≈\$55<\/em>/);
  assert.match(html,/4% of use has no public price/);
  const noPrice=overview.render({...withCost,cost:null},ui);
  assert.doesNotMatch(noPrice,/ov-chart|≈/);assert.match(noPrice,/class="ov-total">10</);
@@ -79,12 +96,12 @@ test('WP-12 totals row: ≈cost large, tokens beside it, "per day" on the right,
 test('WP-12 a selected subscription counts only itself in totals and bars',()=>{
  const d={now,accounts:[A,B],daily:[dailyOf(A,[1]),dailyOf(B,[1])],alerts:[],cost:{daily:[dailyOf(A,[10]),dailyOf(B,[90])],hourly:[]}};
  const html=overview.render(d,{...ui,scope:'A'});
- assert.match(html,/class="ov-total">≈\$10</);assert.doesNotMatch(html,/data-sub="B"/);
+ assert.match(html,/class="ov-usd">≈\$10</);assert.doesNotMatch(html,/data-sub="B"/);
 });
 test('WP-12 alert rows: three or more unreadable subscriptions merge into one grey line; at most four lines',()=>{
  const grey=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'unreadable',text:'S'+i+' not read'}));
  const html=alertList({alerts:[{level:'red',text:'r'},...grey(3)]},{max:4});
- assert.equal((html.match(/<li/g)||[]).length,2);assert.match(html,/3 subscriptions not read · Settings ›/);
+ assert.equal((html.match(/<li/g)||[]).length,2);assert.match(html,/3 subscriptions not read · Open Settings ›/);
  const many=Array.from({length:6},(_,i)=>({level:'blue',text:'b'+i}));
  const out=alertList({alerts:many},{max:4});assert.equal((out.match(/<li/g)||[]).length,4);assert.match(out,/\+3 ▸/);
 });
@@ -129,14 +146,14 @@ const bucket=(back,source,usd,priced,unpriced)=>({at:dayKey(back),source,estimat
 const viewData=(wire,accounts=[A])=>({now,accounts,alerts:[],daily:accounts.map(a=>dailyOf(a,[1])),cost:overviewCost(wire,refs,now)});
 
 test('macrevc-1057-3 only unreadable grey rows merge; retained readings stay as their own lines',()=>{
- const stale=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'stale',text:'S'+i+' last reading 2h ago'}));
+ const stale=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'stale',text:'S'+i+' stale 2h ago'}));
  const unread=n=>Array.from({length:n},(_,i)=>({level:'grey',kind:'unreadable',text:'U'+i+' not read'}));
  assert.equal((alertList({alerts:stale(3)},{max:4}).match(/<li/g)||[]).length,3,'three retained readings are not merged');
  assert.doesNotMatch(alertList({alerts:stale(3)},{max:4}),/not read ·/);
  const mixed=alertList({alerts:[...stale(2),...unread(2)]},{max:4});
  assert.equal((mixed.match(/<li/g)||[]).length,4,'two unreadable do not merge');
  const merged=alertList({alerts:[...stale(2),...unread(3)]},{max:4});
- assert.match(merged,/3 subscriptions not read/);assert.equal((merged.match(/<li[^>]*>[^]*?last reading/g)||[]).length,2);assert.equal((merged.match(/<li/g)||[]).length,3);
+ assert.match(merged,/3 subscriptions not read/);assert.equal((merged.match(/<li[^>]*>[^]*?stale/g)||[]).length,2);assert.equal((merged.match(/<li/g)||[]).length,3);
 });
 
 test('macrevc-1057-4 the unpriced note is calculated for the selected subscription and range',()=>{
@@ -150,15 +167,15 @@ test('macrevc-1057-4 the unpriced note is calculated for the selected subscripti
 test('macrevc-1057-5 Today is the local calendar day\'s daily cost, whatever the hourly buckets say',()=>{
  const yesterday=new Date(2026,10,3,13).toISOString();
  const a=overview.render(viewData(wireOf({daily:[bucket(1,'codex',9,10,0),bucket(0,'codex',1,10,0)],hourly:[{at:yesterday,source:'codex',estimatedUsd:9,pricedTokens:10,unpricedTokens:0},{at:new Date(2026,10,4,11).toISOString(),source:'codex',estimatedUsd:1,pricedTokens:10,unpricedTokens:0}]})),{...ui,days:24});
- assert.match(a,/class="ov-total">≈\$1</,'$9 yesterday and $1 today');
+ assert.match(a,/class="ov-usd">≈\$1</,'$9 yesterday and $1 today');
  const b=overview.render(viewData(wireOf({daily:[bucket(0,'codex',9,10,0),bucket(3,'codex',1,10,0)]})),{...ui,days:24});
- assert.match(b,/class="ov-total">≈\$9</,'a daily-only cost still counts');
+ assert.match(b,/class="ov-usd">≈\$9</,'a daily-only cost still counts');
 });
 
 test('macrevc-1057-6 the period token total counts every token the cost counts, priced or not',()=>{
  const wire=wireOf({daily:[bucket(1,'codex',1,9000,1000),bucket(0,'codex',0,0,0)]});
  const d=viewData(wire);d.daily=[{...dailyOf(A,[1200]),}];
- assert.match(overview.render(d,ui),/class="ov-tok">10k</);
+ assert.match(overview.render(d,ui),/class="ov-total">10k</);
 });
 
 test('macrevc-1057-7 a range with no priced usage shows no cost, only its tokens and the unpriced note',()=>{
@@ -206,4 +223,32 @@ test('macrevc-1057-8 a lower day with more layers never grows taller than the da
  const tops=[...svg.matchAll(/class="ov-bar"[^>]*d="M[\d.]+,[\d.]+V[\d.]+Q[\d.]+,([\d.]+) /g)].map(m=>Number(m[1]));
  assert.ok(tops.length>=6);
  assert.ok(Math.min(...tops)>=line-0.1,`a bar top ${Math.min(...tops)} is above the line ${line}`);
+});
+
+test('D536 R1 the alert slot is one fixed block: two lines at most, "No alerts" when empty, "+N ▸" ends line 2',()=>{
+ const n=k=>Array.from({length:k},(_,i)=>({level:'red',text:'Alert '+i}));
+ const lines=html=>(html.match(/<li/g)||[]).length;
+ assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No notices<\/li>/);
+ for(const k of [0,1,2,5]){const html=alertSlot({alerts:n(k)});assert.match(html,/^<ul class="mfd-alerts ov-alerts" data-slot="alerts">/);assert.ok(lines(html)<=2,k+' alerts');}
+ const five=alertSlot({alerts:n(5)});assert.match(five,/<button class="ov-more" data-mfd="alerts">\+3 ▸<\/button><\/li><\/ul>$/);
+ assert.doesNotMatch(alertSlot({alerts:n(2)}),/ov-more/);
+ const short=alertSlot({alerts:n(3)},{short:true});assert.equal(lines(short),1);assert.match(short,/ov-alerts short/);assert.match(short,/\+2 ▸/);
+});
+test('D536 the overview keeps its four regions in every state, whatever the alert count',()=>{
+ const d={now,accounts:[A],daily:[dailyOf(A,[10,0,0,0,0,0,0])],alerts:[],cost:{daily:[{...dailyOf(A,[100,50,50,0,0,0,183])}],hourly:[]}};
+ for(const alerts of [[],[{level:'red',text:'a'}],Array.from({length:4},(_,i)=>({level:'red',text:'a'+i}))]){
+  const html=overview.render({...d,alerts},ui);
+  assert.match(html,/^<ul class="mfd-alerts ov-alerts"/);assert.match(html,/<\/ul><div class="ov-top">/);assert.match(html,/<div class="mfd-fill" data-fill="ov"><svg class="ov-chart"/);
+ }
+ const none=overview.render({now,accounts:[{...A,todayTokens:null}],daily:[],alerts:[],cost:null},{...ui,fill:undefined});
+ assert.match(none,/<div class="ov-ghost"/);assert.match(none,/ov-state/);assert.match(none,/No usage record yet/);
+});
+test('D536 seven bars for 7 days: a day with no session after the record start is a 3 px stub, centred in its slot',()=>{
+ const list=listOf([A,[4,null,null,null,null,null,null]]);
+ const svg=overviewBars({now,accounts:[A],daily:[],recordStart:new Date(2026,9,29).getTime(),cost:{daily:[],hourly:[]}},ui,list);
+ assert.equal((svg.match(/class="ov-bucket/g)||[]).length,7);
+ const pitch=260/7,bw=Math.min(30,Math.round(pitch*.62));
+ const stubs=[...svg.matchAll(/class="ov-stub" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/g)];
+ assert.equal(stubs.length,6);
+ stubs.forEach((m,k)=>{assert.equal(Number(m[2]),bw);assert.ok(Math.abs(Number(m[1])-((k+1)*pitch+(pitch-bw)/2))<1e-6);});
 });

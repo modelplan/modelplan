@@ -78,7 +78,7 @@ CLI 0.5.27+. From `observed/perf.json`, a ledger beside `speed.json` that is nev
 
 One entry per configuration with a row in the last 30 days:
 
-- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/1` | `opencode-db/1`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
+- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/2` | `opencode-db/2`, and `opencode-db/1` on rows saved before the unexplained part of a reported total was kept apart from output; they keep their stamp and never merge with `/2`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
 - `basis`: `tokenBasis: "harness-reported-output"` (believed to include hidden reasoning for both harnesses, not yet confirmed), `timing: {start, first, end, quality: "harness-log-proxy"}` and `quantile: "log1.1-centre-lower"`. Codex: the input logged, the item's `started_at_ms`, the usage record logged. Claude Code: the input logged, the thinking block's time minus its duration, the last block logged. They are the times the harness logged, a proxy for the model's own;
 - `attribution: "unattributed"`: the samples belong to the harness, not to a verified subscription;
 - `since`, `lastAt` (when the newest sample completed, to the minute) and `freshness`: `fresh` within 24 hours, `aging` within 7 days, else `stale`. A recent `lastAt` does not make the figures recent, and a completed request does not mean a session is working now;
@@ -300,7 +300,11 @@ unchanged. Merely reading live data never adds historical token counts.
 
 Normal `desktop --json` discovers the newest 64 regular JSONL files modified within five minutes
 under Claude's configured `projects/` and Codex's `sessions/`, without following symlinks. Discovery
-visits at most 20,000 entries per root and parsing reads at most a 256-KiB tail per file. This is a
+keeps at most 20,000 entries per root and parsing reads at most a 256-KiB tail per file. In the
+app-server one in-memory inventory per root serves activity, rollout selection and observation: it
+lists a directory again only when its metadata changed, stats the directories where logs appear
+every 6 s and reconciles the whole root by metadata every 30 s, so a new log in a hot directory is
+found within 6 s and an append to an older log (a resumed session) within 30 s. This is a
 bounded observation set, not a claim to inventory all running processes. A tail missing its model
 context cannot produce a fabricated configuration. Pending SQLite reads follow the existing batch
 and 30-second bounds. Live state is kept in perf.json for five minutes, with at most 64 entries and

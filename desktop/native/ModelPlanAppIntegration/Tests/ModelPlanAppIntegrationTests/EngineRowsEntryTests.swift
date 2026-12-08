@@ -63,13 +63,14 @@ private actor RowsEntryClient: EngineClient {
         return nil
     }
 
-    private func failedRows(state: String, code: String, accountless: Bool) throws -> WireRowsSnapshot {
+    private func failedRows(state: String, code: String, accountless: Bool, tool: String? = nil) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         rows[0]["surfaces"] = ["menu", "settings", "dock"]
+        if let tool { rows[0]["id"] = tool; rows[0]["name"] = ["en": "Antigravity", "zh": "Antigravity"] }
         rows[0]["state"] = state
         rows[0]["reason"] = ["code": code, "text": ["en": code, "zh": code]]
         rows[0].removeValue(forKey: "expiresAt"); rows[0].removeValue(forKey: "stateAfterExpiry")
@@ -378,9 +379,23 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Node.js is required")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: can't read · Node.js is required")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
+    }
+
+    /// G3-218 (macrev2-1277-1): the native menu line for Antigravity runtime_missing says "not running", from the same cause
+    /// table as its card, not the engine's generic row text. Fails before: the menu line was the raw row reason ("runtime_missing").
+    func testMenuLineForAntigravityRuntimeMissingSaysNotRunning() async throws {
+        let rows = try failedRows(state: "failed", code: "runtime_missing", accountless: false, tool: "antigravity")
+        let store = EngineStore(), source = EngineDockMenuProvider(store: store)
+        let adapter = EngineDockContentProvider(source: source)
+        let fake = RowsEntryClient(store: store, rows: rows); _ = try await fake.start()
+        let content = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
+        let line = (content.menuStatusLines ?? []).joined(separator: " · ")
+        XCTAssertTrue(line.contains("not running"), line)
+        XCTAssertFalse(line.contains("not installed"), line)
+        XCTAssertFalse(line.contains("runtime_missing"), line)
     }
 
     /// S9 (post-merge sampling 11-20, #1099 D322-2): a fresh $0 Grok Build balance (no usage percentage) is on the
@@ -438,8 +453,10 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "The saved reading could not be parsed")
-        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Open Settings")
+                       "Quota: can't read · Unrecognised response")
+        // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
+        // updater (#1393) sets SubscriptionRowActions.checkUpdate. Until then the row has no button, not a misleading "Open Settings".
+        XCTAssertNil(settingNode(view, id: "subscriptions.fix.codex"))
         await app.composition.stop()
     }
 
@@ -455,7 +472,7 @@ private actor RowsEntryClient: EngineClient {
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("The sign-in was rejected"), status)
-        XCTAssertTrue(status.contains("last reading is old"), status)
+        XCTAssertTrue(status.contains("reading is old"), status)
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix." + retained.id) as? NSButton)?.title, "Check the sign-in")
         await app.composition.stop()
     }
@@ -469,8 +486,8 @@ private actor RowsEntryClient: EngineClient {
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Keychain access needed")
-        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Allow reading")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: needs permission", "b8-owner-56: the part, then its state")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Allow Keychain reading")
         await app.composition.stop()
     }
 
@@ -485,7 +502,7 @@ private actor RowsEntryClient: EngineClient {
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
-        XCTAssertTrue(status.contains("last reading is old"), status)
+        XCTAssertTrue(status.contains("reading is old"), status)
         XCTAssertTrue(status.contains("closed unexpectedly"), status)
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix." + retained.id) as? NSButton)?.title, "Retry")
         await app.composition.stop()
@@ -502,14 +519,14 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "The tool's background service closed unexpectedly")
+                       "Quota: temporarily unavailable · The tool's background service closed unexpectedly")
         let updated = try failedRows(state: "failed", code: "runtime_missing", accountless: true)
         try await client.publish(updated)
-        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Node.js is required" {
+        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Quota: can't read · Node.js is required" {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Node.js is required")
+                       "Quota: can't read · Node.js is required")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
     }

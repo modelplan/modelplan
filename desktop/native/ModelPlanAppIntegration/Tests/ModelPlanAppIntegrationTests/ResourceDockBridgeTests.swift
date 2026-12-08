@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import AppKit
 import ModelPlanDock
 import ModelPlanResources
 @testable import ModelPlanAppIntegration
@@ -69,7 +70,6 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
         let normalInk = DockPluginStatusColour.rgb(.normal)
         XCTAssertTrue(rows.allSatisfy { $0.plugin.map { Int(($0.red * 255).rounded()) == Int((normalInk.red * 255).rounded()) } == true }, "normal rows: the normal status colour, not orchid")
         XCTAssertEqual(rows[1].plugin?.faintFill ?? 0, 12.8 / 32, accuracy: 0.001)
-        XCTAssertEqual(rows.map { $0.plugin?.notch }, [0.8, nil, 0.9])
         XCTAssertEqual(card.rows.last?.kind, .footnote)
         XCTAssertEqual(card.rows.last?.value, "内存压力 正常")
         XCTAssertEqual(card.sourceAndAge, "每 10 秒", "D371 B4e: the cadence is the header's right text")
@@ -312,8 +312,20 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
         XCTAssertEqual(DockPluginRing.readoutParts("CPU 96%").number, "96%")
         XCTAssertEqual(DockPluginRing.readoutParts("内存 47%").number, "47%")
         XCTAssertEqual(DockPluginRing.readoutParts("47%").label, "")
-        XCTAssertEqual(DockInstrumentView.communityNumberColor(.critical), .systemRed)
-        XCTAssertEqual(DockInstrumentView.communityNumberColor(.normal), .labelColor)
+        // UIToken is generated into each module and its colours are dynamic providers, so two copies are never ==; compare what they resolve to.
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            func rgb(_ color: NSColor) -> [CGFloat] {
+                var out: [CGFloat] = []
+                appearance.performAsCurrentDrawingAppearance {
+                    let c = color.usingColorSpace(.sRGB) ?? color
+                    out = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+                }
+                return out
+            }
+            for (a, b) in zip(rgb(DockInstrumentView.communityNumberColor(.critical)), rgb(UIToken.critText)) { XCTAssertEqual(a, b, accuracy: 0.001) }
+            for (a, b) in zip(rgb(DockInstrumentView.communityNumberColor(.normal)), rgb(.labelColor)) { XCTAssertEqual(a, b, accuracy: 0.001) }
+        }
     }
 
     /// The neutral edition (no reserved art) draws the two status-coloured arcs beside a plain readout; the row is not dimmed

@@ -28,12 +28,14 @@ type View struct {
 	PublicSpeedTiers          []digest.SpeedTier // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
+	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
 	ResetEvents               *[]rows.ResetEvent
 	DroppedResetConfirmations int
 	Scopes                    []string
 	Consent                   wire.ConsentFacts
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
+	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
 }
 
 type GrantResult struct {
@@ -149,6 +151,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -205,6 +212,15 @@ func CockpitSessionsEnabled(ctx context.Context) bool {
 const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
+
+const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
+
+type cockpitPeakCalendarContextKey struct{}
+
+func CockpitPeakCalendarEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
 
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)

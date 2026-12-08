@@ -7,6 +7,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,7 +34,18 @@ type ReaderDiagnostic struct {
 	Cause string `json:"cause,omitempty"`
 	// Failures: Codex's recent failures, oldest first (fixed codes and times only).
 	Failures []DiagnosticFailure `json:"failures,omitempty"`
+	// CodexCLI: the Codex CLI the newest read ran, "<source> <version>": source is override, app (the
+	// desktop app's own CLI), homebrew, npm or path. Never a path (codexbin.go). Codex only.
+	CodexCLI string `json:"codexCli,omitempty"`
+	// ZCodeLogin (b8-owner-61): which branch decided ZCode's sign-in route in this projection, a
+	// fixed name (Paths.ZCodeLoginRoute: "selected", "selected_unresolved", "login_file_missing:<file>",
+	// "login_dir_not_local", "login_stamp_unkeyed", "provider_key_route", ...). GLM (zai) only.
+	ZCodeLogin string `json:"zcodeLogin,omitempty"`
 }
+
+// readingLostState: the reader read this subscription under the current consent, but the report
+// found no reading to join for the current route or generation (D506 backstop).
+const readingLostState = "unavailable:reading_lost"
 
 // DiagnosticFailure is one entry of the Codex failure ring.
 type DiagnosticFailure struct {
@@ -46,6 +58,9 @@ type DiagnosticFailure struct {
 func diagnosticCause(state string) string {
 	if state == "unavailable:"+toolcli.RuntimeMissing {
 		return "runtime_missing"
+	}
+	if state == readingLostState {
+		return "reading_lost"
 	}
 	if code, ok := strings.CutPrefix(state, "unavailable:reader_error:"); ok {
 		return ReaderErrorCode(code)
@@ -185,8 +200,27 @@ func codexDiagnostic(p Paths, policy consent.State, detected bool, now time.Time
 			row.Failures = append(row.Failures, DiagnosticFailure{Code: ReaderErrorCode(f.Code), At: f.At.UTC().Format(time.RFC3339), StreakSeconds: f.StreakSeconds})
 		}
 		row.State = codexAccountState(s, now)
+		row.CodexCLI = codexCLIDiagnostic(s.CLI)
 	}
 	return row
+}
+
+var codexCLIDiagnosticPattern = regexp.MustCompile(`^(override|app|homebrew|npm|path)( [0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z.]{1,32})?)?$`)
+
+// codexCLIDiagnostic re-checks the cached CLI note before printing it: "<source> [version]" only.
+// No path ever reaches doctor (review macrevb-1316-1).
+func codexCLIDiagnostic(c *codexCLI) string {
+	if c == nil || c.Source == "" {
+		return ""
+	}
+	out := c.Source
+	if c.Version != "" {
+		out += " " + c.Version
+	}
+	if !codexCLIDiagnosticPattern.MatchString(out) {
+		return ""
+	}
+	return out
 }
 
 // ReaderDiagnostics uses only production admission, presence metadata and
@@ -232,6 +266,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		if id == "zai" {
+			row.ZCodeLogin = p.ZCodeLoginRoute
+		}
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"
@@ -252,6 +289,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			}
 			if id == "zai" && p.ZCodeLoginConsent && row.Consent != "denied" {
 				row.State = "unavailable:consent_required" // D369: ZCode's sign-in needs its own consent
+			}
+			if id == "zai" && p.ZCodeLoginDenied {
+				row.State = "unavailable:denied" // the saved-login scope was refused
 			}
 		case managed:
 			s, err := loadReaderState(p.Cache, id)
@@ -293,7 +333,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
 				row.Last = diagnosticAge(e.ObservedAt, now)
 				row.Windows = diagnosticWindows(e.Windows, now)
-				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > nativeKeep || e.ObservedAt.After(now)) {
+				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > readingKeep(p, id) || e.ObservedAt.After(now)) {
 					row.State = "stale"
 				}
 			}
@@ -331,7 +371,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		admitted := historyDiagnosticAdmission(root, a)
+		admitted := historyDiagnosticAdmission(id, root, a)
 		r := localusage.ReadHistoryCache(p.Cache, id, a, now)
 		state := diagnosticState(r.Availability)
 		if r.Availability == "ok" && r.Freshness != "fresh" {
@@ -350,12 +390,12 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if grant == "none" && a.Allowed {
 			grant = "granted"
 		}
-		rows = append(rows, ReaderDiagnostic{Provider: id + ":history", Detected: yesNo(detect.LocalRoot(root)), Consent: grant, Admitted: yesNo(admitted), State: state, Last: diagnosticAge(r.ObservedAt, now), Beta: true})
+		rows = append(rows, ReaderDiagnostic{Provider: id + ":history", Detected: yesNo(localusage.HistoryDetected(id, root)), Consent: grant, Admitted: yesNo(admitted), State: state, Last: diagnosticAge(r.ObservedAt, now), Beta: true})
 	}
 	rows = append(rows, importDiagnostics(p, policy, now)...)
 	a := p.ClaudeSessionAccess
 	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: diagnosticConsent(policy, "claude", consent.Local), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
-	if a != nil && historyDiagnosticAdmission(p.ClaudeSessionRoot, *a) {
+	if a != nil && historyDiagnosticAdmission("claude", p.ClaudeSessionRoot, *a) {
 		row.Admitted = "yes"
 		r := localusage.ReadProjectionCache(p.Cache, "claude", *a, now)
 		row.State, row.Last = diagnosticState(r.Availability), diagnosticAge(r.ObservedAt, now)
@@ -364,14 +404,33 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 	}
 	rows = append(rows, row)
+	// D506 backstop: a subscription read under the same consent that the report no longer joins is a
+	// diagnostic event, not "not read yet".
+	// Cache-only (macrevb-1356-2): the same join the report applies, on the cached aggregate entries;
+	// no report is built, so no tool-owned history is opened.
+	if selectionErr == nil {
+		for i := range rows {
+			x, chosen := selected[rows[i].Provider]
+			e, cached := old[rows[i].Provider]
+			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
+				continue
+			}
+			if _, joined := nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
+				rows[i].State = readingLostState
+			}
+		}
+	}
 	for i := range rows {
 		rows[i].Cause = diagnosticCause(rows[i].State)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Provider < rows[j].Provider })
 	return rows
 }
-func historyDiagnosticAdmission(root string, a localusage.HistoryAccess) bool {
-	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && detect.LocalRoot(root) && (a.StillValid == nil || a.StillValid())
+
+// historyDiagnosticAdmission applies the production reader's own admission and liveness check;
+// Kimi's root is a path list that is live when any listed store is.
+func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) bool {
+	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryToolRootLive(tool, root) && (a.StillValid == nil || a.StillValid())
 }
 
 // RefreshReaderDiagnostics is an explicit foreground read. Existing provider
@@ -385,7 +444,7 @@ func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error
 			return ctx.Err()
 		}
 		root, a := localusage.ProductionHistoryAccess(home, id, false)
-		if historyDiagnosticAdmission(root, a) {
+		if historyDiagnosticAdmission(id, root, a) {
 			localusage.RefreshProductionHistory(ctx, home, p.Cache, id, now)
 		}
 	}
@@ -412,6 +471,14 @@ func diagnosticSessionDue(p Paths, now time.Time) bool {
 	return r.CapturedAt.IsZero() || !now.Before(r.CapturedAt.Add(5*time.Minute))
 }
 
+func codexImportRoots(codexHome string) []string {
+	var roots []string
+	for _, d := range speed.CodexImportDirs {
+		roots = append(roots, filepath.Join(codexHome, d))
+	}
+	return roots
+}
+
 // importDiagnostics: the Codex and Claude Code past-usage import (G3-112). It reads only
 // imported.json and presence metadata: never a log. Last is the age of the imported span's end.
 func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDiagnostic {
@@ -422,12 +489,19 @@ func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDia
 		claudeRoot = filepath.Join(home, ".claude")
 	}
 	var out []ReaderDiagnostic
-	for _, src := range []struct{ id, source, scope, root string }{
-		{"claude", "claude-code", consent.ScopeClaudeLocalHistory, filepath.Join(claudeRoot, "projects")},
-		{"codex", "codex", consent.ScopeCodexLocalHistory, filepath.Join(p.CodexHome, "sessions")},
+	for _, src := range []struct {
+		id, source, scope string
+		roots             []string
+	}{
+		{"claude", "claude-code", consent.ScopeClaudeLocalHistory, []string{filepath.Join(claudeRoot, "projects")}},
+		{"codex", "codex", consent.ScopeCodexLocalHistory, codexImportRoots(p.CodexHome)},
 	} {
+		detected := false
+		for _, r := range src.roots {
+			detected = detected || detect.LocalRoot(r)
+		}
 		admitted := p.Cache != "" && admission.State().AllowsScope(src.scope, admission.Mode()) && os.Getenv("MODELPLAN_HISTORY") != "off"
-		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detect.LocalRoot(src.root)), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
+		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detected), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 		if row.Consent == "none" && admitted {
 			row.Consent = "granted"
 		}

@@ -2,7 +2,7 @@
 // of things worth telling the user now: a window that resets soon with allowance left, a
 // window running tight or used up, a reset that has passed since we suggested stepping up or
 // down, an announced provider reset that would void what is left, a quota-rate change for a
-// plan coming up, reset cards about to expire, and a public reset for a harness the user has. It only advises; it never changes a model, effort, fast
+// plan coming up, banked resets about to expire, and a public reset for a harness the user has. It only advises; it never changes a model, effort, fast
 // mode or setting.
 //
 // Derive is pure. The status line and the Claude Code hook keep a small State next to the
@@ -44,7 +44,7 @@ const (
 var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
 
 const (
-	// A surplus counts as "reset soon" in the last quarter of the window, as in quota's pace rule.
+	// The status line's horizon also wakes at the start of a window's last quarter.
 	soonShare = 0.25
 	// Rate changes and card expiries are announced this far ahead.
 	rateLead = 60 * time.Minute
@@ -135,7 +135,7 @@ type Event struct {
 	RunsOutInMinutes *int   `json:"runsOutInMinutes,omitempty"`
 	Model            string `json:"model,omitempty"`  // harness model id as reported
 	Effort           string `json:"effort,omitempty"` // harness effort as reported
-	Count            *int   `json:"count,omitempty"`  // reset cards
+	Count            *int   `json:"count,omitempty"`  // banked resets
 	// Credits: window_exhausted only; the account's usage credits, which the harness draws on now.
 	Credits *quota.Credits `json:"credits,omitempty"`
 	Suggest *Step          `json:"suggest,omitempty"`
@@ -307,10 +307,10 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, a.SafeLimit(w.Limit), at}, "|")
 }
 
-// resetSoonSurplus: a window of the account's pool in its last quarter with a surplus.
-func resetSoonSurplus(a *quota.Account, w *quota.Window) bool {
-	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil && w.WindowMinutes > 0 &&
-		float64(*w.ResetsInMinutes) <= float64(w.WindowMinutes)*soonShare
+// spendSurplus: a window of the account's pool that runs slower than time (pace "surplus"),
+// wherever it is in its cycle; the pace rule already decides how much room that takes.
+func spendSurplus(a *quota.Account, w *quota.Window) bool {
+	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil
 }
 
 func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan) []Event {
@@ -320,7 +320,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 		w = nil
 		for i := range a.Windows {
 			x := &a.Windows[i]
-			if resetSoonSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
+			if spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
 				w = x
 			}
 		}
@@ -951,7 +951,7 @@ func contains(xs []string, v string) bool {
 	return false
 }
 
-// cardEvents: reset cards about to expire unused.
+// cardEvents: banked resets about to expire unused.
 func cardEvents(a *quota.Account, now time.Time) []Event {
 	var out []Event
 	for _, c := range a.Cards {

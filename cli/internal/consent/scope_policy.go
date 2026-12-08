@@ -4,6 +4,7 @@ package consent
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ScopeDefinition is compiled authority. Catalogue detection is presence only;
@@ -18,18 +19,35 @@ type ScopeDefinition struct {
 	Requires string
 }
 
-func Definitions() []ScopeDefinition {
+// Definitions returns a fresh copy of the compiled scope table; callers may keep or change it.
+func Definitions() []ScopeDefinition { return append([]ScopeDefinition(nil), scopeTable()...) }
+
+// scopeTable and scopeIndex are compiled once: the table is constant, and Definition sits on the
+// per-row admission path of every view (first-run profile: rebuilding it per call was a sixth of
+// the engine's CPU after a history import).
+var (
+	scopeTable = sync.OnceValue(compileDefinitions)
+	scopeIndex = sync.OnceValue(func() map[string]ScopeDefinition {
+		index := map[string]ScopeDefinition{}
+		for _, d := range scopeTable() {
+			index[d.ID] = d
+		}
+		return index
+	})
+)
+
+func compileDefinitions() []ScopeDefinition {
 	var out []ScopeDefinition
 	for _, id := range []string{
 		ScopeOpenCodeV2LocalHistory, ScopeClaudeLocalHistory, ScopeClaudeAccountUsageSavedLogin,
-		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage,
+		ScopeCodexLocalHistory, ScopeCodexRuntimeUsage, ScopeCodexAccountUsageSavedLogin,
 		ScopeCursorLocalHistory, ScopeCursorAccountUsageSavedLogin,
 		ScopeGeminiLocalHistory, ScopeGeminiAccountUsageSavedLogin, ScopeGeminiAccountUsageTokenRefresh,
 		ScopeGrokLocalHistory, ScopeGrokAccountUsageSavedLogin,
 		ScopeKimiLocalHistory, ScopeKimiAccountUsageSavedLogin, ScopeKimiAccountUsageAPIKey,
 		ScopeKiroRuntimeUsage, ScopeCopilotLocalHistory, ScopeCopilotRuntimeUsage,
-		ScopeAntigravityRuntimeUsage, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
-		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey,
+		ScopeAntigravityRuntimeUsage, ScopeAntigravityLocalHistory, ScopeZaiLocalHistory, ScopeZaiAccountUsageAPIKey, ScopeZaiAccountUsageSavedLogin,
+		ScopeOpenCodeGoLocalHistory, ScopeOpenCodeGoAccountUsageAPIKey, ScopeOpenCodeGoAccountUsageOpenCodeStore,
 		ScopeMiniMaxAccountUsageAPIKey, ScopeAmpLocalHistory, ScopeDroidLocalHistory, ScopeQwenLocalHistory,
 	} {
 		tool, path, _ := strings.Cut(id, ".")
@@ -43,12 +61,23 @@ func Definitions() []ScopeDefinition {
 			d.Class, d.Route = Credential, "saved_login_api"
 		case "account_usage.api_key":
 			d.Class, d.Route = ExplicitKey, "api_key_api"
+		case "account_usage.opencode_store":
+			// D529: another app's credential store is a credential read: opt-in, off by default,
+			// never in Passive mode. It reaches the same pinned request as the key scope.
+			d.Class, d.Route = Credential, "saved_login_api"
 		case "account_usage.token_refresh":
 			// Same saved-login route, one more pinned request; never pre-selected (D232).
 			d.Class, d.Route, d.Requires = Credential, "saved_login_api", ScopeGeminiAccountUsageSavedLogin
 		}
 		if id == ScopeOpenCodeV2LocalHistory {
 			d.DefaultCheck = false
+		}
+		// b9-owner-105: Codex's saved sign-in extends its runtime scope (a runtime revoke also stops
+		// it). D564 (owner 2026-12-04): on by default like Claude Code's saved login (D27); while it
+		// is undecided the app shows a one-time notice with Turn off, and new installs see it on the
+		// consent page. A recorded refusal, Passive mode and a reset store still win.
+		if id == ScopeCodexAccountUsageSavedLogin {
+			d.Requires, d.DefaultCheck = ScopeCodexRuntimeUsage, true
 		}
 		// The GLM Coding Plan key a user saved in their own tool (ZCode's provider file)
 		// is a standard route, on by default (owner decision 2026-11-06, G3-21).
@@ -63,17 +92,18 @@ func Definitions() []ScopeDefinition {
 		if id == ScopeZaiAccountUsageSavedLogin {
 			d.DefaultCheck = false
 		}
-		d.Keychain = id == ScopeClaudeAccountUsageSavedLogin
+		// D380: ZCode 3.19+ keeps its credential-store key in the macOS Keychain. Reading it is
+		// the saved-login scope's own recorded Keychain choice, unset (off) until the user allows
+		// it, exactly as for Claude Code (D41).
+		d.Keychain = id == ScopeClaudeAccountUsageSavedLogin || id == ScopeZaiAccountUsageSavedLogin
 		out = append(out, d)
 	}
 	return out
 }
 
 func Definition(id string) (ScopeDefinition, bool) {
-	for _, d := range Definitions() {
-		if d.ID == id {
-			return d, true
-		}
+	if d, ok := scopeIndex()[id]; ok {
+		return d, true
 	}
 	tool, path, ok := strings.Cut(id, ".")
 	if ok && ValidTool(tool) && (path == "account_usage.codexbar" || path == "account_usage.browser_session") {
@@ -158,6 +188,30 @@ func setToolScopes(s *State, tool string, r Record) {
 	}
 }
 
+// ScopeKeychainStatus (D380) is a Keychain scope's own recorded choice: "allowed" only when the
+// scope itself is allowed in this mode and its Keychain choice is Allow; "denied" for a recorded
+// refusal; "unset" otherwise. It never infers a choice from the tool record or a legacy grant.
+func (s State) ScopeKeychainStatus(id, mode string) string {
+	d, known := Definition(id)
+	if !known || !d.Keychain {
+		return "unset"
+	}
+	r, decided := s.Scopes[id]
+	if !decided {
+		return "unset"
+	}
+	r.restoreKeychain()
+	switch {
+	case r.Keychain == "denied":
+		return "denied"
+	case r.Keychain != "allowed":
+		return "unset"
+	case !s.AllowsScope(id, mode):
+		return "denied"
+	}
+	return "allowed"
+}
+
 func (s State) AllowsScope(id, mode string) bool {
 	if mode == Off {
 		return false
@@ -191,6 +245,17 @@ func (s State) AllowsScope(id, mode string) bool {
 		}
 	}
 	return mode == Automatic || mode == Passive && (d.Class == Local || d.Class == Runtime || d.Class == ExplicitKey)
+}
+
+// ScopeDenied reports a recorded refusal of this scope (or of its access class within it).
+// An undecided or outdated scope is not denied: it may still be offered for consent.
+func (s State) ScopeDenied(id string) bool {
+	d, known := Definition(id)
+	if !known {
+		return false
+	}
+	r, decided := s.Scopes[id]
+	return decided && (!r.Allowed || r.DeniedSources[d.Class])
 }
 
 func (s State) scopeFor(tool, class string) string {

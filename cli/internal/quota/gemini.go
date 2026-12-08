@@ -303,7 +303,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 			var retry time.Time
 			token, state, retry, code = geminiRefresh(ctx, base, credential.RefreshToken, r.Now)
 			if state != "" {
-				out := fail(state, geminiNextStep(state))
+				out := fail(state, geminiNextStep(state, code))
 				if code != "" {
 					out.Entry.ErrorCode = code
 				}
@@ -365,7 +365,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 		var assist geminiAssist
 		state, retry, code := geminiJSON(ctx, c, "loadCodeAssist", bearer, request, &assist, r.Now)
 		if state != "" {
-			out := fail(state, geminiNextStep(state))
+			out := fail(state, geminiNextStep(state, code))
 			out.Entry.ErrorCode = code
 			out.RetryAfter = retry
 			return out
@@ -391,7 +391,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	var quota geminiQuota
 	state, retry, code := geminiJSON(ctx, c, "retrieveUserQuota", bearer, map[string]string{"project": project.ID}, &quota, r.Now)
 	if state != "" {
-		out := fail(state, geminiNextStep(state))
+		out := fail(state, geminiNextStep(state, code))
 		out.Invalidate = changed
 		out.Entry.ErrorCode = code
 		out.RetryAfter = retry
@@ -571,7 +571,26 @@ func geminiSubject(token string, now time.Time) string {
 	return claims.Subject
 }
 
-func geminiNextStep(state string) string {
+// geminiConsumerTierNotice is shown after Google's June 2026 consumer-tier Gemini CLI shutdown
+// (CodexBar GeminiConsumerTierMigration.deprecationError, a26ca57b5): refreshing cannot help.
+const geminiConsumerTierNotice = "Google ended Gemini CLI for individual, AI Pro and Ultra accounts; use Antigravity instead"
+
+// geminiConsumerTierSignal mirrors CodexBar GeminiStatusProbeError.isConsumerTierDeprecationSignal.
+func geminiConsumerTierSignal(b []byte) bool {
+	s := strings.ToLower(string(b))
+	switch {
+	case strings.Contains(s, "unsupported_client"), strings.Contains(s, "ineligibletiererror"):
+		return true
+	case strings.Contains(s, "no longer supported") && strings.Contains(s, "gemini code assist"):
+		return true
+	}
+	return strings.Contains(s, "migrate") && strings.Contains(s, "antigravity") && strings.Contains(s, "gemini")
+}
+
+func geminiNextStep(state, code string) string {
+	if state == "unavailable" && code == "unsupported_client" {
+		return geminiConsumerTierNotice
+	}
 	if state == "expired" || state == "denied" {
 		return "Open Gemini CLI to refresh"
 	}
@@ -610,6 +629,11 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 			retry = at
 		}
 	}
+	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+		if eb, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10)); err == nil && geminiConsumerTierSignal(eb) {
+			return "unavailable", retry, "unsupported_client"
+		}
+	}
 	switch resp.StatusCode {
 	case 200:
 	case 401:
@@ -627,6 +651,9 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 	}
 	if len(b) > nativeMaxBody {
 		return "unsupported_schema", retry, "schema_changed"
+	}
+	if method == "loadCodeAssist" && geminiConsumerTierSignal(b) {
+		return "unavailable", retry, "unsupported_client"
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)

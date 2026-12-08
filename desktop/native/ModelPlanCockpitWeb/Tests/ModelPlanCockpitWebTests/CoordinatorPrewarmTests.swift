@@ -49,15 +49,21 @@ private actor CountingClient: EngineClient {
   let state: CockpitBridgeState
   var onReady: (() -> Void)?, onIntent: ((CockpitIntent) -> Void)?, onClosed: (() -> Void)?, onShown: (() -> Void)?
   var onDataRendered: (() -> Void)?
+  var onFrozenClose: (() -> Void)?
+  var freezesOnClose = false
   /// Like the real page, reports each display it renders; off for the probes that predate G3-42.
   let reportsDataRendered: Bool
   var onRenderVerified: (() -> Void)?, onDisplayAbandoned: (() -> Void)?
   var queryTicket: CockpitQueryTicket? { state.queryTicket }
   private(set) var prewarmed = false, opened = 0, discarded = false
+  /// b8-owner-63: each busy state the coordinator sent.
+  private(set) var busy: [Bool] = []
+  func setEngineBusy(_ value: Bool) { if (busy.last ?? false) != value { busy.append(value) } }
   /// CKP-SHELL-33: the rack-first open shows the page only after the rack's visible part is out; the test confirms it.
   var holdShown = false
   var entersWithRack: Bool { holdShown && opened > 0 }
   private(set) var displays = 0, displayedWhileHidden = 0
+  private var visible = false
   private(set) var displayedNames: [String] = []
   private var sequence = 0
   init(_ context: CockpitEngineContext, reportsRenders: Bool = false) {
@@ -67,7 +73,7 @@ private actor CountingClient: EngineClient {
   func rendered() { onDataRendered?() }
   private func ack(_ raw: String, _ type: String) {
     var value = try! JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any]
-    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
+    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["yellowBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
     if type == "ready" {
       value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
     }
@@ -88,17 +94,25 @@ private actor CountingClient: EngineClient {
   func open() {
     opened += 1
     load()
-    if opened == 1, !holdShown { onShown?(); if displays > 0 { onRenderVerified?() } }
+    // Like CockpitWindowController, `onShown` fires once per open: the first open and each open after a frozen close.
+    guard !visible else { return }
+    visible = true
+    if !holdShown { onShown?(); if displays > 0 { onRenderVerified?() } }
   }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
     guard ticket == queryTicket else { return }
-    if opened == 0 { displayedWhileHidden += 1 } else { displays += 1; displayedNames.append(data.projection.rows.first?.name.en ?? "") }
+    if !visible { displayedWhileHidden += 1 } else { displays += 1; displayedNames.append(data.projection.rows.first?.name.en ?? "") }
   }
   func clearPrivateViews(adopting: CockpitEngineContext?) async {
     let raw = try! state.clear(adopting: adopting)
     ack(raw, "cleared")
   }
-  func requestClose() { discard() }
+  func requestClose() {
+    guard freezesOnClose else { discard(); return }
+    // The real page orders out, clears its private view and keeps the same frozen page and query ticket.
+    visible = false
+    onFrozenClose?()
+  }
   func discard() {
     guard !discarded else { return }
     discarded = true
@@ -124,7 +138,8 @@ final class CoordinatorPrewarmTests: XCTestCase {
   /// from the page it presents, and a closed page's late receipt counts for nothing.
   /// Recovery step 4: a presented page with verified data keeps it when a read fails or the engine reports a cockpit
   /// feature failure; the read is retried after 1 s, then 2 s, and nothing is announced. A page with nothing to show
-  /// still reports the failure as before.
+  /// still reports the failure (the console decides from there); b8-owner-63: a timed-out read is retried there too, and
+  /// the page is told the engine is busy.
   @MainActor func testAFailedReadOnARenderedPageKeepsThePageAndRetries() async {
     for rendered in [true, false] {
       var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
@@ -152,12 +167,31 @@ final class CoordinatorPrewarmTests: XCTestCase {
         XCTAssertEqual(unavailable, [])
       } else {
         XCTAssertEqual(unavailable, [.query("deadlineExceeded")], "a page with nothing to show still reports it")
-        XCTAssertTrue(timers.isEmpty)
+        XCTAssertEqual(timers.map { $0.0 }, [1_000], "b8-owner-63: a timed-out read on an empty page is retried after 1 s")
+        XCTAssertEqual(pages[0].busy, [true], "b8-owner-63: and the page says the engine is busy")
         await coordinator.consume(.featureFailure(.cockpit, .featureDecode(.cockpit)))
         XCTAssertTrue(pages[0].discarded, "unchanged: an empty page is closed on a feature failure")
       }
       await coordinator.shutdown(); await client.complete()
     }
+  }
+  /// b8-owner-63: a read that has not answered after `busyAfter` marks the presented page busy (its waiting line says the
+  /// Mac is busy); slowness alone reports no failure, and a close ends the busy state.
+  @MainActor func testASlowReadMarksThePageBusyWithoutReportingAFailure() async {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.busyAfter = .milliseconds(20)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    await coordinator.consume(.context(delivery()))
+    coordinator.open()
+    for _ in 0..<1_000 { if await client.requests >= 1 { break }; await Task.yield() }
+    for _ in 0..<300 where pages.first?.busy.isEmpty ?? true { try? await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(pages.first?.busy, [true], "the page is told the engine is busy")
+    XCTAssertEqual(unavailable, [], "slowness alone is never reported as a failure")
+    coordinator.close()
+    XCTAssertEqual(pages.first?.busy, [true, false], "a close ends it")
+    await coordinator.shutdown(); await client.complete()
   }
   @MainActor func testOnlyThePresentedPagesVerifiedRenderReachesTheCoordinator() async {
     var pages: [RenderProbe] = [], verified = 0
@@ -200,14 +234,12 @@ final class CoordinatorPrewarmTests: XCTestCase {
     }
   }
 
-  /// WP-17 (Fable perf plan 5.1 row 2, CKP-SHELL-54): with the app's defaults the hidden page is built as soon as the
-  /// session is known (no 0.5 s wait), and after a close the next one follows after about 0.1 s, not at once and not 0.5 s.
-  @MainActor func testPrewarmStartsAtOnceAndRebuildsShortlyAfterAClose() async throws {
+  /// WP-17: load the first page as soon as the session is known and close without starting a replacement.
+  @MainActor func testPrewarmStartsAtOnceAndDoesNotRepeatAfterClose() async throws {
     var pages: [WarmProbe] = []
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
     let client = CountingClient(); coordinator.bind(client: client)
     XCTAssertEqual(coordinator.prewarmDelay, .zero)
-    XCTAssertEqual(coordinator.rebuildAfterCloseDelay, .milliseconds(100))
     coordinator.prewarmEnabled = true
     let start = ContinuousClock.now
     await coordinator.consume(.context(delivery()))
@@ -216,11 +248,10 @@ final class CoordinatorPrewarmTests: XCTestCase {
     XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(400), "no half-second wait before the hidden page")
     coordinator.open()
     coordinator.requestClose()
-    let closed = ContinuousClock.now
-    XCTAssertEqual(pages.count, 1, "the close's last steps run before the next page is built")
-    await settle { pages.count == 2 }
-    XCTAssertEqual(pages.count, 2, "the next hidden page follows the close")
-    XCTAssertGreaterThanOrEqual(ContinuousClock.now - closed, .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(pages.count, 1, "no speculative replacement after a close")
+    coordinator.open()
+    XCTAssertEqual(pages.count, 2, "the next click builds a page")
     await coordinator.shutdown(); await client.complete()
   }
 
@@ -262,18 +293,15 @@ final class CoordinatorPrewarmTests: XCTestCase {
 
     coordinator.requestClose()
     XCTAssertTrue(warm.discarded); XCTAssertEqual(closed, 1)
-    await settle { pages.count == 2 }
-    XCTAssertEqual(pages.count, 2, "a closed page is discarded and an empty one is prewarmed in its place")
-    XCTAssertTrue(pages[1].prewarmed); XCTAssertEqual(pages[1].opened, 0)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(pages.count, 1, "the closed page is discarded")
     requests = await client.requests
-    XCTAssertEqual(requests, 2, "the replacement does not query while the last reply is current for this delivery")
+    XCTAssertEqual(requests, 2, "no replacement query runs while closed")
     await coordinator.shutdown(); await client.complete()
-    XCTAssertTrue(pages[1].discarded)
   }
 
   /// G3-42: the first open after prewarm draws the last reply before the fresh query is even asked, and the
-  /// query, held by a stalled engine, cannot delay it. The page's render of the last reply starts the query; a
-  /// page that never reports that render still gets its query after the grace.
+  /// query, held by a stalled engine, cannot delay it. The page's render of the last reply starts the query.
   @MainActor func testFirstOpenAfterPrewarmShowsTheLastReplyBeforeTheFreshQueryCompletes() async throws {
     var pages: [WarmProbe] = []
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0, reportsRenders: true); pages.append(page); return page }
@@ -309,17 +337,28 @@ final class CoordinatorPrewarmTests: XCTestCase {
     XCTAssertEqual(warm.displays, 2, "the fresh reply replaces it")
     await client.complete(); await coordinator.joinCurrentQueryForVerification()
 
-    // A page that never reports the render still gets its fresh query once the grace ends.
+    warm.freezesOnClose = true
     coordinator.requestClose()
-    await settle { pages.count == 2 }
-    let next = try XCTUnwrap(pages.last)
-    await settle { next.queryTicket != nil }
+    XCTAssertFalse(coordinator.presented)
+    XCTAssertFalse(warm.discarded)
     coordinator.lastRenderGrace = .milliseconds(20)
     coordinator.open()
-    XCTAssertEqual(next.displays, 1, "the next open draws the last reply at once too")
+    XCTAssertEqual(pages.count, 1, "the same page opens again")
+    XCTAssertEqual(warm.displays, 3, "the next open draws the last reply at once too")
     await settle { await client.requests == 3 }
     requests = await client.requests
-    XCTAssertEqual(requests, 3, "the grace bounds the hold")
+    XCTAssertEqual(requests, 3, "the grace bounds the hold without a render receipt")
+    await coordinator.consume(try reply(session))
+    XCTAssertEqual(warm.displays, 4)
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+
+    // D397: every later open reuses the one frozen page and draws the last reply at once; nothing reaches it while hidden.
+    coordinator.requestClose()
+    XCTAssertFalse(coordinator.presented)
+    coordinator.open()
+    XCTAssertEqual(pages.count, 1, "still one page")
+    XCTAssertEqual(warm.displays, 5, "a later open draws the last reply at once")
+    XCTAssertEqual(warm.displayedWhileHidden, 0, "nothing is displayed on the frozen page")
     await coordinator.shutdown(); await client.complete()
   }
 
@@ -351,39 +390,132 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
-  /// Memory pressure releases only the hidden page, and normal pressure brings it back. Three hidden
-  /// pages that fail in a row stop prewarming until the next open. A close request never closes a hidden page.
-  @MainActor func testMemoryPressureAndRepeatedFailuresStopPrewarming() async throws {
+  /// b9-owner-97 (owner 12-04): open, read, close, reopen. Returns the frozen page after the reopen.
+  @MainActor private func openReadClose(_ coordinator: EngineCockpitCoordinator, _ client: CountingClient,
+    _ pages: () -> [WarmProbe], _ session: EngineDeliveryContext, name: String = "cached") async throws -> WarmProbe {
+    coordinator.open()
+    let page = try XCTUnwrap(pages().last)
+    page.freezesOnClose = true
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(session, name: name))
+    XCTAssertEqual(page.displayedNames.last, name, "the fresh reply is shown while open")
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    coordinator.requestClose()
+    XCTAssertFalse(coordinator.presented)
+    return page
+  }
+
+  /// b9-owner-97: one reply is kept in memory across a close and drawn at the reopen, before the fresh query answers;
+  /// the fresh reply then replaces it. Its size is measured against the 1 MB cap.
+  @MainActor func testB9Owner97ReopenShowsTheCachedReadingsUntilTheFreshReply() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let session = delivery()
+    await coordinator.consume(.context(session))
+    let page = try await openReadClose(coordinator, client, { pages }, session)
+    let bytes = try XCTUnwrap(coordinator.cachedReplyBytes, "the kept reply is measured at the close")
+    print("debug b9-owner-97 cached reply bytes=\(bytes) limit=\(coordinator.replyCacheLimit)")
+    XCTAssertGreaterThan(bytes, 0); XCTAssertLessThanOrEqual(bytes, coordinator.replyCacheLimit)
+    coordinator.open()
+    XCTAssertEqual(pages.count, 1, "the same frozen page opens again")
+    XCTAssertEqual(page.displayedNames, ["cached", "cached"], "the reopen draws the cached readings at once")
+    await settle { await client.requests >= 2 }
+    await coordinator.consume(try reply(session, name: "fresh"))
+    XCTAssertEqual(page.displayedNames.last, "fresh", "the first live reply replaces the cached one")
+    await coordinator.shutdown(); await client.complete()
+    XCTAssertNil(coordinator.cachedReplyBytes, "nothing is kept after shutdown (app quit)")
+  }
+
+  /// b9-owner-97: a consent generation change between the close and the reopen discards the cache; the reopen waits.
+  @MainActor func testB9Owner97AGenerationChangeBetweenCloseAndReopenShowsNoCachedReadings() async throws {
+    for reason in [EngineInvalidationReason.generationAdvanced, .epochChanged, .connectionLost] {
+      var pages: [WarmProbe] = []
+      let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+      let client = CountingClient(); coordinator.bind(client: client)
+      let first = delivery()
+      await coordinator.consume(.context(first))
+      _ = try await openReadClose(coordinator, client, { pages }, first)
+      XCTAssertNotNil(coordinator.cachedReplyBytes)
+      await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: reason, previous: first, nextFloor: nil)))
+      XCTAssertNil(coordinator.cachedReplyBytes, "\(reason): the clear drops the cache")
+      let second = reason == .connectionLost ? delivery() : delivery(generation: 4)
+      await coordinator.consume(.context(second))
+      coordinator.open()
+      let shown = try XCTUnwrap(pages.last)
+      XCTAssertEqual(shown.displayedNames.filter { $0 == "cached" }.count, pages.count == 1 ? 1 : 0,
+        "\(reason): the reopen draws no cached readings (only the display made before the close)")
+      await coordinator.consume(try reply(first, name: "late"))
+      XCTAssertFalse(shown.displayedNames.contains("late"), "\(reason): a late reply for the old delivery is dropped")
+      await settle { await client.requests >= 2 }
+      await coordinator.consume(try reply(second, name: "fresh"))
+      XCTAssertEqual(shown.displayedNames.last, "fresh")
+      await coordinator.shutdown(); await client.complete()
+    }
+  }
+
+  /// b9-owner-97: a reply admitted under the old generation that lands after a revoke is neither shown nor cached.
+  @MainActor func testB9Owner97ALateOldGenerationReplyIsNotCached() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last); page.freezesOnClose = true
+    await settle { await client.requests >= 1 }
+    // The revoke lands while the query is out; then its old-generation answer arrives.
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: first, nextFloor: nil)))
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    await coordinator.consume(try reply(first, name: "late"))
+    XCTAssertFalse(page.displayedNames.contains("late"), "the late reply is not shown")
+    coordinator.requestClose()
+    XCTAssertNil(coordinator.cachedReplyBytes, "nor kept")
+    coordinator.open()
+    XCTAssertFalse(page.displayedNames.contains("late"), "nor drawn at the reopen")
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// b9-owner-97 (owner memory addendum): a reply over the cap is not kept across a close; the reopen waits for fresh data.
+  @MainActor func testB9Owner97AnOversizedReplyIsNotKeptAcrossAClose() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.replyCacheLimit = 16
+    let session = delivery()
+    await coordinator.consume(.context(session))
+    let page = try await openReadClose(coordinator, client, { pages }, session)
+    XCTAssertNil(coordinator.cachedReplyBytes, "over the cap: dropped at the close")
+    let before = await client.requests
+    coordinator.refresh()  // what a row change does
+    let after = await client.requests
+    XCTAssertEqual(after, before, "the hidden page does not ask again for a reply it cannot keep")
+    coordinator.open()
+    XCTAssertEqual(page.displayedNames, ["cached"], "the reopen draws nothing cached")
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// Releasing the speculative page for memory pressure leaves the app idle until a click.
+  @MainActor func testMemoryPressureReleasesTheOnlyPrewarm() async throws {
     var pages: [WarmProbe] = [], closed = 0
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
     let client = CountingClient(); coordinator.bind(client: client)
     coordinator.onClosed = { closed += 1 }
-    coordinator.prewarmDelay = .zero
     coordinator.prewarmEnabled = true
     await coordinator.consume(.context(delivery()))
     await settle { pages.count == 1 }
+    let warm = try XCTUnwrap(pages.first)
     coordinator.requestClose()
-    XCTAssertFalse(pages[0].discarded, "a close request is for a shown page only")
+    XCTAssertFalse(warm.discarded, "a close request is for a shown page only")
     coordinator.memoryPressureChanged(pressured: true)
-    XCTAssertTrue(pages[0].discarded); XCTAssertEqual(closed, 0, "releasing a hidden page is not a close")
-    try await Task.sleep(for: .milliseconds(50))
-    XCTAssertEqual(pages.count, 1, "no page is rebuilt under pressure")
-    coordinator.memoryPressureChanged(pressured: false)
-    await settle { pages.count == 2 }
-    XCTAssertEqual(pages.count, 2)
-    for expected in 3...4 {
-      pages.last?.failWhileHidden()
-      await settle { pages.count == expected }
-    }
-    pages.last?.failWhileHidden()
-    try await Task.sleep(for: .milliseconds(50))
-    XCTAssertEqual(pages.count, 4, "three failures in a row stop prewarming")
+    XCTAssertTrue(warm.discarded)
     XCTAssertEqual(closed, 0)
+    coordinator.memoryPressureChanged(pressured: false)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(pages.count, 1, "normal pressure does not start a replacement")
     coordinator.open()
-    XCTAssertEqual(pages.count, 5, "a click still opens a page")
-    coordinator.requestClose()
-    await settle { pages.count == 6 }
-    XCTAssertEqual(pages.count, 6, "after an open, prewarming resumes")
+    XCTAssertEqual(pages.count, 2, "a click still opens a page")
     await coordinator.shutdown(); await client.complete()
   }
 

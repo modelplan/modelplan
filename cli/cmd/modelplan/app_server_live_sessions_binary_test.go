@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -222,7 +223,46 @@ func TestAppServerCodexActivityReachesTheAccountRow(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitForActivity(t, binary, "codex", "tool")
+	client := waitForActivity(t, binary, "codex", "tool")
+	checkTurn := func(phase, want string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			reply := client.call("cockpit/query", map[string]any{})
+			var envelope wire.Envelope[wire.CockpitData]
+			if err := json.Unmarshal(reply["result"], &envelope); err != nil {
+				t.Fatal(err)
+			}
+			data := envelope.Data
+			for _, row := range data.Projection.Rows {
+				if row.ID != "codex" {
+					continue
+				}
+				for _, account := range row.Accounts {
+					for _, a := range account.Activity {
+						if string(a.Phase) != phase || data.Details == nil {
+							continue
+						}
+						for _, session := range data.Details.Sessions {
+							if session.SessionRef == a.SessionRef && session.SubscriptionRef != nil &&
+								*session.SubscriptionRef == a.SubscriptionRef && session.State == want {
+								return
+							}
+						}
+					}
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Fatalf("Codex cockpit did not display the account activity as %s", want)
+	}
+	checkTurn("tool", "running")
+	ended := time.Now().UTC().Format(time.RFC3339Nano)
+	complete := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete"}}`+"\n", ended)
+	if err := os.WriteFile(rollout, []byte(lines+complete), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkTurn("finished", "idle")
 }
 
 // ZCode: its ledger has no account, so a turn binds to the configured key's recorded reading.
@@ -247,8 +287,9 @@ func TestAppServerZCodeActivityReachesTheAccountRow(t *testing.T) {
 	used := 25.0
 	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": "fedcba9876543210",
 		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": used, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
+	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
 	writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": now, "nextAt": now.Add(time.Hour), "availability": "ok",
-		"loginGeneration": grant.Generation, "goodGeneration": grant.Generation, "lastGood": good})
+		"loginGeneration": generation, "goodGeneration": generation, "lastGood": good})
 	writeObserved(t, filepath.Join(cache, "observed", "native.json"), map[string]any{"schemaVersion": 1, "observedAt": now, "providers": []any{good}})
 	log := filepath.Join(home, ".zcode", "cli", "log", "synthetic.jsonl")
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {

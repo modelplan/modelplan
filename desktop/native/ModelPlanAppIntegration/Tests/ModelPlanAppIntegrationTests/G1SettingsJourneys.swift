@@ -120,6 +120,11 @@ private struct G1WaitTimedOut: Error {}
         let views = flatten(try XCTUnwrap(window.contentView))
         for id in ids { XCTAssertNotNil(views.first { $0.accessibilityIdentifier() == id }, "Missing \(id)") }
     }
+    /// D371 (B5, SET-9-29): a setting this build cannot offer is not drawn at all.
+    private func assertNoLabel(_ text: String, in window: NSWindow) throws {
+        let fields = flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSTextField }
+        XCTAssertFalse(fields.contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == text }, "\(text) is unavailable and must not be listed")
+    }
     private func assertLabel(_ text: String, in window: NSWindow) throws {
         let fields = flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSTextField }
         XCTAssertTrue(fields.contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == text }, "Missing \(text)")
@@ -245,7 +250,7 @@ private struct G1WaitTimedOut: Error {}
         again?.close(); await reopened.stopLifecycle()
     }
 
-    /// SET-9-08 as amended by owner decision D87 item 1 (G3-68, #788): the Quota Widget pane keeps
+    /// SET-9-08 as amended by owner decision D87 item 1 (G3-68, #788): the Quota Gauges pane keeps
     /// Display / Numbers / Position; the shared subscription Order group heads Settings > Subscriptions.
     func testG1_SET_9_08_DockSectionHeadings() async throws {
         for (locale, expected, order) in [
@@ -263,7 +268,7 @@ private struct G1WaitTimedOut: Error {}
                 guard let field = field as? NSTextField, !field.isHiddenOrHasHiddenAncestor else { return nil }
                 return field.stringValue
             }
-            XCTAssertFalse(shown.contains { isHeading($0, order) }, "D87: the Order section is no longer in the Quota Widget pane (\(locale))")
+            XCTAssertFalse(shown.contains { isHeading($0, order) }, "D87: the Order section is no longer in the Quota Gauges pane (\(locale))")
             try XCTUnwrap(window.windowController as? SettingsWindowController).selectPane("subscriptions")
             let subscriptionLabels = flatten(try XCTUnwrap(window.contentView)).compactMap { field -> String? in
                 guard let field = field as? NSTextField, !field.isHiddenOrHasHiddenAncestor else { return nil }
@@ -422,7 +427,7 @@ private struct G1WaitTimedOut: Error {}
         let app = try await entry(locale: "en-US")
         let window = try await settings(app, pane: "dock")
         try assertControls(["settings.dockDisplay", "settings.dockEdge", "settings.fullscreen", "settings.activeDisplay"], in: window)
-        try assertLabel("Hide from capture", in: window)
+        try assertNoLabel("Hide from capture", in: window)
         try await choose("settings.dockEdge", value: "left", in: window)
         let saved = await app.foundationStore.snapshot()
         XCTAssertEqual(saved.preferences.dockEdge, .left)
@@ -433,7 +438,7 @@ private struct G1WaitTimedOut: Error {}
     func testG1_SET_9_12_CaptureVisibilityPersists() async throws {
         let app = try await entry(locale: "en-US")
         let window = try await settings(app, pane: "dock")
-        try assertLabel("Hide from capture", in: window)
+        try assertNoLabel("Hide from capture", in: window)
         throw XCTSkip("Actual widget sharing state and relaunch require an admitted GUI session")
     }
 
@@ -475,6 +480,9 @@ private struct G1WaitTimedOut: Error {}
         try await press("subscriptions.visible." + ids[0])
         let hidden = await app.foundationStore.snapshot().preferences.subscriptions.hiddenIDs
         XCTAssertTrue(hidden.contains(ids[0]), "switching a row off hides it from the widget list")
+        let cockpit = CockpitConsoleOwner(bundle: FileManager.default.temporaryDirectory, settingsStore: app.foundationStore)
+        cockpit.adoptAppearance(await app.foundationStore.snapshot(), applied: app.composition.latestSettings)
+        XCTAssertTrue(cockpit.appearance.hiddenMembers.contains(ids[0]), "the real Settings switch reaches cockpit appearance")
         if case .idle = consentBefore, case .idle = app.scopeConsentEntry.controller.phase {} else { XCTFail("visibility and order never ask for reading consent") }
     }
 

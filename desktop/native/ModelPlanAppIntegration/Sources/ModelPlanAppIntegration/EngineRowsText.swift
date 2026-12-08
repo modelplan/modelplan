@@ -5,18 +5,18 @@ import ModelPlanCockpitWeb
 
 /// Strings owned by the normal-entry status menu and its fallback reading window.
 enum EngineRowsText {
-    static let showQuotaWidget = SettingsText("Show Quota Widget", "显示额度挂件")
-    static let findQuotaWidget = SettingsText("Find Quota Widget", "找到额度挂件")
+    static let showQuotaWidget = SettingsText("Show Quota Gauges", "显示额度仪表")
+    static let findQuotaWidget = SettingsText("Find Quota Gauges", "找到额度仪表")
     /// The widget menu's checkable item; the same stored setting as Settings' auto-collapse switch.
     static let autoCollapse = SettingsText("Auto-Collapse", "自动收起")
     /// One-time hint after the widget is turned off from the status menu or Settings.
     static let widgetTurnedOffHint = SettingsText(
-        "Quota Widget is off. Right-click the menu bar icon and choose Show Quota Widget.",
-        "额度挂件已关闭，可右键点菜单栏图标，勾选「显示额度挂件」重新打开")
+        "Quota Gauges is off. Right-click the menu bar icon and choose Show Quota Gauges.",
+        "额度仪表已关闭，可右键点菜单栏图标，勾选「显示额度仪表」重新打开")
     /// D114: one-time hint the first time the widget collapses to its strip.
     static let widgetCollapsedHint = SettingsText(
-        "Quota Widget is now a strip on the screen edge. Hover it, or right-click the menu bar icon and choose Find Quota Widget.",
-        "额度挂件已收成屏幕边缘的细条，鼠标移上去可展开，也可右键点菜单栏图标，选「找到额度挂件」")
+        "Quota Gauges is now a strip on the screen edge. Hover it, or right-click the menu bar icon and choose Find Quota Gauges.",
+        "额度仪表已收成屏幕边缘的细条，鼠标移上去可展开，也可右键点菜单栏图标，选「找到额度仪表」")
     static let refresh = SettingsText("Refresh", "刷新")
     static let settings = SettingsText("Settings…", "设置…")
     static let contextSettings = SettingsText("Settings", "设置")
@@ -24,9 +24,11 @@ enum EngineRowsText {
     static let cockpitMenu = SettingsText("Cockpit…", "驾驶舱…")
     static let cockpitAction = SettingsText("Cockpit", "驾驶舱")
     static let openCockpit = SettingsText("Open cockpit", "打开驾驶舱")
+    /// b8-owner-27: the menu bar menu's checkable item; the checkmark is the attached state, the title never changes.
+    static let attachToMenuBar = SettingsText("Attach to menu bar", "贴在菜单栏")
     /// D371 B4e: the label of every Dock card's footer row (the target's name follows it, in grey).
     static let viewInCockpit = SettingsText("View in cockpit", "在驾驶舱查看")
-    static let readingsTitle = SettingsText("Quota Widget readings", "额度挂件读数")
+    static let readingsTitle = SettingsText("Quota Gauges readings", "额度仪表读数")
     static let comingSoon = SettingsText("Coming soon", "即将推出")
     static let quit = SettingsText("Quit ModelPlan", "退出 ModelPlan")
     /// MENU-50 (WP-09): the range selector's accessible name and the grey total line's subject.
@@ -46,17 +48,17 @@ enum EngineRowsText {
     }
     static let about = SettingsText("About ModelPlan", "关于 ModelPlan")
     /// G3-22: macOS hides status items behind the notch when the menu bar is full.
-    static let statusItemHidden = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Widget, the ignition key, or the shortcut below.",
-                                               "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度挂件、点火键，或下面的快捷键。")
+    static let statusItemHidden = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Gauges, the Launch button, or the shortcut below.",
+                                               "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度仪表、启动键，或下面的快捷键。")
     /// The same notice for a build whose cockpit entry is off: neither the ignition key nor the shortcut can open anything there.
-    static let statusItemHiddenWithoutCockpit = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Widget.",
-                                                             "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度挂件。")
+    static let statusItemHiddenWithoutCockpit = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Gauges.",
+                                                             "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度仪表。")
     /// D65 (owner 11-08): the card's plain line for a window at 0 %, with the time until it resets when known.
     /// "5-hour quota used up · resets in 3h 18m" / "5 小时额度已用完 · 3 小时 18 分后重置".
     static func quotaUsedUp(period: DockQuotaPeriod, label: String, resetMinutes: Int?) -> SettingsText {
         let name: SettingsText
         switch period {
-        case .fiveHour: name = SettingsText("5-hour", "5 小时")
+        case .fiveHour: name = SettingsText("5h", "5小时")
         case .day: name = SettingsText("Daily", "每日")
         case .week: name = SettingsText("Weekly", "每周")
         case .month: name = SettingsText("Monthly", "每月")
@@ -82,10 +84,12 @@ enum EngineRowsText {
 /// Right-click menus (cockpit, widget, status item). Terms follow the shared glossary and Settings.
 extension EngineRowsText {
     static let resetPosition = SettingsText("Reset Position", "重置位置")
-    static let widgetSize = SettingsText("Quota Widget Size", "额度挂件大小")
+    static let widgetSize = SettingsText("Quota Gauges Size", "额度仪表大小")
     static let sizeSmall = SettingsText("Small", "小")
     static let sizeMedium = SettingsText("Medium", "中")
     static let sizeLarge = SettingsText("Large", "大")
     static let help = SettingsText("Help…", "说明…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
+    /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
+    static let closeCockpit = SettingsText("Close cockpit", "收起驾驶舱")
 }

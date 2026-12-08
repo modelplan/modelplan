@@ -30,12 +30,12 @@ const cells=row=>row.evaluate(e=>[...e.children].map(c=>c.className.split(' ')[0
 
 test('CKP-STRIP-16 a line reads chip, tool, project, model and effort, elapsed, tokens, then the right end',async({page})=>{
  await open(page,stripData());const rows=page.locator('.ck-tape .t-observed');await expect(rows).toHaveCount(3);
- expect(await cells(rows.first())).toEqual(['chip','t-tool','t-proj','t-me','t-elapsed','t-tok','t-live']);
+ expect(await cells(rows.first())).toEqual(['chip','t-tool','t-proj','t-title','t-me','t-elapsed','t-tok','t-cost','t-live']);
  const first=rows.nth(0);
  await expect(first.locator('.t-tool')).toHaveText('Claude');await expect(first.locator('.t-proj')).toHaveText('modelplans.ai');
  await expect(first.locator('.t-me')).toHaveText('Opus 5.5 High');await expect(first.locator('.t-elapsed')).toHaveText('42m');await expect(first.locator('.t-tok')).toHaveText('310k');
  await expect(first.locator('.t-live')).toHaveText('● 61 t/s');await expect(first.locator('.t-live .t-cur')).toHaveCount(1);
- await expect(first).toHaveAttribute('aria-label','Claude · modelplans.ai · Opus 5.5 High · Elapsed 42m · 310k tokens · Running · Session rate 61 t/s');
+ await expect(first).toHaveAttribute('aria-label','Claude · modelplans.ai · Opus 5.5 High · Elapsed 42m · 310k tokens · Running · Session speed 61 t/s');
  // A running session whose speed, start and tokens are not known: those segments are left out, never "--" and never zero.
  const third=rows.nth(1);await expect(third.locator('.t-tool')).toHaveText('Codex');await expect(third.locator('.t-me')).toHaveText('Sol 6.1');
  await expect(third.locator('.t-elapsed')).toHaveText('');await expect(third.locator('.t-tok')).toHaveText('');await expect(third.locator('.t-live')).toHaveText('●');await expect(third.locator('.t-live .t-cur')).toHaveCount(1);
@@ -49,7 +49,7 @@ test('CKP-STRIP-09 an idle line ends in its age only, with no speed and no curso
  const deadline=await page.evaluate(()=>window.__events.filter(e=>e.type==='nextDeadline').at(-1)?.deadlineUnixMs);expect(deadline).toBe(String(NOW+60000));
  expect(await receive(send('tick',{nowUnixMs:String(NOW+3*60000),reason:'deadline'}))).toBe(true);
  await expect(idle.locator('.t-live')).toHaveText('9m ago');await expect(page.locator('.ck-tape .t-observed').first().locator('.t-elapsed')).toHaveText('45m');
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle.locator('.t-live')).toHaveText('9m前');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle.locator('.t-live')).toHaveText('9m 前');
 });
 
 test('CKP-STRIP-17 tools use display names and an unknown model reads as dim "Unknown model"',async({page})=>{
@@ -60,9 +60,9 @@ test('CKP-STRIP-17 tools use display names and an unknown model reads as dim "Un
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(model).toHaveText('未知模型');
 });
 
-test('CKP-STRIP-16 the strip text fits without clipping in both locales and tiers',async({page})=>{
+test('CKP-STRIP-16 the strip text fits without clipping in both locales',async({page})=>{
  const {send,receive}=await open(page,stripData());
- for(const tier of ['tall','compact'])for(const locale of ['en','zh-CN']){
+ for(const tier of ['tall'])for(const locale of ['en','zh-CN']){
   expect(await receive(send('shell',{...shell,tier}))).toBe(true);expect(await receive(send('appearance',{...appearance,locale}))).toBe(true);
   for(const cell of await page.locator('.ck-tape .t-observed :is(.t-tool,.t-elapsed,.t-tok,.t-live)').all()){const size=await cell.evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth,text:e.textContent}));expect(size.scroll,`${tier} ${locale} ${size.text}`).toBeLessThanOrEqual(size.client);}
  }
@@ -91,9 +91,8 @@ test('CKP-STRIP-50 overflow reads "N more sessions", opens the where page; no se
  const more=page.locator('.ck-tape .t-overflow');await expect(more).toHaveText('4 more sessions ▸');
  await more.click();await expect(page.locator('.mfd-page.pg-where')).toBeVisible();
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(more).toHaveText('另有 4 个会话 ▸');
- expect(await receive(send('shell',{...shell,tier:'compact'}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(2);await expect(more).toHaveText('另有 6 个会话 ▸');
  const none=stripData();none.details.sessions=[];
- expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('现在没有会话在跑');
+ expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('现在没有运行中的会话');
  expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);await expect(page.locator('.ck-tape .t-none')).toHaveText('No sessions running now');
 });
 
@@ -118,4 +117,18 @@ test('macrev2-1024-3 the minute tick keeps the keyboard focus on the same listed
  await line.focus();await expect(line).toBeFocused();
  expect(await receive(send('tick',{nowUnixMs:String(NOW+60000),reason:'deadline'}))).toBe(true);
  await expect(page.locator(`.ck-tape .t-observed[data-session="${session.sessionRef}"]`)).toBeFocused();
+});
+
+// D470 (macrevb-1303-8): the tool's own session title follows the project, and the session's ≈$ so far follows its
+// tokens, small; an unknown title or cost leaves its cell empty and out of the label.
+test('D470 a line carries the session title after the project and its ≈$ after the tokens',async({page})=>{
+ const data=stripData();
+ data.details.sessions[0].title='Fix the tape';data.details.sessions[0].projectLabel='sample-site';
+ data.details.recentSessions=[{sessionRef:'0000000000000001',source:'claude-code',subscriptionRef:null,model:'unknown',effort:null,projectLabel:'sample-site',projectState:'named',lastObservedAt:ago(0),totalTokens:310000,costUsd:4.2}];
+ await open(page,data);const first=page.locator('.ck-tape .t-observed').first(),second=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
+ await expect(first.locator('.t-title')).toHaveText('Fix the tape');await expect(first.locator('.t-cost')).toHaveText('≈$4.2');
+ await expect(first).toHaveAttribute('aria-label','Claude · sample-site · Fix the tape · Opus 5.5 High · Elapsed 42m · 310k tokens · ≈$4.2 · Running · Session speed 61 t/s');
+ await expect(second.locator('.t-title')).toHaveText('');await expect(second.locator('.t-cost')).toHaveText('');
+ const size=await first.locator('.t-cost').evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth,font:parseFloat(getComputedStyle(e).fontSize),tok:parseFloat(getComputedStyle(e.previousElementSibling).fontSize)}));
+ expect(size.scroll).toBeLessThanOrEqual(size.client);expect(size.font).toBeLessThan(size.tok);
 });

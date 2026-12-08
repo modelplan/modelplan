@@ -13,7 +13,12 @@ import (
 // working directory. Read as tokei (github.com/cclank/tokei, MIT) and Tokscale
 // (github.com/junhoyeo/tokscale, MIT) read it; no transcript is read.
 
-const ParserZCode = "zcode-db/1"
+// zcode-db/2: input_tokens is split from the cache counters (b10-owner-112). Usage saved as /1 is
+// normalised in place when it is loaded (splitZCodeKinds), never dropped or read again, so a database
+// that was pruned or recreated cannot erase it.
+const ParserZCode = "zcode-db/2"
+
+const parserZCodeV1 = "zcode-db/1"
 
 // ZCodeDB: $MODELPLAN_ZCODE_DB, else ~/.zcode/cli/db/db.sqlite.
 func ZCodeDB(home string) string {
@@ -24,23 +29,33 @@ func ZCodeDB(home string) string {
 }
 
 func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
-	join, dir, pid := "", "''", "''"
+	join, dir, pid, title := "", "''", "''", "''"
 	if hasColumns(db, "session", "id", "directory") {
 		join, dir = " LEFT JOIN session s ON s.id = mu.session_id", "COALESCE(s.directory, '')"
 		if hasColumns(db, "session", "project_id") {
 			pid = "COALESCE(s.project_id, '')"
 		}
+		if hasColumns(db, "session", "title") {
+			title = "COALESCE(s.title, '')"
+		}
 	}
 	kinds := []string{}
-	for _, name := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"} {
+	for _, name := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "computed_total_tokens"} {
 		expr := "NULL"
 		if hasColumns(db, "model_usage", name) {
 			expr = "mu." + name
 		}
 		kinds = append(kinds, expr)
 	}
+	// Only completed requests count (ccusage zcode loader.rs:136 reads status = 'completed'). A
+	// request in any other state reads as still running (end 0): it is looked at again while it
+	// can finish, and a failed one is never counted.
+	end := "COALESCE(mu.completed_at, 0)"
+	if hasColumns(db, "model_usage", "status") {
+		end = "CASE WHEN mu.status = 'completed' THEN COALESCE(mu.completed_at, 0) ELSE 0 END"
+	}
 	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), COALESCE(mu.session_id, ''), COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), COALESCE(mu.completed_at, 0), COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + strings.Join(kinds, ",") + `
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(kinds, ",") + `
 		FROM model_usage mu` + join + ` WHERE mu.rowid > ?` + inRowIDs("mu.rowid", pending) + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, after)
 	if err != nil {
@@ -51,15 +66,49 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	for rows.Next() {
 		var r dbRow
 		var id string
-		var input, read, write sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &input, &read, &write) != nil {
+		var input, read, write, reported sql.NullInt64
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &input, &read, &write, &reported) != nil {
 			continue
 		}
-		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
+		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
+		if reported.Valid && reported.Int64 > 0 {
+			// ccusage 941de4c1: a residual in the recorded total never
+			// becomes generated output. Keep all explicitly classified tokens.
+			classified := max(0, r.out)
+			for _, n := range []*int64{r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens} {
+				if n != nil {
+					classified = sat(classified, *n)
+				}
+			}
+			total := max(reported.Int64, classified)
+			r.TotalTokens = &total
+		}
 		r.key = "zcode:" + id
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of
+// input the way ccusage (zcode parser.rs:45-59) and Pulse (ZCodeReader.swift:17-21) do, clamped
+// so a counter beyond the input never makes it negative. Counters the database lacks stay unknown.
+func zcodeKinds(input, read, write *int64) TokenKinds {
+	k := TokenKinds{InputTokens: input, CacheReadTokens: read, CacheWriteTokens: write}
+	if input == nil {
+		return k
+	}
+	r, w := int64(0), int64(0)
+	if read != nil {
+		r = min(*read, *input)
+		k.CacheReadTokens = &r
+	}
+	if write != nil {
+		w = min(*write, *input-r)
+		k.CacheWriteTokens = &w
+	}
+	rest := *input - r - w
+	k.InputTokens = &rest
+	return k
 }
 
 // ObserveZCode reads what is new in ZCode's database into the performance ledger.
@@ -69,8 +118,108 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode)
+		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
 	})
+}
+
+// splitZCodeKinds takes the cache out of a stored input that still includes it:
+// input := max(0, input - cache read - cache write), as ccusage does. Every stored zcode-db/1 row came
+// from the reader before the split: no shipped CLI release has it (v0.5.80, 12-01 08:51Z, was cut before
+// ba20ecef9, 12-01 10:09Z; v0.5.81, 12-03, does not contain it either, and desktop/native/consent-cli-pin.json
+// pins 0.5.81), so no stored /1 row is already split and there is no guard to apply
+// (TestZCodeSplitClampsAtZero, TestZCodeSavedHistoryIsNormalisedInPlaceNotReplayed). Reports whether it changed.
+func splitZCodeKinds(k *TokenKinds) bool {
+	if k == nil || k.InputTokens == nil {
+		return false
+	}
+	var cache int64
+	for _, n := range []*int64{k.CacheReadTokens, k.CacheWriteTokens} {
+		if n != nil {
+			cache += *n
+		}
+	}
+	if cache == 0 {
+		return false
+	}
+	rest := max(0, *k.InputTokens-cache)
+	k.InputTokens = &rest
+	return true
+}
+
+// splitZCodeV1 normalises, in place, the live ZCode usage saved as /1: days, sessions' days and hourly
+// sums. Sessions and hourly sums carry no parser, so they follow the rows: they are touched only
+// when a /1 row was found, which is only the first load after the upgrade.
+func (l *PerfLedger) splitZCodeV1() bool {
+	old := false
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser, old = ParserZCode, true
+		}
+	}
+	if !old {
+		return false
+	}
+	for i := range l.Sessions {
+		if l.Sessions[i].Source == "zcode" {
+			for j := range l.Sessions[i].Days {
+				splitZCodeKinds(l.Sessions[i].Days[j].Kinds)
+			}
+		}
+	}
+	for i := range l.Hourly {
+		if l.Hourly[i].Source == "zcode" {
+			splitZCodeKinds(&l.Hourly[i].TokenKinds)
+		}
+	}
+	return true
+}
+
+// splitZCodeImported: the same for imported history saved as /1.
+func (l *ImportLedger) splitZCodeImported() {
+	for i := range l.Rows {
+		if r := &l.Rows[i]; r.Source == "zcode" && r.Parser == parserZCodeV1 {
+			splitZCodeKinds(&r.TokenKinds)
+			r.Parser = ParserZCode
+		}
+	}
+}
+
+// splitZCodeDaily: the long ledger's ZCode days (they carry no parser, so the ledger is stamped once).
+func (l *LongLedger) splitZCodeDaily() {
+	for i := range l.Rows {
+		if l.Rows[i].Source == "zcode" {
+			splitZCodeKinds(&l.Rows[i].TokenKinds)
+		}
+	}
+}
+
+// zcodeSessions: every session's folder, project and title, as readZCode joins them.
+func zcodeSessions(db *sql.DB) ([]dbSession, error) {
+	if !hasColumns(db, "session", "id", "directory") {
+		return nil, nil
+	}
+	pid, title := "''", "''"
+	if hasColumns(db, "session", "project_id") {
+		pid = "COALESCE(project_id, '')"
+	}
+	if hasColumns(db, "session", "title") {
+		title = "COALESCE(title, '')"
+	}
+	rows, err := db.Query(`SELECT CAST(id AS TEXT), COALESCE(directory, ''), ` + pid + `, ` + title + ` FROM session`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []dbSession
+	for rows.Next() {
+		var s dbSession
+		if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Title) == nil && s.id != "" {
+			out = append(out, s)
+		}
+	}
+	return out, rows.Err()
 }
 
 // hasColumns: the table exists with these columns.
