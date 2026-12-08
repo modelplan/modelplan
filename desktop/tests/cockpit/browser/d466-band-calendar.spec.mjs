@@ -275,18 +275,30 @@ for(const locale of ['zh-CN','en'])test(`D466 five page keys and the Resources s
 test('D466 the agenda news line and the key dot retire together at the look deadline',async({page})=>{
  const data=band(),at=local(27,0,29);
  data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
- // 12-03 design: the "+1" needs a reserve count read after the confirmation that exceeds the one read before it.
+ const {send,receive}=await open(page,{data});
+ await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ const news=page.locator('.pg-calendar .cal-news');
+ await expect(news).toHaveCount(1);await expect(news).not.toContainText('+1');await expect(news).toHaveAttribute('data-news','codex-banked-1127#confirmed');
+ await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(1);
+ expect(await receive(send('tick',{nowUnixMs:String(NOW+30*60_000),reason:'deadline'}))).toBe(true);
+ await expect(page.locator('.pg-calendar .cal-news')).toHaveCount(0);
+ await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(0);
+});
+
+// 12-03 design: the "+1" needs a reserve count read after the confirmation that exceeds the one read before it; the key dot then asks no more.
+test('12-03 the agenda news line says +1 once this Mac has read the new count, and retires at the look deadline',async({page})=>{
+ const data=band(),at=local(27,0,29);
+ data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
  const prior=structuredClone(data);prior.details.resetEvents=[];
  prior.details.subscriptions[0].resetCards={state:'complete',count:0,truncated:false,sources:[{source:'saved_login',observedAt:iso(at-2*H)}],items:[]};
  data.details.subscriptions[0].resetCards.sources=[{source:'saved_login',observedAt:iso(NOW-60_000)}];
  const {send,receive}=await open(page,{data,prior});
  await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
  const news=page.locator('.pg-calendar .cal-news');
- await expect(news).toHaveCount(1);await expect(news).toContainText('+1');await expect(news).toHaveAttribute('data-news','codex-banked-1127#confirmed');
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(1);
+ await expect(news).toHaveCount(1);await expect(news).toContainText('+1');
+ await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(0);
  expect(await receive(send('tick',{nowUnixMs:String(NOW+30*60_000),reason:'deadline'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-news')).toHaveCount(0);
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(0);
 });
 
 // The banked reset's chip stays on its issue day after its news clock; it turns muted (the calendar is a record).

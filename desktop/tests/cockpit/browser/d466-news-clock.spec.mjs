@@ -46,20 +46,30 @@ function banked(status='confirmed',kind='reset_credit'){
 }
 const key=page=>page.locator('.eng-keys .ek[data-sub]').first(),col=page=>page.locator('.eng-cols .ec[data-col]').first();
 
-test('D466 a confirmed banked reset: solid key dot and reserve +1, never a cell announcement',async({page})=>{
- const data=banked();
- await open(page,data,'zh-CN',{prior:withReadings(data)});
+test('D466 a confirmed banked reset: solid key dot, no reserve +1 until this Mac reads the new count, never a cell announcement',async({page})=>{
+ await open(page,banked());
  await expect(key(page).locator('.ek-news')).toHaveCount(1);await expect(key(page).locator('.ek-news')).toHaveClass(/\bsolid\b/);
- await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveText('+1');
+ await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveCount(0);// 12-03: a confirmation alone claims no +1
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
  // The weekly cell keeps its own reading; no announcement in any cell, no "已重置" anywhere on the page.
  await expect(col(page).locator('.qcell[data-row="second"] .qvalue')).toHaveText('60');
  expect(await page.locator('#cockpit').innerText()).not.toMatch(/已重置|等读数/);
  for(const cell of await page.locator('.qcell .qtxt').all())expect(await cell.getAttribute('data-full')).not.toMatch(/已重置|等读数/);
 });
-test('D466 the news clock ends 30 min after the look: dot, +1 and alert line go; the page asked for that tick',async({page})=>{
+// 12-03: once this Mac has read a larger reserve count after the confirmation, the reserve draws the blue "+1" and the key goes quiet.
+test('12-03 a banked reset this Mac has read arrive: reserve +1, the key dot asks no more; the news clock ends the +1',async({page})=>{
  const data=banked();
  const {send,receive}=await open(page,data,'zh-CN',{prior:withReadings(data)});
+ await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveText('+1');
+ await expect(key(page).locator('.ek-news')).toHaveCount(0);
+ await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
+ await page.locator('[data-caution]').click();// the look: the +1 is news until 30 min after it
+ expect(await receive(send('tick',{nowUnixMs:String(NOW+30*MIN),reason:'deadline'}))).toBe(true);
+ await expect(col(page).locator('.qrv-plus')).toHaveCount(0);
+ await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');
+});
+test('D466 the news clock ends 30 min after the look: dot and alert line go; the page asked for that tick',async({page})=>{
+ const {send,receive}=await open(page,banked());
  await page.locator('[data-caution]').click();
  const line=page.locator('.pg-alerts .mfd-alerts.all li.al-blue');
  await expect(line).toHaveCount(1);await expect(line.locator('i.al-dot.solid')).toHaveCount(1);
@@ -117,11 +127,10 @@ test('macrevb-1290-1 hidden subscription: no look and no newsLook; shown again, 
 });
 // macrevb-1290-2: one clock lookup per event on every surface. At the look deadline the calendar's all-day line, the key
 // dot, the reserve +1 and the alert row all go together; the reserve count stays.
-test('macrevb-1290-2 the key dot, +1 and alert row retire at the same tick (the 日历 page line: d466-band-calendar)',async({page})=>{
- const data=banked();
- const {send,receive}=await open(page,data,'zh-CN',{prior:withReadings(data),plugins:{version:1,entries:[{id:'calendar',enabled:true,pinned:false}],settings:{}}});
+test('macrevb-1290-2 the key dot and alert row retire at the same tick (the 日历 page line: d466-band-calendar)',async({page})=>{
+ const {send,receive}=await open(page,banked(),'zh-CN',{plugins:{version:1,entries:[{id:'calendar',enabled:true,pinned:false}],settings:{}}});
  // D466: the calendar is a fixed page, not a plugin column; its news line retires with the same clock in d466-band-calendar.spec.
- await expect(key(page).locator('.ek-news')).toHaveCount(1);await expect(col(page).locator('.qrv-plus')).toHaveCount(1);
+ await expect(key(page).locator('.ek-news')).toHaveCount(1);await expect(col(page).locator('.qrv-plus')).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
  expect(await receive(send('tick',{nowUnixMs:String(NOW+30*MIN),reason:'deadline'}))).toBe(true);
  await expect(key(page).locator('.ek-news')).toHaveCount(0);await expect(col(page).locator('.qrv-plus')).toHaveCount(0);
