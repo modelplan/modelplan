@@ -134,8 +134,8 @@ import AppKit
     private func build() {
         let model = configuration.model
         heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
-        note(.init("The order sets the Quota Widget rings and the cockpit columns. An alias changes only the displayed name.",
-                   "顺序同时决定额度挂件的圈和驾驶舱的列。别名只改显示名。"), id: "subscriptions.added.note")
+        note(.init("The order sets the Quota Gauges rings and the cockpit columns. An alias changes only the displayed name.",
+                   "顺序同时决定额度仪表的圈和驾驶舱的列。别名只改显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
@@ -361,8 +361,8 @@ import AppKit
         visibility.becomeSwitch(); buttons.append(visibility)
         visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
-        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Widget and Cockpit" : "在额度挂件和驾驶舱显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Widget and cockpit (display only)" : "在额度挂件和驾驶舱显示（仅影响显示）" }
+        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Gauges and Cockpit" : "在额度仪表和驾驶舱显示 \(row.name.chinese)")
+        if editable { visibility.toolTip = language == .english ? "Show in the Quota Gauges and cockpit (display only)" : "在额度仪表和驾驶舱显示（仅影响显示）" }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }

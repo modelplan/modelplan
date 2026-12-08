@@ -1,0 +1,598 @@
+# SPDX-License-Identifier: MIT
+"""Developer ID signing and notarization gates (D594), with synthetic values and a scripted fake Mac only.
+
+Nothing here touches a real keychain, certificate, Apple account or notary service. The fake runner models just
+enough of codesign, security, ditto, notarytool, stapler and spctl to check order, scope and fail-closed paths.
+"""
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('developer_id', Path(__file__).with_name('developer_id.py'))
+devid = importlib.util.module_from_spec(spec); spec.loader.exec_module(devid)
+
+ROOT = Path(__file__).resolve().parents[4]
+TEAM = 'SYNTHTEAM1'
+IDENTITY = 'A' * 40
+P12 = b'synthetic-p12-bytes'
+P8 = b'-----BEGIN PRIVATE KEY-----\nc3ludGhldGljLW5vdC1hLWtleQ==\n-----END PRIVATE KEY-----\n'
+SECRETS = {
+    'MACOS_CERTIFICATE_P12_BASE64': base64.b64encode(P12).decode(),
+    'MACOS_CERTIFICATE_PASSWORD': 'synthetic-p12-password',
+    'MACOS_TEAM_ID': TEAM,
+    'APPLE_NOTARY_KEY_P8_BASE64': base64.b64encode(P8).decode(),
+    'APPLE_NOTARY_KEY_ID': 'SYNTHKEY01',
+    'APPLE_NOTARY_ISSUER_ID': '00000000-0000-4000-8000-000000000000',
+}
+SYNTH_CA = b'synthetic intermediate certificate'
+MACHO = b'\xcf\xfa\xed\xfe'
+FAT = b'\xca\xfe\xba\xbe'
+
+
+def trusted_env(**changes):
+    env = dict(SECRETS, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+               GITHUB_REPOSITORY='modelplan/modelplan', GITHUB_SHA='b' * 40, GITHUB_RUN_ID='1',
+               GITHUB_WORKFLOW_REF='modelplan/modelplan/.github/workflows/macos-release.yml@refs/heads/main')
+    env.update(changes)
+    return env
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class Result:
+    def __init__(self, returncode=0, stdout='', stderr=''):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+class FakeMac:
+    """Scripted stand-in for the macOS tools. A code file is MAGIC + b'CODE:' + body + b'|SIG:' + signature."""
+
+    def __init__(self, app=None, *, team=TEAM, identities=None, notary='Accepted', spctl_source='Notarized Developer ID',
+                 alter_helper_code=False, entitlements=b''):
+        self.app, self.team, self.notary, self.spctl_source = app, team, notary, spctl_source
+        self.identities = identities if identities is not None else [
+            f'  1) {IDENTITY} "Developer ID Application: Synthetic Owner ({TEAM})"', '     1 valid identities found']
+        self.alter_helper_code, self.entitlements = alter_helper_code, entitlements
+        self.calls, self.signed, self.keychains, self.search_list = [], [], set(), ['/Users/runner/Library/Keychains/login.keychain-db']
+        self.snapshots = {}
+
+    def __call__(self, args, *, input=None, check=True):
+        args = [str(a) for a in args]
+        self.calls.append(args)
+        result = self.dispatch(args, input)
+        if check and result.returncode:
+            raise devid.StageError(f'{Path(args[0]).name} failed')
+        return result
+
+    def code_path(self, args):
+        return Path(args[-1])
+
+    def dispatch(self, args, input):
+        tool = args[0]
+        if tool == 'codesign':
+            if '--remove-signature' in args:
+                path = self.code_path(args); data = path.read_bytes()
+                path.write_bytes(data.split(b'|SIG:')[0]); return Result()
+            if '--sign' in args:
+                path = self.code_path(args)
+                if self.app is not None and path == self.app:
+                    info = plistlib.loads((path / 'Contents/Info.plist').read_bytes())
+                    self.snapshots['app-seal'] = {
+                        'cli': sha(path / 'Contents/Helpers/modelplan'),
+                        'info-cli': info.get('ModelPlanBundledHelperSHA256'),
+                        'pin-cli': (path / 'Contents/Resources/modelplan.sha256').read_text().strip(),
+                        'manifest': json.loads((path / 'Contents/Resources/credential-agent.json').read_text())}
+                if path.is_file():
+                    body = path.read_bytes().split(b'|SIG:')[0]
+                    if self.alter_helper_code and path.name == 'modelplan-credential-agent':
+                        body += b'-changed'
+                    path.write_bytes(body + b'|SIG:devid-' + self.team.encode())
+                self.signed.append(path); return Result()
+            if '--verify' in args:
+                return Result()
+            if '--entitlements' in args:
+                return Result(stdout=self.entitlements.decode())
+            if args[1].startswith('-d'):
+                path = self.code_path(args)
+                identifier = ('ai.modelplan.credential-agent' if path.name == 'modelplan-credential-agent'
+                              else 'ai.modelplan.app' if path.suffix == '.app' else path.name)
+                return Result(stderr=(f'Executable={path}\nIdentifier={identifier}\nCodeDirectory v=20500 flags=0x10000(runtime)\n'
+                                      f'Authority=Developer ID Application: Synthetic Owner ({self.team})\n'
+                                      'Authority=Developer ID Certification Authority\nAuthority=Apple Root CA\n'
+                                      f'Timestamp=7 Dec 2026 at 03:00:00\nTeamIdentifier={self.team}\n'))
+        if tool == 'xcrun' and args[1] == 'lipo':
+            path = Path(args[-1])
+            return Result(stdout='x86_64 arm64\n' if path.read_bytes().startswith(FAT) else 'arm64\n')
+        if tool == 'security':
+            command = args[1]
+            if command == 'create-keychain':
+                self.keychains.add(args[-1])
+            elif command == 'delete-keychain':
+                self.keychains.discard(args[-1])
+            elif command == 'list-keychains':
+                if '-s' in args:
+                    self.search_list = args[args.index('-s') + 1:]
+                else:
+                    return Result(stdout=''.join(f'    "{k}"\n' for k in self.search_list))
+            elif command == 'find-identity':
+                return Result(stdout='\n'.join(self.identities) + '\n')
+            elif command == 'import':
+                if Path(args[2]).name.endswith('.p12'):
+                    self.snapshots['p12'] = Path(args[2]).read_bytes()
+            return Result()
+        if tool == 'ditto':
+            if '-x' in args:
+                return Result()
+            Path(args[-1]).write_bytes(b'PK-synthetic-zip:' + str(args[-2]).encode()); return Result()
+        if tool == 'xcrun' and args[1] == 'notarytool':
+            key = Path(args[args.index('--key') + 1])
+            self.snapshots['notary-key'] = key.read_bytes()
+            if args[2] == 'submit':
+                return Result(stdout=json.dumps({'id': '11111111-2222-4333-8444-555555555555', 'status': self.notary,
+                                                 'message': 'synthetic'}))
+            if args[2] == 'log':
+                Path(args[-1]).write_text('{"issues": []}\n'); return Result()
+        if tool == 'xcrun' and args[1] == 'stapler':
+            return Result()
+        if tool == 'spctl':
+            return Result(stderr=f'{args[-1]}: accepted\nsource={self.spctl_source}\n')
+        raise AssertionError(f'unexpected command {args}')
+
+
+def make_app(directory):
+    # Resolved like sign_app resolves it: on macOS TMPDIR (/var/folders) is a symlink to /private/var/folders.
+    app = Path(directory).resolve() / 'release-app/ModelPlan.app'
+    contents = app / 'Contents'
+    for sub in ('MacOS', 'Helpers', 'Resources', 'Frameworks/Synthetic.framework/Versions/A'):
+        (contents / sub).mkdir(parents=True)
+    (contents / 'Frameworks/Synthetic.framework/Versions/Current').symlink_to('A')
+    (contents / 'MacOS/ModelPlan').write_bytes(MACHO + b'CODE:app|SIG:adhoc')
+    (contents / 'Frameworks/Synthetic.framework/Versions/A/Synthetic').write_bytes(MACHO + b'CODE:framework|SIG:adhoc')
+    cli = contents / 'Helpers/modelplan'; cli.write_bytes(MACHO + b'CODE:cli|SIG:adhoc')
+    helper = contents / 'Helpers/modelplan-credential-agent'; helper.write_bytes(FAT + b'CODE:helper|SIG:adhoc')
+    (contents / 'Resources/modelplan.sha256').write_text(sha(cli) + '\n')
+    manifest = {'schemaVersion': 1, 'sha256': sha(helper), 'bytes': helper.stat().st_size,
+                'inputSHA256': 'c' * 64, 'bundleIdentifier': 'ai.modelplan.credential-agent'}
+    (contents / 'Resources/credential-agent.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
+    (contents / 'Info.plist').write_bytes(plistlib.dumps({
+        'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleExecutable': 'ModelPlan', 'ModelPlanEdition': 'official',
+        'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli)}))
+    pin = Path(directory) / 'credential-agent-artifact-pin.json'
+    pin.write_text(json.dumps({'runID': '1', 'artifactName': 'synthetic-helper', 'sha256': sha(helper)}))
+    return app, pin
+
+
+def setUpModule():
+    patcher = patch.object(devid, 'CA_SHA256', hashlib.sha256(SYNTH_CA).hexdigest())
+    patcher.start(); unittest.addModuleCleanup(patcher.stop)
+
+
+class Authorization(unittest.TestCase):
+    def test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag(self):
+        devid.authorize(trusted_env())
+        # macrevb-1550-1: a release tag chooses the workflow code that would check it, so no tag is accepted.
+        with self.assertRaises(devid.StageError):
+            devid.authorize(trusted_env(GITHUB_REF='refs/tags/macos-v1.2.3',
+                                        GITHUB_WORKFLOW_REF='modelplan/modelplan/.github/workflows/macos-release.yml@refs/tags/macos-v1.2.3'))
+        for name, value in [('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_EVENT_NAME', 'merge_group'),
+                            ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_EVENT_NAME', 'pull_request_target'),
+                            ('GITHUB_EVENT_NAME', 'workflow_run'), ('GITHUB_REF', 'refs/heads/feature'),
+                            ('GITHUB_REF', 'refs/tags/v1.2.3'), ('GITHUB_REF', 'refs/tags/macos-v1.2'),
+                            ('GITHUB_REF', 'refs/tags/macos-v1.2.3-x'), ('GITHUB_REF', 'refs/pull/1/merge'),
+                            ('GITHUB_REPOSITORY', 'fork/modelplan'),
+                            ('GITHUB_WORKFLOW_REF', 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'),
+                            ('GITHUB_WORKFLOW_REF', 'modelplan/modelplan/.github/workflows/macos-release.yml@refs/heads/feature')]:
+            with self.subTest(name=name, value=value), self.assertRaises(devid.StageError):
+                devid.authorize(trusted_env(**{name: value}))
+        env = trusted_env(); del env['GITHUB_WORKFLOW_REF']
+        with self.assertRaises(devid.StageError):
+            devid.authorize(env)
+
+    def test_missing_settings_are_named_and_values_never_shown(self):
+        for name in devid.ALL_SECRETS:
+            env = trusted_env(); env[name] = '  '
+            with self.subTest(name=name), self.assertRaises(devid.StageError) as caught:
+                devid.require(env, devid.ALL_SECRETS)
+            self.assertIn(name, str(caught.exception))
+            for value in SECRETS.values():
+                self.assertNotIn(value, str(caught.exception))
+
+    def test_malformed_identifiers_are_refused_without_echo(self):
+        for name, value in [('MACOS_TEAM_ID', 'bad team'), ('APPLE_NOTARY_KEY_ID', 'short-id'), ('APPLE_NOTARY_ISSUER_ID', 'not-a-uuid'),
+                            ('MACOS_CERTIFICATE_P12_BASE64', '***not base64***'), ('APPLE_NOTARY_KEY_P8_BASE64', base64.b64encode(b'no pem').decode())]:
+            with self.subTest(name=name), self.assertRaises(devid.StageError) as caught:
+                devid.validated(trusted_env(**{name: value}), devid.ALL_SECRETS)
+            self.assertNotIn(value, str(caught.exception))
+
+
+class RunnerHygiene(unittest.TestCase):
+    def test_child_processes_get_no_release_secret_or_token(self):
+        env = trusted_env(GH_TOKEN='synthetic-gh-token', GITHUB_TOKEN='synthetic-github-token', PATH=os.environ.get('PATH', ''))
+        runner = devid.Runner(env)
+        printed = runner(['sh', '-c', 'env']).stdout
+        for value in list(SECRETS.values()) + ['synthetic-gh-token', 'synthetic-github-token']:
+            self.assertNotIn(value, printed)
+
+    def test_failure_output_redacts_secret_values(self):
+        runner = devid.Runner(trusted_env(PATH=os.environ.get('PATH', '')))
+        with self.assertRaises(devid.StageError) as caught:
+            runner(['sh', '-c', 'echo "bad synthetic-p12-password and SYNTHKEY01"; exit 3'])
+        self.assertNotIn('synthetic-p12-password', str(caught.exception))
+        self.assertNotIn('SYNTHKEY01', str(caught.exception))
+        self.assertIn('sh failed', str(caught.exception))
+
+    def test_security_output_is_never_shown(self):
+        runner = devid.Runner(trusted_env(PATH=os.environ.get('PATH', '')))
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory) / 'security'; tool.write_text('#!/bin/sh\necho private-detail\nexit 1\n'); tool.chmod(0o700)
+            with self.assertRaises(devid.StageError) as caught:
+                runner([str(tool), 'import'])
+            self.assertNotIn('private-detail', str(caught.exception))
+
+
+class Keychain(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.ca = lambda: SYNTH_CA
+
+    def test_imports_one_team_identity_then_deletes_the_p12(self):
+        mac = FakeMac()
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
+        state = self.root / devid.STATE
+        self.assertEqual(mac.snapshots['p12'], P12)
+        self.assertFalse(any(path.suffix == '.p12' for path in state.rglob('*')))
+        self.assertEqual(json.loads((state / 'identity.json').read_text()), {'sha1': IDENTITY, 'teamID': TEAM})
+        self.assertIn(str(state / 'signing.keychain-db'), mac.keychains)
+        self.assertEqual(mac.search_list[0], str(state / 'signing.keychain-db'))
+        imports = [c for c in mac.calls if c[:2] == ['security', 'import']]
+        self.assertTrue(all('-A' not in c for c in imports))
+        self.assertIn('/usr/bin/codesign', imports[0])
+        self.assertEqual(oct(state.stat().st_mode & 0o777), '0o700')
+
+    def test_wrong_team_or_ambiguous_identity_is_refused(self):
+        for identities in ([f'  1) {IDENTITY} "Developer ID Application: Other (OTHERTEAM1)"'],
+                           [f'  1) {IDENTITY} "Apple Development: Synthetic Owner ({TEAM})"'],
+                           [f'  1) {IDENTITY} "Developer ID Application: A ({TEAM})"',
+                            f'  2) {"B" * 40} "Developer ID Application: B ({TEAM})"'], []):
+            with self.subTest(identities=identities):
+                root = Path(tempfile.mkdtemp(dir=self.root))
+                with self.assertRaises(devid.StageError):
+                    devid.setup_keychain(trusted_env(), root, FakeMac(identities=identities), fetch_ca=self.ca)
+                self.assertFalse((root / devid.STATE / 'identity.json').exists())
+                self.assertFalse(any(path.suffix == '.p12' for path in root.rglob('*')))
+
+    def test_intermediate_certificate_must_match_its_pin(self):
+        with self.assertRaises(devid.StageError):
+            devid.setup_keychain(trusted_env(), self.root, FakeMac(), fetch_ca=lambda: b'not the Apple intermediate')
+
+    def test_cleanup_restores_search_list_and_deletes_keychain(self):
+        mac = FakeMac()
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
+        devid.cleanup(self.root, mac)
+        self.assertEqual(mac.keychains, set())
+        self.assertEqual(mac.search_list, ['/Users/runner/Library/Keychains/login.keychain-db'])
+        self.assertFalse((self.root / devid.STATE).exists())
+        devid.cleanup(self.root, mac)  # idempotent: a job that failed before setup has nothing to remove
+
+    def test_cleanup_failures_are_reported_and_every_step_still_runs(self):
+        """macrevb-1550-3: a failed restore or delete fails the step, and the other operations still run."""
+        for failing in ('list-keychains', 'delete-keychain'):
+            with self.subTest(failing=failing):
+                root = Path(tempfile.mkdtemp(dir=self.root))
+                mac = FakeMac(); devid.setup_keychain(trusted_env(), root, mac, fetch_ca=self.ca)
+                keychain = root / devid.STATE / 'signing.keychain-db'
+                keychain.write_bytes(b'synthetic keychain')
+                def broken(args, *, input=None, check=True, mac=mac):
+                    if args[0] == 'security' and args[1] == failing and '-s' in args or (args[0] == 'security' and args[1] == failing == 'delete-keychain'):
+                        mac.calls.append([str(a) for a in args]); return Result(returncode=1, stderr='synthetic-p12-password')
+                    if args[0] == 'security' and args[1] == 'delete-keychain':
+                        Path(args[-1]).unlink(missing_ok=True)
+                    return mac(args, input=input, check=check)
+                with self.assertRaisesRegex(devid.StageError, 'Cleanup incomplete') as caught:
+                    devid.cleanup(root, broken)
+                self.assertNotIn('synthetic-p12-password', str(caught.exception))
+                ran = [c[1] for c in mac.calls if c[0] == 'security']
+                self.assertIn('delete-keychain', ran)
+                self.assertTrue(any(c[:2] == ['security', 'list-keychains'] and '-s' in c for c in mac.calls))
+                self.assertFalse((root / devid.STATE).exists() and failing == 'list-keychains')
+
+    def test_cleanup_with_nothing_created_succeeds(self):
+        self.assertEqual(devid.cleanup(Path(tempfile.mkdtemp(dir=self.root)), FakeMac()), 'nothing to remove')
+
+    def test_unauthorized_setup_touches_nothing(self):
+        mac = FakeMac()
+        with self.assertRaises(devid.StageError):
+            devid.setup_keychain(trusted_env(GITHUB_EVENT_NAME='pull_request'), self.root, mac, fetch_ca=self.ca)
+        self.assertEqual(mac.calls, [])
+
+
+class Signing(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        self.approved = sha(self.app / 'Contents/Helpers/modelplan-credential-agent')
+
+    def keychain(self, mac):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+
+    def sign(self, mac, **env):
+        self.keychain(mac)
+        return devid.sign_app(self.app, trusted_env(**env), self.root, mac, pin_file=self.pin)
+
+    def test_signs_inside_out_with_runtime_timestamp_and_no_deep(self):
+        mac = FakeMac(self.app)
+        self.sign(mac)
+        order = mac.signed
+        self.assertEqual(order[-1], self.app)
+        for index, path in enumerate(order):
+            for inner in order[index + 1:]:
+                self.assertFalse(inner.is_relative_to(path) and inner != path, f'{inner} signed after its container {path}')
+        self.assertIn(self.app / 'Contents/Helpers/modelplan-credential-agent', order)
+        self.assertIn(self.app / 'Contents/Helpers/modelplan', order)
+        self.assertIn(self.app / 'Contents/Frameworks/Synthetic.framework', order)
+        self.assertNotIn(self.app / 'Contents/MacOS/ModelPlan', order)  # sealed by the app signature itself
+        for call in (c for c in mac.calls if c[0] == 'codesign' and '--sign' in c):
+            self.assertNotIn('--deep', call)
+            self.assertEqual(call[call.index('--sign') + 1], IDENTITY)
+            self.assertIn('--timestamp', call)
+            self.assertEqual(call[call.index('--options') + 1], 'runtime')
+            self.assertIn('--keychain', call)
+        helper_call = next(c for c in mac.calls if '--sign' in c and c[-1].endswith('modelplan-credential-agent'))
+        self.assertEqual(helper_call[helper_call.index('--identifier') + 1], 'ai.modelplan.credential-agent')
+
+    def test_helper_is_repinned_to_its_signed_bytes_with_the_approved_link_kept(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac)
+        helper = self.app / 'Contents/Helpers/modelplan-credential-agent'
+        manifest = json.loads((self.app / 'Contents/Resources/credential-agent.json').read_text())
+        self.assertEqual(manifest['sha256'], sha(helper))
+        self.assertNotEqual(manifest['sha256'], self.approved)
+        self.assertEqual(manifest['bytes'], helper.stat().st_size)
+        self.assertEqual((manifest['inputSHA256'], manifest['bundleIdentifier']), ('c' * 64, 'ai.modelplan.credential-agent'))
+        self.assertEqual(record['credentialHelper']['approvedSHA256'], self.approved)
+        self.assertEqual(record['credentialHelper']['signedSHA256'], sha(helper))
+        unsigned = hashlib.sha256(FAT + b'CODE:helper').hexdigest()
+        self.assertEqual(record['credentialHelper']['unsignedContentSHA256'], unsigned)
+        self.assertEqual(mac.snapshots['app-seal']['manifest'], manifest)  # re-pinned before the outer seal
+
+    def test_helper_whose_code_changes_when_signed_is_refused_before_the_app_seal(self):
+        mac = FakeMac(self.app, alter_helper_code=True)
+        with self.assertRaisesRegex(devid.StageError, 'credential helper'):
+            self.sign(mac)
+        self.assertNotIn(self.app, mac.signed)
+
+    def test_unapproved_helper_is_refused_before_any_signature(self):
+        helper = self.app / 'Contents/Helpers/modelplan-credential-agent'
+        helper.write_bytes(FAT + b'CODE:other|SIG:adhoc')
+        mac = FakeMac(self.app)
+        with self.assertRaises(devid.StageError):
+            self.sign(mac)
+        self.assertEqual(mac.signed, [])
+
+    def test_cli_identity_is_refreshed_before_the_outer_seal(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac)
+        cli = sha(self.app / 'Contents/Helpers/modelplan')
+        seal = mac.snapshots['app-seal']
+        self.assertEqual((seal['cli'], seal['info-cli'], seal['pin-cli']), (cli, cli, cli))
+        self.assertEqual(record['cliSHA256'], cli)
+
+    def test_signature_from_another_team_is_refused(self):
+        mac = FakeMac(self.app, team='OTHERTEAM1')
+        mac.identities = [f'  1) {IDENTITY} "Developer ID Application: Synthetic Owner ({TEAM})"']
+        with self.assertRaises(devid.StageError):
+            self.sign(mac)
+
+    def test_debug_entitlement_is_refused(self):
+        entitlements = plistlib.dumps({'com.apple.security.get-task-allow': True})
+        with self.assertRaisesRegex(devid.StageError, 'entitlement'):
+            self.sign(FakeMac(self.app, entitlements=entitlements))
+
+    def test_wrong_app_identity_edition_or_owner_test_build_is_refused(self):
+        for change in ({'CFBundleIdentifier': 'ai.modelplan.other'}, {'ModelPlanEdition': 'neutral'}, {'ModelPlanOwnerTestBuild': True}):
+            with self.subTest(change=change):
+                info_path = self.app / 'Contents/Info.plist'
+                original = info_path.read_bytes()
+                info_path.write_bytes(plistlib.dumps({**plistlib.loads(original), **change}))
+                mac = FakeMac(self.app)
+                with self.assertRaises(devid.StageError):
+                    devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin)
+                self.assertEqual(mac.signed, [])
+                info_path.write_bytes(original)
+
+    def test_signing_needs_the_keychain_stage(self):
+        mac = FakeMac(self.app)
+        with self.assertRaises(devid.StageError):
+            devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin)
+        self.assertEqual(mac.signed, [])
+
+
+class NotaryLog(unittest.TestCase):
+    def test_only_the_needed_fields_are_printed_and_redacted(self):
+        """macrevb-1550-5: a rejection prints status, summary and issues only, through the redactor."""
+        log = json.dumps({'status': 'Invalid', 'statusSummary': 'Archive contains critical validation errors',
+                          'jobId': 'secret-job', 'sha256': 'f' * 64, 'ticketContents': [{'path': 'x'}],
+                          'issues': [{'severity': 'error', 'path': 'ModelPlan.app/Contents/MacOS/ModelPlan',
+                                      'message': 'The signature does not include a secure timestamp. SYNTHKEY01', 'docUrl': 'https://x'}]})
+        runner = devid.Runner(trusted_env())
+        text = devid.notary_findings(log, runner.redact)
+        self.assertIn('notary status: Invalid', text)
+        self.assertIn('secure timestamp', text)
+        self.assertNotIn('SYNTHKEY01', text)
+        for hidden in ('secret-job', 'f' * 64, 'ticketContents', 'docUrl'):
+            self.assertNotIn(hidden, text)
+        self.assertIn('unexpected', devid.notary_findings(json.dumps({'status': 'made-up <script>'}), runner.redact))
+        self.assertEqual(devid.notary_findings('not json', runner.redact), 'notary log: unreadable')
+
+
+class SymlinkedTemporaryRoot(unittest.TestCase):
+    """macOS runners keep TMPDIR under /var/folders, a symlink to /private/var/folders; sign_app resolves the app path
+    (the bundle it signs is the real one), so the fixture must name the same resolved app the tool signs."""
+
+    def test_signing_under_a_symlinked_root_seals_the_resolved_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / 'real'; real.mkdir()
+            link = Path(directory) / 'link'; link.symlink_to(real)
+            app, pin = make_app(link)
+            mac = FakeMac(app)
+            devid.setup_keychain(trusted_env(), link, mac, fetch_ca=lambda: SYNTH_CA)
+            devid.sign_app(app, trusted_env(), link, mac, pin_file=pin)
+            self.assertEqual(mac.signed[-1], app)
+            self.assertIn('app-seal', mac.snapshots)
+
+
+class Notarization(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        self.output = self.root / 'signed-artifact'
+
+    def signed(self, mac):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin)
+
+    def test_accepted_stapled_build_gets_a_truthful_receipt(self):
+        mac = FakeMac(self.app); self.signed(mac)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertEqual(receipt['signing'], 'Developer ID Application')
+        self.assertEqual(receipt['teamID'], TEAM)
+        self.assertIs(receipt['notarized'], True); self.assertIs(receipt['stapled'], True)
+        self.assertEqual(receipt['gatekeeper'], 'accepted: Notarized Developer ID')
+        self.assertEqual(receipt['notaryRequestID'], '11111111-2222-4333-8444-555555555555')
+        self.assertEqual(receipt['bundleIdentifier'], 'ai.modelplan.app')
+        self.assertEqual(receipt['architectures'], ['arm64'])
+        self.assertEqual(receipt['sourceCommit'], 'b' * 40)
+        sums = (self.output / 'SHA256SUMS').read_text()
+        self.assertIn('  ModelPlan-arm64.zip\n', sums)
+        self.assertIn(sha(self.output / 'ModelPlan-arm64.zip'), sums)
+        text = (self.output / 'build-receipt.json').read_text()
+        for value in SECRETS.values():
+            if value != TEAM:
+                self.assertNotIn(value, text)
+        self.assertEqual(mac.snapshots['notary-key'], P8)
+        self.assertFalse(any(path.suffix == '.p8' for path in self.root.rglob('*')))
+        order = [c[:3] for c in mac.calls]
+        self.assertLess(order.index(['xcrun', 'notarytool', 'submit']), order.index(['xcrun', 'stapler', 'staple']))
+        self.assertLess(order.index(['xcrun', 'stapler', 'staple']), order.index(['xcrun', 'stapler', 'validate']))
+        self.assertTrue(any(c[0] == 'spctl' and '-vv' in c for c in mac.calls))
+        self.assertTrue(any(c[:5] == ['codesign', '--verify', '--deep', '--strict', '--verbose=2'] for c in mac.calls))
+
+    def test_rejected_notarization_leaves_no_archive_or_receipt(self):
+        for status in ('Invalid', 'Rejected', 'In Progress'):
+            with self.subTest(status=status):
+                output = Path(tempfile.mkdtemp(dir=self.root)) / 'out'
+                mac = FakeMac(self.app, notary=status)
+                if not (self.root / devid.STATE / 'signing-record.json').exists():
+                    self.signed(mac)
+                with self.assertRaisesRegex(devid.StageError, 'notari'):
+                    devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin)
+                self.assertFalse((output / 'build-receipt.json').exists())
+                self.assertFalse((output / 'ModelPlan-arm64.zip').exists())
+                self.assertFalse(any(path.suffix == '.p8' for path in self.root.rglob('*')))
+
+    def test_gatekeeper_must_name_a_notarized_developer_id_source(self):
+        mac = FakeMac(self.app, spctl_source='Developer ID'); self.signed(mac)
+        with self.assertRaisesRegex(devid.StageError, 'Gatekeeper'):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+        self.assertFalse((self.output / 'build-receipt.json').exists())
+
+    def test_notarization_needs_a_signed_record(self):
+        with self.assertRaises(devid.StageError):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, FakeMac(self.app), pin_file=self.pin)
+
+    def test_helper_changed_after_signing_is_refused(self):
+        mac = FakeMac(self.app); self.signed(mac)
+        helper = self.app / 'Contents/Helpers/modelplan-credential-agent'
+        helper.write_bytes(helper.read_bytes() + b'tampered')
+        with self.assertRaises(devid.StageError):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
+
+
+class WorkflowShape(unittest.TestCase):
+    """Text checks of the release workflow (no YAML parser on the macOS runner)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = (ROOT / '.github/workflows/macos-release.yml').read_text()
+
+    def jobs(self):
+        lines = self.workflow.split('\n'); start = lines.index('jobs:')
+        blocks, name = {}, None
+        for line in lines[start + 1:]:
+            match = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+            if match:
+                name = match.group(1); blocks[name] = []
+            elif name:
+                blocks[name].append(line)
+        return {key: '\n'.join(value) for key, value in blocks.items()}
+
+    def test_manual_dispatch_only(self):
+        on = re.search(r'^on:\n((?:  .*\n|\n)*)', self.workflow, re.M).group(1)
+        self.assertEqual(re.findall(r'^  ([a-z_]+):', on, re.M), ['workflow_dispatch'])
+        for event in ('pull_request', 'merge_group', 'workflow_call', 'push:', 'schedule', 'workflow_run'):
+            self.assertNotIn(event, on)
+
+    def test_secrets_only_in_the_protected_signing_job(self):
+        jobs = self.jobs()
+        holders = [name for name, text in jobs.items() if 'secrets.' in text]
+        self.assertEqual(holders, ['sign'])
+        self.assertIn('\n    environment: macos-release\n', '\n' + jobs['sign'] + '\n')
+        for name, text in jobs.items():
+            if name != 'sign':
+                self.assertNotIn('environment:', text)
+        named = set(re.findall(r'secrets\.([A-Z0-9_]+)', self.workflow))
+        self.assertEqual(named, set(devid.ALL_SECRETS))
+        self.assertNotIn('secrets: inherit', self.workflow)
+        self.assertNotIn('toJSON(secrets', self.workflow)
+        self.assertNotIn('set -x', self.workflow)
+
+    def test_every_job_is_gated_to_main_or_a_release_tag_on_hosted_macos(self):
+        for name, text in self.jobs().items():
+            with self.subTest(job=name):
+                condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
+                for needle in ("github.repository == 'modelplan/modelplan'", "github.event_name == 'workflow_dispatch'",
+                               "github.ref == 'refs/heads/main'"):
+                    self.assertIn(needle, condition)
+                self.assertRegex(text, r'\n    runs-on: macos-\d+|\n    runs-on: macos-latest')
+                self.assertNotIn('self-hosted', text)
+
+    def test_keychain_is_always_deleted_and_checkouts_hold_no_credentials(self):
+        sign = self.jobs()['sign']
+        cleanup = sign[sign.index('Delete the temporary keychain'):]
+        self.assertIn('if: always()', cleanup.split('- name:')[0])
+        self.assertIn('developer_id.py cleanup', cleanup.split('- name:')[0])
+        self.assertEqual(self.workflow.count('uses: actions/checkout@'), self.workflow.count('persist-credentials: false'))
+
+    def test_actions_are_pinned_and_no_tag_reaches_a_job(self):
+        for line in self.workflow.splitlines():
+            if 'uses:' in line and not line.strip().startswith('#'):
+                self.assertRegex(line, r'uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+$')
+        for name, text in self.jobs().items():
+            condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
+            self.assertNotIn('refs/tags', condition, name)
+            self.assertNotIn('startsWith(github.ref', condition, name)
+
+    def test_ad_hoc_ci_path_stays_secret_free(self):
+        text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
+        self.assertNotIn('secrets.', text)
+        self.assertNotIn('environment:', text)
+        self.assertNotIn('developer_id.py', text)
+        self.assertIn("'signing': 'ad-hoc only, not Developer ID', 'notarized': False", text)
+
+
+if __name__ == '__main__':
+    unittest.main()

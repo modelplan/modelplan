@@ -178,13 +178,13 @@ func TestKiroRejectedEngineFlagIsNotTooOld(t *testing.T) {
 	}
 	t.Setenv("MODELPLAN_KIRO", bin)
 	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
-	if e.Status != "error" || e.ErrorCode != "rpc_error" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
+	if e.Status != "error" || e.ErrorCode != "option_rejected" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
 		t.Fatalf("%+v", e)
 	}
-	if kiroReason("bad --agent-engine value") == "Kiro CLI is too old for its usage call; update it" {
+	if kiroReason("bad --agent-engine value") == kiroNoUsageCall {
 		t.Fatal("agent-engine still labelled too old")
 	}
-	if kiroReason("Method not found") != "Kiro CLI is too old for its usage call; update it" {
+	if kiroReason("Method not found") != kiroNoUsageCall {
 		t.Fatal("a missing method is still too old")
 	}
 }
@@ -202,5 +202,148 @@ func TestKiroClosedAfterInitialize(t *testing.T) {
 	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
 	if e.Status != "error" || e.ErrorCode != "closed" {
 		t.Fatalf("%+v", e)
+	}
+}
+
+// kiroArgsScript: a fake kiro-cli that logs its arguments and, when failing(args) holds, exits first with
+// the given stderr text; otherwise it answers like `kiro-cli acp`.
+func kiroArgsScript(t *testing.T, usage, failCond, stderrText string) (bin, log string) {
+	dir := t.TempDir()
+	bin, log = filepath.Join(dir, "kiro-cli"), filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+echo "args: $*" >> "` + log + `"
+if ` + failCond + `; then
+  [ -n "` + stderrText + `" ] && echo "` + stderrText + `" >&2
+  exit 2
+fi
+while IFS= read -r line; do
+  m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  case "$m" in
+    initialize) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+    _kiro/account/getUsage) printf '{"jsonrpc":"2.0","id":2,"result":%s}\n' '` + strings.ReplaceAll(usage, "\n", "") + `' ;;
+  esac
+done
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, log
+}
+
+func kiroCalls(t *testing.T, log string) []string {
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// b10-owner-156: a kiro-cli that rejects --agent-engine and says so is asked once more without options.
+func TestKiroRetriesWithoutOptionsAfterExplicitRejection(t *testing.T) {
+	isolateHome(t)
+	bin, log := kiroArgsScript(t, kiroUsage, `case "$*" in *agent-engine*) true;; *) false;; esac`, "error: unexpected argument '--agent-engine' found")
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if e.Status != "ok" || len(e.Windows) == 0 {
+		t.Fatalf("%+v", e)
+	}
+	calls := kiroCalls(t, log)
+	if len(calls) != 2 || calls[0] != "args: acp --agent-engine v3 --auth-method cli" || calls[1] != "args: acp" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// b10-owner-156 (test build 10): the CLI went away before initialize with nothing recognizable on stderr
+// (state=failed cause=closed). One retry with no options reads it.
+func TestKiroRetriesWithoutOptionsAfterSilentExit(t *testing.T) {
+	isolateHome(t)
+	bin, log := kiroArgsScript(t, kiroUsage, `case "$*" in *agent-engine*) true;; *) false;; esac`, "")
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if e.Status != "ok" {
+		t.Fatalf("%+v", e)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 || calls[1] != "args: acp" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// Still closed after the retry: one more attempt at most, and the cause stays "closed" (never "too old").
+func TestKiroRetryHappensOnce(t *testing.T) {
+	isolateHome(t)
+	bin, log := kiroArgsScript(t, kiroUsage, "true", "")
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "closed" || strings.Contains(e.Error, "too old") {
+		t.Fatalf("%+v", e)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// A CLI that answered initialize and then closed is not asked again, and a signed-out reply is final.
+func TestKiroNoRetryAfterInitialize(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin, log := filepath.Join(dir, "kiro-cli"), filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho x >> \"" + log + "\"\nIFS= read -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "closed" {
+		t.Fatalf("%+v", e)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 1 {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// An --auth-method rejection is named as a rejected option too, not as an unnamed close.
+func TestKiroRejectedAuthMethodIsNamed(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kiro-cli")
+	script := "#!/bin/sh\necho \"error: invalid value 'cli' for '--auth-method'\" >&2\nexit 2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.ErrorCode != "option_rejected" {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// Overage and bonus credits (CodexBar KiroUsageLimitsAPI.swift): the plan window shows the plan alone, the
+// overage its own capped window, a bonus grant its own window with its expiry.
+func TestParseKiroOverageAndBonus(t *testing.T) {
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	raw := `{"overageConfiguration":{"overageStatus":"ENABLED"},"nextDateReset":1798761600,"usageBreakdownList":[
+		{"resourceType":"CREDIT","displayName":"Credits","currentUsageWithPrecision":1050,"usageLimitWithPrecision":1000,
+		 "currentOveragesWithPrecision":50,"overageCapWithPrecision":500,
+		 "bonuses":[{"displayName":"Welcome","currentUsageWithPrecision":100,"usageLimitWithPrecision":500,"expiresAt":1799366400}]}]}`
+	e := parseKiro(json.RawMessage(raw), now)
+	if e.Status != "ok" || len(e.Windows) != 3 {
+		t.Fatalf("%+v", e)
+	}
+	want := map[string]float64{"Credit": 100, "Overage": 10, "Welcome": 20}
+	_ = want
+	got := map[string]float64{}
+	for _, w := range e.Windows {
+		got[w.Limit] = *w.UsedPercent
+	}
+	if got["Credits"] != 100 || got["Overage"] != 10 || got["Welcome"] != 20 {
+		t.Fatalf("windows = %v", got)
+	}
+	if e.Windows[2].ResetsAt == nil || e.Windows[2].ResetsAt.Unix() != 1799366400 {
+		t.Fatalf("bonus reset = %v", e.Windows[2].ResetsAt)
+	}
+	// Overage DISABLED: no overage window; plan usage alone is not inflated by the overage counters.
+	off := parseKiro(json.RawMessage(strings.Replace(raw, "ENABLED", "DISABLED", 1)), now)
+	if len(off.Windows) != 2 {
+		t.Fatalf("%+v", off.Windows)
 	}
 }

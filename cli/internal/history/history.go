@@ -23,6 +23,9 @@ import (
 type Ledger struct {
 	SchemaVersion int     `json:"schemaVersion"`
 	Cycles        []Cycle `json:"cycles"`
+
+	// Newer: the file on disk is of a newer schema than this build knows. It is read as empty and never written over.
+	Newer bool `json:"-"`
 }
 
 // Cycle is one window from one reset to the next, as observed here.
@@ -70,7 +73,7 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 // Off: the user turned recording off.
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
-// Load never fails: a missing or unreadable ledger is empty.
+// Load never fails: a missing or unreadable ledger is empty; one of a newer schema is empty with Newer set.
 func Load(cache string) Ledger {
 	l := Ledger{SchemaVersion: 1}
 	b, err := os.ReadFile(Path(cache))
@@ -80,6 +83,8 @@ func Load(cache string) Ledger {
 	var on Ledger
 	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
 		l.Cycles = on.Cycles
+	} else if on.SchemaVersion > 1 {
+		l.Newer = true
 	}
 	return l
 }
@@ -102,6 +107,9 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	}
 	defer unlock()
 	l := Load(cache)
+	if l.Newer {
+		return nil // a newer build's ledger: not ours to overwrite
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]
