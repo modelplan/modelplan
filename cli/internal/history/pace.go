@@ -47,6 +47,8 @@ type PaceCycle struct {
 	Points    float64 `json:"points"`
 	GapPoints float64 `json:"gapPoints"`
 	Spent     []Share `json:"spent,omitempty"`
+	// Feeds: as Cycle.Feeds.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 type PaceLedger struct {
@@ -147,13 +149,15 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, PaceCycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
-			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1})
+			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	gap := at.Sub(c.LastObservedAt)
 	if gap <= 0 || (used == c.LastUsed && gap < paceThrottle) {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	if gap > GapLimit(w.Kind) {
 		c.GapCount++
 	}

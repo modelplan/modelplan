@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
-/// D166: the words for a public Codex reset event on the Quota Widget card and in its one notification.
+/// D166: the words for a public Codex reset event on the Quota Gauges card and in its one notification.
 /// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
 /// expected window, a confirmation its time. Personal balance always comes from the local reading.
 /// "重置卡" / "reset card" is banned (LBL-2.2-11, D428): the product word is 额外重置次数 / banked resets; a direct reset keeps its own wording (D166).

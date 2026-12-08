@@ -307,7 +307,7 @@ class Steps(unittest.TestCase):
         entry = re.search(r"^\s*portBig:\s*\['aria',\s*'[^']*',\s*'([^']*)'\]", strings.read_text(encoding="utf-8"), re.MULTILINE)
         self.assertIsNotNone(entry, "the field opener's accessibility label exists in the host string table")
         label = entry.group(1)
-        self.assertEqual(label, "Open the 3D launch field \u00b7 Or click anywhere on the field")
+        self.assertEqual(label, "Open the Model Map \u00b7 Or click anywhere on the view")
         self.assertRegex(source.read_text(encoding="utf-8"), r"setAttribute\('aria-label',\s*ht\([^;\n]*'host\.portBig'\)\)")
         text = json.dumps(self.STEPS, ensure_ascii=False)
         self.assertIn("label:" + label, text)
@@ -326,7 +326,7 @@ class Steps(unittest.TestCase):
         row = {"label": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price",
                "title": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price", "frame": [1372, 142, 168, 12]}
         second = {"label": "GPT-6.2 Sol · No. 2 · ★Med · ranked by ability and price", "frame": [1372, 154, 168, 12]}
-        key = {"title": "Open the 3D launch field · Or click anywhere on the field", "frame": [1834, 97, 22, 22]}
+        key = {"title": "Open the Model Map · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
         self.assertIs(w.resolve(tree, "label~:· No. 1 ·"), row)
 

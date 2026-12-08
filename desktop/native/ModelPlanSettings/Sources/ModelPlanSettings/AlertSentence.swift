@@ -3,7 +3,7 @@ import Foundation
 import ModelPlanDock
 
 /// ALR-50 (WP-11, V1-FINAL §0, §8.1, §11): the one sentence an alert has, for the native surfaces (the menu line and the
-/// Quota Widget card footer). The cockpit page builds the same words (`desktop/cockpit/study/rocket-r1/alert-sentence.js`);
+/// Quota Gauges card footer). The cockpit page builds the same words (`desktop/cockpit/study/rocket-r1/alert-sentence.js`);
 /// `desktop/tests/shared/alert-sentences.json` holds both tables to the same cases, so the lamp, the column wash, the
 /// overview, the alert list, the menu and the widget card can never say it differently.
 /// D474 §3.2, three forms, each keeping the reset time when it is known:

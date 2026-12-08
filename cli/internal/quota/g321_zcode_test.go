@@ -351,8 +351,9 @@ func TestZCodeMembershipSurvivesPersistedFailedAndEmptyReads(t *testing.T) {
 		report := ReadPermitted(paths(), at)
 		// D507: the rejected key (401) keeps the last reading, retained (stale), with its re-auth reason; the
 		// next successful read, which reports no limits, replaces it.
+		// b10-owner-146: an answer with no limits is not a reading: the last good reading stays retained.
 		a := zcodeAccount(report)
-		if !report.ZaiSubscriptionEstablished || (i < 2) != (a != nil) || i == 1 && !a.retained {
+		if !report.ZaiSubscriptionEstablished || a == nil || i > 0 && !a.retained {
 			t.Fatalf("attempt %d: membership=%t, has quota=%t", i+1, report.ZaiSubscriptionEstablished, a != nil)
 		}
 	}

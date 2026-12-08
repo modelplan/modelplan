@@ -13,15 +13,15 @@ import ModelPlanSettings
         let english = HelpMapCatalog(.english)
         let names: [(HelpMapRegion, String, String)] = [
             (.window, "舷窗", "Porthole"), (.alert, "告警灯", "Alert lamp"),
-            (.faders, "推杆", "Faders"), (.screen, "公共屏", "Main screen"),
-            (.ignition, "点火钮", "Ignition"), (.sliver, "细条", "Sliver")
+            (.faders, "档位推杆", "Effort sliders"), (.screen, "公共屏", "Main screen"),
+            (.ignition, "启动键", "Launch button"), (.sliver, "细条", "Sliver")
         ]
         for (region, zh, en) in names {
             XCTAssertTrue(chinese.sentence(region).hasPrefix(zh + "："), region.rawValue)
             XCTAssertTrue(english.sentence(region).hasPrefix(en + ":"), region.rawValue)
         }
-        XCTAssertTrue(chinese.sentence(.dockMove).contains("额度挂件"))
-        XCTAssertTrue(english.sentence(.dockMove).contains("Quota Widget"))
+        XCTAssertTrue(chinese.sentence(.dockMove).contains("额度仪表"))
+        XCTAssertTrue(english.sentence(.dockMove).contains("Quota Gauges"))
         XCTAssertTrue(chinese.sentence(.ignition).contains("驾驶舱"))
         XCTAssertTrue(english.sentence(.ignition).contains("Cockpit"))
         func hasLatinLetters(_ text: String) -> Bool {
@@ -143,7 +143,7 @@ import ModelPlanSettings
         let recipe = NeutralHelpUIRecipeProvider()
         let anchors: [DockRequestedHelpAnchor] = [
             .init(id: "status.menu", region: .sliver, rect: CGRect(x: 1641, y: 1, width: 64, height: 22), visible: true,
-                  caption: "Right-click the menu bar icon and choose Find Quota Widget."),
+                  caption: "Right-click the menu bar icon and choose Find Quota Gauges."),
             .init(id: "dock.ignition", region: .ignition, rect: CGRect(x: 9.3, y: 212.9, width: 28.8, height: 28.8), visible: true),
             .init(id: "dock.rings.a", region: .rings, rect: CGRect(x: 12.7, y: 257.1, width: 42.3, height: 42.3), visible: true),
             .init(id: "dock.nozzle.a", region: .nozzle, rect: CGRect(x: 11.8, y: 256.2, width: 44, height: 44), visible: true),
@@ -174,7 +174,7 @@ import ModelPlanSettings
         let rings = (0..<5).map { scaled(CGRect(x: 12, y: 190 + CGFloat($0) * 70, width: 42, height: 42)) }
         let anchors: [DockRequestedHelpAnchor] = [
             .init(id: "status.menu", region: .sliver, rect: CGRect(x: 1641, y: 1, width: 64, height: 22), visible: true,
-                  caption: "Right-click the menu bar icon and choose Show Quota Widget."),
+                  caption: "Right-click the menu bar icon and choose Show Quota Gauges."),
             .init(id: "dock.ignition", region: .ignition, rect: scaled(CGRect(x: 9, y: 146, width: 29, height: 29)), visible: true),
             .init(id: "dock.nozzle.a", region: .nozzle, rect: rings[0].insetBy(dx: -1, dy: -1), visible: true),
             .init(id: "dock.rings.a", region: .rings, rect: rings[0], visible: true),
@@ -276,7 +276,7 @@ import ModelPlanSettings
             .init(id: "ring-a", region: .rings, rect: CGRect(x: 900, y: 200, width: 40, height: 40), visible: true),
             .init(id: "ring-b", region: .rings, rect: CGRect(x: 900, y: 400, width: 40, height: 40), visible: true),
             .init(id: "move", region: .dockMove, rect: CGRect(x: 900, y: 600, width: 40, height: 40), visible: true),
-            .init(id: "menu", region: .sliver, rect: CGRect(x: 1200, y: 60, width: 30, height: 20), visible: true, caption: "Show Quota Widget from the menu."),
+            .init(id: "menu", region: .sliver, rect: CGRect(x: 1200, y: 60, width: 30, height: 20), visible: true, caption: "Show Quota Gauges from the menu."),
             .init(id: "hidden", region: .ignition, rect: CGRect(x: 900, y: 800, width: 40, height: 40), visible: false),
         ]
         let input = try XCTUnwrap(DockRequestedHelpLayout.make(session: UUID(), viewport: CGSize(width: 1600, height: 1100),

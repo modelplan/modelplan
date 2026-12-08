@@ -179,7 +179,7 @@ public struct CockpitNewsLookEvent: Equatable, Sendable {
 }
 /// A typed public page, never a URL from the page: native builds the address from these fields.
 public struct CockpitWebsiteLink: Equatable, Sendable {
-  public enum Page: String, Sendable { case plans, effort, methodology }
+  public enum Page: String, Sendable { case effort, methodology }
   public let page: Page, value: String
   public init?(page: String?, value: String?) {
     guard let page = page.flatMap(Page.init(rawValue:)), let value, (1...64).contains(value.utf8.count),
@@ -190,7 +190,6 @@ public struct CockpitWebsiteLink: Equatable, Sendable {
   public var url: URL {
     var parts = URLComponents(); parts.scheme = "https"; parts.host = "modelplan.ai"; parts.path = "/" + page.rawValue
     switch page {
-    case .plans: parts.queryItems = [.init(name: "seller", value: value)]
     case .effort: parts.queryItems = [.init(name: "model", value: value)]
     case .methodology: parts.fragment = value
     }

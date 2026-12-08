@@ -194,14 +194,30 @@ test('D548 each ring is a bright head with an afterglow fading linearly to 15 % 
  const state=resourcePlugin.accept({samples:[sample(T0,{cpuUser:30,cpuSystem:10,memApp:26*GB,memWired:0,memCompressed:0,memCached:0,diskFree:300*GB})]},undefined);
  const area=drawInto(resourcePlugin.column(state,context('en')).draw);
  for(const id of ['cpu','memory','disk']){
-  const arc=all(area,n=>n.attrs['data-arc']===id)[0],segs=all(arc,n=>n.attrs['data-seg']!==undefined).map(n=>Number(n.attrs['stroke-opacity']));
-  assert.ok(segs.length>=10,`${id} is drawn in segments`);
+  const arc=all(area,n=>n.attrs['data-arc']===id)[0],layers=all(arc,n=>n.attrs['data-seg']!==undefined).map(n=>Number(n.attrs['stroke-opacity']));
+  assert.ok(layers.length>=10,`${id} is drawn in steps`);
+  // Nested layers (no two pieces meet edge to edge, so no seams): the opacity at step k is the composite of layers 0..k.
+  let rest=1;const segs=layers.map(a=>{rest*=1-a;return Math.round((1-rest)*1e6)/1e6;});
   assert.equal(segs[segs.length-1],1,`${id} head is full`);
   assert.equal(segs[0],0.15,`${id} start is 15 %`);
   for(let i=1;i<segs.length;i++)assert.ok(segs[i]>segs[i-1],`${id} fades along the arc`);
   const step=segs[1]-segs[0];for(let i=2;i<segs.length;i++)assert.ok(Math.abs(segs[i]-segs[i-1]-step)<0.011,`${id} fade is linear`);
  }
+ // Owner b10-owner-167: each ring ends in one round bright head in its own colour, centred on the reading, with a faint halo.
+ for(const [id,tone] of [['cpu',TOKENS.ok],['memory',TOKENS.mid],['disk',TOKENS.ok]]){
+  const arc=all(area,n=>n.attrs['data-arc']===id)[0],head=all(arc,n=>n.attrs['data-head']!==undefined),halo=all(arc,n=>n.attrs['data-halo']!==undefined);
+  assert.equal(head.length,1,`${id} has one head`);assert.equal(halo.length,1,`${id} has one halo`);
+  assert.equal(head[0].tag,'circle');assert.equal(head[0].attrs.fill,tone,`${id} head wears the ring colour`);
+  assert.ok(Number(halo[0].attrs.r)>Number(head[0].attrs.r)&&Number(halo[0].attrs['fill-opacity'])<=0.3,`${id} halo is wider and faint`);
+ }
+ // No glyph at the centre (D498: a plugin never wears the rocket): only a small light pivot dot where the sweep starts.
+ assert.equal(all(area,n=>n.tag==='path'&&n.attrs['stroke-linejoin']==='round').length,0,'no centre glyph');
+ const centre=all(area,n=>n.attrs['data-centre']!==undefined);assert.equal(centre.length,1);assert.equal(centre[0].tag,'circle');
+ // The sweep line is drawn over the rings so it stays visible, and is not hairline-thin.
+ const order=[...all(area,n=>n.attrs['data-arc']!==undefined||n.attrs['data-sweep']!==undefined)].map(n=>n.attrs['data-arc']??'sweep');
+ assert.equal(order[order.length-1],'sweep','the sweep is painted after every ring');
  const sweep=all(area,n=>n.attrs['data-sweep']!==undefined)[0];
+ assert.ok(Number(all(sweep,n=>n.tag==='line')[0].attrs['stroke-width'])>=1.2,'the sweep line is visible');
  assert.equal(sweep.attrs['data-sweep'],'memory','memory 81 % is higher than CPU 40 %');
  assert.equal(sweep.attrs['data-load'],'81');
  assert.equal(all(sweep,n=>n.tag==='line')[0].attrs.stroke,TOKENS.mid,'memory is amber, so is its sweep line');
