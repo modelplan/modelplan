@@ -201,7 +201,6 @@
       "want": {
         "route": "oauth"
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main asks only codex app-server, and the app's 0.171.0-alpha.13.2 CLI fails every rate-limit read; #1493 reads the saved sign-in first (CodexBar resolveStrategies)"
     },
     {
@@ -213,14 +212,12 @@
           "current"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main asks only codex app-server, and the app's 0.171.0-alpha.13.2 CLI fails every rate-limit read; #1493 reads the saved sign-in first (CodexBar resolveStrategies)"
     },
     {
       "id": "row-read-now-not-15h-ago",
       "step": "scheduled-read",
       "check": "observed_at_step",
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "with the runtime failing, the row falls back to the 15 h old session log"
     },
     {
@@ -230,7 +227,6 @@
       "want": {
         "total": 1
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main never asks chatgpt.com"
     },
     {
@@ -240,7 +236,6 @@
       "want": {
         "total": 0
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main asks the broken app-server for rate limits on every read"
     },
     {

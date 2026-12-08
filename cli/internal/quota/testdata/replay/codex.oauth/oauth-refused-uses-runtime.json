@@ -200,7 +200,6 @@
       "want": {
         "total": 1
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main never asks chatgpt.com"
     },
     {
@@ -218,7 +217,6 @@
       "want": {
         "route": "app-server"
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main saves no route"
     },
     {

@@ -207,7 +207,6 @@
       "want": {
         "route": "oauth"
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main reads by app-server only"
     },
     {
@@ -217,7 +216,6 @@
       "want": {
         "total": 0
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "main asks the app-server on every read"
     },
     {
@@ -229,7 +227,6 @@
           "retained"
         ]
       },
-      "failsUntil": "modelplan/modelplan#1493",
       "why": "on main the app-server answers, so the row is current, not the retained OAuth reading"
     },
     {

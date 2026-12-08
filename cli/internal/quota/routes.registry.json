@@ -1340,7 +1340,8 @@
       "provider": "antigravity",
       "order": [
         "antigravity.hub",
-        "antigravity.language_server"
+        "antigravity.language_server",
+        "antigravity.local_history"
       ],
       "fallbackOn": [
         "not_found",
@@ -1768,7 +1769,8 @@
       "provider": "opencodego",
       "mapTool": "opencode",
       "order": [
-        "opencodego.api_key"
+        "opencodego.api_key",
+        "opencodego.opencode_store"
       ],
       "fallbackOn": [],
       "stopOn": [
