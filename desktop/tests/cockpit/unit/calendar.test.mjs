@@ -501,6 +501,21 @@ const creditDisplay=(readAt,count,status,{accountAt}={})=>lifecycle(({data,accou
 });
 const creditOf=async(d)=>{const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');return calendarModel(d,NOW).items.find(x=>x.kind==='credit');};
 
+test('ghglm-1589 an observed reserve increase expires with the reading: past freshUntil the note is readingStale, not creditObserved',async()=>{
+ const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ forgetReserveReadings();
+ await creditOf(creditDisplay(NOW-3*3600e3,2,'announced'));
+ const d=creditDisplay(NOW-5*60e3,3,'confirmed');
+ const credit=at=>calendarModel(d,at).items.find(x=>x.kind==='credit');
+ assert.equal(credit(NOW).stage,'observed','control: fresh reading');
+ const until=Date.parse(d.projection.rows[0].accounts[0].freshUntil);
+ assert.ok(until>NOW&&until<NOW+2*3600e3);
+ const late=credit(until+60e3);
+ assert.deepEqual([late.stage,late.note],['confirmed','readingStale']);
+ forgetReserveReadings();
+});
+
 test('ghglm-1589-4 a count read while the message was only announced is the baseline; 0 to 1 counts, and one refresh carrying the confirmation counts',async()=>{
  const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
  forgetReserveReadings();

@@ -35,7 +35,8 @@ export function noteReserveReadings(data:WireCockpitData,now:number):void {for(c
 /** This Mac's evidence for `e` on member `m` at `now`. */
 export function localEvidence(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):LocalEvidence {
  const account=m.account;if(account.valueState==='none')return NO_EVIDENCE;
- const fresh=account.valueState==='current',confirmed=ms(e.confirmedAt)??ms(e.publishedAt)??now;
+ // A reading is fresh only until its own freshUntil: the snapshot keeps valueState 'current' while the cockpit stays open (ghglm P1).
+ const until=ms(account.freshUntil),fresh=account.valueState==='current'&&(until===null||until>now),confirmed=ms(e.confirmedAt)??ms(e.publishedAt)??now;
  const weekly=account.windows.find(w=>w.role==='weekly'&&currentWindow(account,w,now)&&w.resetsAt!==null&&w.durationSeconds!==null&&w.durationSeconds>5*3600);
  const reset=ms(weekly?.resetsAt),length=weekly?.durationSeconds??null;
  const weeklyPeriodStart=reset!==null&&length!==null?reset-length*1000:null;
