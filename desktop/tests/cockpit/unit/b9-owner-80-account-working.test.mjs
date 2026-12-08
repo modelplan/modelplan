@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accountWorkingUntil,nextSessionActivityDeadline,workingLampFaders,workingSignature} from '../../../cockpit/.tmp/compiled/src/session-activity.js';
+import {accountWorkingUntil,nextSessionActivityDeadline,workingLampFaders,workingLampFadersForDeck,workingSignature} from '../../../cockpit/.tmp/compiled/src/session-activity.js';
 import {visualFixture} from '../visual-fixture.mjs';
 
 // b9-owner-80: the nozzle burns from the same verified account activity that spins the Quota Widget ring, with
@@ -107,6 +107,18 @@ test('AUD-02 an unlisted fader showing the running session suppresses the fallba
  assert.equal(workingLampFaders(data,NOW,faders).size,0);
  // Without the unlisted fader the fallback still applies.
  assert.equal(workingLampFaders(data,NOW,faders.slice(0,2)).size,2);
+});
+// macrevb-1542-1: the unlisted fader suppresses the fallback only when the deck renders it (pin order / display limit).
+test('AUD-02 an unlisted fader outside the rendered deck does not suppress the fallback',()=>{
+ const {ref}=wired([]);
+ const data=wired([{state:'running',subscriptionRef:ref,model:'unknown',modelDisplay:'Mystery 9',sessionRef:'s9',source:'codex',lastObservedAt:iso(NOW)}]).data;
+ const faders=[{id:'m1',accounts:[ref]},{id:'m2',accounts:[ref]},{id:'unlisted:Mystery 9',accounts:[ref]}];
+ const fallback=workingLampFadersForDeck(data,NOW,faders,()=>['m1','m2']);
+ assert.deepEqual([...fallback.keys()].sort(),['m1','m2']);
+ // Shown (Show All Models, or inside the limit): the unlisted fader takes over, no duplicate lamps.
+ const lamps=[];
+ const taken=workingLampFadersForDeck(data,NOW,faders,l=>{lamps.push(l);return ['m1','m2','unlisted:Mystery 9'];});
+ assert.equal(taken.size,0);assert.equal(lamps.length,1);assert.equal(lamps[0],taken);
 });
 
 // macrev2 round 2 (#1489 @a50038c0): the running-session branch follows the same freshness cap as the account verdict.

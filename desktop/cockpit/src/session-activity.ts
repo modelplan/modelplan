@@ -87,6 +87,16 @@ export function workingLampFaders(data:WireCockpitData,now:number,faders:Readonl
  return out;
 }
 
+// macrevb-1542-1 (AUD-02): an unlisted fader suppresses the fallback only while it is in the rendered deck. `deck(lamps)` renders
+// the deck for a lamp set and returns its fader ids; an unlisted fader the deck leaves out (pin order, scope, display limit)
+// is dropped from the candidates and the fallback is recomputed. The same map comes back when nothing is dropped.
+export function workingLampFadersForDeck(data:WireCockpitData,now:number,faders:ReadonlyArray<{readonly id:string;readonly accounts:readonly string[]}>,deck:(lamps:Map<string,string[]>)=>ReadonlyArray<string>):Map<string,string[]> {
+ const first=workingLampFaders(data,now,faders);
+ const shown=new Set(deck(first));
+ const visible=faders.filter(f=>!f.id.startsWith('unlisted:')||shown.has(f.id));
+ return visible.length===faders.length?first:workingLampFaders(data,now,visible);
+}
+
 /** The accounts the widget's verdict marks working at `now`: the cockpit re-renders when this changes with the clock. */
 export function workingSignature(data:WireCockpitData,now:number):string {
  const refs:string[]=[];
