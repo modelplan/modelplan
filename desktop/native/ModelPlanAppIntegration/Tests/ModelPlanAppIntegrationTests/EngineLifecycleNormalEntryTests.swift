@@ -340,10 +340,10 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertFalse(app.lifecyclePaused)
         XCTAssertEqual(app.composition.provider.dockContent.dockRows.map(\.id), ["codex"])
         // MENU-50 (WP-09): the status menu has no Refresh item; any live row shows the scrub.
-        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Widget" })
+        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Gauges" })
         // A second normal presentation can retire the item before sleep gets to scrub the current menu.
         app.renderMenu()
-        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Widget" })
+        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Gauges" })
         XCTAssertFalse(currentStatus === oldStatus)
         let oldDock = app.composition.dock.menu()
         let retainedDockItems = oldDock.items
@@ -520,7 +520,7 @@ private actor LifecycleEngine: EngineClient {
     }
 
     /// G3-17 (a) / D-01: no settings document exists; the first launch creates one with the
-    /// Quota Widget switch on, shows the widget, and offers Show from the status menu.
+    /// Quota Gauges switch on, shows the widget, and offers Show from the status menu.
     func testG317TrulyFreshProfileEnablesAndShowsTheWidget() async throws {
         let topology = Topology(), root = profile()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Precondition: no profile at all")
@@ -531,7 +531,7 @@ private actor LifecycleEngine: EngineClient {
         let editor = app.settingsHost.application.editor
         XCTAssertEqual(editor.snapshot?.preferences.showDock, true)
         XCTAssertEqual(editor.snapshot?.preferences.autoHide, false, "D114: a truly fresh profile does not auto-collapse")
-        XCTAssertEqual(try showDockRow(app), .toggle(true), "Settings shows the Quota Widget switch on")
+        XCTAssertEqual(try showDockRow(app), .toggle(true), "Settings shows the Quota Gauges switch on")
         let status = await app.foundationStore.foundationStatus()
         let document = try XCTUnwrap(status?.path)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: document)) as? [String: Any])
@@ -542,7 +542,7 @@ private actor LifecycleEngine: EngineClient {
         saved.removeValue(forKey: "readerConsent")
         let reread = try JSONDecoder().decode(SettingsPreferences.self, from: JSONSerialization.data(withJSONObject: saved))
         XCTAssertEqual(reread.showDock, true, "The created document reads back with the switch on")
-        XCTAssertEqual(try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Widget" }).isEnabled, true)
+        XCTAssertEqual(try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" }).isEnabled, true)
         XCTAssertNotNil(app.composition.dock.edgePresentation?.paintedFrame)
     }
 
@@ -575,7 +575,7 @@ private actor LifecycleEngine: EngineClient {
 
     /// G3-17/G3-18 (b) / D-14, from a truly empty profile. Once first run is done and the
     /// widget is concealed, the Help host offers "Find it again from the menu" and saves its
-    /// hint ledger through the shared store, outside the Settings editor. Show Quota Widget
+    /// hint ledger through the shared store, outside the Settings editor. Show Quota Gauges
     /// chosen before the editor reloads must still show the widget and turn the switch on:
     /// in session (Hide, then menu Show) and after a relaunch with the widget hidden.
     /// At abd90787 the request compared the editor's stale revision with the store, reloaded
@@ -606,20 +606,20 @@ private actor LifecycleEngine: EngineClient {
         }
         func showFromMenu(_ application: EngineDockMenuApplication, hints: FirstUseHintPreferences) async throws {
             let editor = application.settingsHost.application.editor
-            try select("Show Quota Widget", in: XCTUnwrap(application.liveStatusMenu))
+            try select("Show Quota Gauges", in: XCTUnwrap(application.liveStatusMenu))
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == true && !editor.isSaving }
             try await wait { application.composition.dock.edgePresentation?.state == .expanded }
             XCTAssertEqual(try showDockRow(application), .toggle(true), "Show turns the Settings switch on")
             let saved = await application.foundationStore.snapshot()
             XCTAssertTrue(saved.preferences.showDock)
             XCTAssertEqual(saved.preferences.helpHints, hints, "The ledger write is kept")
-            XCTAssertFalse(application.liveStatusMenu?.items.contains { $0.title == "Settings changed. Choose Show Quota Widget again." } ?? true)
+            XCTAssertFalse(application.liveStatusMenu?.items.contains { $0.title == "Settings changed. Choose Show Quota Gauges again." } ?? true)
         }
 
-        // In session: uncheck Show Quota Widget in the status menu, the hint ledger saves,
+        // In session: uncheck Show Quota Gauges in the status menu, the hint ledger saves,
         // then check it again (owner decision 11-06: no Hide item in the widget menu).
         try await ledgerWrite(app, .init(seen: [.ringRefresh]))
-        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Widget" || $0.title == "隐藏额度挂件" })
+        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" || $0.title == "隐藏额度仪表" })
         try await chooseShowQuotaWidget(app, checked: true)
         XCTAssertEqual(try showDockRow(app), .toggle(false))
         try await ledgerWrite(app, .init(seen: [.ringRefresh, .findWidget]))
@@ -840,7 +840,7 @@ private actor LifecycleEngine: EngineClient {
         let editor = app.settingsHost.application.editor
         XCTAssertEqual(editor.snapshot?.preferences.showDock, false)
         XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame)
-        // Owner decision 11-06: Show Quota Widget is a checkable switch. Locating a widget that is
+        // Owner decision 11-06: Show Quota Gauges is a checkable switch. Locating a widget that is
         // already on means turning it off and on again; turning it on expands and highlights it.
         func show(_ application: EngineDockMenuApplication) async throws {
             if application.settingsHost.application.editor.snapshot?.preferences.showDock == true {
@@ -868,7 +868,7 @@ private actor LifecycleEngine: EngineClient {
             XCTAssertEqual(rows.first { $0.key == .showDock }?.value, .toggle(shown))
             XCTAssertEqual(app.composition.dock.edgePresentation?.paintedFrame != nil, shown)
             let menu = try XCTUnwrap(app.liveStatusMenu)
-            XCTAssertEqual(menu.items.first { $0.title == "Show Quota Widget" }?.isEnabled, true)
+            XCTAssertEqual(menu.items.first { $0.title == "Show Quota Gauges" }?.isEnabled, true)
         }
 
         let strip = try await make(profile(), topology: topology) { $0.autoHide = true; $0.motion = .on }
@@ -965,7 +965,7 @@ private actor LifecycleEngine: EngineClient {
         let editor = app.settingsHost.application.editor
         func exercise(block: () -> Void, unblock: () -> Void) async throws {
             block()
-            try select("Show Quota Widget", in: XCTUnwrap(app.liveStatusMenu))
+            try select("Show Quota Gauges", in: XCTUnwrap(app.liveStatusMenu))
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == true && !editor.isSaving }
             let saved = await editor.store.snapshot()
             XCTAssertTrue(saved.preferences.showDock)
@@ -1040,8 +1040,8 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Widget", "Open cockpit", "Settings", "Close"),
-            (.chinese, "显示额度挂件", "打开驾驶舱", "设置", "关闭"),
+            (SettingsLanguage.english, "Show Quota Gauges", "Open cockpit", "Settings", "Close"),
+            (.chinese, "显示额度仪表", "打开驾驶舱", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))
             try await wait({ dock.edgePresentation?.state == .sliver }, seconds: 4)
