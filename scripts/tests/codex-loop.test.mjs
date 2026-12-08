@@ -6,8 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as L from "../pr-review/codex-loop.mjs";
-import { act, fileFollowup, loopOne, memoryLock } from "../pr-review/codex-loop-run.mjs";
-import { codexReview } from "../merge-gates/codex.mjs";
+import { act, fileFollowup, loopOne, memoryLock, reviewerAppClient } from "../pr-review/codex-loop-run.mjs";
+import { clearedBody, codexReview } from "../merge-gates/codex.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const replay = JSON.parse(readFileSync(root + "scripts/testdata/codex-loop/replay-1205.json", "utf8"));
@@ -154,7 +154,11 @@ test("canary 2: a P1 is fixed, re-reviewed in slot 2 at the fix head, resolved b
   w.comments.push(summary(F, false));
   const clear = w.step();
   assert.deepEqual(clear.actions.filter((x) => x.kind === "resolve").map((x) => [x.finding, x.followup]), [["codex-7-" + p1, false]]);
+  // V3-4: a resolver named by login alone is no longer qualified (the gate's rule binds the numeric id); the App's
+  // CODEX-CLEARED reply in the thread is the record that clears it.
   w.resolve(p1, { login: "modelplan-reviewer" });
+  assert.equal(w.step().approve, null, "login-only resolver: still a blocker");
+  w.reply(p1, clearedBody(p1, "slot 2 answer at F cleared it"), APP);
   const done = w.step();
   canary(t, "P1 fix loop", "P1 open at A; fix pushed as F", "approve=F slot=2", "approve=" + (done.approve?.sha === F ? "F" : String(done.approve?.sha)) + " slot=" + done.approve?.slot);
   // Fault: the approval decision for F is replayed after another push (head B): nothing is approved.
@@ -172,10 +176,11 @@ test("canary 3: a disputed finding stays blocking until the qualified reviewer r
   // the loop must not.
   w.resolve(p1, { login: "guanbear" });
   w.comments.push(summary(A, false));
-  const gate = codexReview({ comments: w.comments, reviewComments: w.reviewComments, threads: w.threads.map((x) => ({ resolved: x.resolved, firstCommentId: x.comments[0].databaseId })), head: A }).state;
+  const gateAt = (rule) => codexReview({ comments: w.comments, reviewComments: w.reviewComments, threads: w.threads.map((x) => ({ resolved: x.resolved, resolvedBy: x.resolvedBy, firstCommentId: x.comments[0].databaseId })), head: A, rule }).state;
   const d = w.step();
   canary(t, "disputed finding", "author self-resolves its disputed P1 thread", "loop=rereview approve=none", "loop=" + d.state + " approve=" + (d.approve ? d.approve.sha.slice(0, 8) : "none"));
-  assert.equal(gate, "pass", "documents the gate hook: codex.mjs counts any resolver (WP3-lane change)");
+  assert.equal(gateAt("any"), "pass", "unarmed gate: the legacy rule counts any resolver");
+  assert.equal(gateAt("qualified"), "block", "armed gate (H1, one switch with this loop): the author's resolution does not count");
   // A dispute alone (no new commit) re-reviews the same head in slot 2.
   assert.deepEqual(d.actions.at(-1), { kind: "rereview", slot: 2, sha: A, base: A, fixes: ["codex-7-" + p1] });
   // Codex at slot 2 still reports it unresolved: no third request; non-risk, so the reviewer App files a follow-up and resolves.
@@ -541,6 +546,131 @@ test("r2-3 canary: fileFollowup rechecks the head right before creating the issu
 
 // A fake GitHub API over a world. Posts land in the world (comments, thread replies), so a later read sees them.
 // headAfterRead: the head the PR reports from now on (it moved after the snapshot). onPost(path): a hook run after each write.
+// ---- V3-4 acceptance (merge-pipeline-v3.md, review path: WP4 loop + H1 gate rule, one switch) ----
+// The reviewer App's API as the loop's App client sees it. as: the account GitHub reports as the author (a forged token
+// would be another account); replyFails: the post is lost; mutationFails: resolveReviewThread is refused. A resolved thread
+// reads resolvedBy null, the case where GitHub's User-typed field cannot report the bot.
+function appApi(w, { as = APP, replyFails = false, mutationFails = false } = {}) {
+  const api = { replies: 0, mutations: 0, reviews: [] };
+  api.post = async (p, body) => {
+    if (p.includes("/replies")) {
+      if (replyFails) throw new Error("HTTP 502");
+      const r = { id: ids++, user: as, body: body.body, in_reply_to_id: Number(p.split("/").at(-2)), created_at: at() };
+      api.replies++; w.reviewComments.push(r); return r;
+    }
+    if (p.endsWith("/reviews")) { const r = { id: ids++, user: as, state: body.event === "APPROVE" ? "APPROVED" : "COMMENTED", commit_id: body.commit_id, body: body.body }; api.reviews.push(r); return r; }
+    throw new Error("unexpected App POST " + p);
+  };
+  api.graphql = async (q, v) => {
+    if (mutationFails) throw new Error("Resource not accessible by integration");
+    api.mutations++; const t = w.threads.find((x) => x.id === v.t); t.resolved = true; t.resolvedBy = null; return {};
+  };
+  return api;
+}
+const armedGate = (w) => codexReview({ comments: w.comments, reviewComments: w.reviewComments, threads: w.threads.map((x) => ({ resolved: x.resolved, resolvedBy: x.resolvedBy, firstCommentId: x.comments[0].databaseId })), head: w.pr.head.sha, rule: "qualified" }).state;
+// A P1 fixed at F, slot 2 answered clear by Codex at F: the loop's next pass resolves it through the App.
+function clearedByCodexAtF() {
+  const w = world();
+  const [p1] = w.ids;
+  const a = w.step().actions.find((x) => x.kind === "assign");
+  w.comments.push(say(L.assignBody(7, A, a.key, L.collectFindings(w).findings)), say(L.ackBody(a.key, "(author)")));
+  w.pr = pr(F); w.reply(p1, "CODEX-FIX: " + F);
+  w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
+  w.comments.push(summary(F, false));
+  return { w, p1 };
+}
+
+test("V3-4 acceptance: the App clears a fixed P1 through the gate's own record; the armed gate then admits only that head", async (t) => {
+  const { w, p1 } = clearedByCodexAtF();
+  assert.equal(armedGate(w), "block", "before the App acts");
+  const app = appApi(w);
+  const d = w.step();
+  const steps = await act({ gh: fakeApi(w), repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "on", deps: { reviewerApp: reviewerAppClient({ gh: app }) } });
+  assert.ok(steps.some((s) => s.startsWith("resolved codex-7-" + p1)), steps.join("; "));
+  assert.equal(app.replies, 1); assert.equal(app.mutations, 1);
+  const r = w.reviewComments.at(-1);
+  assert.equal(r.body.split("\n")[0], "CODEX-CLEARED: " + p1);
+  // GitHub reads the App's resolution as resolvedBy null: the reply is what the gate reads.
+  assert.equal(w.threads[0].resolvedBy, null);
+  const gate = armedGate(w);
+  const next = w.step();
+  // Duplicate wake: the next pass finds the record and writes nothing more for it.
+  assert.ok(!next.actions.some((x) => x.kind === "resolve"));
+  canary(t, "V3-4 clearing path", "App clears the slot-2-cleared P1 (resolvedBy reads null)", "gate=pass approve=F", "gate=" + gate + " approve=" + (next.approve?.sha === F ? "F" : String(next.approve?.sha)));
+  // A later push: the clearance stays (the finding is fixed), but approval and the Codex pass are for F only.
+  w.pr = pr(B);
+  assert.equal(w.step().approve, null);
+  assert.equal(armedGate(w), "pending", "Codex has not reviewed B");
+});
+
+test("V3-4 acceptance: author-resolved P1, forged bot evidence, a lost App post and a refused resolve never clear the wrong thing", async (t) => {
+  // Author-resolved P1: the loop stays blocked and the armed gate blocks.
+  {
+    const w = world();
+    w.resolve(w.ids[0], { login: "guanbear", databaseId: ME.id });
+    assert.equal(w.step().state, "blocked");
+    assert.equal(armedGate(w), "block");
+    w.reply(w.ids[0], clearedBody(w.ids[0], "self-cleared"));
+    assert.equal(w.step().state, "blocked", "the author's copy of the record");
+    assert.equal(armedGate(w), "block");
+  }
+  // Forged bot evidence: a look-alike App (other id), a Codex impostor resolver, and an App client whose token is not the App's.
+  const forged = [];
+  {
+    const w = world();
+    w.reply(w.ids[0], clearedBody(w.ids[0], "x"), { ...APP, id: 1 });
+    forged.push(armedGate(w));
+    w.resolve(w.ids[0], { login: "chatgpt-codex-connector", databaseId: 1 });
+    forged.push(armedGate(w));
+    const { w: v } = clearedByCodexAtF();
+    const app = appApi(v, { as: ME });
+    await assert.rejects(act({ gh: fakeApi(v), repo: "modelplan/modelplan", n: 7, snap: v.snap(), decision: v.step(), mode: "on", deps: { reviewerApp: reviewerAppClient({ gh: app }) } }), /not posted as modelplan-reviewer/);
+    assert.equal(app.mutations, 0, "no resolution after an unproven reply");
+    forged.push(armedGate(v));
+  }
+  canary(t, "forged bot evidence", "look-alike App reply; Codex impostor resolver; App client on a non-App token", "block,block,block", forged.join(","));
+  // Lost post: nothing is cleared and the next pass plans the same resolution again.
+  {
+    const { w } = clearedByCodexAtF();
+    await assert.rejects(act({ gh: fakeApi(w), repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: w.step(), mode: "on", deps: { reviewerApp: reviewerAppClient({ gh: appApi(w, { replyFails: true }) }) } }), /502/);
+    assert.equal(armedGate(w), "block");
+    assert.ok(w.step().actions.some((x) => x.kind === "resolve"), "retried on the next pass");
+  }
+  // Resolve mutation refused: the clearance record stands, the thread stays visibly open.
+  {
+    const { w } = clearedByCodexAtF();
+    const logs = [];
+    await act({ gh: fakeApi(w), repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: w.step(), mode: "on", deps: { reviewerApp: reviewerAppClient({ gh: appApi(w, { mutationFails: true }), log: (s) => logs.push(s) }) } });
+    assert.equal(w.threads[0].resolved, false);
+    assert.equal(armedGate(w), "pass");
+    assert.ok(logs.some((s) => /not resolved \(the clearance reply stands\)/.test(s)));
+  }
+});
+
+test("V3-4 acceptance: an unrelated account's or a stale approval never stands in for the App's; tracked P2 proceeds; the switch stays unarmed", async () => {
+  const w = world({ findings: [["P2", "scripts/tool.mjs"]] });
+  w.reply(w.ids[0], "Tracked as follow-up #901.");
+  w.comments.push(summary(A, false));
+  assert.equal(w.step().approve?.sha, A, "tracked P2: the PR proceeds");
+  for (const user of [ME, { ...APP, id: 1 }, { ...APP, type: "User" }, CODEX]) {
+    w.appReviews = [{ user, state: "APPROVED", commit_id: A }];
+    assert.equal(w.step().approve?.sha, A, "not the App: " + user.login + "/" + user.id);
+  }
+  w.appReviews = [{ user: APP, state: "APPROVED", commit_id: B }];
+  assert.equal(w.step().approve?.sha, A, "a stale App approval does not carry to the head");
+  // The App client submits the approval bound to the head and checks the API's answer.
+  const app = appApi(w);
+  const job = L.approvalJob(7, w.step().approve, "https://github.com/modelplan/modelplan/pull/7");
+  const r = await reviewerAppClient({ gh: app }).approve(job);
+  assert.equal(r.commit_id, A);
+  await assert.rejects(reviewerAppClient({ gh: appApi(w, { as: ME }) }).approve(job), /not the App's/);
+  // Unarmed by default: the workflow runs shadow only and the CLI refuses "on"; the gate keeps the legacy rule unless "on".
+  const wf = readFileSync(root + ".github/workflows/codex-loop.yml", "utf8");
+  assert.ok(!/CODEX_LOOP_MODE == 'on'/.test(wf) && /vars\.CODEX_LOOP_MODE == 'shadow'/.test(wf));
+  assert.ok(!/REVIEWER_APP_PRIVATE_KEY|create-github-app-token/.test(wf), "no App key in the loop workflow yet");
+  assert.match(readFileSync(root + "scripts/pr-review/codex-loop-run.mjs", "utf8"), /if \(mode === "on"\) \{ say\("CODEX_LOOP_MODE=on is not armed/);
+});
+
 function fakeApi(w, { headAfterRead = null, graphqlFails = false, onPost = null, issueVisibleAfter = 0 } = {}) {
   const api = { writes: [], posted: [], issues: [], replies: [], listCalls: 0 };
   api.get = async (p) => {

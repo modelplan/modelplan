@@ -10,10 +10,12 @@
 // applied to another). One worker per PR at a time (deps.lock; in Actions, the worker job's per-PR concurrency group).
 import { feed, isTrusted } from "../merge-gates/rules.mjs";
 import { prRoute } from "./sol.mjs";
-import { requestBody } from "../merge-gates/codex.mjs";
+import { CLEARED_RE, clearedBody, requestBody } from "../merge-gates/codex.mjs";
+import { isReviewerApp } from "../merge-gates/rules.mjs";
+import { appJobProblem, appReviewRequest } from "./app.mjs";
 import { ackBody, approvalJob, assignBody, collectFindings, fixListBody, fixListComment, followupIssue, followupMark, followupReply, loopMode, nextStep, readSlots, resultBody } from "./codex-loop.mjs";
 
-const THREADS_Q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{id isResolved resolvedBy{login} comments(first:1){nodes{databaseId author{login}}}}}}}}";
+const THREADS_Q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{id isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId author{login}}}}}}}}";
 
 // Reads one PR. threads is null when the GraphQL read fails or is cut (more than 100 threads): the decision is then pending.
 export async function readSnapshot({ gh, repo, n, log = () => {} }) {
@@ -39,7 +41,8 @@ export async function readSnapshot({ gh, repo, n, log = () => {} }) {
 }
 
 // deps: { dispatcher: { reserve({ key, sha, scope, lane, base, fixes, escape }) -> { granted, slot, reason }, release?(grant) }
-// | null (D567), reviewerApp: { resolve(threadId, body), approve(job) } | null (#1478), trustedLogin, lock(n, fn) }.
+// | null (D567), reviewerApp: { resolve({ n, threadId, commentId, body }), approve(job) } | null (#1478; reviewerAppClient below),
+// trustedLogin, lock(n, fn) }.
 // Every write is preceded by a fresh read of the PR head; the first time it moved, the pass stops (nothing decided for one
 // commit is written for another). Returns the list of steps taken (shadow: planned) as strings.
 export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = () => {} }) {
@@ -98,7 +101,7 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
         note = "Filed as follow-up #" + num + " (" + a.why + ").";
       }
       if (!(await fresh("resolving " + f.id))) return done;
-      await deps.reviewerApp.resolve(f.threadId, note);
+      await deps.reviewerApp.resolve({ n, threadId: f.threadId, commentId: f.commentId, body: clearedBody(f.commentId, note) });
       say("resolved " + f.id + ": " + note);
     } else if (a.kind === "park") {
       if (!(await fresh("parking"))) return done;
@@ -114,6 +117,34 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
   }
   return done;
 }
+
+// The reviewer App's side of the loop (V3-4), given a client on the App's installation token (pull_requests: write). It is the
+// only writer of the gate's clearing record: resolve() posts the CODEX-CLEARED reply in the finding's own thread and checks
+// the API's answer (authored by the App's pinned bot user, in that thread, naming that finding), then resolves the thread.
+// The reply is the record the gate reads (codex.mjs appCleared); resolving is for people reading the PR, so a failed resolve
+// mutation is logged and the record still stands. A reply that is not provably the App's throws (nothing is cleared).
+export function reviewerAppClient({ gh, log = () => {} }) {
+  return {
+    async resolve({ n, threadId, commentId, body }) {
+      if (!Number.isInteger(n) || !Number.isInteger(commentId) || CLEARED_RE.exec(String(body ?? "").split("\n")[0])?.[1] !== String(commentId)) throw new Error("reviewer App: bad clearance");
+      const r = await gh.post("/pulls/" + n + "/comments/" + commentId + "/replies", { body });
+      if (!isReviewerApp(r?.user) || r?.in_reply_to_id !== commentId) throw new Error("reviewer App: the clearance was not posted as " + REVIEWER_LOGIN + " in thread " + commentId);
+      if (threadId) {
+        try { await gh.graphql("mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}", { t: threadId }); }
+        catch (e) { log("#" + n + ": thread " + threadId + " not resolved (the clearance reply stands): " + String(e?.message || e).slice(0, 120)); }
+      }
+      return r;
+    },
+    async approve(job) {
+      const problem = appJobProblem(job);
+      if (problem) throw new Error("reviewer App: " + problem);
+      const r = await gh.post("/pulls/" + job.pr + "/reviews", appReviewRequest(job));
+      if (!isReviewerApp(r?.user) || r?.commit_id !== job.head) throw new Error("reviewer App: the review is not the App's at " + job.head);
+      return r;
+    },
+  };
+}
+const REVIEWER_LOGIN = "modelplan-reviewer[bot]";
 
 // One issue per finding. Before filing, an issue carrying the finding's marker is reused; after filing, the list is read again
 // and if an older issue with the marker exists (a racing worker), ours is closed as a duplicate and the older one is used.

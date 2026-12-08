@@ -12,8 +12,9 @@
 //     the reviewed SHA and the finding set), to the PR's author lane through the coordinator's delivery path, which posts
 //     CODEX-FIX-ACK once delivered and retries until then. Duplicate events find the same key and add nothing.
 //     The fixer links each thread ("CODEX-FIX: <sha>") or disputes it with evidence ("CODEX-DISPUTE: <evidence>").
-//     A blocker is cleared only when its thread is resolved by a qualified reviewer (the Codex app or the
-//     modelplan-reviewer App, #1478); a thread the author account resolved itself stays a blocker.
+//     A blocker is cleared only by a qualified reviewer: its thread resolved by the Codex app or the modelplan-reviewer App
+//     (login and numeric id), or the App's CODEX-CLEARED reply in the thread (codex.mjs appCleared, the gate's own rule, armed
+//     with this loop); a thread the author account resolved itself stays a blocker.
 //  4. Re-review. All blockers linked and CI green at the head: request review slot 2 (D567), delta-only against slot 1's
 //     findings, at this exact head. After slot 2 there is no third request: residual non-risk blockers become follow-ups
 //     resolved by the reviewer App (scope cut); an evidenced D520 risk parks the PR for the owner. D569 allows one
@@ -21,15 +22,14 @@
 //  5. Land. No blocker, every advisory finding tracked, and the gate's own Codex reading (codex.mjs codexReview) is a pass
 //     at the CURRENT head: the reviewer App approves that exact commit (#1478); #1482 arms auto-merge; GitHub requires the
 //     combined-SHA checks. A pass at any other commit approves nothing.
-import { codexReview, codexState, findingSeverity, isCodexBot } from "../merge-gates/codex.mjs";
-import { isTrusted, sensitiveReview } from "../merge-gates/rules.mjs";
+import { REVIEWER_APP_BOT, appCleared, codexReview, codexState, findingSeverity, isCodexBot, isQualifiedResolver } from "../merge-gates/codex.mjs";
+import { isReviewerApp, isTrusted, sensitiveReview } from "../merge-gates/rules.mjs";
 
 export const LOOP_LANE = "(codex)";
-export const REVIEWER_APP_BOT = Object.freeze({ login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" });
-// GraphQL names bots without the "[bot]" suffix; REST with it. Both are compared without it.
-const bare = (login) => String(login ?? "").replace(/\[bot\]$/, "").toLowerCase();
-export const QUALIFIED_RESOLVERS = Object.freeze(["chatgpt-codex-connector", "modelplan-reviewer"]);
-export const isQualifiedResolver = (u) => !!u && QUALIFIED_RESOLVERS.includes(bare(u.login));
+// V3-4: one resolver rule for the loop and the gate (codex.mjs, H1): a thread is cleared by a resolver bound to the Codex app's
+// or the reviewer App's login AND numeric id, or by the reviewer App's CODEX-CLEARED reply in that thread (appCleared, the
+// record this loop's App client writes). The loop never decides with a weaker rule than the gate reads.
+export { REVIEWER_APP_BOT, isQualifiedResolver };
 export const ACK_WAIT_MS = 15 * 60 * 1000;
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -83,7 +83,7 @@ export function collectFindings({ pr, reviews = [], reviewComments = [], threads
     findings.push({
       id: "codex-" + (pr?.number ?? 0) + "-" + c.id, commentId: c.id, threadId: String(t.id ?? ""), reviewedSha, sev,
       blocking: sev === "P0" || sev === "P1", path: String(c.path ?? ""), line: c.line ?? c.original_line ?? null,
-      claim: claimOf(c.body), resolved, qualifiedResolved: resolved && isQualifiedResolver(t.resolvedBy), fix, dispute, followup,
+      claim: claimOf(c.body), resolved, qualifiedResolved: appCleared(c.id, reviewComments) || (resolved && isQualifiedResolver(t.resolvedBy)), fix, dispute, followup,
     });
   }
   return { readable: true, why: findings.length + " Codex finding(s)", findings };
@@ -279,9 +279,10 @@ export function nextStep(snap) {
   if (!a) return out("pending", "slot " + slot.n + " at the head has no answer after its reservation", actions);
   keep(a);
   if (a.lane !== LOOP_LANE) return out("pending", "slot " + slot.n + " is decided by " + a.lane + " (same-slot fallback); that lane's own approval path applies", actions);
-  const gate = codexReview({ comments, reviewComments, threads: threads.map((t) => ({ resolved: t.resolved === true, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head });
+  // The armed gate's rule (the loop acts only when CODEX_LOOP_MODE is "on", which arms it): resolvers are passed through.
+  const gate = codexReview({ comments, reviewComments, threads: threads.map((t) => ({ resolved: t.resolved === true, resolvedBy: t.resolvedBy ?? null, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head, rule: "qualified" });
   if (gate.state !== "pass") return out("pending", "no Codex pass at the head: " + gate.why, actions);
-  const already = appReviews.some((r) => r.state === "APPROVED" && String(r.commit_id) === head && bare(r.user?.login) === "modelplan-reviewer" && r.user?.id === REVIEWER_APP_BOT.id);
+  const already = appReviews.some((r) => r.state === "APPROVED" && String(r.commit_id) === head && isReviewerApp(r.user));
   if (already) return out("ready", "the reviewer App already approved " + head.slice(0, 8), actions);
   return out("ready", "Codex pass at the head in slot " + slot.n + "; " + fs.filter((f) => !f.blocking).length + " advisory finding(s) tracked", actions, { sha: head, lane: LOOP_LANE, slot: slot.n });
 }
