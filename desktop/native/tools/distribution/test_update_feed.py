@@ -207,6 +207,16 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('--channel "$CHANNEL"', self.feed)
         self.assertIn('"$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json', self.feed)
 
+    def test_ghglm_1393_2_no_bare_array_expansion_for_bash_3_2(self):
+        """macos-latest runs /bin/bash 3.2, where an empty array under set -u is unbound: no bare "${name[@]}"."""
+        import re
+        self.assertEqual(re.findall(r'"\$\{\w+\[@\]\}"', self.text), [])
+
+    def test_ghglm_1393_7_the_draft_tag_names_the_build(self):
+        """A second dispatch of the same version from a later commit must not collide after the key was used."""
+        self.assertIn('gh release create "macos-v$VERSION-b$BUILD"', self.feed)
+        self.assertNotIn('gh release create "macos-v$VERSION" ', self.feed)
+
     def test_draft_only_one_release_per_feed_and_no_upload(self):
         """CR-1796701374: the feed job writes a one-release appcast and a draft; CI uploads nothing."""
         self.assertIn('--draft', self.feed)

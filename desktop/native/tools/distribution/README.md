@@ -10,8 +10,8 @@ in `Contents/Frameworks` without XPC services, and no profiling or silent
 install keys. The independently approved credential helper remains byte-for-byte
 universal and is the only permitted non-arm64 bundle executable. The app and
 bundled CLI are arm64-only. The architecture check rejects an unknown or
-modified helper, any other non-arm64 Mach-O, `Sparkle.framework` anywhere in
-the bundle, and an `SUFeedURL` in the app Info.plist.
+modified helper, any other non-arm64 Mach-O and, outside the updater edition,
+`Sparkle.framework` anywhere in the bundle and an `SUFeedURL` in the app Info.plist.
 
 `macos-distribution.yml` performs the neutral build and uploads a CI artifact;
 it neither prepares Sparkle nor publishes a release. Its public PR jobs use no
@@ -42,8 +42,9 @@ trees and unreadable helpers fail closed; nothing is tagged or published.
 `.github/workflows/macos-release.yml` produces the signed, notarized official app. It
 starts only from a manual dispatch on the protected `main` branch; tags are refused,
 because a tag would select the very workflow code that is meant to check it. Its
-`build` job has no secrets and builds the same ad-hoc package as the CI path. Only
-its `sign` job is bound to the `macos-release` environment (owner as required
+`build` job has no secrets and builds the ad-hoc package (with `updater` on, the
+Sparkle edition, D531). Only its `sign` job is bound to the `macos-release` environment
+(and only the `feed` job to `macos-update`) (owner as required
 reviewer), and `scripts/workflow-policy.mjs` reads the parsed YAML to refuse any other
 workflow or job that names that environment in any form, and any read of the
 protected keys outside the `sign` job's step-level `env` bindings. A failed keychain
@@ -79,7 +80,8 @@ change). The workflow's job gates and `developer_id.authorize` refuse every othe
 
 Secret values are read from step environments only, never passed to child processes'
 environments, and redacted from tool output; `security` output is never shown. The
-workflow itself publishes nothing from these jobs: it uploads a 14-day CI artifact.
+workflow itself publishes nothing from these jobs: it uploads a 14-day CI artifact (the
+`feed` job also leaves a draft release; uploading to the update host stays manual).
 
 ### Updater path (D531, build 11 onward)
 
@@ -135,8 +137,9 @@ test build 10 to build 11 may ask once.
 ## Historical routines
 
 `release.py` retains older signing, notarization and appcast helper routines for
-historical compatibility. Neither the v1 CI workflow nor the Developer ID release
-calls them. Their presence is
+historical compatibility. The Developer ID release calls only `fetch-cli`,
+`check-archive`, `fetch-sparkle` and `sign_archive` (feed job); the rest, including the
+ad-hoc beta appcast stages, has no caller (removal is a follow-up). Their presence is
 not an update service or authorization to sign, notarize or publish. Real
 release decisions, trusted-candidate verification, user consent and owner
 approval remain separate gates.

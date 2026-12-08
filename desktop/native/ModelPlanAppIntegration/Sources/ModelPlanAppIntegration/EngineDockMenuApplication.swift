@@ -820,10 +820,6 @@ struct StatusNoticePresentation {
         settings.update(context: context)
         shortcutRegistrar?.onPress = { [weak self] action in self?.performShortcut(action) }
         settings.editor.onHostRequest = { [weak self] request in self?.dispatchHostRequest(request) }
-        if let updateService, let preferences = settings.editor.snapshot?.preferences {
-            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
-            updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
-        }
         if firstRunFlow == nil {
             firstRunFlow = try? CommunityConnectionFlow(application: settings,
                 canPresent: { [weak self] in self?.terminating == false && (self?.lifecyclePaused == false || self?.setupActive == true) },
@@ -854,6 +850,17 @@ struct StatusNoticePresentation {
         // Saved chords exist only after the store has loaded.
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)
+        }
+        // macrev2-1393-2 / ghglm-1393-1: the updater starts after the store has loaded, so a cold launch (no snapshot
+        // before the reload) still starts it, once, with the saved choices. If the store could not be read, it starts
+        // without scheduled checks on the packaged channel, so "Check for updates" still works.
+        if let updateService {
+            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
+            if let preferences = settings.editor.snapshot?.preferences {
+                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+            } else {
+                updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
+            }
         }
         if dockHelp == nil, !dockHelpSetupInProgress {
             dockHelpSetupInProgress = true

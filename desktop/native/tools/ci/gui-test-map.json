@@ -243,6 +243,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
@@ -445,6 +446,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "D238LaterInstalledToolTests",
           "D65ZeroQuotaTests",
           "DockCarryKeepsWidgetTests",

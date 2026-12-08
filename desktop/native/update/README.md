@@ -9,7 +9,7 @@ is the D5 build: no Sparkle, no feed URL, no key; `check_app_architectures.py` r
 
 - `Contents/Frameworks/Sparkle.framework`, arm64 only, without the sandbox XPC services.
 - `SUFeedURL` (`https://updates.modelplan.ai/macos/appcast.xml`, fixed in `macos-release.yml`) and `SUPublicEDKey`
-  (`sparkle-public-key.txt` in this folder, committed once the owner has generated the key).
+  (`sparkle-public-key.txt` in this folder, the owner's committed public key).
 - `SUEnableAutomaticChecks` true: the General > "Check for updates automatically" toggle is the choice, so
   Sparkle's own first-launch question (which an accessory app would show behind other windows) never appears.
 - Never `SUAutomaticallyUpdate` or `SUEnableSystemProfiling`: an update is offered, not installed behind the
