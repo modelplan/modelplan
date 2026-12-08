@@ -166,7 +166,9 @@ import XCTest
       session.detached = true
       session.remember(CGPoint(x: 2600, y: 300), arrangement: page.arrangement)
       XCTAssertEqual(try XCTUnwrap(page.environment()).0, b.visibleFrame, "detached it stays where it was left, on B")
-      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: expected.frame.width))
+      // One cockpit size on every display (G3-132): the basis is the smallest display's, so home on B is A's size.
+      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon, shutterClosed: false,
+                                                      screenWidth: expected.frame.width, basis: page.sizeBasis()))
       XCTAssertEqual(page.attachedHome(), home.frame, "home on the target display")
       XCTAssertEqual(page.rackIcon(), icon)
       XCTAssertTrue(page.inCatchZone(home.frame))
