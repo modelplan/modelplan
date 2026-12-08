@@ -475,3 +475,26 @@ test("train report (macrevb-1595-5): inactive until POST_MERGE_TRAIN is on (D615
   assert.match(text, /workflow_run\.name != 'main train' && github\.event\.workflow_run\.event == 'push'/, "other workflows are reported exactly as before");
   assert.match(text, /REPORT_TRAIN: \$\{\{ vars\.POST_MERGE_TRAIN \}\}/);
 });
+
+test("train report (macrevb-1595-5): with POST_MERGE_TRAIN unset the real reporter never reads the train and makes zero writes", () => {
+  // The reporter's entry point under a fetch stub: every request is recorded; a red train run is on offer but must not be asked for.
+  const stub = `
+    const seen = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      seen.push(method + " " + String(url));
+      const u = String(url);
+      const body = /\\/workflows\\/train\\.yml\\/runs/.test(u) ? { workflow_runs: [{ id: 1, event: "push", head_branch: "main", status: "completed", conclusion: "failure", path: ".github/workflows/train.yml", head_sha: "a".repeat(40) }] }
+        : /\\/runs\\?/.test(u) ? { workflow_runs: [] } : /\\/issues\\?/.test(u) ? [] : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    process.on("exit", () => console.error("SEEN " + JSON.stringify(seen)));`;
+  const r = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(stub), join(root, "scripts/merge-gates/post-merge.mjs")], {
+    encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: "modelplan/modelplan" } });
+  assert.equal(r.status, 0, r.stderr);
+  const seen = JSON.parse(/SEEN (.*)/.exec(r.stderr)[1]);
+  assert.ok(seen.length > 0, "the stub saw the hosted reads");
+  assert.deepEqual(seen.filter((x) => !x.startsWith("GET ")), [], "zero writes");
+  assert.deepEqual(seen.filter((x) => /train\.yml/.test(x)), [], "the train is not read");
+  assert.match(r.stdout, /reporting off/);
+});
