@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       gui:
-        description: Run the GUI-native job on the single GUI test machine (the coordinator's dispatch queue owns its order)
+        description: Run the GUI-native job on the maintainer GUI runner (a maintainer-controlled queue owns its order)
         type: boolean
         default: false
       gui_full:
@@ -367,7 +367,7 @@ jobs:
         timeout-minutes: 20
         run: |
           swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests)'
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests)'
 
   app-smoke:
     permissions:
@@ -441,7 +441,7 @@ jobs:
         run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --pin codex/cli-pin.json
       - name: Assert packaged production wiring (known baseline failures remain red)
         run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke-report" --expect-unverified
-      # Interim until the v1 candidate workflow (#522) lands: the on-device lanes need the native app this job
+      # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
       # packages, not the legacy Tauri DMG above. Unverified consent identity, cockpit off, ad-hoc signed.
       - name: Zip the packaged native app for on-device checks
         if: always()
@@ -745,7 +745,7 @@ jobs:
       matrix:
         os:
         - macos-latest
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native
       os: ${{ matrix.os }}
@@ -766,7 +766,7 @@ jobs:
       matrix:
         os:
         - macos-15
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native-hosted-gui
       os: ${{ matrix.os }}
@@ -779,7 +779,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native-owner-gui
       os: macos-latest
@@ -793,14 +793,14 @@ jobs:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
     if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native-headless
       os: macos-latest
 
   runner-probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}
       os: macos-latest

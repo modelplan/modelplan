@@ -114,7 +114,7 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	expose := len(sourceEnabled) > 0 && sourceEnabled[0]
 	members := len(sourceEnabled) > 1 && sourceEnabled[1]
 	today := len(sourceEnabled) > 3 && sourceEnabled[3]
-	api := len(sourceEnabled) > 5 && sourceEnabled[5]
+	api := len(sourceEnabled) > 6 && sourceEnabled[6] // after the fallback flag (D544 follows resetEventFallbackV1)
 	result := project(value, expose, members, today, api)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
@@ -122,11 +122,32 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	}
 	if enabled {
 		if events != nil {
-			projected := ProjectResetEventLinks(*events, len(sourceEnabled) > 2 && sourceEnabled[2])
+			// A negotiated client always gets an array: an empty list is [], never null
+			// (the schema and the Swift decoder reject null; macrev2-1484-2).
+			base := *events
+			if base == nil {
+				base = []rows.ResetEvent{}
+			}
+			projected := ProjectResetEventLinks(base, len(sourceEnabled) > 2 && sourceEnabled[2])
+			if !(len(sourceEnabled) > 5 && sourceEnabled[5]) {
+				projected = WithoutFallbackEvents(projected)
+			}
 			result.ResetEvents = &projected
 		}
 	}
 	return result
+}
+
+// WithoutFallbackEvents drops AIhot-reported events for a client that did not declare
+// resetEventFallbackV1; they are never sent as publication events.
+func WithoutFallbackEvents(events []rows.ResetEvent) []rows.ResetEvent {
+	out := make([]rows.ResetEvent, 0, len(events))
+	for _, e := range events {
+		if e.Source.Kind != "aihot-fallback" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // ProjectResetEventLinks removes the additive link field for older clients

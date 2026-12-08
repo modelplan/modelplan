@@ -147,6 +147,10 @@ const (
 	recentMinRise = 2.0
 )
 
+// PaceMargin is how many points allowance left must lead or trail the share of time left before
+// a window is called surplus or tight.
+const PaceMargin = 5.0
+
 // RunsOutTight: a run-out at the recent rate within this many minutes, before the reset (or with
 // no reset known), makes a window tight.
 const RunsOutTight = 180
@@ -552,14 +556,18 @@ func evalWindow(w *Window, now time.Time) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
+	// One measure: allowance left against time left in the window (usage runs ahead of or behind
+	// time). Tight needs the window to be underway (a fifth of it gone or half used), or a recent
+	// burst that runs it out within three hours, before the reset, whatever the average. A burst
+	// that runs it out later never makes it surplus. A nearly full window is not tight while
+	// less of it remains to wait: 8% left with 6% of the week to go is on track.
+	rem, timeLeft := 100-used, left/length*100
 	switch {
-	// Early in a window the projection is noisy, so it alone decides only after a fifth of it; a
-	// window already half used that is on pace to run out is tight however early it is. A recent
-	// burst that runs it out within three hours, before the reset, is tight whatever the average.
-	case used >= 90 || (w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && (elapsed >= 0.2 || used >= 50)) ||
-		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight):
+	case (rem < timeLeft-PaceMargin && (elapsed >= 0.2 || used >= 50)) ||
+		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
+		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case 100-used >= 30 && (left <= length*0.25 || (w.ProjectedPercent != nil && *w.ProjectedPercent <= 60 && elapsed >= 0.5)):
+	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"
@@ -747,38 +755,26 @@ func (w Window) sampleOf() (Sample, bool) {
 	return Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt}, true
 }
 
-// headroom: an exhausted or tight window decides (longest window first). Spending more is
-// suggested only when a window will end with allowance left and no window is near its limit.
+// headroom: an exhausted window decides; else the longest window with a known pace decides in
+// both directions (tight: conserve, surplus: spend, on pace: normal). A tight shorter window under
+// a relaxed longer one is a short wait, not a reason to save: it never makes the account conserve.
 func headroom(ws []Window) (string, string) {
 	sorted := append([]Window(nil), ws...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].WindowMinutes > sorted[j].WindowMinutes })
-	for _, p := range [][2]string{{"exhausted", "exhausted"}, {"tight", "conserve"}} {
-		for _, w := range sorted {
-			if w.Pace == p[0] {
-				return p[1], w.Kind
-			}
+	for _, w := range sorted {
+		if w.Pace == "exhausted" {
+			return "exhausted", w.Kind
 		}
 	}
-	spend, known := "", false
 	for _, w := range sorted {
 		switch w.Pace {
+		case "tight":
+			return "conserve", w.Kind
 		case "surplus":
-			known = true
-			if spend == "" {
-				spend = w.Kind
-			}
+			return "spend", w.Kind
 		case "on_track":
-			known = true
-			if w.ProjectedPercent == nil || *w.ProjectedPercent > 80 {
-				return "normal", w.Kind
-			}
+			return "normal", w.Kind
 		}
-	}
-	switch {
-	case spend != "":
-		return "spend", spend
-	case known:
-		return "normal", ""
 	}
 	return "unknown", ""
 }

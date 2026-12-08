@@ -66,9 +66,13 @@ public struct QuotaCell: Sendable {
         remaining = input.readable && !passed ? percentage(input.remaining) : nil
         litSegments = remaining.map { $0 == 0 ? 0 : max(1, min(10, Int(($0 / 10).rounded()))) }
         resetsAt = input.readable && !passed ? input.resetsAt : nil
+        // b10-owner-152: a run-out at or after the window's own reset is not a warning; drop it here so every surface agrees.
+        let nextReset = input.resetsAt
         runsOutAt = input.readable && !passed ? input.runsOutAt.flatMap {
             let m = $0.timeIntervalSince(now) / 60
-            return m.isFinite && m >= 0 && m < Double(Int.max / 2) ? $0 : nil
+            guard m.isFinite && m >= 0 && m < Double(Int.max / 2) else { return nil }
+            if let nextReset, $0 >= nextReset { return nil }
+            return $0
         } : nil
         // Locals, not self: a closure may not capture self before every stored property is set.
         let out = runsOutAt, reset = resetsAt, left = remaining

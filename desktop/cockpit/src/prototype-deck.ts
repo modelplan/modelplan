@@ -15,12 +15,12 @@ import type {WireCockpitData,WireAccount,WireRow} from '../generated/wire.js';
 import {cockpitMembers,hasHiddenMembers} from './members.js';
 import {memberModelList} from './plan-models.js';
 import {INITIAL_RANGE,isCockpitRange,nextCockpitRange,type CockpitRange} from './range.js';
-import {workingLampFaders} from './session-activity.js';
+import {workingLampFadersForDeck} from './session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
 import {cautionItems} from './caution.js';
 import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from './prototype-data-adapter.js';
 import {apiPlanText,apiBasisText,apiBaselineSinceText} from './api-account-text.js';
-import {historyView,resetHistory,usageStats} from './prototype-history.js';
+import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
 import {costView,windowTokens} from './prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
 import {orderForPeriod,starAbility} from './model-order.js';
@@ -133,13 +133,16 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // channels; this adapter never creates models or fills unknown readings.
  function faderInput(){
   const input=record(details.publication);if(!input||!Array.isArray(input.faders)||!Array.isArray(input.accounts))return {accounts:[],faders:[]};
+ // macrevb-1542-1: the fallback lamp is suppressed by an unlisted fader only while that fader is in the rendered deck (pin order, scope, limit).
+ const candidates=input.faders.flatMap(v=>{const f=record(v);return f&&typeof f.id==='string'?[{id:f.id,accounts:Array.isArray(f.accounts)?f.accounts.filter((a):a is string=>typeof a==='string'):[]}]:[];});
+ const pubAccounts:unknown[]=input.accounts,pubFaders:unknown[]=input.faders;
+ const buildDeck=(workingLamps:Map<string,string[]>)=>{
   const accountIds=new Map<string,string>(),scopeBindings=new Map<string,string[]>();
   // b9-owner-80: the widget ring's verdict lights the lamp of the working account's latest model when no bound session does.
-  const workingLamps=data?workingLampFaders(data,renderedNow||Date.now(),input.faders.flatMap(v=>{const f=record(v);return f&&typeof f.id==='string'?[{id:f.id,accounts:Array.isArray(f.accounts)?f.accounts.filter((a):a is string=>typeof a==='string'):[]}]:[];})):new Map<string,string[]>();
   // macrevb-1352-2: a verified recorded session of the last seven days (its own subscriptionRef, a shown member) keeps its
   // model in that subscription's scope after it leaves the live list; it adds scope membership only, never a lamp.
-  const recordedBound=(id:string)=>{const now=renderedNow||Date.now();return (data?.details?.recentSessions??[]).flatMap(x=>{const at=Date.parse(x.lastObservedAt);return id&&x.model===id&&x.subscriptionRef&&accountIds.has(x.subscriptionRef)&&Number.isFinite(at)&&at<=now+60_000&&now-at<=7*86_400_000?[accountIds.get(x.subscriptionRef)!]:[];});};const accounts=input.accounts.slice(0,100).flatMap((v,i)=>{const a=record(v);if(!a||typeof a.id!=='string')return [];const id='a'+i;accountIds.set(a.id,id);return [{id,colour:typeof a.colour==='string'&&/^#[a-f0-9]{6}$/i.test(a.colour)?a.colour:null}];});
-  const faders=input.faders.slice(0,100).flatMap((v,i)=>{const f=record(v),unlisted=f?.unlisted===true,rec=unlisted?'':effort(f?.rec);if(!f||(!rec&&!unlisted)||!Array.isArray(f.e))return [];const rows=f.e.slice(0,5).flatMap(v=>{if(!Array.isArray(v))return [];const label=effort(v[0]),ability=number(v[1]),cost=number(v[2]),aa=number(v[4]);return !label?[]:[aa!==null&&aa>0?[label,ability,cost,number(v[3]),aa]:[label,ability,cost,number(v[3])]];});if(!unlisted&&!rows.some(r=>r[0]===rec))return [];
+  const recordedBound=(id:string)=>{const now=renderedNow||Date.now();return (data?.details?.recentSessions??[]).flatMap(x=>{const at=Date.parse(x.lastObservedAt);return id&&x.model===id&&x.subscriptionRef&&accountIds.has(x.subscriptionRef)&&Number.isFinite(at)&&at<=now+60_000&&now-at<=7*86_400_000?[accountIds.get(x.subscriptionRef)!]:[];});};const accounts=pubAccounts.slice(0,100).flatMap((v,i)=>{const a=record(v);if(!a||typeof a.id!=='string')return [];const id='a'+i;accountIds.set(a.id,id);return [{id,colour:typeof a.colour==='string'&&/^#[a-f0-9]{6}$/i.test(a.colour)?a.colour:null}];});
+  const faders=pubFaders.slice(0,100).flatMap((v,i)=>{const f=record(v),unlisted=f?.unlisted===true,rec=unlisted?'':effort(f?.rec);if(!f||(!rec&&!unlisted)||!Array.isArray(f.e))return [];const rows=f.e.slice(0,5).flatMap(v=>{if(!Array.isArray(v))return [];const label=effort(v[0]),ability=number(v[1]),cost=number(v[2]),aa=number(v[4]);return !label?[]:[aa!==null&&aa>0?[label,ability,cost,number(v[3]),aa]:[label,ability,cost,number(v[3])]];});if(!unlisted&&!rows.some(r=>r[0]===rec))return [];
    const live=Array.isArray(details.liveSessions)?details.liveSessions.slice(0,500).flatMap(v=>{const x=record(v),ref=x&&(typeof x.sessionRef==='string'?x.sessionRef:typeof x.ref==='string'?x.ref:null);return x&&ref?[{ref,value:x}]:[]}):[];
    // One session's verified binding: the publication's subscription, confirmed by the observed live session.
    const binding=(v:unknown)=>{const x=record(v),match=x&&typeof x.ref==='string'?live.find(y=>y.ref===x.ref):null;if(!x||!match)return null;const observed=match.value,bound=typeof x.sub==='string'&&typeof observed.subscriptionRef==='string'&&x.sub===observed.subscriptionRef&&accountIds.has(x.sub);return {x,observed,bound};};
@@ -164,7 +167,11 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   const scopeMember=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)??null,scopeAccount=scopeMember?accountIds.get(scopeMember.key)??null:null;
   const members=new Set(scopedFaders(faders.map(f=>({id:f.id,accounts:f.accounts,sessions:(scopeBindings.get(f.id)??[]).map(sub=>({sub}))})),scopeAccount).map(f=>f.id));
   const shown=faders.filter(f=>members.has(f.id));
-  const rank=new Map(pins.map((id,i)=>[id,i])),period=cardUsage(data?.history,rangeNow());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
+  const rank=new Map(pins.map((id,i)=>[id,i])),period=cardUsage(data?.history,rangeNow());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {lamps:workingLamps,accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
+ };
+ let built:ReturnType<typeof buildDeck>|null=null;
+ const lamps=data?workingLampFadersForDeck(data,renderedNow||Date.now(),candidates,l=>{built=buildDeck(l);return built.faders.map(f=>f.sourceId);}):new Map<string,string[]>();
+ return built&&(built as ReturnType<typeof buildDeck>).lamps===lamps?built:buildDeck(lamps);
  }
  // CKP-MFD-50: a model's own 7-day use for the effort page title: its tokens and its share of everything recorded in those
  // seven days (local history only). Absent when the history does not rank the model. ≈$ joins with estimated cost (WP-06).
@@ -177,7 +184,9 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // this model in the range (the 7-day ledger), so a model in use without token history reads "no usage record".
  function cardInput(id:string,fixtureUse:unknown):{use:CardUse|null;recorded:boolean}{
   // b8-owner-77/78: the share is of the window's whole tokens, the Models page's own denominator (windowTokens), not of the model rows' sum.
-  const range=rangeNow(),u=cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id)??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
+  // macrevc-1585-1: inside a subscription scope the card reads that subscription's own use and whole, as the Models page does (scopedCardUsage), never the device-wide use.
+  const range=rangeNow(),scoped=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)?.account.subscriptionRef??null;
+  const u=(scope!=='all'?(scoped?scopedCardUsage(data,scoped,range,renderedNow||Date.now()).get(id):undefined):cardUsageIn(data?.history,range,windowTokens(costView(data,renderedNow||Date.now()),range,null)).get(id))??null,fx=record(fixtureUse),tokens=number(fx?.tokens),share=number(fx?.share),cost=number(fx?.cost);
   const use=u??(tokens!==null&&share!==null&&share<=1?{tokens,share,...(cost!==null?{cost}:{})}:null);
   const span=rangeNow()==='today'?86_400_000:rangeNow()==='7d'?7*86_400_000:30*86_400_000,now=renderedNow||Date.now();
   const recorded=(data?.details?.recentSessions??[]).some(x=>x.model===id&&now-Date.parse(x.lastObservedAt)<=span);

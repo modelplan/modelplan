@@ -23,7 +23,7 @@ func apiProjection() rows.Projection {
 // balance-only account it already showed, and the shared snapshot is never mutated.
 func TestAPIAccountFieldsRequireNegotiatedCapability(t *testing.T) {
 	original := apiProjection()
-	legacy := ProjectWithEvents(original, nil, false, true, true, true, true, true, false)
+	legacy := ProjectWithEvents(original, nil, false, true, true, true, true, true, false, false)
 	account := legacy.Rows[0].Accounts[0]
 	if account.Kind != "" || account.Credits.Baseline != nil || account.Credits.BaselineSince != nil {
 		t.Fatalf("unnegotiated client received D544 fields: %+v %+v", account, account.Credits)
@@ -38,7 +38,7 @@ func TestAPIAccountFieldsRequireNegotiatedCapability(t *testing.T) {
 	if strings.Contains(string(raw), "baseline") || strings.Contains(string(raw), `"kind"`) {
 		t.Fatalf("legacy JSON carries D544 keys: %s", raw)
 	}
-	negotiated := ProjectWithEvents(original, nil, false, false, false, false, false, false, true)
+	negotiated := ProjectWithEvents(original, nil, false, false, false, false, false, false, false, true)
 	if got := negotiated.Rows[0].Accounts[0]; got.Kind != rows.AccountKindAPI || got.Credits.Baseline == nil || *got.Credits.Baseline != 60 {
 		t.Fatalf("negotiated client lost D544 fields: %+v", got)
 	}

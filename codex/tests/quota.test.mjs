@@ -13,7 +13,8 @@ test('prefers the CLI, falls back to the Skill reader, and keeps only the Codex 
   assert.equal(q.status, 'ok');
   assert.equal(q.reader, 'python');
   assert.equal(q.account.source, 'codex');
-  assert.equal(q.account.headroom, 'conserve');
+  // The week is on pace, so the tight five-hour window is a short wait, not conserve.
+  assert.equal(q.account.headroom, 'normal');
 });
 
 // PRIV-04: an installed CLI is the consent authority; when it fails, times out or answers badly the
@@ -40,9 +41,9 @@ test('no reader means unavailable, never an invented quota', async () => {
 test('text summary shows windows, countdown and the headroom advice', () => {
   const text = renderQuota(pickCodex(expected), 'en');
   assert.match(text, /5h 72% used · resets in 3h20m · tight/);
-  assert.match(text, /week 30% used · resets in 5d · tight · at the recent rate, used up in 3h25m/);
+  assert.match(text, /week 30% used · resets in 5d · on track · at the recent rate, used up in 3h25m/);
   assert.match(renderQuota(pickCodex(expected), 'zh'), /按最近的用量约 3时25分后用完/);
-  assert.match(text, /Tight: stay at ★ or step down/);
+  assert.match(text, /On pace: use the ★ effort, no need to save/);
   assert.match(renderQuota({ status: 'missing', account: null }, 'zh'), /本机没有可读的 Codex 额度/);
 });
 

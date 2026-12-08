@@ -494,6 +494,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				continue
 			}
 		}
+		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
 		if e.Status == "ok" {
 			e.ErrorCode = ""
 		} else {
@@ -562,6 +563,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		next := now.Add(NativeEvery)
 		if e.Status != "ok" {
 			next = now.Add(nativeRetryAfter)
+			if emptyLimits {
+				next = now.Add(zaiEmptyRetry) // b10-owner-146
+			}
 			if x.Provider == "antigravity" && e.ErrorCode == "runtime_missing" {
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}

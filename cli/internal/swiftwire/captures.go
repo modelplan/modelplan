@@ -388,7 +388,7 @@ func apiAccountCapture(negotiated bool) ([]byte, error) {
 	if err := rows.Validate(input, projection); err != nil {
 		return nil, err
 	}
-	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`44`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-api", StoreEpoch: "e-api", ConsentGeneration: 7, Scopes: []string{"deepseek.account_usage.api_key"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, negotiated)}}}
+	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`44`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-api", StoreEpoch: "e-api", ConsentGeneration: 7, Scopes: []string{"deepseek.account_usage.api_key"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, negotiated)}}}
 	b, err := json.MarshalIndent(message, "", "  ")
 	return append(b, '\n'), err
 }
