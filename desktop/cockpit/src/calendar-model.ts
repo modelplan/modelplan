@@ -11,7 +11,7 @@ import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
-import {newsClock,newsMark} from './news-clock.js';
+import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 
@@ -73,7 +73,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const sub=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));
-  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now)continue;
+  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
   const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
   if(e.kind==='reset_credit'){

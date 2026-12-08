@@ -224,3 +224,25 @@ test('D466 D537: a dated announcement past its window is awaiting confirmation a
  assert.equal(mod.newsRetired(e,data,T0+73*H+24*H),true,'the pending record has run out');
  assert.equal(mod.newsRetired({...e,status:'confirmed',confirmedAt:iso(T0+80*H)},data,T0+100*H),false,'a confirmation is not bound by the pending cap');
 });
+
+test('D537: an announcement ends its dot at its scheduled time, early or late in its publication lead',async()=>{
+ const mod=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ for(const lead of [2*H,72*H]){
+  const through=T0+lead,e={...announced,publishedAt:iso(T0),expiresAt:iso(T0+30*24*H),schedule:{from:iso(through),through:iso(through),precision:'exact'}};
+  const c=mod.createNewsClock();c.observe([e],T0+MIN,false);
+  assert.equal(c.isNews(e,through-1),true,'live just before the deadline, lead '+lead/H+' h');
+  assert.equal(c.isNews(e,through),false,'no dot at the deadline, lead '+lead/H+' h');
+ }
+});
+
+test('D466 D537: the day/week calendar drops a pending announcement at the same cap as the card, confirmed ones keep their expiry',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const data=capture(),rowId=data.projection.rows[0].id;
+ const official=(ev,now)=>{data.details.resetEvents=[ev];return calendarModel(data,now).items.filter(x=>x.kind==='official').length;};
+ const dated={...announced,id:'dated',rowId,expiresAt:iso(T0+30*24*H),schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'exact'}};
+ assert.equal(official(dated,T0+97*H-1),1);assert.equal(official(dated,T0+97*H),0);
+ const undated={...announced,id:'undated',rowId,expiresAt:iso(T0+30*24*H)};
+ assert.equal(official(undated,T0+48*H-1),1);assert.equal(official(undated,T0+48*H),0);
+ const confirmedEv={...undated,id:'conf',status:'confirmed',confirmedAt:iso(T0+H)};
+ assert.equal(official(confirmedEv,T0+60*H),1,'a confirmation follows its own expiry');
+});

@@ -127,9 +127,12 @@ public enum EngineDeadlineFacts {
             } else if let through = event.scheduledThrough {
                 // The card turns to "awaiting confirmation" when the forecast window ends, and drops the record at the pending cap.
                 includeDate(through)
-                includeDate(through.addingTimeInterval(EngineResetEvent.pendingRetention))
+                // The pending cap counts only while the event itself is still live (expiry was included above).
+                let cap = through.addingTimeInterval(EngineResetEvent.pendingRetention)
+                if cap < event.expiresAt { includeDate(cap) }
             } else {
-                includeDate(event.publishedAt.addingTimeInterval(EngineResetEvent.undatedRetention))
+                let cap = event.publishedAt.addingTimeInterval(EngineResetEvent.undatedRetention)
+                if cap < event.expiresAt { includeDate(cap) }
             }
         }
         if let next { return .scheduled(next, hasUnknownDeadline: unknown) }
@@ -175,6 +178,8 @@ public enum EngineDeadlineFacts {
         return events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
             if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
+            // D537: an announcement's dot ends at its scheduled time, whatever its publication lead; the card then says it awaits confirmation.
+            if event.status == "announced", let through = event.scheduledThrough, now >= through { return false }
             // b8-owner-65: an announcement in its due phase (its scheduled time within 24 h) has a fresh clock entry.
             let identity = event.newsIdentity(at: now)
             return clock.isLive(DockNewsClock.key(eventID: identity.id, status: event.status), anchor: identity.anchor, at: now)
@@ -319,12 +324,18 @@ public enum EngineDeadlineFacts {
             if let event = preferred ?? Self.cardEvent(memberEvents, account: member.account, at: context.now) {
                 let isNews = preferred != nil
                 let wording = EngineResetEventWording(english: english)
-                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                let pending = event.status == "announced" && (event.scheduledThrough.map { context.now >= $0 } ?? false)
+                // One place per event: after its dot is out, an announcement still ahead lives in the Next block only.
+                let nextCarries = !isNews && event.status == "announced" && (event.scheduledResetFact.map { $0.at > context.now } ?? false)
+                // A confirmed banked reset says only what the public message says until this Mac's inventory shows it.
+                let unverifiedCredit = !isNews && event.status == "confirmed" && event.isResetCredit
+                if !nextCarries { reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    detail: unverifiedCredit ? wording.bankedUnverifiedDetail() : wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
-                                                      : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告"))))
+                        : pending ? (english ? "Pending" : "待确认")
+                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))) }
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
