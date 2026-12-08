@@ -158,7 +158,7 @@ export function comparison(d, ui, args) {
   const bolted = f => f ? `<i class="er-bolt" aria-hidden="true">${bolt()}</i>` : '';
   // top row: the title and "now → try" (an unreported current is compared with ★ and says so)
   const nowSide = cur ? `<span class="er-now">${esc(t('mfd.erNow', {e: base}))}${bolted(s.curFast)}</span>`
-    : s.trying ? `<span class="er-now ref">${esc(t('mfd.erRef', {e: base}))}</span>` : `<span class="er-now ref">${esc(t('mfd.erUnreported'))}</span>`;
+    : s.trying ? `<span class="er-now ref">${esc(t(m.rec ? 'mfd.erRef' : 'mfd.erRefPlain', {e: base}))}</span>` : `<span class="er-now ref">${esc(t('mfd.erUnreported'))}</span>`;
   const trySide = s.trying ? `<i class="er-arrow" aria-hidden="true">→</i><span class="er-try">${esc(t('mfd.erTry', {e: trial}))}${bolted(s.trialFast)}</span>` : '';
   const head = `<div class="cmp-h"><b class="mfd-title">${esc(t('mfd.erTitle', {m: m.short}))}</b><span class="er-sw">${nowSide}${trySide}</span></div>`;
   // the two changes (raw values, rounded once at the end) and the gauges (shares of the top effort at standard speed)

@@ -178,6 +178,7 @@ register('mfd', {
   erNow: ['lcd', '当前 {e}', 'Now {e}'],
   erTry: ['lcd', '试算 {e}', 'Try {e}'],
   erRef: ['lcd', '参考 ★{e}', 'Ref ★{e}'], // an unreported current is compared with ★
+  erRefPlain: ['lcd', '参考 {e}', 'Ref {e}'], // D640: no ★, so the reference is the model's top effort, named with no star
   erUnreported: ['line', '档位未报告', 'Effort not reported'],
   erUnreportedTry: ['text', '档位未报告 · 仅试算', 'Effort not reported · trial only'],
   erCost: ['lcd', '成本', 'Cost'],

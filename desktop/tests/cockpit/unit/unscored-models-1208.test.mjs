@@ -122,3 +122,15 @@ test('ghglm-1610-7 the effort page opens for a model without a ★, based on its
  const bad={...m,e:[['Low',null,null,null]]};
  assert.doesNotThrow(()=>comparison({...view,models:[bad]},ui,{modelId:'b',current:null}));
 });
+
+// Round 4 (COORD-RULING 1610): ghglm-1610-9. Invariant: no effort-page text for a model without a ★ carries a ★, including the reference line of a trial with no reported current effort.
+test('ghglm-1610-9 an unreported current compared with the top effort of a no-★ model says Ref, not Ref ★',()=>{
+ const m={id:'b',name:'Beta',short:'Beta',rec:'',pool:null,e:[['Low',20,.1,10],['Med',28,.4,10],['High',33,.9,10]]};
+ const view={models:[m],speedTiers:{},sessionRanking:[],accounts:[],now:0},ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
+ for(const lang of ['en','zh-CN']){setLanguage(lang);
+  const html=comparison(view,{...ui,lang},{modelId:'b',current:null,trial:'Low'});
+  assert.match(html,/er-now ref/);assert.ok(!/★/.test(html),lang+': no ★ anywhere');assert.match(html,lang==='en'?/Ref High/:/参考 High/);
+  const starred=comparison({...view,models:[{...m,rec:'Med'}]},{...ui,lang},{modelId:'b',current:null,trial:'Low'});
+  assert.match(starred,/(Ref|参考) ★Med/,'a ★ model keeps its starred reference');}
+ setLanguage('en');
+});
