@@ -235,6 +235,42 @@
       "aa": {
         "prefix": "glm-5-4",
         "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      }
+    },
+    {
+      "id": "auto:minimax:9250ce592a868329",
+      "displayName": "MiniMax-M3",
+      "modelsdev": "minimax/MiniMax-M3",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "releasedAt": "2026-06-01",
+      "releaseEvidence": "https://github.com/anomalyco/models.dev",
+      "identityBasis": "reviewed"
+    },
+    {
+      "id": "auto:minimax:d2f9584a8f234dcd",
+      "displayName": "MiniMax-M4",
+      "modelsdev": "minimax/MiniMax-M4",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "successorOf": "auto:minimax:9250ce592a868329",
+      "releasedAt": "2026-12-03",
+      "releaseEvidence": "https://artificialanalysis.ai/models/minimax-m4",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "minimax-m4",
+        "efforts": [
           "max"
         ],
         "thinkingMode": "reasoning"

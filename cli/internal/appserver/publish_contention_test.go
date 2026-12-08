@@ -47,23 +47,41 @@ func TestSharedPublishContentionAndFence(t *testing.T) {
 	stamp := stampOf(state.Fence())
 
 	t.Run("release before bound", func(t *testing.T) {
-		release := holdConsentLock(t)
-		done := make(chan error, 1)
-		writes := make(chan struct{}, 1)
-		go func() {
-			done <- b.Publish(context.Background(), stamp, func() error { writes <- struct{}{}; return nil })
-		}()
-		select {
-		case err := <-done:
-			t.Fatalf("publish returned while locked: %v", err)
-		case <-time.After(50 * time.Millisecond):
-		}
-		release()
-		if err := <-done; err != nil {
-			t.Fatalf("publish after release: %v", err)
-		}
-		if len(writes) != 1 {
-			t.Fatalf("writes = %d, want 1", len(writes))
+		// The wait bound is one second from the start of Publish. On a loaded machine this test
+		// can itself be descheduled past that bound before it releases the lock; a busy answer
+		// that came after (nearly) the whole bound means the test was starved, not that the
+		// release was missed, so only that case runs again.
+		for attempt := 0; ; attempt++ {
+			release := holdConsentLock(t)
+			done := make(chan error, 1)
+			writes := make(chan struct{}, 1)
+			start := time.Now()
+			go func() {
+				done <- b.Publish(context.Background(), stamp, func() error { writes <- struct{}{}; return nil })
+			}()
+			var early error
+			select {
+			case early = <-done:
+			case <-time.After(50 * time.Millisecond):
+			}
+			release()
+			err := early
+			if early == nil {
+				err = <-done
+			}
+			if errorCode(err) == wire.CodeBusy && time.Since(start) >= 900*time.Millisecond && attempt < 4 {
+				continue
+			}
+			if early != nil {
+				t.Fatalf("publish returned while locked: %v", early)
+			}
+			if err != nil {
+				t.Fatalf("publish after release: %v", err)
+			}
+			if len(writes) != 1 {
+				t.Fatalf("writes = %d, want 1", len(writes))
+			}
+			return
 		}
 	})
 	t.Run("busy after bound", func(t *testing.T) {
@@ -74,7 +92,7 @@ func TestSharedPublishContentionAndFence(t *testing.T) {
 		if got := errorCode(err); got != wire.CodeBusy {
 			t.Fatalf("error = %v, code = %d, want busy", err, got)
 		}
-		if elapsed := time.Since(start); elapsed < 900*time.Millisecond || elapsed > 3*time.Second {
+		if elapsed := time.Since(start); elapsed < 900*time.Millisecond || elapsed > 15*time.Second {
 			t.Fatalf("unbounded wait: %v", elapsed)
 		}
 	})

@@ -160,7 +160,7 @@ import ModelPlanSettings
         launch(second)
         try await checkEngine(second)
         XCTAssertFalse(second.composition.dock.nativePanel?.isVisible == true)
-        let show = try XCTUnwrap(second.liveStatusMenu?.items.first { $0.title == "Show Quota Widget" })
+        let show = try XCTUnwrap(second.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" })
         _ = try XCTUnwrap(show.target as? NSObject).perform(try XCTUnwrap(show.action), with: show)
         let visible = try await wait(2) { second.composition.dock.nativePanel?.isVisible == true }
         XCTAssertTrue(visible)
