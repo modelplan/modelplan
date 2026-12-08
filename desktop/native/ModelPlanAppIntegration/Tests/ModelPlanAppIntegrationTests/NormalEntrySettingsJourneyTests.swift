@@ -204,7 +204,7 @@ actor SettingsJourneyClient: EngineClient {
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == shown && !editor.isSaving }
         }
         func showFromStatusMenu(_ app: EngineDockMenuApplication) async throws {
-            try select("Show Quota Widget", in: XCTUnwrap(app.liveStatusMenu))
+            try select("Show Quota Gauges", in: XCTUnwrap(app.liveStatusMenu))
         }
         let first = try makeApp(); defer { first.composition.dock.close() }
         await first.prepare(); first.allowDockPresentation()

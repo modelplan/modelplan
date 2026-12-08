@@ -61,7 +61,7 @@ import ModelPlanWire
     var fired = 0
     target.fire = { fired += 1 }
     let menu = NSMenu(); menu.autoenablesItems = false
-    menu.addItem(withTitle: "Detach", action: CockpitMenuTarget.action, keyEquivalent: "").target = target
+    menu.addItem(withTitle: "Float as window", action: CockpitMenuTarget.action, keyEquivalent: "").target = target
     menu.performActionForItem(at: 0)
     XCTAssertEqual(fired, 1)
   }
