@@ -36,10 +36,13 @@ public struct EffectiveSettings: Equatable, Sendable {
     public let opening: OpeningPreference, ignitionSeconds: Double?
     public let cockpitSize: SettingsCockpitSize
     public let redBelow: Int
+    public let yellowBelow: Int
     /// SET-9-10 / CKP-ENG-23: the cockpit shows used instead of remaining.
     public let showUsedPercent: Bool
     /// D135: the cockpit shows every published model, not only the own-plan set.
     public let showAllModels: Bool
+    /// D604: the cockpit's night colourway.
+    public let skin: SettingsSkin
     public init(_ p: SettingsPreferences, environment e: SettingsEnvironment) {
         darkAppearance = e.v1NormalEntry || p.theme == .night || (p.theme == .system && e.darkAppearance)
         reduceMotion = p.motion == .on || (p.motion == .system && e.reduceMotion)
@@ -51,7 +54,7 @@ public struct EffectiveSettings: Equatable, Sendable {
         autoHide = p.autoHide; revealSeconds = Double(p.revealMilliseconds) / 1000
         showPercentages = p.showPercentages; sliverAlert = p.sliverAlert
         size = p.size; magnification = reduceMotion ? .none : p.magnification
-        menuDisplay = p.menuDisplay; language = p.language; showProjectNames = p.showProjectNames; redBelow = p.effectiveRedBelow; showUsedPercent = p.percentageMode == .used; showAllModels = p.showAllModels
+        menuDisplay = p.menuDisplay; language = p.language; showProjectNames = p.showProjectNames; redBelow = p.effectiveRedBelow; yellowBelow = p.effectiveYellowBelow; showUsedPercent = p.percentageMode == .used; showAllModels = p.showAllModels; skin = p.skin
         opening = e.v1NormalEntry || p.opening == .quick || reduceMotion || e.macOSMajor < 15 || !e.entranceAccepted ? .quick : .hold
         cockpitSize = p.cockpitSize
         ignitionSeconds = opening == .hold ? 0.2 + 3 * Double(p.beatMilliseconds) / 1000 : nil
@@ -177,6 +180,10 @@ public struct SettingsCapabilities: Sendable {
     public var login: LoginServiceState = .notRegistered
     /// G3-69: `login` is `.unavailable` because the system reported the app as not found (not in Applications).
     public var loginNotInApplications = false
+    /// The bundle runs from an App Translocation path (quarantined copy), wherever it was dragged.
+    public var loginTranslocated = false
+    /// The system's reason when switching on did not leave the login item enabled (shown with the Login Items fallback row).
+    public var loginFailureReason: String?
     public var appCacheClearAvailable = false
     public var updateServiceAvailable = false
     /// True when the host can write a diagnostics file (Settings → Diagnostics → Export diagnostics…).

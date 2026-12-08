@@ -24,16 +24,16 @@ test('glm-450-4 ignores a starred duplicate when the retained recommended row is
  assert.deepEqual(publicationFaders(p),{accounts:[],faders:[]});
 });
 
-test('CKP-FAD-02 models in use lead, then the publication order',()=>{
+test('CKP-FAD-02 (C8, owner 11-29) a session no longer lifts a model: equal tokens and ability keep the publication order',()=>{
  const model=id=>({id,name:id,recommended:'medium',efforts:[{effort:'medium',star:true,ability:1,cost:1,time:null}]});
  const live=[{sessionRef:'0123456789abcdef',subscriptionRef:null,model:'c'},{sessionRef:'fedcba9876543210',subscriptionRef:null,model:'unknown'}];
  const {faders}=publicationFaders({contractVersion:1,models:[model('a'),model('b'),model('c')]},live);
- assert.deepEqual(faders.map(f=>f.id),['c','a','b']);
- assert.deepEqual(faders[0].sessions,[{ref:'0123456789abcdef',sub:null}]);
- assert.deepEqual(faders[1].sessions,[]);
+ assert.deepEqual(faders.map(f=>f.id),['a','b','c']);
+ assert.deepEqual(faders[2].sessions,[{ref:'0123456789abcdef',sub:null}]);
+ assert.deepEqual(faders[0].sessions,[]);
 });
 
-test('D123 order: in use by recency, then starred recommendations, then others by ability; own plans only',()=>{
+test('C8 order: no tokens, so ability at the recommended effort decides, sessions or not; own plans only',()=>{
  const model=(id,ability,developerId='openai')=>({id,name:id,developerId,recommended:'medium',efforts:[{effort:'medium',star:true,ability,cost:1,time:null}]});
  const now=Date.parse('2026-11-10T00:00:00Z'),day=86_400_000;
  const live=[
@@ -45,7 +45,7 @@ test('D123 order: in use by recency, then starred recommendations, then others b
  const publication={contractVersion:1,models:[model('rec1',50),model('rec2',60),model('rec3',40)]};
  const more=[model('low',10),model('high',90),model('old',5),model('newer',5),model('stale',20),model('foreign',99,'google')];
  const {faders}=publicationFaders(publication,live,more,subs,{now,ownPlansOnly:true});
- assert.deepEqual(faders.map(f=>f.id),['newer','old','rec1','rec2','rec3','high','stale','low']);
+ assert.deepEqual(faders.map(f=>f.id),['high','rec2','rec1','rec3','stale','low','old','newer']);
  const all=publicationFaders(publication,live,more,subs,{now,ownPlansOnly:false}).faders.map(f=>f.id);
  assert.ok(all.includes('foreign'));
  // An unknown developer does not make unrelated unused models eligible.
@@ -65,8 +65,8 @@ test('D135 models used in the last 7 days stay even when no own plan offers them
  const publication={contractVersion:1,models:[model('rec1',50,'openai'),model('rec2',60,'openai'),model('rec3',40,'openai')]};
  const more=[model('api-key-model',5,'google'),model('stale-foreign',99,'google'),model('unused-foreign',98,'google'),model('own-other',10)];
  const ids=publicationFaders(publication,live,more,subs,{now,ownPlansOnly:true}).faders.map(f=>f.id);
- // Used within 7 days: shown once, in the in-use group, before the starred recommendations.
- assert.deepEqual(ids,['api-key-model','rec1','rec2','rec3','own-other']);
+ // Used within 7 days: shown once; the order is ability (no tokens here).
+ assert.deepEqual(ids,['rec2','rec1','rec3','own-other','api-key-model']);
  // A used model the publication no longer describes (retired) is skipped, not invented.
  assert.ok(!ids.includes('retired-gone'));
  // Show all lifts the plan filter; the in-use model is still listed once.
@@ -88,11 +88,12 @@ test('G3-110 a subscription scope keeps only that subscription\'s faders; All ke
  const more=[model('grok-b',40,'xai'),model('glm-y',30,'zhipuai')];
  const {faders}=publicationFaders(publication,live,more,subs,{now,ownPlansOnly:true});
  const all=faders.map(f=>f.id);
- assert.deepEqual(scopedFaders(faders,null,true).map(f=>f.id),all);
- assert.deepEqual(scopedFaders(faders,'grok',true).map(f=>f.id),['glm-y','grok-a','grok-b']);
- assert.deepEqual(scopedFaders(faders,'codex',true).map(f=>f.id),['gpt-x','gpt-z']);
- // A subscription whose developer is unknown cannot be matched: the D123 set stays.
- assert.deepEqual(scopedFaders(faders,'other',false).map(f=>f.id),all);
+ assert.deepEqual(scopedFaders(faders,null).map(f=>f.id),all);
+ assert.deepEqual(scopedFaders(faders,'grok').map(f=>f.id),['grok-a','grok-b','glm-y']);
+ assert.deepEqual(scopedFaders(faders,'codex').map(f=>f.id),['gpt-x','gpt-z']);
+ // b8-owner-15 (supersedes "an unknown developer keeps the D123 set"): a subscription that names neither a roster nor a
+ // developer keeps only its own sessions' models, never every fader.
+ assert.deepEqual(scopedFaders(faders,'other').map(f=>f.id),[]);
 });
 
 // Sampling #930 (1): the 7-day "in use" set also counts the recorded sessions (details.recentSessions), not only the
@@ -110,7 +111,7 @@ test('sampling-930 recorded sessions of the last 7 days count as in use; only li
  const more=moreFaderModels(published,[],recorded,subs);
  assert.deepEqual(more.map(m=>m.id),['foreign','too-old','rec1','rec2','rec3','own']);
  const {faders}=publicationFaders(publication,[],more,subs,{now,ownPlansOnly:true,recorded});
- assert.deepEqual(faders.map(f=>f.id),['foreign','rec1','rec2','rec3','own']);
+ assert.deepEqual(faders.map(f=>f.id),['foreign','rec2','rec1','rec3','own']);
  assert.deepEqual(faders[0].sessions,[]);
 });
 
@@ -126,15 +127,15 @@ test('sampling-930 every subscription developer adds its published models, in pu
 // G3-133 (owner test build 15): "in use" came only from live sessions and the 7-day session ledger, so a model the owner
 // uses every day (history ranking, imported or recorded) sat behind an unused starred one. The history ranking
 // (cockpitHistoryV1 models.recent7d / recent30d) orders models that no session shows: 7-day tokens, then 30-day tokens.
-test('G3-133 history usage orders the faders: 7-day then 30-day tokens, before unused recommendations',()=>{
+test('G3-133/C8 history usage orders the faders: 7-day tokens first, ties by ability (30-day tokens no longer count)',()=>{
  const model=(id,ability)=>({id,name:id,developerId:'openai',recommended:'medium',efforts:[{effort:'medium',star:true,ability,cost:1,time:null}]});
  const publication={contractVersion:1,models:[model('astra',90),model('terra',80),model('sol',70)]};
  const usage=new Map([['sol',{d7:500,d30:900}],['terra',{d7:0,d30:50}]]);
  const {faders}=publicationFaders(publication,[],[],[],{now:Date.parse('2026-11-18T00:00:00Z'),usage});
- assert.deepEqual(faders.map(f=>f.id),['sol','terra','astra']);
- // A session seen in the last 7 days still leads the history order.
+ assert.deepEqual(faders.map(f=>f.id),['sol','astra','terra']);
+ // A session seen in the last 7 days no longer outranks tokens.
  const live=[{sessionRef:'0123456789abcdef',subscriptionRef:null,model:'astra',lastObservedAt:'2026-11-17T23:00:00Z'}];
- assert.deepEqual(publicationFaders(publication,live,[],[],{now:Date.parse('2026-11-18T00:00:00Z'),usage}).faders.map(f=>f.id),['astra','sol','terra']);
+ assert.deepEqual(publicationFaders(publication,live,[],[],{now:Date.parse('2026-11-18T00:00:00Z'),usage}).faders.map(f=>f.id),['sol','astra','terra']);
 });
 test('G3-133 a model used only in history stays in the own-plans set and in the extra candidates',()=>{
  const model=(id,developerId)=>({id,name:id,developerId,recommended:'medium',efforts:[{effort:'medium',star:true,ability:1,cost:1,time:null}]});

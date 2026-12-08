@@ -109,14 +109,14 @@ private actor D65Engine: EngineClient {
         return (app, view)
     }
 
-    /// The nozzle as painted: the empty station against the 1 % station, same vendor, same weekly ring.
+    /// The nozzle as painted: the empty station against the 1 % station, same vendor, same weekly (outer) ring.
     func testD65EmptyWindowDrawsRedTrackRedFaceAndDimmedMark() async throws {
         let (app, view) = try await launch()
         let skin = try XCTUnwrap(view.presentedSkinForChecks), image = try XCTUnwrap(view.presentedImageForChecks)
         let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
         let empty = try XCTUnwrap(skin.stations.first { $0.subscriptionID == ids["Codex empty"] })
         let one = try XCTUnwrap(skin.stations.first { $0.subscriptionID == ids["Codex one"] })
-        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.outer?.fraction, 0)
+        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.inner?.fraction, 0, "D399: the 5-hour window is the inner ring")
         let pixels = CGFloat(image.width) / skin.bounds.width
         let c = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -133,8 +133,8 @@ private actor D65Engine: EngineClient {
                 let v = rgb(CGPoint(x: dx, y: dy)); for k in 0..<3 { sum[k] += v[k] }; n += 1 } }
             return sum.map { $0 / max(1, n) }
         }
-        // Track: the outer ring at 6 o'clock (no arc there at 0 % or 1 %).
-        let track = { (s: DockStationRecipe) in rgb(CGPoint(x: s.centre.x, y: s.centre.y + s.outer.radius)) }
+        // Track: the inner (5-hour, D399) ring at 6 o'clock (no arc there at 0 % or 1 %; the weekly outer ring is 76 %).
+        let track = { (s: DockStationRecipe) in rgb(CGPoint(x: s.centre.x, y: s.centre.y + s.inner.radius)) }
         let redTrack = track(empty), plainTrack = track(one)
         XCTAssertGreaterThan(redTrack[0] - redTrack[1], 60, "the empty ring's track is dark red: \(redTrack)")
         XCTAssertLessThan(abs(plainTrack[0] - plainTrack[1]), 25, "a 1 % ring keeps its neutral track: \(plainTrack)")
@@ -162,20 +162,25 @@ private actor D65Engine: EngineClient {
         let (app, view) = try await launch()
         let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
         let card = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex empty"]), at: base))
-        let events = card.rows.filter { $0.kind == .event }
-        XCTAssertEqual(events.map(\.value), ["5-hour quota used up · resets in 3h 18m"])
-        XCTAssertEqual(events.first?.tone, .critical)
+        // D514 (owner 2026-11-30): the card has no bottom alert sentence; a used-up window is said once, by D65's own
+        // red "usedUp:" line (with its reset).
+        XCTAssertTrue(card.rows.filter { $0.id.hasPrefix("usedUp:") }.count == 1, "the D65 line says it, once")
+        XCTAssertFalse(card.rows.contains { $0.kind == .alert }, "D514: no bottom alert line on the card")
+        let footer = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("usedUp:") })
+        XCTAssertEqual(footer.kind, .event)
+        XCTAssertEqual(footer.tone, .critical)
         let other = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
-        XCTAssertTrue(other.rows.allSatisfy { $0.kind != .event }, "a 1 % window says nothing")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: 198).chinese, "5 小时额度已用完 · 3 小时 18 分后重置")
+        XCTAssertFalse(other.rows.contains { $0.id.hasPrefix("usedUp:") }, "a 1 % window is not used up")
+        XCTAssertFalse(other.rows.contains { $0.value.contains("used up") }, "a 1 % window says nothing about used up")
+        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: 198).chinese, "5小时额度已用完 · 3 小时 18 分后重置")
         XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .week, label: "week", resetMinutes: 2 * 1440 + 300).english, "Weekly quota used up · resets in 2d 5h")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: nil).chinese, "5 小时额度已用完")
+        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: nil).chinese, "5小时额度已用完")
 
         // Laid out under the readout window, the plate's full width, 6 pt below it (prototype .cd-events p).
         let view2 = DockCardView(frame: .zero)
         var style = StaticDockPreviewHost.prototypeCardStyle; style.showsActions = false
         try view2.apply(card, style: style)
-        let line = try XCTUnwrap(view2.subviews.first { $0.accessibilityLabel() == "5-hour quota used up · resets in 3h 18m" })
+        let line = try XCTUnwrap(view2.subviews.first { $0.accessibilityLabel() == footer.value })
         let readings = view2.subviews.filter { $0 !== line && $0.accessibilityRole() == .group && $0.accessibilityLabel()?.contains("·") == true }
         let bottom = try XCTUnwrap(readings.map(\.frame.maxY).max())
         XCTAssertGreaterThanOrEqual(line.frame.minY, bottom + 6, "below the readout")

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 name: U10 candidate interface
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -25,6 +27,9 @@ on:
       - desktop/package.json
       - .github/workflows/u10-candidate.yml
   workflow_dispatch:
+  # Merge queue (D508): merge_group has no paths filter; queue-scope applies the push list above.
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -32,7 +37,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Merge queue only (D508): run this workflow's jobs on the group commit ("PR + latest main") when the group changes a path
+  # from the push list above. No tree-reuse shortcut: the hosted macOS legs never run on a pull request, so the PR head's
+  # run proves nothing about them. Always produces a run, so no group can finish before it has started.
+  queue-scope:
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - id: scope
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
+        run: |
+          set -eu
+          # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
+          # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
+          queue_paths_changed() {
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
+            return "$rc"
+          }
+          if queue_paths_changed; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
+          fi
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
+
   contracts:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -58,13 +109,27 @@ jobs:
           python3 -m unittest discover -s tools/u10/tests -v
           python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
           python3 -m unittest discover -s tools/u14/tests -p test_harness.py -v
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
+    needs: queue-scope
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u10-candidate.yml
+      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
+
   candidate:
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     permissions:
       contents: read
       actions: read
     # Drafts run portable contracts first; macOS starts when ready, or by manual dispatch.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) }}
-    needs: contracts
+    needs: [queue-scope, mac-tail, contracts]
     runs-on: macos-latest
     timeout-minutes: 35
     env:

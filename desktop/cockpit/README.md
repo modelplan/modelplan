@@ -52,6 +52,22 @@ Native navigation/new-window delegates must refuse remote navigation and files
 outside the verified local bundle. CSP additionally forbids connections, frames,
 objects, workers, base changes and form submission.
 
+D466 news clock: a host that keeps the shared news clock (`DockNewsClock`)
+sends `{type:'news', items:[{id, status, untilUnixMs}]}` (at most 64; `untilUnixMs`
+null = no longer news) whenever an answer changes. Its answers then decide every cockpit
+surface for those announcements, and the page posts `{action:'newsLook', events:[{id,
+status}]}` the first time the open cockpit draws one, for `recordNewsLook`. Without the
+message the page applies the same rule in its own memory.
+
+D474 decision 3: a subscription gets a column only after its first good reading on
+this Mac. A host that keeps that memory (`seen-subscriptions.json`; cleared on Forget and a
+privacy clear) sends `{type:'seen', ids:[...]}`: at most 64 member keys (a verified
+subscription ref or a session fallback key, never `all`, no repeats; `[]` is valid). With it,
+a member has a column when its key is in the set or its reading is good now (current or
+retained); a never-read member lives in Settings and the alert list's grey line only. Without
+the message (older app, tests) every member shows. Both sides are held to
+`desktop/tests/shared/seen-subscriptions.json`.
+
 ```ts
 import { CockpitBridge, type BridgeSource, type HostMessage } from './src/bridge.js';
 import type { WireCockpitData } from './generated/wire.js';
@@ -95,8 +111,8 @@ UTF-16 units. These bridge limits do not change the Go transport's 8 MiB cap.
 
 | Type | Additional fields and effect |
 | --- | --- |
-| `load` | Version 2; exact `appearance: {theme, locale, reduceMotion, reduceTransparency}` and `shell: {profile, attached, forcedClosed, tier, scope}`. Optional top-level `redBelow` is 10, 15, 20, 25, 30 or 40; absent or invalid values use 25 with a fixed warning. Once per page; clears first and applies both before `ready`. |
-| `appearance` | Flat `theme`, `locale`, `reduceMotion`, `reduceTransparency` and optional top-level `redBelow`, applied without clearing data. Both day and night are supported by the web renderer. |
+| `load` | Version 2; exact `appearance: {theme, locale, reduceMotion, reduceTransparency}` and `shell: {profile, attached, forcedClosed, tier, scope}`. Optional top-level `redBelow` and `yellowBelow` use the D539 percentage choices and default to 25 and 50. The warning threshold is always above the critical threshold. Once per page; clears first and applies both before `ready`. |
+| `appearance` | Flat `theme`, `locale`, `reduceMotion`, `reduceTransparency` and optional top-level `redBelow` and `yellowBelow`, applied without clearing data. Both day and night are supported by the web renderer. |
 | `shell` | `profile` is `open` or `closed`, `attached` and `forcedClosed` are booleans, `tier` is always `tall` (D444: one layout; `compact` is refused), and `scope` is `all` or a member key. Native scales the one layout to fit and forces the shutter closed below the 0.5 floor; forced closure disables user shutter actions. |
 | `tick` | `nowUnixMs` is a bounded canonical decimal timestamp; `reason` is `deadline`, `show`, `wake`, `unlock` or `clockChange`. Only a visible page with a current display accepts it. |
 | `display` | `data: WireCockpitData`. Context must match exactly; no context is adopted from data. Render is synchronous; the current displayed data supports deadline refresh and is removed on clear or unload. |
@@ -236,7 +252,7 @@ is claimed here.
 
 ## Maker livery colours (D131, D250)
 
-**D250 (owner 2026-11-13, guanbear/modelplans.ai#716) supersedes D211 "Set 1" for UI accents:** the old pastel palette, completed ("Old+").
+**D250 (owner decision 2026-11-13) supersedes D211 "Set 1" for UI accents:** the old pastel palette, completed ("Old+").
 It applies to engine tabs, fader strips, record-strip chips and chart series. Rockets keep the website livery (`rocket`). The shared table is the
 private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendored copy and is unchanged by D250.
 
@@ -244,7 +260,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | --- | --- | --- |
 | OpenAI / Codex | `#6aa8ff` | `#1352a1` |
 | Anthropic / Claude | `#ff9a6a` | `#a0440a` |
-| Zhipu / Z.ai / GLM | `#8f7dff` | `#4422a0` |
+| Zhipu / Z.ai / GLM | `#0096ae` | `#003f4b` |
 | Copilot | `#c08cff` | `#6c35a1` |
 | Kimi | `#ff8fcf` | `#a03878` |
 | OpenCode | `#b5d65a` | `#647c04` |
@@ -254,7 +270,7 @@ private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendo
 | MiniMax | `#f16f7e` | `#900d30` |
 | Meta | `#a6dcff` | `#5084a4` |
 | Alibaba | `#4ab89a` | `#025e4b` |
-| DeepSeek | `#00aad6` | `#0e5166` |
+| DeepSeek | `#576fff` | `#1d0899` |
 | Xiaomi | `#e89700` | `#794e08` |
 
 Alts are the same hue, lightness lowered by 0.28 in OKLab (`deriveAlt`), so they separate from the main colours. Antigravity `#68d7a1`, Kiro `#f8d376`

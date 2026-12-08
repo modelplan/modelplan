@@ -16,6 +16,12 @@ import ModelPlanWire
     }
     private func texts(_ root: NSView) -> [String] { all(root).compactMap { ($0 as? NSTextField)?.stringValue } }
     private func rect(_ view: NSView, in root: NSView) -> NSRect { view.convert(view.bounds, to: root) }
+    /// Auto Layout places the alignment rect, not the frame: a bezelled button or popup draws its shadow/bezel padding outside it,
+    /// and that padding differs by macOS version (hosted macOS 15 adds 7 pt of width and 4 pt on the right against the owner's Mac).
+    /// Layout assertions on controls therefore measure the alignment rect, which is what the constraints set.
+    private func aligned(_ view: NSView, in root: NSView) -> NSRect {
+        root.convert(view.alignmentRect(forFrame: view.frame), from: view.superview)
+    }
 
     private func controller() throws -> ScopeConsentController {
         let commands = EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
@@ -157,7 +163,8 @@ import ModelPlanWire
         plugins.apply(language: .chinese, paneID: "plugins", query: "")
         let view = try page()
         XCTAssertFalse(all(view).contains { $0 === plugins }, "D376: the Subscriptions surface no longer holds the plugins")
-        XCTAssertNil(find(view, "settings.cockpitPlugins.calendar.enabled", NSView.self))
+        XCTAssertNil(find(view, "settings.cockpitPlugins.resources.enabled", NSView.self))
+        XCTAssertNil(find(plugins, "settings.cockpitPlugins.calendar.enabled", NSView.self), "D466: the 日历 is a fixed tab, not a plugin row")
         // The window's content column: both views take its full width.
         let column = NSStackView(views: [view, plugins])
         column.orientation = .vertical; column.alignment = .leading; column.spacing = 0
@@ -168,15 +175,15 @@ import ModelPlanWire
         let readIndex = try XCTUnwrap(order.firstIndex { $0.accessibilityIdentifier() == "scope.row.permissions" })
         // Same grid: a plugin's switch, grip and arrows are on the subscription rows' x lines.
         for (plugin, subscription) in [("enabled", "visible"), ("up", "up"), ("down", "down")] {
-            let p = rect(try XCTUnwrap(find(plugins, "settings.cockpitPlugins.calendar.\(plugin)", NSView.self)), in: column).minX
+            let p = rect(try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.\(plugin)", NSView.self)), in: column).minX
             let s = rect(try XCTUnwrap(find(view, "subscriptions.\(subscription).a", NSView.self)), in: column).minX
             XCTAssertEqual(p, s, accuracy: 1, "plugin \(plugin) shares the subscription \(subscription) column")
         }
         // The pin switch sits in the sub-row, off by default, in the same switch column.
-        let pin = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.calendar.pinned", NSButton.self))
+        let pin = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.pinned", NSButton.self))
         XCTAssertEqual(pin.state, .off, "pinning is off by default")
         XCTAssertEqual(pin.title, "固定到驾驶舱第 1 页")
-        XCTAssertEqual(rect(pin, in: column).minX, rect(try XCTUnwrap(find(plugins, "settings.cockpitPlugins.calendar.enabled", NSView.self)), in: column).minX, accuracy: 1)
+        XCTAssertEqual(rect(pin, in: column).minX, rect(try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.enabled", NSView.self)), in: column).minX, accuracy: 1)
         // D376: the resource sampling note starts at the sub-row's 38 pt indent, under the options line.
         let sampling = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.samplingNote", NSTextField.self))
         let row = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources", NSStackView.self))
@@ -213,7 +220,7 @@ import ModelPlanWire
         XCTAssertEqual(toggle.title, "受支持，未安装（2）")
         let add = try XCTUnwrap(find(view, "subscriptions.add.cursor", NSButton.self))
         // Point 7: Add is on the right edge, on the control column's right edge.
-        XCTAssertEqual(rect(add, in: view).maxX, view.bounds.maxX, accuracy: 2)
+        XCTAssertEqual(aligned(add, in: view).maxX, view.bounds.maxX, accuracy: 2)
     }
 
     /// Quota Widget page: every dropdown is 150 pt in the 230 pt control column; the percentage window is a list of
@@ -233,10 +240,10 @@ import ModelPlanWire
                   target: NSApplication.shared, snapshot: snapshot, context: context, holdAvailable: false, hasHost: false, onEdit: { _, _ in }, onSurfaceAction: { _, _ in }, onDraftCleared: { _ in })
         row.frame = NSRect(x: 0, y: 0, width: 760, height: 400); row.layoutSubtreeIfNeeded()
         XCTAssertEqual(SettingsNativeRow.dropdownWidth, 150)
-        XCTAssertEqual(Set(row.choices.values.map { rect($0, in: row).width.rounded() }), [150])
+        XCTAssertEqual(Set(row.choices.values.map { aligned($0, in: row).width.rounded() }), [150])
         XCTAssertTrue(row.subList.arrangedSubviews.count == 2 && !row.subList.isHidden, "one indented line per subscription")
         XCTAssertTrue(row.controls.arrangedSubviews.isEmpty, "the dropdowns are not stacked in the control column")
-        let edges = row.choices.values.map { rect($0, in: row).maxX }
+        let edges = row.choices.values.map { aligned($0, in: row).maxX }
         XCTAssertEqual(Set(edges.map { $0.rounded() }).count, 1, "dropdowns end on one right edge")
         XCTAssertEqual(edges[0], row.bounds.maxX - 8, accuracy: 2, "that edge is the control column's right edge")
         for line in row.subList.arrangedSubviews { XCTAssertGreaterThan((line as? NSStackView)?.edgeInsets.left ?? 0, 0, "indented") }

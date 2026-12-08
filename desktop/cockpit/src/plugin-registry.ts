@@ -55,6 +55,9 @@ export interface PluginColumn {
   /** D323 custom draw: when present, the host gives the plugin the column's cell area (every cell row, above the bottom
    *  line) and calls this instead of drawing `cells`. If it throws, the host draws `cells` instead. */
   readonly draw?:((context:PluginDrawContext)=>void)|null;
+  /** D465: the draw area also covers the bottom-line row (the draw paints its own last row), so the host adds no framework
+   *  bottom line. Only honoured together with `draw`; if the draw fails the cells and the bottom line come back. */
+  readonly drawFoot?:boolean;
 }
 export interface PluginScreen {
   /** Label/value lines; also the fallback when `draw` fails. */
@@ -115,6 +118,10 @@ export interface CockpitPlugin {
    *  list offers it (the empty-slot "+" menu here). Settings › Plugins hides it natively through CockpitPluginDefinition
    *  frameworkOnly, which lands with #1134 (ghglm-1135-3). */
   readonly frameworkOnly?:boolean;
+  /** D466: the plugin is drawn as a fixed big-screen page (the calendar's 日历 tab), so it has no column, no key and no
+   *  place in the "+" menu; a request to open its screen opens that page. It stays registered for saved states and the
+   *  Settings mirror. */
+  readonly pageOnly?:boolean;
   /** The host samples this plugin's readings (e.g. the resource plugin). Such a plugin is drawn only for a host that sent
    *  its plugin state, so a host that cannot sample never shows an empty column. */
   readonly hostSampled?:boolean;

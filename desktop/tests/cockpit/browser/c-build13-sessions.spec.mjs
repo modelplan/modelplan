@@ -23,7 +23,7 @@ const channels=page=>page.locator('.fd-ch:not(.empty)').evaluateAll(list=>list.m
 test('B13 the model in use leads the faders with its short name, its brand strip and its current effort lit',async({page})=>{
  await open(page,build13Profile());
  const list=await channels(page);
- expect(list.map(c=>c.name)).toEqual(['Sol 6.1','Astra 6','Terra 6.1']);// owner badcase 11-21: GPT-6 Astra keeps its version
+ expect(list.map(c=>c.name)).toEqual(['Sol 6.1','Opus 5.5','Terra 6.1']);// D494: the running model leads, the rest by tokens then ability (Opus 55 > Terra 37 > Astra 32); owner badcase 11-21: GPT-6 Astra keeps its version
  for(const c of list)expect(c.clipped).toBe(false);
  // G3-181: the running model keeps its strip; unused models have no coloured top edge.
  expect(list.map(c=>c.strip)).toEqual([['#6aa8ff'],[],[]]);
@@ -43,7 +43,7 @@ test('B13 two subscriptions of the same tool leave an unbound session neutral',a
  row.accounts.push({...structuredClone(row.accounts[0]),subscriptionRef:'fedcba9876543210',accountLocator:'fedcba9876543210'});
  data.subscriptions.push({subscriptionRef:'fedcba9876543210',accounts:[{tool:'codex',account:structuredClone(row.accounts[1])}]});
  await open(page,data);
- expect(await page.locator('.ck-tape .t-observed .chip').evaluate(e=>getComputedStyle(e).getPropertyValue('--v').trim())).toBe('#c6ccd4');
+ expect(await page.locator('.ck-tape .t-observed .chip').evaluate(e=>getComputedStyle(e).getPropertyValue('--v').trim())).toBe('#c6ced7');
  const list=await channels(page);expect(list[0].name).toBe('Sol 6.1');expect(list[0].strip).toEqual(['#6aa8ff','#6aa8ff']);
 });
 

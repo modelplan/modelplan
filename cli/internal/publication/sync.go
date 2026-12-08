@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,9 +31,20 @@ const (
 	DefaultBase = "https://modelplan.ai"
 	// MinCheckInterval bounds how often interactive commands re-check the pointer.
 	MinCheckInterval = 10 * time.Minute
-	maxCheckJitter   = time.Minute
-	maxObjectBytes   = 250000
+	// PendingResetCheckInterval replaces MinCheckInterval while the current publication holds a
+	// reset announcement that has not finished (D530). It stays above the 30 s pointer TTL.
+	PendingResetCheckInterval = 3 * time.Minute
+	// MinForceInterval is the least time between forced refreshes (Refresh, `modelplan sync`) per machine.
+	MinForceInterval = 30 * time.Second
+	// MaxFailureBackoff caps the delay after consecutive failed syncs; MaxRetryAfter caps a server Retry-After.
+	MaxFailureBackoff = 30 * time.Minute
+	MaxRetryAfter     = time.Hour
+	maxCheckJitter    = time.Minute
+	maxObjectBytes    = 250000
 )
+
+// forceIntervalDefault is what New sets; the package tests turn it off.
+var forceIntervalDefault = MinForceInterval
 
 var (
 	ErrNoData = errors.New("no verified publication in the local cache; run `modelplan sync`")
@@ -53,7 +65,9 @@ type Client struct {
 	// NoCheckDelay suppresses the pre-request delay for explicit user syncs.
 	// The interval still applies unless Sync is forced.
 	NoCheckDelay bool
-	wait         func(context.Context, time.Duration) error
+	// ForceInterval is the least time between forced refreshes on this machine (MinForceInterval by default).
+	ForceInterval time.Duration
+	wait          func(context.Context, time.Duration) error
 }
 
 func New(base string, st *store.Store, version string) (*Client, error) {
@@ -69,14 +83,108 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 		return nil, errors.New("publication base must be https (http only for localhost), without userinfo, query or fragment")
 	}
 	return &Client{
-		Base:      strings.TrimRight(base, "/"),
-		HTTP:      &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("publication redirects refused") }},
-		Store:     st,
-		UserAgent: "modelplan-cli/" + version,
-		Now:       time.Now,
-		Jitter:    func() time.Duration { return time.Duration(rand.Int64N(int64(maxCheckJitter) + 1)) },
-		wait:      waitForCheck,
+		Base:          strings.TrimRight(base, "/"),
+		HTTP:          &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("publication redirects refused") }},
+		Store:         st,
+		UserAgent:     "modelplan-cli/" + version,
+		Now:           time.Now,
+		ForceInterval: forceIntervalDefault,
+		Jitter:        func() time.Duration { return time.Duration(rand.Int64N(int64(maxCheckJitter) + 1)) },
+		wait:          waitForCheck,
 	}, nil
+}
+
+// NormalizeBase is the base a Client built from base would use (the default when empty, no trailing slash).
+func NormalizeBase(base string) string {
+	if base == "" {
+		base = DefaultBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// StateFor is the part of the cached state that applies to base: its own verified publication,
+// pointer ETag, freshness, attempt spacing and backoff (all per source, AUD-01/AUD-03). A source
+// with nothing recorded gets an empty state (what Sync itself compares against).
+func StateFor(s store.State, base string) store.State {
+	base = NormalizeBase(base)
+	if s.Base == base {
+		return ownOnly(s)
+	}
+	if o, ok := s.Sources[base]; ok {
+		o.Base = base
+		return ownOnly(o)
+	}
+	o := store.State{Base: base}
+	if s.OtherBase == base { // written by an older client: this source's failed attempts beside another's publication
+		o.LastAttemptAt, o.NextCheckAt, o.Failures = s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures
+	}
+	return o
+}
+
+// ownOnly drops what a state holds for other sources.
+func ownOnly(s store.State) store.State {
+	s.Sources = nil
+	s.OtherBase, s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures = "", time.Time{}, time.Time{}, 0
+	return s
+}
+
+// maxSources bounds how many sources the index remembers besides the displayed one.
+const maxSources = 8
+
+// mergeState records own (this client's source after an attempt) into cached. own becomes the
+// displayed publication when it is already the displayed source, when nothing is displayed, or when
+// it has just verified a publication new to it (switched); otherwise the displayed publication and
+// every other source's state stay exactly as cached and own is kept beside them (AUD-01).
+func mergeState(cached, own store.State, switched bool) store.State {
+	sources := map[string]store.State{}
+	if cached.OtherBase != "" { // fold in what an older client recorded
+		sources[cached.OtherBase] = StateFor(cached, cached.OtherBase)
+	}
+	for k, v := range cached.Sources {
+		sources[k] = ownOnly(v)
+	}
+	var out store.State
+	if cached.Base == own.Base || cached.PublicationID == "" || switched {
+		out = ownOnly(own)
+		if cached.Base != own.Base && cached.Base != "" && (cached.PublicationID != "" || !cached.LastAttemptAt.IsZero()) {
+			sources[cached.Base] = ownOnly(cached)
+		}
+	} else {
+		out = ownOnly(cached)
+		sources[own.Base] = ownOnly(own)
+		if own.LastError != "" { // the last attempt failed: report it, as before, without touching the schedule
+			out.LastError = own.LastError
+		}
+	}
+	delete(sources, out.Base)
+	for len(sources) > maxSources { // forget the source looked at least recently
+		oldest := ""
+		for k, v := range sources {
+			if oldest == "" || v.LastAttemptAt.Before(sources[oldest].LastAttemptAt) {
+				oldest = k
+			}
+		}
+		delete(sources, oldest)
+	}
+	if len(sources) > 0 {
+		out.Sources = sources
+	}
+	return out
+}
+
+// keepHashes is every client component the index still names, so pruning never removes another
+// source's verified copy.
+func keepHashes(s store.State) map[string]bool {
+	keep := map[string]bool{}
+	if s.ComponentHash != "" {
+		keep[s.ComponentHash] = true
+	}
+	for _, o := range s.Sources {
+		if o.ComponentHash != "" {
+			keep[o.ComponentHash] = true
+		}
+	}
+	return keep
 }
 
 // DisplayBase returns a URL suitable for display, without credentials, query or fragment.
@@ -146,20 +254,23 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	}
 	defer unlock()
 
-	st, err := c.Store.State()
+	cached, err := c.Store.State()
 	if err != nil {
 		return Result{}, err
 	}
-	cached := st
-	if st.Base != c.Base { // another source: nothing cached is comparable
-		st = store.State{Base: c.Base}
-	}
+	// This source's own publication and schedule; what other sources recorded is left as it is.
+	st := StateFor(cached, c.Base)
+	displayed := cached.Base == st.Base
 	now := c.Now()
 	nextCheck := st.NextCheckAt
 	if nextCheck.IsZero() { // caches written before interval jitter
-		nextCheck = st.CheckedAt.Add(minCheck())
+		nextCheck = st.CheckedAt.Add(c.checkInterval(st, now))
 	}
-	if !force && st.PublicationID != "" && now.Before(nextCheck) {
+	if force && !st.LastAttemptAt.IsZero() && now.Sub(st.LastAttemptAt) < c.ForceInterval && !now.Before(st.LastAttemptAt) {
+		// a forced refresh runs at most once per MinForceInterval per machine
+		return Result{PublicationID: st.PublicationID, Skipped: true}, nil
+	}
+	if !force && (st.PublicationID != "" || st.Failures > 0) && now.Before(nextCheck) {
 		return Result{PublicationID: st.PublicationID, Skipped: true}, nil
 	}
 	if !force && !c.NoCheckDelay && st.PublicationID != "" && !st.CheckedAt.IsZero() {
@@ -172,22 +283,224 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	}
 	now = c.Now()
 	st.LastAttemptAt = now
-	res, err := c.sync(ctx, &st)
+	keepLegacyManifests(c.Store, cached)
+	res, err := c.sync(ctx, &st, displayed, keepHashes(cached))
 	if err != nil {
-		if cached.Base != c.Base && cached.PublicationID != "" {
-			st = cached // the failed source must not cost the verified publication
-			st.LastAttemptAt = now
-		}
+		// A failed source never costs another source's verified publication or schedule: its attempt
+		// and backoff are recorded in its own state only (mergeState keeps the displayed one).
 		st.LastError = err.Error()
+		st.Failures++
+		st.NextCheckAt = now.Add(c.failureWait(st, err, now))
 	} else {
 		st.LastError = ""
+		st.Failures = 0
 		st.CheckedAt = now
-		st.NextCheckAt = now.Add(minCheck() + c.Jitter())
+		st.NextCheckAt = now.Add(c.checkInterval(st, now) + c.Jitter())
 	}
-	if serr := c.Store.SaveState(st); err == nil {
+	out := mergeState(cached, st, err == nil && res.Switched)
+	// manifest.json holds the displayed source's manifest (what every other reader opens); state.json is
+	// written last, so a reader never sees the new index before its manifest.
+	if merr := showManifest(c.Store, out); err == nil && merr != nil {
+		err = merr
+	}
+	if serr := c.Store.SaveState(out); err == nil {
 		err = serr
 	}
 	return res, err
+}
+
+// readManifest returns the verified manifest a source's state names. The displayed source reads manifest.json,
+// what every reader opens, so damage to it is reported (never hidden behind a copy); another source reads its own
+// hash-addressed copy, else manifest.json (caches written before the copies) when that holds the same bytes.
+func readManifest(s *store.Store, publicationID, manifestHash string, displayed bool) ([]byte, error) {
+	paths := []string{s.ManifestPath(publicationID)}
+	if !displayed {
+		if !idRe.MatchString(publicationID) || !hashRe.MatchString(manifestHash) {
+			return nil, errors.New("cache: manifest hash mismatch")
+		}
+		paths = []string{s.ManifestCopyPath(publicationID, manifestHash), s.ManifestPath(publicationID)}
+	}
+	for _, p := range paths {
+		if mb, err := os.ReadFile(p); err == nil && sum(mb) == manifestHash {
+			return mb, nil
+		}
+	}
+	return nil, errors.New("cache: manifest hash mismatch")
+}
+
+// keepLegacyManifests gives every manifest the index names its hash-addressed copy when it is still only in
+// manifest.json (a cache written before the copies, or by an older client), so no later write to manifest.json can
+// cost a source its verified manifest (macrevb-1515-2, legacy caches). Sync calls it under sync.lock before
+// anything can rewrite manifest.json; a copy is written only for bytes that hash to the indexed value.
+func keepLegacyManifests(s *store.Store, cached store.State) {
+	states := []store.State{cached}
+	for _, o := range cached.Sources {
+		states = append(states, o)
+	}
+	for _, o := range states {
+		if !idRe.MatchString(o.PublicationID) || !hashRe.MatchString(o.ManifestHash) {
+			continue
+		}
+		if b, err := os.ReadFile(s.ManifestCopyPath(o.PublicationID, o.ManifestHash)); err == nil && sum(b) == o.ManifestHash {
+			continue
+		}
+		if mb, err := os.ReadFile(s.ManifestPath(o.PublicationID)); err == nil && sum(mb) == o.ManifestHash {
+			_ = s.PutManifestCopy(o.PublicationID, o.ManifestHash, mb)
+		}
+	}
+}
+
+// showManifest makes manifest.json hold the manifest of the displayed publication. Another source with the same
+// publication ID keeps its own copy beside it.
+func showManifest(s *store.Store, displayed store.State) error {
+	if displayed.PublicationID == "" {
+		return nil
+	}
+	if mb, err := os.ReadFile(s.ManifestPath(displayed.PublicationID)); err == nil && sum(mb) == displayed.ManifestHash {
+		return nil
+	}
+	mb, err := readManifest(s, displayed.PublicationID, displayed.ManifestHash, false)
+	if err != nil {
+		return nil // nothing verified to show; Load reports the mismatch as before
+	}
+	return s.PutManifest(displayed.PublicationID, mb)
+}
+
+// checkInterval is the pointer check interval for a verified publication: PendingResetCheckInterval
+// while the current publication has a pending reset announcement, otherwise the ordinary interval.
+// A test cadence override always wins, and the result is never below the pointer TTL.
+func (c *Client) checkInterval(st store.State, now time.Time) time.Duration {
+	base := minCheck()
+	if minCheckOverride > 0 || base <= PendingResetCheckInterval {
+		return base
+	}
+	if ResetPending(c.Store, st, now) {
+		return PendingResetCheckInterval
+	}
+	return base
+}
+
+// ResetPending checks the cached client component for a pending reset announcement.
+func ResetPending(s *store.Store, st store.State, now time.Time) bool {
+	if st.ComponentHash == "" {
+		return false
+	}
+	b, err := s.Object(st.ComponentHash)
+	if err != nil || sum(b) != st.ComponentHash {
+		return false
+	}
+	var o struct {
+		Data struct {
+			Resets []json.RawMessage `json:"resets"`
+		} `json:"data"`
+	}
+	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
+}
+
+// failureWait is the delay before the next unforced check after n consecutive failures:
+// min(MaxFailureBackoff, 1 min * 2^n) plus jitter, raised to a server Retry-After and to the
+// pending-reset interval (a pending reset never shortens a backoff).
+func (c *Client) failureWait(st store.State, err error, now time.Time) time.Duration {
+	wait, n := MaxFailureBackoff, st.Failures
+	if n < 6 {
+		wait = min(MaxFailureBackoff, time.Minute<<n)
+	}
+	wait += c.Jitter()
+	var se *statusError
+	if errors.As(err, &se) && se.RetryAfter > 0 {
+		wait = max(wait, min(se.RetryAfter, MaxRetryAfter))
+	}
+	if ResetPending(c.Store, st, now) {
+		wait = max(wait, PendingResetCheckInterval)
+	}
+	return wait
+}
+
+// statusError is a non-200 response; RetryAfter is set for 429 and 503 when the server sent it.
+type statusError struct {
+	Path       string
+	Code       int
+	RetryAfter time.Duration
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.Path, e.Code) }
+
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
+// Reset records on the wire carry the producer's statuses: "upstream-announced" until AIhot
+// confirms, then "upstream-confirmed" (b8-owner-62: an earlier version matched only the
+// invented "announced"/"upstream", so no real announcement ever shortened the interval).
+const (
+	statusAnnounced = "upstream-announced"
+	statusConfirmed = "upstream-confirmed"
+	// awaitingConfirmation keeps an announcement pending after its window ends, until the
+	// confirmation arrives; the same 24 h the reset projector keeps it "awaiting confirmation".
+	awaitingConfirmation = 24 * time.Hour
+	// undatedPending bounds an announcement without a schedule (the projector's 48 h).
+	undatedPending = 48 * time.Hour
+)
+
+// HasPendingReset reports whether a published announcement is still waiting for its reset or its
+// confirmation: an "upstream-announced" record (or the legacy "announced") not confirmed by
+// another record, until 24 h after its window ends, or 48 h after publication when it has no
+// schedule. A malformed entry is ignored.
+func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
+	type record struct {
+		ID          string    `json:"id"`
+		Status      string    `json:"status"`
+		Confirms    string    `json:"confirms"`
+		PublishedAt time.Time `json:"publishedAt"`
+		Schedule    *struct {
+			From    time.Time `json:"from"`
+			Through time.Time `json:"through"`
+		} `json:"schedule"`
+	}
+	var announced []record
+	confirmed := map[string]bool{}
+	for _, raw := range resets {
+		var r record
+		if json.Unmarshal(raw, &r) != nil {
+			continue
+		}
+		switch r.Status {
+		case statusConfirmed:
+			if r.Confirms != "" {
+				confirmed[r.Confirms] = true
+			}
+		case statusAnnounced, "announced":
+			announced = append(announced, r)
+		}
+	}
+	for _, r := range announced {
+		if (r.ID != "" && confirmed[r.ID]) || (!r.PublishedAt.IsZero() && r.PublishedAt.After(now)) {
+			continue
+		}
+		var until time.Time
+		if r.Schedule != nil {
+			end := r.Schedule.Through
+			if end.IsZero() {
+				end = r.Schedule.From
+			}
+			if !end.IsZero() {
+				until = end.Add(awaitingConfirmation)
+			}
+		} else if !r.PublishedAt.IsZero() {
+			until = r.PublishedAt.Add(undatedPending)
+		}
+		if !until.IsZero() && !now.After(until) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reserve the existing HTTP timeout for each possible request (pointer, manifest,
@@ -219,12 +532,12 @@ func waitForCheck(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
-	// The unchanged-publication shortcuts below hold only while the cached copy still verifies;
-	// a missing or damaged object is fetched again through the full verification path.
+func (c *Client) sync(ctx context.Context, st *store.State, displayed bool, keep map[string]bool) (Result, error) {
+	// The unchanged-publication shortcuts below hold only while this source's cached copy still
+	// verifies; a missing or damaged object is fetched again through the full verification path.
 	etag, cacheOK := "", false
 	if st.PublicationID != "" {
-		_, _, err := Load(c.Store)
+		_, err := loadOwn(c.Store, *st, displayed)
 		cacheOK = err == nil
 	}
 	if cacheOK {
@@ -235,10 +548,10 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 		return Result{}, err
 	}
 	if status == http.StatusNotModified {
-		if _, _, err := Load(c.Store); err != nil {
+		if _, err := loadOwn(c.Store, *st, displayed); err != nil {
 			return Result{}, err
 		}
-		c.syncCachedCalendar(ctx, *st)
+		c.syncCachedCalendar(ctx, *st, displayed)
 		return Result{PublicationID: st.PublicationID, NotModified: true}, nil
 	}
 	var p pointer
@@ -249,11 +562,11 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 		return Result{}, errors.New("pointer: unsupported schema or malformed ids")
 	}
 	if cacheOK && p.PublicationID == st.PublicationID && p.ManifestHash == st.ManifestHash {
-		if _, _, err := Load(c.Store); err != nil {
+		if _, err := loadOwn(c.Store, *st, displayed); err != nil {
 			return Result{}, err
 		}
 		st.ETag = newTag
-		c.syncCachedCalendar(ctx, *st)
+		c.syncCachedCalendar(ctx, *st, displayed)
 		return Result{PublicationID: p.PublicationID, NotModified: true}, nil
 	}
 
@@ -293,17 +606,30 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 	if err := c.Store.PutObject(comp.Hash, ob); err != nil {
 		return Result{}, err
 	}
-	if err := c.Store.PutManifest(p.PublicationID, mb); err != nil {
+	// Kept by hash: manifest.json is rewritten only for the displayed source, after mergeState (macrevb-1515-2).
+	if err := c.Store.PutManifestCopy(p.PublicationID, p.ManifestHash, mb); err != nil {
 		return Result{}, err
 	}
 	prev := st.ComponentHash
 	st.PublicationID, st.ManifestHash, st.PublishedAt = p.PublicationID, p.ManifestHash, m.PublishedAt
 	st.Component, st.ComponentHash, st.ETag = name, comp.Hash, newTag
 	st.VerifiedAt = c.Now()
-	keep := map[string]bool{comp.Hash: true, prev: true}
+	keep[comp.Hash], keep[prev] = true, true
 	c.syncCalendar(ctx, m, keep)
 	c.Store.Prune(keep)
 	return Result{PublicationID: p.PublicationID, Switched: true}, nil
+}
+
+// LoadFor returns base's own verified publication and state (StateFor), whichever source is displayed: what a
+// scheduler for base decides its cadence on (macrevb-1515-3).
+func LoadFor(s *store.Store, base string) (*digest.Digest, store.State, error) {
+	cached, err := s.State()
+	own := StateFor(cached, base)
+	if err != nil {
+		return nil, own, err
+	}
+	d, err := loadOwn(s, own, cached.Base == own.Base)
+	return d, own, err
 }
 
 // Load returns the digest of the current verified publication without touching the network.
@@ -312,36 +638,50 @@ func Load(s *store.Store) (*digest.Digest, store.State, error) {
 	if err != nil {
 		return nil, st, err
 	}
+	d, err := loadState(s, st)
+	return d, st, err
+}
+
+// LoadOwn verifies and parses the publication that one source's state names (see StateFor); displayed says
+// whether that source is the displayed one.
+func LoadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, error) {
+	return loadOwn(s, st, displayed)
+}
+
+// loadState verifies and parses the displayed publication that st names.
+func loadState(s *store.Store, st store.State) (*digest.Digest, error) { return loadOwn(s, st, true) }
+
+func loadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, error) {
 	if st.ComponentHash == "" {
-		return nil, st, ErrNoData
+		return nil, ErrNoData
 	}
 	b, err := s.Object(st.ComponentHash)
 	if err != nil {
-		return nil, st, ErrNoData
+		return nil, ErrNoData
 	}
-	mb, err := os.ReadFile(s.ManifestPath(st.PublicationID))
-	if err != nil || sum(mb) != st.ManifestHash {
-		return nil, st, errors.New("cache: manifest hash mismatch")
+	mb, err := readManifest(s, st.PublicationID, st.ManifestHash, displayed)
+	if err != nil {
+		return nil, err
 	}
 	var m manifest
 	if err = json.Unmarshal(mb, &m); err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	if m.PublicationID != st.PublicationID {
-		return nil, st, errors.New("cache: publication mismatch")
+		return nil, errors.New("cache: publication mismatch")
 	}
 	if st.Component != digest.ComponentClient || st.ComponentHash != m.Components[digest.ComponentClient].Hash {
-		return nil, st, errors.New("cache: client component mismatch")
+		return nil, errors.New("cache: client component mismatch")
 	}
 	if err = verify(m, b); err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	d, err := digest.Parse(st.Component, b)
 	if err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	d.PublicationID, d.PublishedAt = m.PublicationID, m.PublishedAt
-	return d, st, nil
+	return d, nil
 }
 
 func (c *Client) get(ctx context.Context, path, etag string) ([]byte, string, int, error) {
@@ -370,7 +710,11 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 		return nil, etag, resp.StatusCode, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", resp.StatusCode, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		se := &statusError{Path: path, Code: resp.StatusCode}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			se.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), c.Now())
+		}
+		return nil, "", resp.StatusCode, se
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, budget+1))
 	if err != nil {

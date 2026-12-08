@@ -1,18 +1,30 @@
 package speed
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"sync/atomic"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 )
 
+// LiveWithin is how recently a log must have changed to be tailed, and how long a turn can read as
+// running. It does not decide how long a finished session stays listed (D277: idle sessions read "6m
+// ago"); LiveIdleKeep and LiveIdleMax do.
 const LiveWithin = 5 * time.Minute
+
+// LiveIdleKeep and LiveIdleMax: idle sessions stay listed, newest first, up to LiveIdleMax within LiveIdleKeep.
+const LiveIdleKeep = 24 * time.Hour
+const LiveIdleMax = 5
 const LiveRateWindow = time.Minute
 const maxLive = 64
 const liveTail = 256 << 10
@@ -21,8 +33,12 @@ const liveTail = 256 << 10
 type LiveLog struct {
 	Path, Source string
 	Sidechain    bool
+	// Idle: a log that last changed before LiveWithin but within LiveIdleKeep. It seeds a session the observer
+	// never saw while it was active (the app started after it went quiet); b8-owner-64.
+	Idle bool
 }
 type liveProbe struct {
+	idle        bool // read from an Idle log: recency is LiveIdleKeep and the session never reads as running
 	cfg         config
 	start, last time.Time
 	running     bool
@@ -157,6 +173,52 @@ func ActiveLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.
 	return recentLogsCached(inv, fence, []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}, now, now, nil, ticket)
 }
 
+// IdleLogsIn selects, per harness, the newest LiveIdleMax logs that changed after LiveIdleKeep ago but before
+// LiveWithin: sessions that went quiet before this observer started. A session recorded while it was active is
+// already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
+// sessions because only logs changed in the last five minutes were ever tailed.
+func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ticket, claudeHome, codexHome string, now time.Time) []LiveLog {
+	if inv == nil {
+		inv = &logindex.Inventory{}
+	}
+	roots := []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}
+	var want []logindex.Root
+	for _, root := range roots {
+		if root.enabled && filepath.IsAbs(root.dir) {
+			want = append(want, logindex.Root{Dir: root.dir, Source: root.source})
+		}
+	}
+	if len(want) == 0 {
+		return []LiveLog{}
+	}
+	files, gen, _ := inv.FilesIfChanged(fence, want, now, now, 0, ticket)
+	if gen == 0 {
+		return []LiveLog{}
+	}
+	var cands []liveCandidate
+	for _, f := range files {
+		if f.Mod.Before(now.Add(-LiveIdleKeep)) || !f.Mod.Before(now.Add(-LiveWithin)) {
+			continue
+		}
+		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents", Idle: true}, f.Mod})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].at.Equal(cands[j].at) {
+			return cands[i].log.Path < cands[j].log.Path
+		}
+		return cands[i].at.After(cands[j].at)
+	})
+	out, per := []LiveLog{}, map[string]int{}
+	for _, c := range cands {
+		if c.log.Sidechain || per[c.log.Source] == LiveIdleMax {
+			continue
+		}
+		per[c.log.Source]++
+		out = append(out, c.log)
+	}
+	return out
+}
+
 type liveRoot struct {
 	dir, source string
 	enabled     bool
@@ -271,31 +333,30 @@ var liveCandidateVisits atomic.Int64
 func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[string]string, now time.Time) error {
 	return observePerf(cache, now, Ingest{Labels: labels}, func(l *PerfLedger) bool {
 		changed := false
-		for i, log := range logs {
-			if i == maxLive {
-				break
+		active := 0
+		for _, log := range logs {
+			if !log.Idle {
+				if active == maxLive {
+					continue
+				}
+				active++
 			}
 			fi, err := os.Stat(log.Path)
 			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-			files := map[string]Cursor{fileKey(log.Path): {Offset: max(0, fi.Size()-liveTail), Seen: day(now)}}
-			var x liveProbe
-			switch log.Source {
-			case "claude-code":
-				p := newClaude(now)
-				p.sidechains = log.Sidechain
-				scanLog(files, log.Path, log.Source, p, now)
-				x = p.probe
-			case "codex":
-				p := newCodex()
-				p.liveOnly = true
-				scanLog(files, log.Path, log.Source, p, now)
-				x = p.probe
-			default:
+			if log.Idle && l.hasLive(fileKey(log.Path), log.Source) {
+				continue // already recorded while it was active; its record only ages
+			}
+			x, ok := probeLog(log, now)
+			if !ok {
 				continue
 			}
+			x.idle = log.Idle
 			changed = l.setLive(fileKey(log.Path), log.Source, x, subscriptions[log.Source], now) || changed
+			if log.Idle {
+				continue
+			}
 			// Reuse the decisive lifecycle parser without changing token/rate eligibility.
 			if verdicts, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
 				for j := range l.Live {
@@ -309,9 +370,99 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 		return changed
 	})
 }
+
+func (l *PerfLedger) hasLive(key, source string) bool {
+	for _, r := range l.Live {
+		if r.Key == key && r.Source == source {
+			return true
+		}
+	}
+	return false
+}
+
+// liveTailMax bounds the total bytes read to find a live turn's configuration.
+const liveTailMax = 8 << 20
+
+// probeLog widens the initial 256 KiB tail for a verbose turn whose context was pushed out of it.
+func probeLog(log LiveLog, now time.Time) (liveProbe, bool) {
+	fh, err := openLog(log.Path)
+	if err != nil {
+		return liveProbe{}, false
+	}
+	defer fh.Close()
+	idlework.Open()
+	fi, err := fh.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return liveProbe{}, false
+	}
+
+	size := fi.Size()
+	limit := min(size, liveTailMax)
+	var data []byte
+	for tail := min(limit, liveTail); ; tail = min(limit, 4*tail) {
+		start := size - tail
+		prefix := tail - int64(len(data))
+		wider := make([]byte, tail)
+		// Freeze the end at the original size and read only the newly exposed prefix.
+		if _, err := io.ReadFull(idlework.Reader(io.NewSectionReader(fh, start, prefix)), wider[:prefix]); err != nil {
+			return liveProbe{}, false
+		}
+		copy(wider[prefix:], data)
+		data = wider
+
+		var x liveProbe
+		switch log.Source {
+		case "claude-code":
+			p := newClaude(now)
+			p.sidechains = log.Sidechain
+			scanLiveTail(data, start, p)
+			x = p.probe
+		case "codex":
+			p := newCodex()
+			p.liveOnly = true
+			scanLiveTail(data, start, p)
+			x = p.probe
+			x.np.Thread = codexThreadOfPath(log.Path)
+		default:
+			return x, false
+		}
+		if x.cfg.model != "" || tail == limit {
+			return x, true
+		}
+	}
+}
+
+func scanLiveTail(data []byte, offset int64, p parser) {
+	if offset > 0 {
+		firstEnd := bytes.IndexByte(data, '\n')
+		if firstEnd < 0 {
+			return
+		}
+		data = data[firstEnd+1:]
+		offset += int64(firstEnd + 1)
+	}
+	idlework.Decode()
+	r := bufio.NewReaderSize(bytes.NewReader(data), liveTail)
+	for {
+		line, n, err := readLine(r)
+		if err != nil {
+			break
+		}
+		if line != nil {
+			p.line(offset, offset+n, line)
+		}
+		offset += n
+	}
+	p.finish()
+}
+
 func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription string, now time.Time) bool {
 	start := l.start(source)
-	if x.cfg.model == "" || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-LiveWithin)) || x.last.After(now) || x.start.IsZero() {
+	window := LiveWithin
+	if x.idle {
+		window, x.running = LiveIdleKeep, false
+	}
+	if x.cfg.model == "" || autoReview(x.cfg.model) || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-window)) || x.last.After(now) || x.start.IsZero() {
 		return false
 	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}
@@ -347,8 +498,9 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			break
 		}
 	}
-	if (x.cwd != "" || x.np.ID != "") && l.project != nil {
-		ref, label := l.project(source, x.cwd, x.np)
+	if (x.cwd != "" || x.np.ID != "" || x.np.Thread != "") && l.project != nil {
+		p := l.project(source, x.cwd, x.np)
+		ref, label := p.Ref, p.Label
 		if r.ProjectRef == "" {
 			r.ProjectRef = ref
 		}
@@ -375,7 +527,13 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 func (l *PerfLedger) pruneLive(now time.Time) {
 	kept := l.Live[:0]
 	for _, r := range l.Live {
-		if r.LastAt.After(now.Add(-LiveWithin)) && !r.LastAt.After(now) {
+		if autoReview(r.Model) {
+			continue // a record cached before the auto-review rule
+		}
+		if r.LastAt.After(now.Add(-LiveIdleKeep)) && !r.LastAt.After(now) {
+			if !r.LastAt.After(now.Add(-LiveWithin)) {
+				r.Running, r.Activity = false, nil // a kept idle session never reads as running
+			}
 			kept = append(kept, r)
 		}
 	}
@@ -397,9 +555,15 @@ func (v PerfView) LiveSessions() []LiveSession {
 	if !v.OK || !v.Recording {
 		return out
 	}
-	for _, r := range v.Ledger.Live {
-		if !r.LastAt.After(v.Now.Add(-LiveWithin)) || r.LastAt.After(v.Now) {
+	recs := slices.Clone(v.Ledger.Live)
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].LastAt.After(recs[j].LastAt) })
+	for _, r := range recs {
+		// A record cached before the auto-review rule is never published (the model is not a session).
+		if autoReview(r.Model) || r.LastAt.After(v.Now) || !r.LastAt.After(v.Now.Add(-LiveIdleKeep)) {
 			continue
+		}
+		if !r.LastAt.After(v.Now.Add(-LiveWithin)) {
+			r.Running, r.Activity = false, nil // past the live window: idle by definition
 		}
 		x := LiveSession{Ref: r.Ref, Source: r.Source, Model: r.Model, Effort: r.Effort, EffortStatus: "unreported", Speed: r.Speed, StartedAt: r.StartedAt, LastAt: r.LastAt, Status: "idle", ProjectRef: refOrNil(r.ProjectRef), ProjectLabel: r.ProjectLabel, SubscriptionRef: refOrNil(r.SubscriptionRef), InProgress: r.turnOpen(v.Now)}
 		if r.Effort != "" {
@@ -460,5 +624,17 @@ func (v PerfView) LiveSessions() []LiveSession {
 		}
 		return out[i].LastAt.After(out[j].LastAt)
 	})
-	return out
+	// Running rows are never cut; only the newest LiveIdleMax idle rows stay, however recently they finished.
+	idle := 0
+	kept := out[:0]
+	for _, x := range out {
+		if x.Status != "running" {
+			if idle == LiveIdleMax {
+				continue
+			}
+			idle++
+		}
+		kept = append(kept, x)
+	}
+	return kept
 }

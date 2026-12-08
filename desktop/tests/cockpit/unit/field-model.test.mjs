@@ -14,7 +14,7 @@ test('an effort without published ability or cost is not plotted, and a model wi
 });
 test('developers map to the scene keys, others stay neutral',()=>{
  const efforts=[{effort:'low',label:'Low',ability:30,cost:.1}];
- assert.equal(fieldModel(model('a',efforts,'zhipuai')).dev,'zhipu');assert.equal(fieldModel(model('b',efforts,'someone')).colour,'#c6ccd4');
+ assert.equal(fieldModel(model('a',efforts,'zhipuai')).dev,'zhipu');assert.equal(fieldModel(model('b',efforts,'someone')).colour,'#c6ced7');
 });
 test('the fleet keeps publication order and the limit',()=>{
  const all=Array.from({length:14},(_,i)=>fieldModel(model('m'+i,[{effort:'low',label:'Low',ability:30,cost:.1}])));

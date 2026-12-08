@@ -34,6 +34,7 @@ type Ledger struct {
 	Files         map[string]Cursor `json:"files,omitempty"` // by a hash of the log's path
 	Counted       []CountedRequest  `json:"counted,omitempty"`
 
+	Newer   bool    `json:"-"` // the file on disk is of a newer schema: read as empty, never written over
 	cleared Cleared // while observing: the clear boundaries (cleared.go)
 }
 
@@ -140,7 +141,10 @@ type turn struct {
 const (
 	Keep       = 28 * 24 * time.Hour
 	maxRows    = 3000
-	maxFile    = 2 << 20
+	maxFile    = 2 << 20  // the loader refuses a file above this
+	fileMargin = 64 << 10 // the writer stays this far under maxFile, so a write is never one byte from being unreadable
+	writeLimit = maxFile - fileMargin
+	recoverMax = 16 << 20         // an over-limit perf.json up to this size is still read by the writer, which then shrinks it
 	maxScan    = 8 << 20          // bytes read from one log per run
 	maxLine    = 4 << 20          // longer lines (huge tool output) are skipped unread
 	statusGap  = 15 * time.Second // the status line refreshes often; read at most this often from it
@@ -180,6 +184,8 @@ func Load(cache string) Ledger {
 	var on Ledger
 	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
 		l.Rows, l.Files, l.Counted = on.Rows, on.Files, on.Counted
+	} else if on.SchemaVersion > 1 {
+		l.Newer = true
 	}
 	return l
 }
@@ -204,7 +210,7 @@ func ObserveClaude(cache, transcript string, often bool, in Ingest, now time.Tim
 	})
 	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
 		p := claudeObserver(now, l.Counted, transcript, l.cleared)
-		changed := l.scan(transcript, "claude-code", ParserClaude, p, now)
+		changed := l.scanFresh(transcript, "claude-code", ParserClaude, p, newClaude(now), now)
 		l.Counted = addCounted(l.Counted, p, transcript)
 		return changed
 	}))
@@ -220,7 +226,7 @@ func ObserveCodex(cache string, rollouts []string, background func(string) bool,
 		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", newCodex(), now) })
 	})
 	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", ParserCodex, newCodex(), now) })
+		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
 	}))
 }
 
@@ -254,6 +260,9 @@ func observe(cache string, now time.Time, f func(*Ledger) bool) error {
 	}
 	defer unlock()
 	l := Load(cache)
+	if l.Newer {
+		return nil // a newer build's ledger: not ours to overwrite
+	}
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
@@ -463,7 +472,7 @@ func (l *Ledger) prune(now time.Time) {
 	}
 }
 
-func day(t time.Time) string { return t.Local().Format("2006-01-02") }
+func day(t time.Time) string { return localDayName(t) }
 
 // fileKey: the cursor's key, so the ledger holds no paths.
 func fileKey(p string) string {
@@ -545,9 +554,17 @@ func LockLedgersForCleanup(cache string) (func(), bool) {
 }
 
 func write(p string, b []byte) error {
+	_, err := writeInfo(p, b)
+	return err
+}
+
+// writeInfo is write that also returns the written file's metadata, taken from the temporary
+// file before the rename (the rename keeps its inode, size and time), so it describes this
+// content even if another process replaces the file right after.
+func writeInfo(p string, b []byte) (os.FileInfo, error) {
 	f, err := os.CreateTemp(filepath.Dir(p), ".speed-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
@@ -556,11 +573,16 @@ func write(p string, b []byte) error {
 	if err == nil {
 		err = os.Chmod(f.Name(), 0o600)
 	}
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Stat(f.Name())
+	}
 	if err == nil {
 		err = os.Rename(f.Name(), p)
 	}
 	if err != nil {
 		os.Remove(f.Name())
+		return nil, err
 	}
-	return err
+	return info, nil
 }

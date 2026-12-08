@@ -92,3 +92,115 @@ func TestParseKiroFailures(t *testing.T) {
 		t.Fatal("a missing kiro-cli is an error")
 	}
 }
+
+// Owner build-6 #14: a kiro-cli that exists only inside Kiro.app or Kiro CLI.app is never run (it
+// is the IDE's launcher, or a bundle that updates itself, and macOS charged either to ModelPlan
+// as "updating other apps"). The row says the standalone Kiro CLI is needed, not a parse error.
+func TestKiroInsideAppBundleIsNeverRun(t *testing.T) {
+	isolateHome(t)
+	bin, log := fakeKiro(t, kiroUsage)
+	root := t.TempDir()
+	inBundle := filepath.Join(root, "Kiro.app", "Contents", "Resources", "app", "bin", "kiro-cli")
+	if err := os.MkdirAll(filepath.Dir(inBundle), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inBundle, body, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", "")
+	t.Setenv("PATH", filepath.Dir(inBundle)+string(os.PathListSeparator)+"/usr/bin:/bin")
+	link := filepath.Join(os.Getenv("HOME"), ".local", "bin", "kiro-cli")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inBundle, link); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	for _, override := range []string{"", inBundle, link} {
+		t.Setenv("MODELPLAN_KIRO", override)
+		e := fetchKiro(context.Background(), nil, "local", "", now)
+		if e.Status != "error" || e.ErrorCode != "runtime_missing" || e.Error != kiroInstall {
+			t.Fatalf("override %q: entry = %+v", override, e)
+		}
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("the in-bundle kiro-cli ran: %v", err)
+	}
+}
+
+// b8-owner-26: a newer kiro-cli reply must still read. Missing "success", a top-level payload, numbers
+// as strings, a timestamp reset and unnamed pools are all accepted; unnamed pools get a readable name.
+func TestParseKiroCurrentShapes(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	for name, raw := range map[string]string{
+		"no success": `{"data":{"planName":"KIRO PRO","billingCycleReset":"2026-12-01","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":"250","limit":"1000"}]}}`,
+		"top level":  `{"planName":"KIRO PRO","billingCycleReset":"2026-12-01T00:00:00Z","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":250,"limit":1000}]}`,
+		"unix reset": `{"success":true,"data":{"billingCycleReset":1796083200,"usageBreakdownList":[{"resourceType":"CREDIT","used":250,"limit":1000}]}}`,
+	} {
+		e := parseKiro(json.RawMessage(raw), now)
+		if e.Status != "ok" || len(e.Windows) != 1 || *e.Windows[0].UsedPercent != 25 || e.Windows[0].ResetsAt == nil {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+	e := parseKiro(json.RawMessage(`{"success":true,"data":{"billingCycleReset":"2026-12-01","usageBreakdowns":[
+		{"resourceType":"CREDIT","used":1,"limit":10},{"resourceType":"AGENTIC_REQUEST","used":2,"limit":10},{"used":3,"limit":10},{"used":4,"limit":10}]}}`), now)
+	got := []string{}
+	for _, w := range e.Windows {
+		got = append(got, w.Limit)
+	}
+	if want := "Credit,Agentic request,Usage,Usage 2"; strings.Join(got, ",") != want {
+		t.Fatalf("names = %v, want %s", got, want)
+	}
+}
+
+// macrev2-1369-2: the service's own dialect (precise counters, per-pool Unix reset) reads too.
+func TestParseKiroServiceDialect(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	e := parseKiro(json.RawMessage(`{"usageBreakdownList":[{"resourceType":"CREDIT","currentUsageWithPrecision":250.5,"usageLimitWithPrecision":1000,"nextDateReset":1796083200}],"nextDateReset":1798761600}`), now)
+	if e.Status != "ok" || len(e.Windows) != 1 || *e.Windows[0].UsedPercent != 25.1 || e.Windows[0].ResetsAt == nil || e.Windows[0].ResetsAt.Unix() != 1796083200 {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// A CLI that rejects --agent-engine exits with a usage error on stderr: the row names that, not "too old".
+func TestKiroRejectedEngineFlagIsNotTooOld(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kiro-cli")
+	script := "#!/bin/sh\necho \"error: unexpected argument '--agent-engine' found\" >&2\nexit 2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "option_rejected" || e.Error != kiroEngineRejected || strings.Contains(e.Error, "too old") {
+		t.Fatalf("%+v", e)
+	}
+	if kiroReason("bad --agent-engine value") == "Kiro CLI is too old for its usage call; update it" {
+		t.Fatal("agent-engine still labelled too old")
+	}
+	if kiroReason("Method not found") != "Kiro CLI is too old for its usage call; update it" {
+		t.Fatal("a missing method is still too old")
+	}
+}
+
+// macrev2-1369-3: a CLI that closes its stdin after initialize settles as closed, not other.
+func TestKiroClosedAfterInitialize(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kiro-cli")
+	script := "#!/bin/sh\nIFS= read -r line\nexec 0<&-\nsleep 0.3\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nsleep 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
+	if e.Status != "error" || e.ErrorCode != "closed" {
+		t.Fatalf("%+v", e)
+	}
+}

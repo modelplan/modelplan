@@ -29,6 +29,18 @@ type Input struct {
 	KeychainBlocks  []KeychainBlock `json:"-"`
 	// Proven membership can outlive ZCode's windows, account identity, and detection.
 	ZaiSubscriptionEstablished bool `json:"-"`
+	// Established (b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): per tool, the last
+	// verified subscription of an established membership that is not proven to belong to another
+	// account. A row that keeps its ring with no reading carries it, so the cockpit and the widget
+	// keep the member they showed before. Keyed by canonical tool id.
+	Established map[string]Established `json:"-"`
+}
+
+// Established is the identity an established subscription keeps while it has no reading.
+type Established struct {
+	// SubscriptionRef is the last verified reference; nil when the route keeps none (ZCode's
+	// sign-in, D369) or the reading it named may belong to another account.
+	SubscriptionRef *string
 }
 
 // ActivityInput is admitted session provenance, not a provider-level working flag.
@@ -134,7 +146,11 @@ type CreditsInput struct {
 type WindowInput struct {
 	Source WindowSource
 	// ModelIDs is explicit provider scope; nil means plan-wide.
-	ModelIDs         []string
+	ModelIDs []string
+	// ScopeName names an unreviewed model scope. Only its safe form is ever shown (SafeScopeName).
+	ScopeName string
+	// OtherModel: a per-model quota without a reviewed model name (G8), labelled "Other model" / 其他模型.
+	OtherModel       bool
 	Kind             string
 	DurationSeconds  *int64
 	Limit            string

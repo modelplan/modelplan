@@ -78,7 +78,8 @@ const accountingMax = 64 << 20
 
 func loadAccounting(cache string) (accountingLedger, bool) {
 	l := accountingLedger{Version: 1, Files: map[string]usageFile{}}
-	f, err := os.Open(accountingPath(cache))
+	path := accountingPath(cache)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return l, true
 	}
@@ -86,6 +87,12 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 		return l, false
 	}
 	defer f.Close()
+	info, statErr := f.Stat()
+	if statErr == nil {
+		if m, ok := accountingMemo.get(path, info); ok {
+			return m, true
+		}
+	}
 	idlework.Open()
 	idlework.Decode()
 	z, err := gzip.NewReader(idlework.Reader(f))
@@ -96,6 +103,9 @@ func loadAccounting(cache string) (accountingLedger, bool) {
 	b, err := io.ReadAll(io.LimitReader(z, accountingMax+1))
 	if err != nil || len(b) > accountingMax || json.Unmarshal(b, &l) != nil || l.Version != 1 || l.Files == nil {
 		return accountingLedger{}, false
+	}
+	if statErr == nil {
+		accountingMemo.put(path, info, l)
 	}
 	return l, true
 }
@@ -123,7 +133,16 @@ func saveAccounting(cache string, l accountingLedger) error {
 	if err := z.Close(); err != nil {
 		return err
 	}
-	return write(accountingPath(cache), b.Bytes())
+	path := accountingPath(cache)
+	info, err := writeInfo(path, b.Bytes())
+	if err != nil {
+		accountingMemo.forget()
+		return err
+	}
+	// The next load of this very file (same inode, size and time) is served from memory. The
+	// stored copy is what decoding the file would give: times are put in their decoded form.
+	accountingMemo.put(path, info, canonicalAccounting(l))
+	return nil
 }
 func usageHash(parts ...any) string {
 	h := sha256.Sum256([]byte(fmt.Sprint(parts...)))
@@ -276,15 +295,29 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 // accountingRows merges copies across files. Identical Codex events within one
 // file retain an occurrence ordinal; copied files repeat the same ordinal.
 func accountingRows(cache string) ([]PerfRow, map[string]bool) {
+	rows, sources, _ := accountingRowsBySession(cache)
+	return rows, sources
+}
+
+// SessionResponse is one counted response and the model and source it ran under, kept per session log
+// (the log's file key, as PerfSession.Key) for pricing a session (D470 3).
+type SessionResponse struct {
+	Source, Model string
+	GrantEpoch    *GrantEpoch
+	Response
+}
+
+func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[string][]SessionResponse) {
 	l, ok := loadAccounting(cache)
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	clear := LoadCleared(cache)
 	type stamped struct {
 		usageRecord
 		source string
 		epoch  *GrantEpoch
+		file   string
 	}
 	seen := map[string]stamped{}
 	replayAt, sideAt, replayRequestless, sideRequestless := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
@@ -325,7 +358,7 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 			}
 			old, exists := seen[id]
 			if !exists || old.Sidechain && !r.Sidechain || old.Sidechain == r.Sidechain && (r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported) {
-				seen[id] = stamped{r, f.Source, f.Epoch}
+				seen[id] = stamped{r, f.Source, f.Epoch, key}
 			}
 			if atKey != "" {
 				replayAt[atKey] = id
@@ -341,16 +374,20 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 			}
 		}
 	}
+	bySession := map[string][]SessionResponse{}
+	for _, v := range seen {
+		bySession[v.file] = append(bySession[v.file], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
+	}
 	rows := map[string]*PerfRow{}
 	for _, v := range seen {
-		key := usageHash(v.source, day(v.At), v.Model, v.epoch, v.Imported)
+		key := usageHash(v.source, day(v.At), unreviewed(v.Model), v.epoch, v.Imported)
 		r := rows[key]
 		if r == nil {
 			parser := ParserCodex
 			if v.source == "claude-code" {
 				parser = ParserClaude
 			}
-			r = &PerfRow{GrantEpoch: v.epoch, Day: day(v.At), Source: v.source, Model: v.Model, EffortStatus: "unreported", Parser: parser, Eligibility: EligibilityV1}
+			r = &PerfRow{GrantEpoch: v.epoch, Day: day(v.At), Source: v.source, Model: unreviewed(v.Model), EffortStatus: "unreported", Parser: parser, Eligibility: EligibilityV1}
 			if v.Imported {
 				r.Origin = OriginImport
 			}
@@ -366,10 +403,10 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { a, b := out[i], out[j]; return a.Day+a.Source+a.Model < b.Day+b.Source+b.Model })
-	return out, sources
+	return out, sources, bySession
 }
 func accountingOverlay(cache string, l PerfLedger) PerfLedger {
-	l.UsageRows, _ = accountingRows(cache)
+	l.UsageRows, _, l.UsageSessions = accountingRowsBySession(cache)
 	return l
 }
 
@@ -397,6 +434,7 @@ func (v PerfView) accounted() PerfView {
 }
 
 type accountingParser struct {
+	claudeResponses              claudeResponses
 	parent                       string
 	started                      time.Time
 	pending                      map[string]usageRecord
@@ -418,6 +456,11 @@ func (p *accountingParser) line(off, end int64, b []byte) { p.lineDoc(off, end, 
 
 // lineDoc is line with a Claude Code line's reduced form (claudeDoc) already made, or nil.
 func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
+	type claudeUsageMessage struct {
+		ID    string          `json:"id"`
+		Model string          `json:"model"`
+		Usage json.RawMessage `json:"usage"`
+	}
 	var e struct {
 		Type      string    `json:"type"`
 		Timestamp time.Time `json:"timestamp"`
@@ -442,11 +485,16 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				Total map[string]int64 `json:"total_token_usage"`
 			} `json:"info"`
 		} `json:"payload"`
-		Message struct {
-			ID    string          `json:"id"`
-			Model string          `json:"model"`
-			Usage json.RawMessage `json:"usage"`
-		} `json:"message"`
+		Message claudeUsageMessage `json:"message"`
+		Data    struct {
+			Message *struct {
+				Timestamp time.Time          `json:"timestamp"`
+				RequestID string             `json:"requestId"`
+				SessionID string             `json:"sessionId"`
+				Sidechain bool               `json:"isSidechain"`
+				Message   claudeUsageMessage `json:"message"`
+			} `json:"message"`
+		} `json:"data"`
 	}
 	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) && !bytes.Contains(b, []byte("thread_settings_applied")) {
 		return
@@ -473,6 +521,16 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		return
 	}
 	if p.source == "claude-code" {
+		responseID := p.claudeResponses.request(b)
+		if nested := e.Data.Message; e.Type == "progress" && nested != nil && len(nested.Message.Usage) > 0 {
+			e.Type, e.Timestamp, e.Message = "assistant", nested.Timestamp, nested.Message
+			e.RequestID = nested.RequestID
+			// The flag lives on the nested assistant record (ccusage 45ab8193 record.rs:187).
+			e.Sidechain = nested.Sidechain
+			if nested.SessionID != "" {
+				e.SessionID = nested.SessionID
+			}
+		}
 		if e.Type != "assistant" || len(e.Message.Usage) == 0 || e.Message.Model == "<synthetic>" || e.Timestamp.IsZero() {
 			return
 		}
@@ -501,6 +559,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 					key = usageHash(key, e.Timestamp)
 				}
 			}
+		}
+		if responseID != "" {
+			key = responseID
 		}
 		session := e.SessionID
 		if session == "" {
@@ -581,6 +642,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Payload.Model != "" {
 		model = e.Payload.Model
 	}
+	if autoReview(model) {
+		model = "" // the tokens stay in the Codex total; the reviewer id is not a model
+	}
 	session := p.session
 	if session == "" {
 		session = p.file
@@ -660,6 +724,7 @@ type accountingTee struct {
 func (p *accountingTee) line(start, end int64, b []byte) {
 	// A Claude Code line is validated and reduced once for both readers.
 	if c, ok := p.parser.(*claudeParser); ok && p.usage.source == "claude-code" {
+		c.noteTitle(b)
 		doc := claudeDoc(b)
 		if doc == nil {
 			return // not JSON: both readers skip it
@@ -865,4 +930,12 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 		}
 	}
 	return incoming
+}
+
+// unreviewed maps records stored before the auto-review rule to the same unnamed model.
+func unreviewed(model string) string {
+	if autoReview(model) {
+		return ""
+	}
+	return model
 }

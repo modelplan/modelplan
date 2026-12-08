@@ -42,6 +42,8 @@ import CryptoKit
     public var background:NSColor = .windowBackgroundColor,ink:NSColor = .labelColor,track:NSColor = .separatorColor
     /// Secondary text: plan, read time, row labels and times.
     public var muted:NSColor = .secondaryLabelColor
+    /// Ink-3: a header age over an hour old (master spec header, D474).
+    public var tertiary:NSColor = .tertiaryLabelColor
     /// Plate corner radius and its 1 pt inset seam (nil: no seam).
     public var plateRadius:CGFloat=8,seam:NSColor?=nil
     /// The inset readout window behind the rows (nil: rows sit on the plate).
@@ -62,9 +64,13 @@ import CryptoKit
     /// Readout fonts (the LCD face) for percent values and for labels/times; nil uses the system
     /// monospaced font at `readoutSize` / `smallFontSize`.
     public var readoutFont:NSFont?=nil,readoutSmallFont:NSFont?=nil,readoutSize:CGFloat=11.5,labelLift:CGFloat=0
-    public var quota:[DockQuotaStatus:NSColor]=[.normal:.controlAccentColor,.warning:.systemOrange,.critical:.systemRed,.unknown:.secondaryLabelColor]
+    /// D519: red text under 18 px (the run-out and used-up second lines) takes `RunOutWording.textRGB`; bars and rings keep `quota[.critical]`.
+    public var criticalText:NSColor=NSColor(srgbRed:RunOutWording.textRGB.red,green:RunOutWording.textRGB.green,blue:RunOutWording.textRGB.blue,alpha:1)
+    public var quota:[DockQuotaStatus:NSColor]=[.normal:UIToken.ok,.warning:UIToken.warn,.critical:UIToken.crit,.unknown:.secondaryLabelColor]
     /// Announced-reset ink (the card's ↺ section title).
-    public var notice:NSColor = .systemBlue
+    public var notice:NSColor = UIToken.info
+    /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
+    public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -257,7 +263,7 @@ import CryptoKit
         // Source · age, then any state badge, on the header's one line (card.js cd-h); the name keeps 64 pt.
         var right=[(field:NSTextField,width:CGFloat)]()
         for (id,text,size) in [("source",value.sourceAndAge,style.smallFontSize),("state",value.stateLabel,style.smallFontSize-1)] where !text.isEmpty{
-            let field=label(id,text,font:.systemFont(ofSize:size),color:style.muted,alignment:.right)
+            let field=label(id,text,font:.systemFont(ofSize:size),color:id == "source" && value.sourceAndAgeDimmed ? style.tertiary:style.muted,alignment:.right)
             right.append((field,ceil(natural(field).width)))
         }
         let rightLimit=max(0,style.width-style.padding-x-64-style.headerGap)
@@ -326,7 +332,8 @@ import CryptoKit
             let isReading=row.kind == .quota || row.kind == .extraQuota
             // DOCK-3.2-50: an unknown tone is muted, also when a retained reading over an hour old keeps its number. A plugin
             // row's number is full ink when its row is emphasised (variant A), secondary otherwise; amber/red keep their tone.
-            let valueColor:NSColor = row.tone == .warning || row.tone == .critical ? toneColor : row.plugin != nil ? (row.emphasised ? style.ink:style.muted) : (isReading && row.tone == .unknown ? style.muted : style.ink)
+            // The reserve line's tone colours only its expiry clause (below), never its counts (§5.1, D474).
+            let valueColor:NSColor = row.kind != .reserve && (row.tone == .warning || row.tone == .critical) ? toneColor : row.plugin != nil ? (row.emphasised ? style.ink:style.muted) : (isReading && row.tone == .unknown ? style.muted : style.ink)
             var cells:[(view:NSView,x:CGFloat,width:CGFloat)]=[]
             var detailBelow:NSTextField?
             if row.kind == .quota || row.kind == .extraQuota{
@@ -349,7 +356,8 @@ import CryptoKit
                 let v=label(rowID+".value",row.value,font:readout,color:valueColor,wraps:true);place(v,in:rowView)
                 var valueWidth=restWidth
                 if !row.detail.isEmpty{
-                    let d=label(rowID+".detail",row.detail,font:readoutSmall,color:style.muted,alignment:.right);place(d,in:rowView)
+                    let detailInk:NSColor = row.kind == .reserve && row.tone == .warning ? (style.quota[.warning] ?? style.muted) : style.muted
+                    let d=label(rowID+".detail",row.detail,font:readoutSmall,color:detailInk,alignment:.right);place(d,in:rowView)
                     let dw=ceil(natural(d).width),vw=ceil(natural(v).width)
                     if vw+g+dw<=restWidth{valueWidth=restWidth-dw-g;cells.append((view:d as NSView,x:restX+valueWidth+g,width:dw))}
                     else{setWraps(d,true);d.alignment = .left;detailBelow=d}
@@ -375,7 +383,27 @@ import CryptoKit
                 let dx=c0+g,dw=max(0,rowWidth-dx),dh=wrapped(detailBelow,width:dw)
                 detailBelow.frame=CGRect(x:dx,y:rowHeight,width:dw,height:dh);rowHeight+=dh
             }
-            let kept=Set(cells.map{ObjectIdentifier($0.view)}+(detailBelow.map{[ObjectIdentifier($0)]} ?? []))
+            // Master spec S4 / decision 1 (D474): line 2 under the reset, right-aligned in the time column when it fits,
+            // else on its own line under the bar. Estimate and "已用完" red; nothing otherwise (D522).
+            var secondBelow:NSTextField?
+            if isReading, !row.secondLine.isEmpty{
+                let toned=row.secondLineTone == .warning || row.secondLineTone == .critical
+                let ink=row.secondLinePlenty ? style.plenty : row.secondLineTone == .critical ? style.criticalText : toned ? (style.quota[row.secondLineTone] ?? style.ink) : style.muted
+                let d2=label(rowID+".detail2",row.secondLine,font:readoutSmall,color:ink,alignment:.right);place(d2,in:rowView)
+                let timeX=c0+c[1]+c2+3*g,timeWidth=max(0,rowWidth-timeX)
+                let w2=ceil(natural(d2).width)
+                if detailBelow == nil, w2<=timeWidth{
+                    let h2=height(d2,width:timeWidth)
+                    d2.frame=CGRect(x:timeX-2,y:rowHeight,width:timeWidth+4,height:h2);rowHeight+=h2
+                }else{
+                    setWraps(d2,true);d2.alignment = .left
+                    let dx=c0+g,dw=max(0,rowWidth-dx),dh=wrapped(d2,width:dw)
+                    d2.frame=CGRect(x:dx,y:rowHeight,width:dw,height:dh);rowHeight+=dh
+                }
+                secondBelow=d2
+                rowView.setAccessibilityLabel([row.label,row.value,row.detail,row.secondLine].filter{!$0.isEmpty}.joined(separator:" · "))
+            }
+            let kept=Set(cells.map{ObjectIdentifier($0.view)}+(detailBelow.map{[ObjectIdentifier($0)]} ?? [])+(secondBelow.map{[ObjectIdentifier($0)]} ?? []))
             for child in rowView.subviews where !kept.contains(ObjectIdentifier(child)){child.removeFromSuperview()}
             // The reserve line is spoken once, by the row; its text fields are not read a second time.
             if row.kind == .reserve{rowView.subviews.forEach{$0.setAccessibilityElement(false)}}
@@ -399,7 +427,11 @@ import CryptoKit
             usedRows.insert(rowID)
             let rowView=rowViews[rowID] ?? DockCardRowView();rowViews[rowID]=rowView;place(rowView,in:self)
             rowView.setAccessibilityElement(true);rowView.setAccessibilityRole(.staticText);rowView.setAccessibilityLabel(row.value)
-            let colour=row.tone == .warning || row.tone == .critical ? (style.quota[row.tone] ?? style.ink) : style.ink
+            let colour: NSColor
+            if row.showsNoticeInk { colour = style.notice }
+            else if row.tone == .critical { colour = style.criticalText }
+            else if row.tone == .warning { colour = style.quota[.warning] ?? style.ink }
+            else { colour = style.ink }
             let line=label(rowID+".value",row.value,font:readoutSmall,color:colour,wraps:true);place(line,in:rowView)
             let h=wrapped(line,width:inner);line.frame=CGRect(x:-2,y:0,width:inner+4,height:h)
             for child in rowView.subviews where child !== line{child.removeFromSuperview()}
@@ -414,18 +446,20 @@ import CryptoKit
             let rowView=rowViews[rowID] ?? DockCardRowView();rowViews[rowID]=rowView;place(rowView,in:self)
             rowView.setAccessibilityElement(true);rowView.setAccessibilityRole(.group)
             rowView.setAccessibilityLabel([row.label,row.pill,row.value,row.detail].filter{!$0.isEmpty}.joined(separator:" · "))
-            let title=label(rowID+".label",row.label,font:readout,color:style.notice);place(title,in:rowView)
+            // b8-owner-73: the title is the card's own body type in primary ink (it was blue and read as a link); blue is only the state dot.
+            let title=label(rowID+".label",row.label,font:readout,color:style.ink);place(title,in:rowView)
             var kept=Set([ObjectIdentifier(title)]),top:CGFloat=0,titleWidth=noticeTextWidth
             let titleHeight=ceil(natural(title).height)
             if !row.pill.isEmpty{
-                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:style.notice,alignment:.center);place(pill,in:rowView)
-                let w=ceil(natural(pill).width)+12;titleWidth-=w+5;kept.insert(ObjectIdentifier(pill))
-                pill.wantsLayer=true;pill.layer?.cornerRadius=8;pill.layer?.borderWidth=1;pill.layer?.borderColor=style.notice.withAlphaComponent(0.45).cgColor
+                // The state is a hollow or solid dot and a word at the right of the title, not a capsule (D466, one dot rule).
+                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:style.notice,alignment:.right);place(pill,in:rowView)
+                let w=ceil(natural(pill).width)+2;titleWidth-=w+5;kept.insert(ObjectIdentifier(pill))
                 pill.frame=CGRect(x:noticeTextWidth-w,y:0,width:w,height:titleHeight)
             }
             title.frame=CGRect(x:0,y:0,width:titleWidth,height:titleHeight);top+=titleHeight
-            for (suffix,text,colour) in [(".value",row.value,style.notice),(".detail",row.detail,style.muted)] where !text.isEmpty{
-                let line=label(rowID+suffix,text,font:readoutSmall,color:colour,wraps:true);place(line,in:rowView)
+            // The time is said in body type (primary ink); only the explanation under it is small and muted.
+            for (suffix,text,colour,font) in [(".value",row.value,style.ink,readout),(".detail",row.detail,style.muted,readoutSmall)] where !text.isEmpty{
+                let line=label(rowID+suffix,text,font:font,color:colour,wraps:true);place(line,in:rowView)
                 let h=wrapped(line,width:noticeTextWidth);top+=2;line.frame=CGRect(x:0,y:top,width:noticeTextWidth,height:h);top+=h;kept.insert(ObjectIdentifier(line))
             }
             for child in rowView.subviews where !kept.contains(ObjectIdentifier(child)){child.removeFromSuperview()}

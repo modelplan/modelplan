@@ -24,6 +24,8 @@ enum EngineRowsText {
     static let cockpitMenu = SettingsText("Cockpit…", "驾驶舱…")
     static let cockpitAction = SettingsText("Cockpit", "驾驶舱")
     static let openCockpit = SettingsText("Open cockpit", "打开驾驶舱")
+    /// b8-owner-27: the menu bar menu's checkable item; the checkmark is the attached state, the title never changes.
+    static let attachToMenuBar = SettingsText("Attach to Menu Bar", "挂在菜单栏下")
     /// D371 B4e: the label of every Dock card's footer row (the target's name follows it, in grey).
     static let viewInCockpit = SettingsText("View in cockpit", "在驾驶舱查看")
     static let readingsTitle = SettingsText("Quota Widget readings", "额度挂件读数")
@@ -56,7 +58,7 @@ enum EngineRowsText {
     static func quotaUsedUp(period: DockQuotaPeriod, label: String, resetMinutes: Int?) -> SettingsText {
         let name: SettingsText
         switch period {
-        case .fiveHour: name = SettingsText("5-hour", "5 小时")
+        case .fiveHour: name = SettingsText("5h", "5小时")
         case .day: name = SettingsText("Daily", "每日")
         case .week: name = SettingsText("Weekly", "每周")
         case .month: name = SettingsText("Monthly", "每月")
@@ -88,4 +90,6 @@ extension EngineRowsText {
     static let sizeLarge = SettingsText("Large", "大")
     static let help = SettingsText("Help…", "说明…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
+    /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
+    static let closeCockpit = SettingsText("Close cockpit", "收起驾驶舱")
 }

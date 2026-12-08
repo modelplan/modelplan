@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,20 +28,26 @@ var kiroReader = &nativeReader{Regions: []string{"local"}, Fetch: fetchKiro}
 
 const kiroTimeout = 20 * time.Second
 
-// kiroBin: $MODELPLAN_KIRO, PATH, then the usual install places. "" when none.
+// kiroInstall is the remedy whenever no standalone Kiro CLI can be run.
+const kiroInstall = "Kiro CLI not installed; install it from https://kiro.dev/cli/"
+
+// kiroBin: $MODELPLAN_KIRO, PATH, then the usual install places. "" when none. There is no
+// fallback into Kiro.app or Kiro CLI.app: ModelPlan never runs a program inside another app's
+// bundle (owner build-6 #14). The IDE's app/bin/kiro-cli is its launcher, not the ACP CLI, and
+// running either bundle's binary charged their self-updates to ModelPlan (App Management).
 var kiroBin = func() string {
 	if p := os.Getenv("MODELPLAN_KIRO"); p != "" && filepath.IsAbs(p) {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return toolcli.Find(home, "kiro-cli", "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli", "/Applications/Kiro.app/Contents/Resources/app/bin/kiro-cli")
+	return toolcli.Find(home, "kiro-cli")
 }
 
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	bin := kiroBin()
 	if bin == "" {
-		e.Error = "kiro-cli not found"
+		e.Error = kiroInstall
 		e.ErrorCode = "runtime_missing"
 		return e
 	}
@@ -47,6 +55,9 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 	if err != nil {
 		e.Error = err.Error()
 		e.ErrorCode = errorCode(err)
+		if errors.Is(err, toolcli.ErrInsideAppBundle) {
+			e.Error = kiroInstall
+		}
 		if errors.Is(err, toolcli.ErrRuntimeMissing) {
 			e.Status = toolcli.RuntimeMissing
 			e.Error = toolcli.RuntimeNextStep
@@ -64,7 +75,13 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	// Stderr is read only to name a rejected --agent-engine flag; it is bounded and never shown.
+	stderr := &kiroStderr{}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderrDone := make(chan struct{})
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -73,14 +90,39 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := toolcli.Start(cmd); err != nil {
 		if ctx.Err() != nil {
 			return nil, codeError(transportErrorCode(ctx.Err()), "Kiro read canceled")
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
-	defer func() { _ = in.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
+	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
+	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
+	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
+	closedError := func() error {
+		select {
+		case <-stderrDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+		if stderr.rejectedEngineFlag() {
+			// A24: its own code, so the cause survives the common refresh (which keeps only the code).
+			return codeError("option_rejected", kiroEngineRejected)
+		}
+		return codeError("closed", "kiro-cli closed")
+	}
+	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
+	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
+	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
+	send := func(v any) error {
+		b, _ := json.Marshal(v)
+		if _, err := in.Write(append(b, '\n')); err != nil {
+			if ctx.Err() != nil {
+				return codeError("timeout", "timed out")
+			}
+			return closedError()
+		}
+		return nil
+	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	wait := func(id int) (json.RawMessage, error) {
@@ -111,7 +153,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if malformed {
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
-		return nil, codeError("schema_changed", "kiro-cli closed")
+		return nil, closedError()
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
 		"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "modelplan", "version": "1"}}}); err != nil {
@@ -126,33 +168,144 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	return wait(2)
 }
 
+const kiroEngineRejected = "Kiro CLI rejected the --agent-engine option"
+
+// kiroStderr keeps the first 4 KiB of the CLI's stderr, under a lock (exec copies it on its own goroutine).
+type kiroStderr struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (s *kiroStderr) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if room := 4096 - len(s.buf); room > 0 {
+		s.buf = append(s.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// rejectedEngineFlag: the CLI said the --agent-engine option itself is not accepted. Anything else it
+// printed stays unnamed.
+func (s *kiroStderr) rejectedEngineFlag() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := strings.ToLower(string(s.buf))
+	if !strings.Contains(m, "agent-engine") {
+		return false
+	}
+	return strings.Contains(m, "unexpected argument") || strings.Contains(m, "unrecognized") || strings.Contains(m, "unknown") || strings.Contains(m, "invalid value") || strings.Contains(m, "not accepted")
+}
+
 // kiroReason keeps recognized fixed remedies and discards all vendor free text.
 func kiroReason(msg string) string {
 	m := strings.ToLower(msg)
 	switch {
 	case strings.Contains(m, "sign in") || strings.Contains(m, "not authenticated") || strings.Contains(m, "login"):
 		return "Kiro CLI is signed out (kiro-cli login)"
-	case strings.Contains(m, "method not found") || strings.Contains(m, "unsupported") || strings.Contains(m, "agent-engine"):
+	case strings.Contains(m, "agent-engine"):
+		return kiroEngineRejected
+	case strings.Contains(m, "method not found") || strings.Contains(m, "unsupported"):
 		return "Kiro CLI is too old for its usage call; update it"
 	}
 	return "other"
 }
 
+// kiroNum reads a JSON number or a numeric string; anything else is "not given".
+type kiroNum struct{ v *float64 }
+
+func (n *kiroNum) UnmarshalJSON(b []byte) error {
+	var x any
+	if json.Unmarshal(b, &x) != nil {
+		return nil
+	}
+	switch t := x.(type) {
+	case float64:
+		n.v = &t
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(t), 64); err == nil {
+			n.v = &f
+		}
+	}
+	return nil
+}
+
+type kiroBreakdown struct {
+	ResourceType string  `json:"resourceType"`
+	DisplayName  string  `json:"displayName"`
+	Used         kiroNum `json:"used"`
+	Limit        kiroNum `json:"limit"`
+	Percentage   kiroNum `json:"percentage"`
+	HasLimit     *bool   `json:"hasLimit"`
+	// The service's own dialect (CodexBar KiroUsageLimitsAPI.swift UsageBreakdown): precise counters and a
+	// per-pool reset in Unix seconds.
+	UsageWithPrecision kiroNum         `json:"currentUsageWithPrecision"`
+	LimitWithPrecision kiroNum         `json:"usageLimitWithPrecision"`
+	NextDateReset      json.RawMessage `json:"nextDateReset"`
+}
+
+type kiroPayload struct {
+	PlanName          string          `json:"planName"`
+	BillingCycleReset json.RawMessage `json:"billingCycleReset"` // yyyy-mm-dd, a timestamp or Unix seconds
+	UsageBreakdowns   []kiroBreakdown `json:"usageBreakdowns"`
+	UsageBreakdownLst []kiroBreakdown `json:"usageBreakdownList"`
+	NextDateReset     json.RawMessage `json:"nextDateReset"`
+}
+
+func (p *kiroPayload) breakdowns() []kiroBreakdown {
+	if len(p.UsageBreakdowns) > 0 {
+		return p.UsageBreakdowns
+	}
+	return p.UsageBreakdownLst
+}
+
+// kiroResult: the reply is {success, message, data:{...}}; a newer CLI may omit "success" or put
+// the payload at the top level, so neither is required.
 type kiroResult struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Data    *struct {
-		PlanName          string `json:"planName"`
-		BillingCycleReset string `json:"billingCycleReset"` // yyyy-mm-dd
-		UsageBreakdowns   []struct {
-			ResourceType string   `json:"resourceType"`
-			DisplayName  string   `json:"displayName"`
-			Used         *float64 `json:"used"`
-			Limit        *float64 `json:"limit"`
-			Percentage   *float64 `json:"percentage"`
-			HasLimit     *bool    `json:"hasLimit"`
-		} `json:"usageBreakdowns"`
-	} `json:"data"`
+	Success *bool        `json:"success"`
+	Message string       `json:"message"`
+	Data    *kiroPayload `json:"data"`
+	kiroPayload
+}
+
+func kiroReset(raw json.RawMessage) *time.Time {
+	var x any
+	if json.Unmarshal(raw, &x) != nil {
+		return nil
+	}
+	switch t := x.(type) {
+	case string:
+		t = strings.TrimSpace(t)
+		for _, layout := range []string{"2006-01-02", time.RFC3339} {
+			if v, err := time.Parse(layout, t); err == nil {
+				v = v.UTC()
+				return &v
+			}
+		}
+	case float64:
+		if t > 1e12 {
+			t /= 1000
+		}
+		if t > 1e9 && t < 4.2e9 {
+			v := time.Unix(int64(t), 0).UTC()
+			return &v
+		}
+	}
+	return nil
+}
+
+// kiroPoolName: the display name, else the resource type made readable ("AGENTIC_REQUEST" becomes
+// "Agentic request"), else "Usage"; a repeated name gets a number so no two windows are unnamed twins.
+func kiroPoolName(b kiroBreakdown) string {
+	if n := label(b.DisplayName); n != "" {
+		return n
+	}
+	if r := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(b.ResourceType, "_", " "))); r != "" {
+		if n := label(strings.ToUpper(r[:1]) + r[1:]); n != "" {
+			return n
+		}
+	}
+	return "Usage"
 }
 
 func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
@@ -163,7 +316,11 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		e.Error = "unreadable reply"
 		return e
 	}
-	if !r.Success || r.Data == nil {
+	payload := r.Data
+	if payload == nil && len(r.kiroPayload.breakdowns()) > 0 {
+		payload = &r.kiroPayload
+	}
+	if r.Success != nil && !*r.Success || payload == nil {
 		e.Error = "no usage"
 		e.ErrorCode = "schema_changed"
 		if r.Message != "" {
@@ -172,35 +329,51 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		}
 		return e
 	}
-	var reset *time.Time
-	if t, err := time.Parse("2006-01-02", strings.TrimSpace(r.Data.BillingCycleReset)); err == nil {
-		reset = &t
+	reset := kiroReset(payload.BillingCycleReset)
+	if reset == nil {
+		reset = kiroReset(payload.NextDateReset)
 	}
-	for _, b := range r.Data.UsageBreakdowns {
-		if b.HasLimit != nil && !*b.HasLimit || b.Limit == nil || !finiteF(*b.Limit) || *b.Limit <= 0 {
+	poolReset := func(b kiroBreakdown) *time.Time {
+		if t := kiroReset(b.NextDateReset); t != nil {
+			return t
+		}
+		return reset
+	}
+	seen := map[string]int{}
+	for _, b := range payload.breakdowns() {
+		limitV, usedV := b.Limit.v, b.Used.v
+		if limitV == nil {
+			limitV = b.LimitWithPrecision.v
+		}
+		if usedV == nil {
+			usedV = b.UsageWithPrecision.v
+		}
+		if b.HasLimit != nil && !*b.HasLimit || limitV == nil || !finiteF(*limitV) || *limitV <= 0 {
 			continue // no bounded pool: no share to show
 		}
+		limit := *limitV
 		var used float64
 		switch {
-		case b.Used != nil && finiteF(*b.Used):
-			used = *b.Used
-		case b.Percentage != nil && finiteF(*b.Percentage):
-			used = *b.Percentage / 100 * *b.Limit
+		case usedV != nil && finiteF(*usedV):
+			used = *usedV
+		case b.Percentage.v != nil && finiteF(*b.Percentage.v):
+			used = *b.Percentage.v / 100 * limit
 		default:
 			continue
 		}
-		pct := math.Round(math.Max(0, math.Min(1, used / *b.Limit))*1000) / 10
-		name := label(b.DisplayName)
-		if name == "" {
-			name = label(b.ResourceType)
+		pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
+		name := kiroPoolName(b)
+		seen[name]++
+		if seen[name] > 1 {
+			name = name + " " + strconv.Itoa(seen[name])
 		}
-		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: poolReset(b), ResetMode: "fixed", ObservedAt: now.UTC()})
 	}
 	if len(e.Windows) == 0 {
 		e.Error = "no limits reported"
 		return e
 	}
-	e.Plan = label(r.Data.PlanName)
+	e.Plan = label(payload.PlanName)
 	e.Status = "ok"
 	e.ErrorCode = ""
 	return e
@@ -214,6 +387,10 @@ func kiroMessageCode(message string) string {
 		return "not_signed_in"
 	case "Kiro CLI is too old for its usage call; update it":
 		return "schema_changed"
+	case kiroEngineRejected:
+		// A24: its own code, so the cause (an option this kiro-cli does not accept) survives the common refresh,
+		// which keeps only the code; rpc_error would read as a transient background-service error.
+		return "option_rejected"
 	default:
 		return "other"
 	}

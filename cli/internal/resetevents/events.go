@@ -352,7 +352,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 				continue
 			}
 			if r.Schedule.Through.Before(r.Schedule.From) ||
-				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline") {
+				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline" && r.Schedule.Precision != "approximate") {
 				continue
 			}
 			if !r.Schedule.Through.After(r.PublishedAt) {

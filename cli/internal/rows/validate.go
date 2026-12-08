@@ -49,6 +49,11 @@ func Validate(in Input, out Projection) error {
 			refs[*p.AccountLocator] = true
 		}
 	}
+	for _, e := range in.Established {
+		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
+			refs[*e.SubscriptionRef] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, row := range out.Rows {
 		if seen[row.ID] {
@@ -158,7 +163,7 @@ func Validate(in Input, out Projection) error {
 // latch, which keeps the generic action text.
 func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
-	if !ok || expected.State != state || expected.Text != reason.Text {
+	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {
@@ -318,7 +323,25 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope)
+		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope, "")
+		if expectedLabel != w.Label && w.ModelScope != nil {
+			// A named unknown scope: the label must be the safe form of a name some input window carried.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
+					}
+				}
+				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+				if n := otherModelCount(account.Windows); n > 0 {
+					for i := 1; i <= n; i++ {
+						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+							expectedLabel = w.Label
+						}
+					}
+				}
+			}
+		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:
 		default:
@@ -395,6 +418,14 @@ func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
 	}
 	return until.Equal(at.Add(grace))
 }
+
+// WorkingAt uses the Dock's two-second hold across adjacent turns. The
+// timestamp still describes the original log record and is never extended.
+func (a AccountActivity) WorkingAt(now time.Time) bool {
+	return validActivityWindow(a.Phase, a.RecordAt, a.ExpiresAt, now) &&
+		(a.Phase != ActivityPhaseFinished || now.Before(a.RecordAt.Add(2*time.Second)))
+}
+
 func validTime(value *time.Time) bool {
 	return value != nil && !value.IsZero() && value.Year() > 1 && value.Year() <= 9999
 }

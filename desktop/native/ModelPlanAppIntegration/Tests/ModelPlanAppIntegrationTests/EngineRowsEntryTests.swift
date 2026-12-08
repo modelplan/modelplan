@@ -379,7 +379,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Node.js is required")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: can't read · Node.js is required")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
     }
@@ -453,8 +453,10 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "The saved reading could not be parsed")
-        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Open Settings")
+                       "Quota: can't read · Unrecognised response")
+        // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
+        // updater (#1393) sets SubscriptionRowActions.checkUpdate. Until then the row has no button, not a misleading "Open Settings".
+        XCTAssertNil(settingNode(view, id: "subscriptions.fix.codex"))
         await app.composition.stop()
     }
 
@@ -470,7 +472,7 @@ private actor RowsEntryClient: EngineClient {
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("The sign-in was rejected"), status)
-        XCTAssertTrue(status.contains("last reading is old"), status)
+        XCTAssertTrue(status.contains("reading is old"), status)
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix." + retained.id) as? NSButton)?.title, "Check the sign-in")
         await app.composition.stop()
     }
@@ -484,8 +486,8 @@ private actor RowsEntryClient: EngineClient {
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Keychain access needed")
-        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Allow reading")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: needs permission", "b8-owner-56: the part, then its state")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Allow Keychain reading")
         await app.composition.stop()
     }
 
@@ -500,7 +502,7 @@ private actor RowsEntryClient: EngineClient {
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
-        XCTAssertTrue(status.contains("last reading is old"), status)
+        XCTAssertTrue(status.contains("reading is old"), status)
         XCTAssertTrue(status.contains("closed unexpectedly"), status)
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix." + retained.id) as? NSButton)?.title, "Retry")
         await app.composition.stop()
@@ -517,14 +519,14 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "The tool's background service closed unexpectedly")
+                       "Quota: temporarily unavailable · The tool's background service closed unexpectedly")
         let updated = try failedRows(state: "failed", code: "runtime_missing", accountless: true)
         try await client.publish(updated)
-        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Node.js is required" {
+        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Quota: can't read · Node.js is required" {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Node.js is required")
+                       "Quota: can't read · Node.js is required")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
     }

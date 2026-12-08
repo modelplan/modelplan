@@ -14,12 +14,29 @@ test('cockpit query threshold follows the generated committed-setting choices', 
   }
 });
 
-test('D22 used display keeps severity based on remaining quota', async () => {
+// The historical title retains D22 coverage. The forecast-only cases here are above both fixed thresholds.
+test('D22 used display keeps severity based on remaining quota; D474 decision 2 amber is forecast-only', async () => {
  const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
- for(const [remaining,level] of [[40,'low'],[41,'mid'],[50,'mid'],[51,'ok'],[null,'none']]){
-  const a={state:'ok',windows:[{kind:'5h',remaining}]};
+ for (const [remaining,runOutMin,level] of [[40,null,'low'],[60,null,'ok'],[60,30,'mid'],[60,130,'ok']]) {
+  const a={state:'ok',forecast:runOutMin!==null,windows:[{kind:'5h',remaining,resetIn:120,trend:runOutMin===null?null:-1,runOutMin}]};
   const left=positional(a,{redAt:40,pctMode:'left'},false).first;
   const used=positional(a,{redAt:40,pctMode:'used'},false).first;
-  assert.equal(left.level,level);assert.equal(used.level,level);assert.equal(used.value,remaining===null?null:100-remaining);
+  assert.equal(left.level,level);assert.equal(used.level,level);assert.equal(used.value,100-remaining);
+ }
+});
+
+test('D539 uses both thresholds and the forecast, including the early weekly owner case', async () => {
+ const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
+ const resetIn=6*1440+16*60;
+ for(const [remaining,runOutMin,state,yellowAt,level] of [
+  [26,null,'ok',50,'mid'],[60,120,'ok',50,'mid'],[24,120,'ok',50,'low'],
+  [60,resetIn+1,'ok',50,'ok'],[45,null,'ok',40,'ok'],[45,null,'ok',50,'mid'],
+  [24,120,'stale',50,'none'],[26,120,'error-lastgood',50,'none'],[null,null,'ok',50,'none'],
+ ]) {
+  const a={state,forecast:runOutMin!==null,windows:[{kind:'week',remaining,resetIn,trend:runOutMin===null?null:-1,runOutMin}]};
+  const left=positional(a,{redAt:25,yellowAt,pctMode:'left'},false).second;
+  const used=positional(a,{redAt:25,yellowAt,pctMode:'used'},false).second;
+  const label=`${remaining}% / ${runOutMin} / ${state} / ${yellowAt}`;
+  assert.equal(left.level,level,label);assert.equal(used.level,level,label);assert.equal(used.value,remaining===null?null:100-remaining);
  }
 });

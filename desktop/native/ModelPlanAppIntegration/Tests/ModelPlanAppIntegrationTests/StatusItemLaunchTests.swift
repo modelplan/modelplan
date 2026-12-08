@@ -32,6 +32,7 @@ import XCTest
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) { entries.append(fromStatusItem); isShowing = true }
     func setDetached(_ value: Bool) { isDetached = value; onShowingChanged?() }
+    func setAttached(_ attached: Bool) { setDetached(!attached) }
     func pageClosed() { isShowing = false; onShowingChanged?() }
     func render() {}
     func hide() { isShowing = false }
@@ -85,8 +86,17 @@ import XCTest
         let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
         // Build 5: the icon itself once the menu bar has placed it (a parking frame is never an anchor).
         let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-        XCTAssertEqual(app.cockpitAnchor, StatusItemAnchor.resolve(window: icon, click: nil, itemWidth: button.bounds.width,
-            displays: StatusItemAnchor.Display.system(), menuHeight: NSStatusBar.system.thickness), "the anchor is the icon itself")
+        // macrevc-1283-1: only a drawn window anchors; an occluded one leaves no anchor (D378).
+        if window.isVisible, window.occlusionState.contains(.visible) {
+            XCTAssertEqual(app.cockpitAnchor, StatusItemAnchor.resolve(window: icon, click: nil, itemWidth: button.bounds.width,
+                displays: StatusItemAnchor.Display.system(), menuHeight: NSStatusBar.system.thickness), "the anchor is the icon itself")
+        } else {
+            // D513: an undrawn icon is no anchor; on a display without a notch the slot left of the leftmost other
+            // status item takes its place (the runner's real items gave one), so pin the item list to see the icon alone.
+            XCTAssertNotEqual(app.cockpitAnchor, icon, "an undrawn icon is no anchor")
+            app.statusMenuBarItems = { [] }
+            XCTAssertNil(app.cockpitAnchor, "an undrawn icon and no other item: no anchor (D378)")
+        }
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         try await Task.sleep(for: .milliseconds(700)) // longer than a hold would need: there is no hold in v1
         XCTAssertEqual(console.shows, 0, "holding does nothing")
@@ -229,6 +239,32 @@ import XCTest
         XCTAssertFalse(button.isHighlighted, "closed by the page: not pressed")
     }
 
+    /// b8-owner-27: the menu bar menu's "Attach to Menu Bar" is checked while attached, switches the cockpit like the
+    /// strip's key, follows a detach made elsewhere, and is absent while the cockpit is closed.
+    func testAttachToMenuBarItemSyncsBothWays() async throws {
+        let console = AttachableStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == "Attach to Menu Bar" } }
+        XCTAssertNil(item(), "closed: no attach item")
+        app.showConsole(); app.renderMenu() // the normal entry installs the console and its change callback
+        XCTAssertEqual(try XCTUnwrap(item()).state, .on, "attached cockpit: checked")
+        let entry = try XCTUnwrap(item())
+        _ = (entry.target as? NSObject)?.perform(try XCTUnwrap(entry.action), with: entry)
+        XCTAssertTrue(console.isDetached, "choosing it detaches, like the detach key")
+        XCTAssertEqual(try XCTUnwrap(item()).state, .off, "the menu follows the change")
+        let again = try XCTUnwrap(item())
+        _ = (again.target as? NSObject)?.perform(try XCTUnwrap(again.action), with: again)
+        XCTAssertFalse(console.isDetached, "choosing it again attaches")
+        console.setDetached(true)
+        XCTAssertEqual(try XCTUnwrap(item()).state, .off, "a detach made on the cockpit unchecks the item")
+        console.setDetached(false)
+        XCTAssertEqual(try XCTUnwrap(item()).state, .on, "a put back checks it")
+        console.pageClosed()
+        XCTAssertNil(item())
+    }
+
     private func application(cockpitEntryEnabled: Bool? = nil,
                              console: (any EngineRowsConsoleSurface)? = nil) async throws -> EngineDockMenuApplication {
         _ = NSApplication.shared
@@ -255,12 +291,13 @@ import XCTest
                                              visibleFrame: CGRect(x: right, y: 0, width: 1512, height: 945))
         app.statusDisplays = { real + [other] }
         // macrev2-1251-2 round 2: the press is on the item's copy on the other display while AppKit's button window
-        // reports this display's geometry. AppKit delivers the event to that window with `locationInWindow` measured
-        // from its reported frame, so the production conversion runs unreplaced. bc4e03f0 / 6bb2d9cd subtracted that
-        // offset and rebuilt the reported window's rect on this display.
+        // reports this display's geometry. bc4e03f0 / 6bb2d9cd subtracted the event's offset and rebuilt the reported
+        // window's rect on this display. Build 6: the press point is the window server's (here its seam), and the
+        // offset in the button, converted through the stale window, lies far outside it and is discarded.
         let window = try XCTUnwrap(button.window)
         let pressed = CGPoint(x: right + 1200, y: 970)
         let centre = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        app.statusPressLocation = { _ in pressed }
         func press() throws {
             XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: centre)))
             XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: centre)))
@@ -288,21 +325,302 @@ import XCTest
         XCTAssertNil(app.statusPress); XCTAssertNil(app.statusClickAnchor, "an aborted press leaves no anchor")
     }
 
-    /// macrev2-1251-2: the press point is the mouse-down's own location through the window it was delivered to, not
-    /// the live cursor (which may have moved before the monitor ran). On bc4e03f0 it was `NSEvent.mouseLocation`.
-    func testStatusPressUsesTheMouseDownsOwnLocation() async throws {
+    /// Build 6 (owner 11-27, supersedes macrev2-1251-2's window conversion): the press point is the window server's
+    /// record of the mouse-down, read once in the monitor, never a conversion through the event's window (which can be
+    /// another display's copy, the one behind the notch). The offset inside the button still comes from the same event.
+    func testStatusPressUsesTheWindowServersPoint() async throws {
         let app = try await application(cockpitEntryEnabled: true, console: TogglingStatusConsole())
         defer { app.removeStatusItem(); app.composition.dock.close() }
         app.installStatusItem(); app.renderMenu()
         let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
         let location = button.convert(NSPoint(x: button.bounds.minX + 3, y: button.bounds.midY), to: nil)
+        // The window server puts the press 5000 pt right of where the event's window would convert it.
+        let converted = window.convertPoint(toScreen: location)
+        let server = CGPoint(x: converted.x + 5000, y: converted.y)
+        var reads = 0
+        app.statusPressLocation = { _ in reads += 1; return server }
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: location)))
+        XCTAssertEqual(reads, 1, "read once, at the mouse-down")
         let press = try XCTUnwrap(app.statusPress, "the press is recorded from the event")
-        let expected = window.convertPoint(toScreen: location)
-        XCTAssertEqual(press.point.x, expected.x, accuracy: 0.01); XCTAssertEqual(press.point.y, expected.y, accuracy: 0.01)
-        // The rect pairs that point with the same event's offset in the button: it is the button's rect in that window.
-        let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-        XCTAssertEqual(press.rect.minX, icon.minX, accuracy: 0.5); XCTAssertEqual(press.rect.minY, icon.minY, accuracy: 0.5)
+        XCTAssertEqual(press.point, server)
+        // The rect pairs that point with the same event's offset in the button (3 pt from its left edge).
+        XCTAssertEqual(press.rect.minX, server.x - 3, accuracy: 0.5)
+        XCTAssertEqual(press.rect.width, button.bounds.width, accuracy: 0.5)
+    }
+
+    /// D518 (owner 11-30, b8-owner-24; supersedes b8-owner-20's "stay on the acted display"): every open entry with a
+    /// synthetic notch display (the item's copy there is behind the notch) and an external display. Invariant: the
+    /// cockpit opens on a display that shows the icon fully (seen there: reported drawn or clicked), the acted one
+    /// first; with none, D513 on the acted display.
+    func testOwner20EveryOpenEntryStaysOnTheDisplayActedOn() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
+        let width = button.bounds.width
+        // Synthetic displays right of every real one, so the runner's own button window is placed on neither.
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let laptop = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1512, height: 982),
+                                              visibleFrame: CGRect(x: left, y: 70, width: 1512, height: 875), notchRightEdge: left + 856)
+        let external = StatusItemAnchor.Display(frame: CGRect(x: left + 1512, y: 0, width: 2560, height: 1440),
+                                                visibleFrame: CGRect(x: left + 1512, y: 0, width: 2560, height: 1415))
+        app.statusDisplays = { [laptop, external] }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        let hidden = CGRect(x: left + 769, y: 945, width: width, height: 37)
+        let externalCopy = CGRect(x: left + 3860, y: 1415, width: width, height: 25)
+        var copies = [StatusItemAnchor.Known(hidden), StatusItemAnchor.Known(externalCopy)]
+        app.statusCopyFrames = { copies }
+        let onLaptop = CGPoint(x: left + 400, y: 500), onExternal = CGPoint(x: left + 2500, y: 700)
+        var pointer = onExternal
+        app.statusPointerLocation = { pointer }
+        var items = [CGRect]()
+        app.statusMenuBarItems = { items }
+        func assertOn(_ display: StatusItemAnchor.Display, anchor: CGRect?, _ entry: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(app.cockpitStatusScreen, display.frame, entry, file: file, line: line)
+            XCTAssertEqual(app.cockpitAnchor, anchor, entry, file: file, line: line)
+        }
+        // D518: the external copy is reported drawn, so the external display shows the icon; the MacBook hides it.
+        // Red button on the notch display: flies to the external display, under its icon (scenario 2).
+        app.pressIgnition(at: onLaptop); XCTAssertEqual(console.shows, 1)
+        assertOn(external, anchor: externalCopy, "red button, notch display hides the icon")
+        console.pageClosed()
+        app.pressIgnition(at: onExternal); assertOn(external, anchor: externalCopy, "red button, external display")
+        console.pageClosed()
+        // Shortcut with the pointer on the MacBook: the external display (scenario 2); a pointer moved after the open
+        // does not move it (scenario 9); menu item and reopen with the pointer on a display that shows it: stay (4).
+        pointer = onLaptop
+        app.performShortcut(.openCockpit); assertOn(external, anchor: externalCopy, "shortcut, pointer on the MacBook")
+        console.pageClosed()
+        pointer = onExternal
+        app.showConsole(); assertOn(external, anchor: externalCopy, "menu item, pointer on the external display")
+        console.pageClosed()
+        _ = app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false); assertOn(external, anchor: externalCopy, "reopen")
+        console.pageClosed()
+        // Status-item click on the external copy: the press's display, even though AppKit's window is elsewhere (1).
+        pointer = onLaptop
+        let pressed = CGPoint(x: externalCopy.midX, y: 1427)
+        app.statusPressLocation = { _ in pressed }
+        let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
+        XCTAssertEqual(app.cockpitStatusScreen, external.frame, "status item click")
+        XCTAssertEqual(app.cockpitAnchor?.midX ?? 0, pressed.x, accuracy: 0.5)
+        console.pageClosed()
+        // The laptop's copy comes out from behind the notch: a red button there opens under it (acted display shows it).
+        let shown = CGRect(x: left + 1300, y: 945, width: width, height: 37)
+        copies = [StatusItemAnchor.Known(shown)]
+        app.pressIgnition(at: onLaptop); assertOn(laptop, anchor: shown, "red button, copy shown on the MacBook")
+        console.pageClosed()
+        // A display change expires the sightings; only the laptop's copy is reported now, so a shortcut with the pointer
+        // on the external display flies to the MacBook (the only display that shows it), never a projected copy.
+        app.displayParametersChanged()
+        pointer = onExternal
+        app.performShortcut(.openCockpit); assertOn(laptop, anchor: shown, "flies to the display that shows the icon")
+        console.pageClosed()
+        // No display shows it (the laptop's copy behind the notch again, sightings expired): D513 on the acted display,
+        // just left of the leftmost status item of the full external menu bar (scenario 5).
+        app.displayParametersChanged()
+        copies = [StatusItemAnchor.Known(hidden)]
+        items = [CGRect(x: left + 3000, y: 1415, width: 40, height: 25), CGRect(x: left + 3500, y: 1415, width: 40, height: 25)]
+        app.performShortcut(.openCockpit); assertOn(external, anchor: CGRect(x: left + 3000 - width, y: 1415, width: width, height: 25), "squeezed out")
+        console.pageClosed()
+        pointer = onLaptop
+        app.performShortcut(.openCockpit); assertOn(laptop, anchor: nil, "no display shows it, pointer on the MacBook: the notch (D378)")
+        console.pageClosed()
+    }
+
+    /// D518 scenario 9: the display the cockpit is attached to is unplugged while it is open: the cockpit is placed
+    /// again (on a display that shows the icon, else the pointer's); sightings expire with the change.
+    func testD518UnpluggedWhileOpenChoosesAgain() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let width = try XCTUnwrap(app.statusButtonForTesting).bounds.width
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055), id: 2)
+        var displays = [a, b]
+        app.statusDisplays = { displays }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        let aCopy = CGRect(x: left + 1700, y: 1055, width: width, height: 25)
+        app.statusCopyFrames = { [StatusItemAnchor.Known(aCopy)] }; app.statusMenuBarItems = { [] }
+        app.statusPointerLocation = { CGPoint(x: left + 2500, y: 500) }
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame, "the pointer is on B, which does not show the icon: A")
+        XCTAssertEqual(app.cockpitAnchor, aCopy)
+        XCTAssertFalse(app.statusSightings.summary.isEmpty)
+        displays = [b]; app.displayParametersChanged()
+        XCTAssertEqual(app.cockpitStatusScreen, b.frame, "A unplugged: placed again on B")
+        console.pageClosed()
+    }
+
+    /// macrev2-1362-1/-2: the acted-on display is kept by identity through a swap of two connected displays (immediate
+    /// and settled display signals), and a bring-forward (shortcut, menu item, reopen) of the shown cockpit with the
+    /// pointer elsewhere keeps it; a fresh open after a close follows the new action.
+    func testOwner20ActedDisplaySurvivesSwapAndBringForward() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let frameA = CGRect(x: left, y: 0, width: 1920, height: 1080), frameB = CGRect(x: left + 1920, y: 0, width: 1920, height: 1080)
+        func display(_ frame: CGRect, _ id: UInt32) -> StatusItemAnchor.Display {
+            .init(frame: frame, visibleFrame: CGRect(x: frame.minX, y: 0, width: frame.width, height: 1055), id: id)
+        }
+        var swapped = false
+        app.statusDisplays = { swapped ? [display(frameA, 2), display(frameB, 1)] : [display(frameA, 1), display(frameB, 2)] }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        let onA = CGPoint(x: left + 900, y: 500), onB = CGPoint(x: left + 2900, y: 500)
+        var pointer = onA
+        app.statusPointerLocation = { pointer }
+        func screenOfA() -> CGRect { swapped ? frameB : frameA }
+        func swapAndSignal(_ entry: String, file: StaticString = #filePath, line: UInt = #line) {
+            swapped = true; app.displayParametersChanged()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): immediate", file: file, line: line)
+            app.checkStatusItemVisibility()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): settled", file: file, line: line)
+            swapped = false; app.displayParametersChanged()
+            XCTAssertEqual(app.cockpitStatusScreen, screenOfA(), "\(entry): swapped back", file: file, line: line)
+        }
+        // Widget red button on A.
+        app.pressIgnition(at: onA); XCTAssertEqual(app.cockpitStatusScreen, frameA)
+        swapAndSignal("widget")
+        // Bring-forward entries with the pointer on B keep A.
+        pointer = onB
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameA, "shortcut bring-forward")
+        app.showConsole(); XCTAssertEqual(app.cockpitStatusScreen, frameA, "menu bring-forward")
+        _ = app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true); XCTAssertEqual(app.cockpitStatusScreen, frameA, "reopen bring-forward")
+        console.pageClosed()
+        // A fresh open follows its own action.
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameB, "fresh shortcut on B")
+        console.pageClosed()
+        // Shortcut on A, then the swap.
+        pointer = onA
+        app.performShortcut(.openCockpit); XCTAssertEqual(app.cockpitStatusScreen, frameA)
+        pointer = onB
+        swapAndSignal("shortcut")
+        console.pageClosed()
+        // Menu-bar click on A's copy.
+        let pressed = CGPoint(x: left + 1700, y: 1067)
+        app.statusPressLocation = { _ in pressed }
+        let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
+        XCTAssertEqual(app.cockpitStatusScreen, frameA, "click on A")
+        swapAndSignal("click")
+        console.pageClosed()
+    }
+
+    /// macrev2-1362-1 round 2 through the app: a main-display change puts the recorded point on the edge A now shares
+    /// with B (listed first); the cockpit stays on A, which is still connected.
+    func testOwner20MainDisplayChangeSharedEdgeStaysOnTheRecordedDisplay() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 2100
+        var changed = false
+        app.statusDisplays = {
+            changed
+                ? [.init(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 2),
+                   .init(frame: CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: left + 1920, y: 0, width: 2560, height: 1415), id: 1)]
+                : [.init(frame: CGRect(x: left, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: left, y: 0, width: 2560, height: 1415), id: 1),
+                   .init(frame: CGRect(x: left - 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left - 1920, y: 0, width: 1920, height: 1055), id: 2)]
+        }
+        app.statusItemVisibility = { true }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        app.statusPointerLocation = { CGPoint(x: left + 1920, y: 700) }
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left, y: 0, width: 2560, height: 1440))
+        changed = true; app.displayParametersChanged()
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), "A, not B on the shared edge")
+        app.checkStatusItemVisibility()
+        XCTAssertEqual(app.cockpitStatusScreen, CGRect(x: left + 1920, y: 0, width: 2560, height: 1440), "settled")
+        console.pageClosed()
+    }
+
+    /// macrev2-1362-3 round 2: a click on notchless A while AppKit reports only the copy on B; then the menu bar
+    /// overflows and the item is hidden on every display. The old click rect is not reused: A's slot left of its
+    /// leftmost visible item.
+    func testOwner20HiddenEverywhereAfterAClickUsesTheSlotOnTheClickedDisplay() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let button = try XCTUnwrap(app.statusButtonForTesting), window = try XCTUnwrap(button.window)
+        let width = button.bounds.width
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055))
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055))
+        app.statusDisplays = { [a, b] }
+        var visible = true
+        app.statusItemVisibility = { visible }; app.checkStatusItemVisibility()
+        app.statusCopyFrames = { [StatusItemAnchor.Known(CGRect(x: left + 3500, y: 1055, width: width, height: 25))] }
+        let items = [CGRect(x: left + 1000, y: 1055, width: 40, height: 25), CGRect(x: left + 1600, y: 1055, width: 40, height: 25)]
+        app.statusMenuBarItems = { items }
+        app.statusPointerLocation = { CGPoint(x: left + 3000, y: 500) }
+        let pressed = CGPoint(x: left + 1500, y: 1067)
+        app.statusPressLocation = { _ in pressed }
+        let local = NSPoint(x: pressed.x - window.frame.minX, y: pressed.y - window.frame.minY)
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button, at: local)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button, at: local)))
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame, "the visible click opens on A")
+        XCTAssertEqual(app.cockpitAnchor?.midX ?? 0, pressed.x, accuracy: 0.5)
+        visible = false; app.checkStatusItemVisibility()
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame)
+        XCTAssertEqual(app.cockpitAnchor, CGRect(x: left + 1000 - width, y: 1055, width: width, height: 25), "A's slot, not the old click rect")
+        console.pageClosed()
+    }
+
+    /// macrev2-1362-4/-5 through the widget entry: AppKit's only window is placed on the built-in display but undrawn
+    /// (behind the notch); the window server lists the drawn hosted copies on both externals, and a foreign status-layer
+    /// panel elsewhere. The cockpit flies to an external display under its drawn copy, also while AppKit's own check
+    /// says the item is hidden everywhere; the foreign panel never becomes a copy.
+    func testD518UndrawnReferenceUsesTheHostedCopiesThroughTheWidget() async throws {
+        let console = TogglingStatusConsole()
+        let app = try await application(cockpitEntryEnabled: true, console: console)
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.installStatusItem(); app.renderMenu()
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 2000
+        let builtIn = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: left, y: 56, width: 1470, height: 867),
+                                               notchRightEdge: left + 840, id: 1)
+        let portrait = StatusItemAnchor.Display(frame: CGRect(x: left + 1470, y: 158, width: 1440, height: 2560),
+                                                visibleFrame: CGRect(x: left + 1470, y: 158, width: 1440, height: 2560), id: 2)
+        let mate = StatusItemAnchor.Display(frame: CGRect(x: left - 1090, y: 956, width: 2560, height: 1707),
+                                            visibleFrame: CGRect(x: left - 1090, y: 956, width: 2560, height: 1707), id: 3)
+        app.statusDisplays = { [builtIn, portrait, mate] }
+        var visible = true
+        app.statusItemVisibility = { visible }; app.checkStatusItemVisibility()
+        let own = CGRect(x: left + 474, y: 923, width: 34, height: 33)
+        let portraitCopy = CGRect(x: left + 1912, y: 2688, width: 34, height: 30), mateCopy = CGRect(x: left + 472, y: 2633, width: 34, height: 30)
+        app.statusWindowOverride = { StatusItemAnchor.Known(own, drawn: false) }
+        app.statusCopyFrames = { [] }; app.statusMenuBarItems = { [] }
+        app.statusHostedItems = { [
+            .init(rect: own, onscreen: false), .init(rect: portraitCopy, onscreen: true), .init(rect: mateCopy, onscreen: true),
+            .init(rect: CGRect(x: left + 474, y: 2633, width: 34, height: 30), onscreen: true, host: false),
+        ] }
+        app.statusPointerLocation = { CGPoint(x: left + 400, y: 500) }
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, portrait.frame, "flies to an external display that shows the icon (tie: display order)")
+        XCTAssertEqual(app.cockpitAnchor, portraitCopy)
+        console.pageClosed()
+        visible = false; app.checkStatusItemVisibility()
+        app.displayParametersChanged()
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, portrait.frame, "AppKit says hidden everywhere: the live hosted copies still decide")
+        XCTAssertEqual(app.cockpitAnchor, portraitCopy)
+        console.pageClosed()
+        // Only the foreign panel would match on the externals: no copy there, D513 on the built-in (notch edge).
+        app.statusHostedItems = { [.init(rect: own, onscreen: false), .init(rect: mateCopy, onscreen: true, host: false)] }
+        app.displayParametersChanged()
+        app.pressIgnition(at: CGPoint(x: left + 400, y: 500))
+        XCTAssertEqual(app.cockpitStatusScreen, builtIn.frame)
+        XCTAssertNil(app.cockpitAnchor)
+        console.pageClosed()
     }
 
     /// G3-46: when macOS hides the icon behind a full menu bar, the cockpit has no anchor to open under and
@@ -314,12 +632,25 @@ import XCTest
         var visible = false
         app.statusItemVisibility = { visible }
         app.checkStatusItemVisibility()
+        app.statusMenuBarItems = { [] }
         XCTAssertNil(app.cockpitAnchor, "a hidden icon is not an anchor")
+        // macrev2-1362-3 (D513): hidden on every display, a display without a notch with other status items still gets
+        // the slot left of its leftmost item.
+        if let display = StatusItemAnchor.Display.system().first, display.notchRightEdge == nil, let button = app.statusButtonForTesting {
+            let item = CGRect(x: display.frame.maxX - 300, y: display.frame.maxY - 20, width: 30, height: 18)
+            app.statusMenuBarItems = { [item] }
+            app.statusPointerLocation = { CGPoint(x: display.frame.midX, y: display.frame.midY) }
+            XCTAssertEqual(app.cockpitAnchor, CGRect(x: item.minX - button.bounds.width, y: item.minY, width: button.bounds.width, height: 18))
+            app.statusMenuBarItems = { [] }
+        }
         visible = true
         app.checkStatusItemVisibility()
-        if let button = app.statusButtonForTesting, let window = button.window, window.isVisible,
+        if let button = app.statusButtonForTesting, let window = button.window, window.isVisible, window.occlusionState.contains(.visible),
            StatusItemAnchor.menuBarDisplay(of: window.convertToScreen(button.convert(button.bounds, to: nil)),
                                            displays: StatusItemAnchor.Display.system(), menuHeight: NSStatusBar.system.thickness) != nil {
+            // b8-owner-20: the anchor is the copy on the display acted on; put the pointer on the button's display.
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            app.statusPointerLocation = { CGPoint(x: frame.midX, y: frame.midY) }
             XCTAssertNotNil(app.cockpitAnchor, "a visible, placed icon anchors again")
         }
     }

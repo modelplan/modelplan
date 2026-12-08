@@ -175,6 +175,7 @@ import ModelPlanSettings
                           resetsAt: now.addingTimeInterval(300), durationSeconds: 18000)])
                 input.dataState = .fresh
                 let reading = try app.dockReading(for: input, at: now)
+                // D539: values close to the red threshold still meet the fixed warning threshold.
                 XCTAssertEqual(reading.status, remaining <= Double(threshold) ? .critical : .warning)
                 XCTAssertEqual(reading.outer?.status, reading.status)
             }

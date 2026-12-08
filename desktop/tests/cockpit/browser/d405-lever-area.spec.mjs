@@ -12,6 +12,7 @@ import {levelK} from '../../../cockpit/study/rocket-r1/fader-view.js';
 
 // The CKP-FAD-24 throttle fixture (Sol ★Med current High, Opus ★Med current XHigh, GLM ★Max).
 const effort=(e,ability,cost,star=false)=>({effort:e,label:e,star,ability,cost,time:null});
+// C8 (owner 11-29): lever cards are ordered by 7-day tokens, then ability, so Sol's synthetic abilities are set above Opus's to keep the card order Sol, Opus, GLM.
 // Sol: ★ Med, current High; Opus: ★ Med, current XHigh; GLM: one effort, ★ Max = current Max (owner build G3-92).
 function throttleData({glmEfforts=['max'],paged=false}={}){
  const data=visualFixture().data;
@@ -19,7 +20,7 @@ function throttleData({glmEfforts=['max'],paged=false}={}){
  const zai=structuredClone(data.projection.rows[0]);zai.id='zai';zai.name={en:'ZCode',zh:'ZCode'};zai.vendorKey='glm';
  zai.accounts.forEach(a=>{a.subscriptionRef=null;a.accountLocator=null;});data.projection.rows.push(zai);
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-11-12T00:00:00Z',source:'client',truncated:false,models:[
-  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',33.9,.13),effort('medium',39.8,.25,true),effort('high',42.8,.38),effort('xhigh',46,.63),effort('max',47.5,1.06)]},
+  {id:'sol',name:'Sol 6.1',developerId:'openai',recommended:'medium',efforts:[effort('low',63.9,.13),effort('medium',69.8,.25,true),effort('high',72.8,.38),effort('xhigh',76,.63),effort('max',77.5,1.06)]},
   {id:'opus',name:'Opus 5.5',developerId:'anthropic',recommended:'medium',efforts:[effort('low',45.6,1.2),effort('medium',55.4,2.9,true),effort('high',58.1,3.95),effort('xhigh',60.1,7.5),effort('max',62.4,13)]},
   {id:'glm',name:'GLM-5.3',developerId:'zhipuai',recommended:'max',efforts:glmEfforts.map((e,i)=>effort(e,40+i,1+i,e==='max'))},
  ]};
@@ -165,16 +166,17 @@ test('D405 the Models list uses the wider screen: aligned effort and ★ columns
  expect(await receive(send('display',{data:withHistory(true,true)}))).toBe(true);
  await page.locator('[data-mfd="page:tune"]').click();
  const rows=page.locator('.mfd-page .md-list .md-row');await expect(rows.first()).toBeVisible();
- const cells=await rows.evaluateAll(list=>list.map(r=>{const x=s=>{const e=r.querySelector(s);return e?e.getBoundingClientRect():null;};return {star:x('.md-star')?.left??null,bar:x('.md-bar'),name:x('.md-n'),row:r.getBoundingClientRect(),idle:r.classList.contains('idle')};}));
+ const cells=await rows.evaluateAll(list=>list.map(r=>{const x=s=>{const e=r.querySelector(s);return e?e.getBoundingClientRect():null;};return {star:x('.md-star')?.left??null,bar:x('.md-ab'),cbar:x('.md-cb'),name:x('.md-n'),row:r.getBoundingClientRect(),idle:r.classList.contains('idle')};}));
  const stars=cells.map(c=>c.star).filter(v=>v!==null);
  expect(stars.length).toBeGreaterThan(2);
  for(const s of stars)expect(Math.abs(s-stars[0]),'★ column aligned').toBeLessThanOrEqual(.5);
  const used=cells.filter(c=>!c.idle);
  expect(used.length).toBe(2);
- for(const c of used){expect(c.bar.width,'share bar has room').toBeGreaterThan(40);expect(c.name.width).toBeLessThanOrEqual(88.5);}
- // The bar is drawn to the share: Sol (90%) fills more of its track than Terra (10%).
- const fill=await rows.evaluateAll(list=>list.slice(0,2).map(r=>getComputedStyle(r.querySelector('.md-bar')).getPropertyValue('--p').trim()));
- expect(fill).toEqual(['90%','10%']);
+ for(const c of used){expect(c.bar.width,'ability bar has room').toBeGreaterThanOrEqual(29);expect(c.cbar.width,'cost bar has room').toBeGreaterThanOrEqual(29);expect(c.name.width).toBeGreaterThanOrEqual(60);}
+ for(const c of cells)expect(Math.abs(c.bar.left-cells[0].bar.left),'ability bars start on one x').toBeLessThanOrEqual(.5);
+ // The ability bars are drawn to the ★ ability: the best listed model is full.
+ const fill=await rows.evaluateAll(list=>list.map(r=>parseInt(getComputedStyle(r.querySelector('.md-ab b')).getPropertyValue('--p'))));
+ expect(Math.max(...fill)).toBe(100);
 });
 
 // macrevc-1223-1: the knob is swappable by its CSS settings alone. Whatever --knob-frames says, the page's lever position maps
@@ -215,7 +217,7 @@ const slotGeometry=page=>channels(page).evaluateAll(list=>list.map(ch=>{
   return {y,l:{right:tb.left-parseFloat(be.right),w:parseFloat(be.width),h:parseFloat(be.height)},r:{left:tb.left+parseFloat(af.left),w:parseFloat(af.width),h:parseFloat(af.height)},content:[be.content,af.content]};});
  const cap=ch.querySelector('.fd-cap'),cb=r(cap);
  return {box:{top:box.top,left:box.left,h:box.height},tq,slotImage:getComputedStyle(slot).backgroundImage,svg:!!svg,shade:svg?svg.querySelectorAll('.sl-shade').length:0,lip:svg?svg.querySelectorAll('.sl-lip').length:0,
-  top:pts.length?at(pts[0][1]):null,bottom:pts.length?at(pts[3][1]):null,atRow:y=>null,pts,dashes,cap:{x:cb.left+cb.width/2},capRow:parseFloat(cap.style.getPropertyValue('--k')),
+  top:pts.length?at(pts[0][1]):null,bottom:pts.length?at(pts[3][1]):null,atRow:y=>null,pts,dashes,cap:{x:cb.left+cb.width/2-(cb.height/2-parseFloat(getComputedStyle(cap).transformOrigin.split(' ')[1]))*(new DOMMatrix(getComputedStyle(cap).transform).c||0)},capRow:parseFloat(cap.style.getPropertyValue('--k')),
   slotAt:dashes.map(d=>at(d.y)),capSlot:at(parseFloat(getComputedStyle(travel).getPropertyValue('--fd-pad'))+(box.height-2*parseFloat(getComputedStyle(travel).getPropertyValue('--fd-pad')))*parseFloat(cap.style.getPropertyValue('--k')))};
 }));
 
@@ -274,16 +276,12 @@ test('macrevb-1229-3 the 1 px side shade hugs the inner edge of the outer slots'
  expect(side[2].shade-side[2].core,'right slot: shade on its left (inner) edge').toBeLessThan(-.5);
 });
 
-test('macrevb-1229-2 the trial rod runs along the slot line at both ends (outer levers, Max and Low)',async({page})=>{
- const glm=['low','max'];await openThrottles(page,{glmEfforts:glm});
- // Sol (left) lever High: try Max (rod up) and Low (rod down); GLM (right) lever Max: try Low.
+// B7 (owner 11-29, option B): the trial draws no rod; only the ghost grip, centred on the slot line, shows (checked in ckp-fad-24-throttle).
+test('macrevb-1229-2 the trial draws no rod (outer levers, Max and Low)',async({page})=>{
+ await openThrottles(page,{glmEfforts:['low','max']});
  for(const [i,keys] of [[0,['ArrowUp','ArrowUp']],[0,['ArrowDown','ArrowDown','ArrowDown','ArrowDown']],[2,['ArrowDown']]]){
   const ch=channels(page).nth(i),slider=ch.locator('[role=slider]');await slider.focus();for(const k of keys)await page.keyboard.press(k);
-  const rod=ch.locator('.fd-tline');await expect(rod).toBeVisible();
-  await page.waitForFunction(()=>[...document.querySelectorAll('.fd-ghost')].every(g=>!g.getAnimations().length));
-  const g=await rod.evaluate(e=>{const r=e.getBoundingClientRect(),m=getComputedStyle(e).transform,c=m==='none'?0:Number(m.slice(7,-1).split(',')[2]);return {cx:r.left+r.width/2,top:r.top,bottom:r.bottom,h:e.offsetHeight,c};});
-  const ends=[[g.top+(g.bottom-g.top-g.h)/2,g.cx-g.c*g.h/2],[g.bottom-(g.bottom-g.top-g.h)/2,g.cx+g.c*g.h/2]];
-  for(const [y,x] of ends)expect(Math.abs(x-await lineAt(page,i,y)),`rod end at ${y.toFixed(1)} on the slot line`).toBeLessThanOrEqual(.3);
+  await expect(ch.locator('.fd-ghost')).toBeVisible();await expect(ch.locator('.fd-tline')).toBeHidden();
  }
 });
 
@@ -309,17 +307,16 @@ test('macrevb-1229-4 a cancelled trial ghost glides back along the slot line',as
 const rgbs=s=>[...s.matchAll(/rgba?\(([^)]+)\)/g)].map(m=>m[1].split(',').map(Number));
 const lum=([r,g,b])=>.2126*r+.7152*g+.0722*b;
 for(const [tier,height] of [['tall',890]])
- test(`D419 the lever tier is a separate lighter panel and the bank keys sit below it (${tier})`,async({page})=>{
+ test(`D419 the lever tier is a separate lighter panel and the bank keys sit on it (${tier})`,async({page})=>{
   await openThrottles(page,{tier,height,paged:true});
   const g=await page.locator('.dk-fad').evaluate(fad=>{const fr=fad.getBoundingClientRect(),a=getComputedStyle(fad,'::after'),top=fr.top+parseFloat(a.top),bottom=fr.top+parseFloat(a.top)+parseFloat(a.height);
    const bank=fad.querySelector('.fd-bank').getBoundingClientRect(),travels=[...fad.querySelectorAll('.fd-ch:not(.empty) .fd-travel')].map(t=>t.getBoundingClientRect());
    const slots=[...fad.querySelectorAll('.fd-slotsvg')].map(s=>s.getBoundingClientRect()),cores=[...fad.querySelectorAll('.fd-slotsvg .sl-core')].map(c=>c.getBoundingClientRect());
    const shell=getComputedStyle(fad.closest('.ck-deck')).backgroundColor;
    return {top,bottom,bank:{top:bank.top,bottom:bank.bottom},travel:{top:Math.min(...travels.map(t=>t.top)),bottom:Math.max(...travels.map(t=>t.bottom))},cores:cores.map(c=>[c.top,c.bottom]),image:a.backgroundImage,shadow:a.boxShadow,clip:a.clipPath};});
-  // the panel holds the travels and stops above the bank keys, which sit outside it
+  // D455: the panel holds the travels and runs on to the big screen's bottom, so the bank keys sit ON it, above its front edge
   expect(g.top).toBeLessThanOrEqual(g.travel.top);expect(g.bottom).toBeGreaterThanOrEqual(g.travel.bottom);
-  // 1 px, less WebKit's 1/64 px layout-unit rounding of the pseudo-element's top and height
-  expect(g.bank.top-g.bottom,'bank keys below the panel').toBeGreaterThanOrEqual(.95);
+  expect(g.bank.top,'bank keys on the panel').toBeGreaterThanOrEqual(g.travel.bottom);expect(g.bank.bottom,'bank keys above the front edge').toBeLessThanOrEqual(g.bottom+.5);
   for(const [t,b] of g.cores){expect(t).toBeGreaterThanOrEqual(g.top);expect(b).toBeLessThanOrEqual(g.bottom);}
   // an opaque graphite face (not a faint overlay), brighter towards the pilot, with a lit top lip; still a trapezoid
   // the first gradient is the lip's cast shadow (D419 round 4); the face follows it
@@ -338,7 +335,10 @@ for(const [tier,height] of [['tall',890]])
 // its margins are smaller but the slot still never leaves the tier.
 const columnGeometry=page=>page.locator('.dk-fad').evaluate(fad=>{const fr=fad.getBoundingClientRect(),b=getComputedStyle(fad,'::before'),a=getComputedStyle(fad,'::after'),r=e=>e.getBoundingClientRect();
  const strips=[...fad.querySelectorAll('.fd-ch:not(.empty) .fd-strip')].map(r),cores=[...fad.querySelectorAll('.fd-slotsvg .sl-core')].map(r);
- return {top:fr.top,H:fr.height,upper:fr.top+parseFloat(b.top)+parseFloat(b.height),tierTop:fr.top+parseFloat(a.top),tierBottom:fr.top+parseFloat(a.top)+parseFloat(a.height),
+ // D455: with several banks the face runs on to the big screen's frame bottom; the lever tier (slots, travels) still ends at --fd-tier-bot.
+ const probe=document.createElement('div');probe.style.cssText='position:absolute;visibility:hidden;height:var(--fd-tier-bot)';fad.append(probe);const tierH=probe.getBoundingClientRect().height;probe.remove();
+ const tierBottom=fad.classList.contains('paged')?fr.top+tierH:fr.top+parseFloat(a.top)+parseFloat(a.height);
+ return {top:fr.top,H:fr.height,upper:fr.top+parseFloat(b.top)+parseFloat(b.height),tierTop:fr.top+parseFloat(a.top),tierBottom,
   card:{top:Math.min(...strips.map(s=>s.top)),bottom:Math.max(...strips.map(s=>s.bottom))},slot:{top:Math.min(...cores.map(c=>c.top)),bottom:Math.max(...cores.map(c=>c.bottom))}};});
 test('D419 the full lever column follows the measured prototype ratios (cards about half, slots inside the tier; two banks)',async({page})=>{
  await openThrottles(page,{paged:true});
@@ -346,7 +346,8 @@ test('D419 the full lever column follows the measured prototype ratios (cards ab
  expect(g.H).toBeCloseTo(257,0);
  expect(Math.abs(at(g.upper)-.497),`upper tier (lamps + cards) ${at(g.upper).toFixed(3)} of the column`).toBeLessThanOrEqual(.02);
  expect(Math.abs((g.card.bottom-g.card.top)/g.H-.392),`card ${((g.card.bottom-g.card.top)/g.H).toFixed(3)} of the column`).toBeLessThanOrEqual(.02);
- expect(Math.abs(at(g.card.top)-.066)).toBeLessThanOrEqual(.012);
+ // D485 (owner 11-28) supersedes the prototype's .066: the cards start at the big screen's surface top, row-h + key-gap = 22 px = .0856 H.
+ expect(Math.abs(at(g.card.top)-22/257)).toBeLessThanOrEqual(.004);
  expect(Math.abs(at(g.tierTop)-.499)).toBeLessThanOrEqual(.01);expect(Math.abs(at(g.tierBottom)-.928)).toBeLessThanOrEqual(.01);
  expect(g.slot.top-g.tierTop,'slot top inside the tier by the prototype margin').toBeGreaterThanOrEqual(.027*g.H-.6);
  expect(g.tierBottom-g.slot.bottom,'slot bottom inside the tier by the prototype margin').toBeGreaterThanOrEqual(.034*g.H-.6);
@@ -361,7 +362,8 @@ test('D419 the full lever column follows the measured prototype ratios (cards ab
 test('D419 the upper panel ends in a lip at the measured ratio, with a shadow on the lever tier (full)',async({page})=>{
  await openThrottles(page,{tier:'tall',height:890});
  const fad=await rect(page.locator('.dk-fad')),H=fad.h;
- const gap=Math.round(fad.l+15),y0=Math.floor(fad.t+.44*H),y1=Math.ceil(fad.t+.72*H);
+ // D485: the window starts at .47 H, below the card text (the cards now end just above the divider), so it still finds the lip.
+ const gap=Math.round(fad.l+15),y0=Math.floor(fad.t+.47*H),y1=Math.ceil(fad.t+.72*H);
  const png=decodePng(await page.screenshot({clip:{x:gap,y:y0,width:1,height:y1-y0}}));
  const lum=y=>{const o=y*png.channels;return png.data[o]+png.data[o+1]+png.data[o+2];};
  const rows=[...Array(y1-y0).keys()],hi=rows.reduce((a,y)=>lum(y)>lum(a)?y:a,0);
@@ -392,6 +394,24 @@ for(const [tier,height,len] of [['tall',890,.7353]])
    if(!paged){const k=await rect(channels(page).nth(0).locator('.fd-cap'));expect(k.h).toBeGreaterThan(8);}
   });
 
+// D485 (owner 2026-11-28): the card bay is the big screen's top half. Lamp row = tab row (top, height); card tops = the big screen's
+// surface top; the divider under the cards (the lever tier's top edge) is at the big screen's mid-height; console bottom = big screen bottom.
+test('D485 lamp row = tab row, cards start at the big screen top, the card-bay divider is at the big screen mid-height',async({page})=>{
+ await openThrottles(page);
+ const tab=await rect(page.locator('.mfd-pk')),lamps=await rect(channels(page).nth(0).locator('.fd-leds')),screen=await rect(page.locator('.mfd-screen'));
+ const mfd=await rect(page.locator('.dk-mfd')),fad=await rect(page.locator('.dk-fad'));
+ const divider=await page.locator('.dk-fad').evaluate(e=>e.getBoundingClientRect().top+parseFloat(getComputedStyle(e,'::after').top));
+ expect(Math.abs(lamps.t-tab.t),'lamp row top = tab row top').toBeLessThanOrEqual(.5);
+ expect(Math.abs(lamps.h-tab.h),'lamp row height = tab row height').toBeLessThanOrEqual(.5);
+ const mid=screen.t+screen.h/2;
+ expect(Math.abs(divider-mid),`divider ${divider} at screen mid-height ${mid}`).toBeLessThanOrEqual(.5);
+ for(const c of await channels(page).evaluateAll(l=>l.map(c=>{const r=c.querySelector('.fd-strip').getBoundingClientRect();return {t:r.top,b:r.bottom};}))){
+  expect(Math.abs(c.t-screen.t),'card top = big screen surface top').toBeLessThanOrEqual(.5);
+  expect(divider-c.b,'cards end above the divider').toBeGreaterThan(1);expect(divider-c.b,'cards end just above the divider').toBeLessThan(8);
+ }
+ expect(Math.abs(fad.b-mfd.b),'console bottom = big screen panel bottom').toBeLessThanOrEqual(.5);
+});
+
 // D434 (owner 11-25): the junction between the lever column and the big screen, measured on the prototype (whole-proposed.png):
 // a 3.5 px dark gutter (6 prototype px) between the left panel's edge and the big screen's own graphite frame, the frame 3 px above
 // the tab row and 2 px below the bottom key row, the tab row on the lamp row, and the bottom key row on the bank keys.
@@ -414,12 +434,22 @@ for(const [tier,height] of [['tall',890]])
   expect(Math.abs(g.tierBottom-screen.b-6),'screen bottom vs tier front edge').toBeLessThanOrEqual(tier==='tall'?3.5:6);
  });
 
-// D453 (owner 11-26): the lever console's front edge is flush with the bottom of the right big-screen panel (the frame behind the chart
-// and its toggle row), at every cockpit height.
-for(const height of [890,951])
- test(`D453 the lever console bottom is flush with the big screen panel bottom (${height})`,async({page})=>{
-  await openThrottles(page,{tier:'tall',height});
-  const g=await columnGeometry(page);
-  const frame=await page.locator('.ck-deck').evaluate(d=>{const a=getComputedStyle(d,'::after'),r=d.getBoundingClientRect();return r.bottom-parseFloat(a.bottom);});
-  expect(Math.abs(g.tierBottom-frame),`console bottom ${g.tierBottom} vs panel bottom ${frame}`).toBeLessThanOrEqual(1);
- });
+// D453/D455 (owner 11-26/27): the lever console's front edge is flush with the bottom of the right big-screen panel (the frame behind the
+// chart and its toggle row), at every cockpit height, with one bank and with several (the bank keys then sit ON the face), at the
+// native zoom 1 and at the Auto 85 % page zoom. Measured on the built page: the face is the .dk-fad ::after, the panel is .ck-deck::after.
+const flushGeometry=page=>page.evaluate(()=>{
+ const fad=document.querySelector('.dk-fad'),deck=document.querySelector('.ck-deck'),k=1;
+ const a=getComputedStyle(fad,'::after'),f=getComputedStyle(deck,'::after'),fr=fad.getBoundingClientRect(),dr=deck.getBoundingClientRect();
+ const face=fr.top+(parseFloat(a.top)+parseFloat(a.height))*k,panel=dr.bottom-parseFloat(f.bottom)*k;
+ const r=s=>{const e=document.querySelector(s);return e?e.getBoundingClientRect():null;},bank=r('.fd-bank'),mfd=r('.dk-mfd');
+ return {face,panel,k,mfdBottom:mfd.bottom,bank:bank&&{t:bank.top,b:bank.bottom,h:bank.height},faceTop:fr.top+parseFloat(a.top)*k};
+});
+for(const zoom of [1,.85])
+ for(const paged of [false,true])
+  test(`D453 the lever console bottom is flush with the big screen panel bottom (${paged?'several banks':'one bank'}, zoom ${zoom})`,async({page})=>{
+   await openThrottles(page,{tier:'tall',height:890,paged});
+   if(zoom!==1){await page.evaluate(z=>{document.documentElement.style.zoom=String(z);},zoom);await page.waitForTimeout(200);}
+   const g=await flushGeometry(page);
+   expect(Math.abs(g.face-g.panel),`console face bottom ${g.face} vs panel bottom ${g.panel}`).toBeLessThanOrEqual(1);
+   if(paged){expect(g.bank.h,'bank keys shown').toBeGreaterThan(10);expect(g.bank.t,'bank keys inside the face').toBeGreaterThanOrEqual(g.faceTop);expect(g.bank.b,'bank keys above the face front edge').toBeLessThanOrEqual(g.face+.5);}
+  });

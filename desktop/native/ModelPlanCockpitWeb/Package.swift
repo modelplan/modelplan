@@ -6,6 +6,7 @@ let package = Package(
   name: "ModelPlanCockpitWeb", platforms: [.macOS(.v14)],
   products: [.library(name: "ModelPlanCockpitWeb", targets: ["ModelPlanCockpitWeb"])],
   dependencies: [
+    .package(name: "ModelPlanNative", path: ".."),
     .package(path: "../../../clients/swift/ModelPlanWire"),
     .package(path: "../../../clients/swift/ModelPlanEngineClient"),
   ],
@@ -13,6 +14,7 @@ let package = Package(
     .target(
       name: "ModelPlanCockpitWeb",
       dependencies: [
+        .product(name: "ModelPlanDock", package: "ModelPlanNative"),
         .product(name: "ModelPlanWire", package: "ModelPlanWire"),
         .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),
       ]),

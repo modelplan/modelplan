@@ -54,30 +54,19 @@ func ZCodeLoginDir(home string) string { return filepath.Join(home, ".zcode", "v
 // ZCodeLoginPresent: ZCode's sign-in layout is there (detect.ZCodeLoginPresent; metadata only).
 func ZCodeLoginPresent(home string) bool { return detect.ZCodeLoginPresent(home) }
 
-// zcodeLoginStamp follows the files that determine the selected login. It uses
-// metadata only, so checking it during discovery or projection opens no credentials.
-func zcodeLoginStamp(dir string) string {
-	var stamp strings.Builder
-	for _, name := range []string{"setting.json", "config.json", "credentials.json", "telemetry-state.json"} {
-		fi, err := os.Lstat(filepath.Join(dir, name))
-		if err == nil {
-			stamp.WriteString(strconv.FormatInt(fi.Size(), 10))
-			stamp.WriteByte('.')
-			stamp.WriteString(strconv.FormatInt(fi.ModTime().UnixNano(), 10))
-			stamp.WriteByte('.')
-			stamp.WriteString(strconv.FormatUint(uint64(fi.Mode()), 10))
-		}
-		stamp.WriteByte(':')
-	}
-	return stamp.String()
-}
-
 // zcodeLogin is one resolved read. credential is in memory only.
 type zcodeLogin struct {
 	region     string // global | bigmodel-cn
 	billing    bool   // Start Plan balance (JWT) rather than Coding Plan quota (account key)
 	credential string
 	deviceMid  string
+	reset      zcodeResetAuth // the reserve call's tokens (zcode_reset.go); empty when not readable
+	// What names the account (zcodeAccountMaterial) and the still-sealed store it came from, so
+	// the read can record it for the projection (zcodeRememberSeal). In memory only.
+	material string
+	sel      zcodeSelected
+	format   string
+	store    map[string]any
 }
 
 var zcodeProviderIDs = map[string]map[string]string{
@@ -359,6 +348,42 @@ func zcodeBaseRegion(base string) string {
 	return ""
 }
 
+// zcodeSelected is the sign-in ZCode's settings select: the family, its region and the selected
+// provider entry. Only this entry of the registry decides the account (owner build-6 #1).
+type zcodeSelected struct {
+	family, region, providerID, kind string
+	provider                         zcodeProvider
+	start                            bool
+}
+
+// zcodeSelect follows the selection the way the read does; the code is the read's refusal.
+func zcodeSelect(settings zcodeSettings, providers map[string]zcodeProvider) (zcodeSelected, string) {
+	family := strings.TrimSpace(settings.Domain)
+	region := map[string]string{"zai": "global", "bigmodel": "bigmodel-cn"}[family]
+	if region == "" {
+		return zcodeSelected{}, "not_signed_in"
+	}
+	providerID, kind := zcodeSelectedProvider(settings, family)
+	provider, ok := providers[providerID]
+	if providerID == "" || !ok {
+		return zcodeSelected{}, "not_signed_in"
+	}
+	if provider.Enabled != nil && !*provider.Enabled {
+		if reason := strings.TrimSpace(provider.DisabledReason); reason == "" || reason == "oauth_provider_inactive" {
+			return zcodeSelected{}, "not_signed_in"
+		}
+	}
+	start := providerID == zcodeProviderIDs["startPlan"][family]
+	if !start && providerID != zcodeProviderIDs["codingPlan"][family] {
+		return zcodeSelected{}, "unsupported_login" // a pay-as-you-go API key entry: no plan quota to read
+	}
+	// Region scoping (Pulse lesson): the entry's own endpoint must not name the other region.
+	if r := zcodeBaseRegion(provider.Options.BaseURL); r != "" && r != region {
+		return zcodeSelected{}, "region_refused"
+	}
+	return zcodeSelected{family: family, region: region, providerID: providerID, kind: kind, provider: provider, start: start}, ""
+}
+
 // readZCodeLogin resolves what one read may send and where, from ZCode's own files, read-only.
 // The code on failure is a reader error code; nothing of the files appears in it.
 func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, now time.Time) (zcodeLogin, string) {
@@ -388,29 +413,11 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if json.Unmarshal(b, &registry) != nil {
 		return zcodeLogin{}, "parse_error"
 	}
-	family := strings.TrimSpace(settings.Domain)
-	region := map[string]string{"zai": "global", "bigmodel": "bigmodel-cn"}[family]
-	if region == "" {
-		return zcodeLogin{}, "not_signed_in"
+	sel, code := zcodeSelect(settings, registry.Provider)
+	if code != "" {
+		return zcodeLogin{}, code
 	}
-	providerID, kind := zcodeSelectedProvider(settings, family)
-	provider, ok := registry.Provider[providerID]
-	if providerID == "" || !ok {
-		return zcodeLogin{}, "not_signed_in"
-	}
-	if provider.Enabled != nil && !*provider.Enabled {
-		if reason := strings.TrimSpace(provider.DisabledReason); reason == "" || reason == "oauth_provider_inactive" {
-			return zcodeLogin{}, "not_signed_in"
-		}
-	}
-	start := providerID == zcodeProviderIDs["startPlan"][family]
-	if !start && providerID != zcodeProviderIDs["codingPlan"][family] {
-		return zcodeLogin{}, "unsupported_login" // a pay-as-you-go API key entry: no plan quota to read
-	}
-	// Region scoping (Pulse lesson): the entry's own endpoint must not name the other region.
-	if r := zcodeBaseRegion(provider.Options.BaseURL); r != "" && r != region {
-		return zcodeLogin{}, "region_refused"
-	}
+	family, region, kind, provider, start := sel.family, sel.region, sel.kind, sel.provider, sel.start
 	var store map[string]any
 	if b, err = zcodeLoginRead(filepath.Join(dir, "credentials.json")); err == nil {
 		if json.Unmarshal(b, &store) != nil {
@@ -505,10 +512,13 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if format == "os" && keychain.StillValid != nil && !keychain.StillValid() {
 		return zcodeLogin{}, "consent_required"
 	}
+	login.reset = zcodeResetCredentials(store, open, family, kind, dir, now)
 	login.credential = strings.TrimSpace(login.credential)
 	if len(login.credential) > 8192 || strings.ContainsAny(login.credential, "\r\n\x00") {
 		return zcodeLogin{}, "unsupported_login"
 	}
+	login.material = zcodeAccountMaterial(sel, format, store, open)
+	login.sel, login.format, login.store = sel, format, store
 	return login, ""
 }
 
@@ -554,6 +564,24 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		e.ErrorCode, e.Error = code, code
 		return e
 	}
+	generation := ""
+	if source.Resolved != nil {
+		var same bool
+		if generation, same = source.Resolved(login); !same || generation == "" {
+			e.zcodeMismatch = true
+			e.ErrorCode, e.Error = "consent_required", "consent_required"
+			return e
+		}
+	}
+	login.store, login.material = nil, ""
+	e = fetchZCodeLoginAs(ctx, c, source, login, now)
+	e.zcodeGeneration = generation
+	return e
+}
+
+// fetchZCodeLoginAs sends the one request of a resolved sign-in.
+func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if _, blocked := zaiConfigAdmission(ctx); blocked != "" {
 		e.ErrorCode, e.Error = "consent_required", "consent_required"
 		return e
@@ -574,7 +602,7 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 			e.Error = e.ErrorCode
 			return e
 		}
-		return parseZCodeBilling(r, now)
+		return withZCodeResets(ctx, c, login, parseZCodeBilling(r, now), now)
 	}
 	host := zaiHosts[login.region]
 	if host == "" {
@@ -587,7 +615,7 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		e.Error = e.ErrorCode
 		return e
 	}
-	e = parseZai(r, now)
+	e = withZCodeResets(ctx, c, login, parseZai(r, now), now)
 	if e.Status != "ok" {
 		e.ErrorCode = zcodeLoginFailure(e.ErrorCode)
 		e.Error = e.ErrorCode
@@ -808,39 +836,178 @@ var zcodeLoginRead = zaiConfigFile
 
 // Discovery may use a previous admitted classification, but never opens the
 // provider file itself. A changed file requires another admitted scan.
-func zcodeProviderCachedKeyless(path string) bool {
+// b8-owner-6: the verdict is also kept in the cache for this revision of the file, so an engine
+// restart does not pick the key route again and show a read ZCode as "waiting for the first
+// reading" until the next due read classifies the same unchanged file.
+func zcodeProviderCachedKeyless(cache, path string) bool {
 	stamp := zcodeProviderRevision(path)
 	if stamp == "" {
 		return false
 	}
 	zcodeKeylessMu.Lock()
-	defer zcodeKeylessMu.Unlock()
 	m, ok := zcodeKeylessMemo[path]
-	return ok && m.stamp == stamp && m.keyless
+	zcodeKeylessMu.Unlock()
+	if ok && m.stamp == stamp {
+		return m.keyless
+	}
+	// b6-owner-1 / b8-owner-6 (the flap): ZCode rewrites provider_config.json, which gives it a new revision. Without
+	// a verdict for it the route went back to the key route, whose generation has no reading, and the subscription
+	// showed "waiting for the first reading" until the next due read classified the file again; then it came back.
+	// A file once classified keyless keeps the sign-in route until an admitted scan of the new revision, run by the
+	// sign-in route's own refresh (refreshNativeSelected), finds a key.
+	return zcodeKeptKeyless(cache, path, stamp) || zcodeKeptAny(cache)
+}
+
+// zcodeKeptAny: some revision of the provider file was classified keyless and no later scan found a key.
+func zcodeKeptAny(cache string) bool {
+	if cache == "" {
+		return false
+	}
+	b, status := readBounded(zcodeKeylessPath(cache), 4<<10)
+	var r zcodeKeylessRecord
+	return status == "" && json.Unmarshal(b, &r) == nil && r.SchemaVersion == 1 && r.Revision != ""
+}
+
+// zcodeKeylessPath: the kept verdict. It holds only a keyed hash of the file's metadata revision
+// (device, inode, change time, size, modification time), never anything read from the file.
+func zcodeKeylessPath(cache string) string {
+	return filepath.Join(cache, "observed", "zcode-provider-keyless.json")
+}
+
+type zcodeKeylessRecord struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Revision      string `json:"revision"`
+}
+
+const zcodeKeylessDomain = "zcode-provider-keyless"
+
+// zcodeKeptKeyless: an admitted scan recorded this exact revision as keyless. Read only: discovery
+// never creates the installation key or writes into the cache.
+func zcodeKeptKeyless(cache, path, stamp string) bool {
+	if cache == "" {
+		return false
+	}
+	b, status := readBounded(zcodeKeylessPath(cache), 4<<10)
+	var r zcodeKeylessRecord
+	if status != "" || json.Unmarshal(b, &r) != nil || r.SchemaVersion != 1 || r.Revision == "" {
+		return false
+	}
+	return r.Revision == lookupReaderHash(cache, zcodeKeylessDomain, path+"\x00"+stamp)
+}
+
+// zcodeProviderFileKeylessKept classifies like zcodeProviderFileKeyless and keeps the verdict for
+// this revision (or drops a kept one when the file now selects a key). The caller holds the
+// consent reader lock; publish fences the write like any other reader cache.
+func zcodeProviderFileKeylessKept(cache, path string, publish func(func() error) error) zcodeProviderVerdict {
+	verdict := zcodeProviderClassify(path)
+	stamp := zcodeProviderRevision(path)
+	if cache == "" || stamp == "" {
+		return verdict
+	}
+	switch verdict {
+	case zcodeProviderKeyless:
+		if zcodeKeptKeyless(cache, path, stamp) {
+			break
+		}
+		revision := readerHash(cache, zcodeKeylessDomain, path+"\x00"+stamp)
+		if revision == "" {
+			break
+		}
+		b, _ := json.Marshal(zcodeKeylessRecord{SchemaVersion: 1, Revision: revision})
+		_ = publishReaderCache(publish, func() bool {
+			return os.MkdirAll(filepath.Dir(zcodeKeylessPath(cache)), 0o700) == nil && writeAtomic(zcodeKeylessPath(cache), append(b, '\n')) == nil
+		})
+	case zcodeProviderKeyed:
+		// Only a complete scan that found a selected key drops the kept verdict (macrev2-1348-1).
+		if _, err := os.Lstat(zcodeKeylessPath(cache)); err == nil {
+			_ = publishReaderCache(publish, func() bool { return os.Remove(zcodeKeylessPath(cache)) == nil })
+		}
+	}
+	return verdict
+}
+
+// zcodeProviderVerdict: what one admitted scan of the provider file proved.
+type zcodeProviderVerdict int
+
+const (
+	// zcodeProviderUnknown: nothing was proved (an I/O failure, a file caught mid-write that does not parse, or a
+	// file that changed during the read). It never moves a route or drops a kept verdict; the next pass scans again.
+	zcodeProviderUnknown zcodeProviderVerdict = iota
+	zcodeProviderKeyless                      // the file selects no key
+	zcodeProviderKeyed                        // the file selects a key (usable or not, e.g. a refused relay endpoint)
+)
+
+// zcodeSelectedKeyText: the provider ZCode selected (config.defaultModelSelection.providerId) has a rule whose API-key
+// field holds text, whatever its endpoint. The key is only tested for presence and never kept.
+func zcodeSelectedKeyText(b []byte) bool {
+	var cfg struct {
+		Config struct {
+			ProviderConfigRules struct {
+				ProviderRules []struct {
+					ProviderID string `json:"providerId"`
+					Config     struct {
+						Access *struct {
+							APIKey *string `json:"apiKey"`
+						} `json:"access"`
+					} `json:"config"`
+				} `json:"providerRules"`
+			} `json:"providerConfigRules"`
+			DefaultModelSelection *struct {
+				ProviderID string `json:"providerId"`
+			} `json:"defaultModelSelection"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(b, &cfg) != nil || cfg.Config.DefaultModelSelection == nil {
+		return false
+	}
+	for _, rule := range cfg.Config.ProviderConfigRules.ProviderRules {
+		if rule.ProviderID == cfg.Config.DefaultModelSelection.ProviderID && rule.Config.Access != nil &&
+			rule.Config.Access.APIKey != nil && strings.TrimSpace(*rule.Config.Access.APIKey) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func zcodeProviderFileKeyless(path string) bool {
+	return zcodeProviderClassify(path) == zcodeProviderKeyless
+}
+
+func zcodeProviderClassify(path string) zcodeProviderVerdict {
 	stamp := zcodeProviderRevision(path)
 	if stamp == "" {
-		return false
+		return zcodeProviderUnknown
 	}
 	zcodeKeylessMu.Lock()
 	defer zcodeKeylessMu.Unlock()
 	if m, ok := zcodeKeylessMemo[path]; ok && m.stamp == stamp {
-		return m.keyless
+		if m.keyless {
+			return zcodeProviderKeyless
+		}
+		return zcodeProviderKeyed
 	}
 	b, err := zcodeProviderRead(path)
 	if err != nil {
-		return false // An I/O failure is not a classification; retry on the next pass.
+		return zcodeProviderUnknown // An I/O failure is not a classification; retry on the next pass.
 	}
 	defer clear(b)
 	if zcodeProviderRevision(path) != stamp {
-		return false
+		return zcodeProviderUnknown
 	}
 	_, key, state, code := zcodeProviderKey(b)
-	keyless := (state != "" && (code == "unsupported_login" || code == "no_key")) || (state == "" && strings.TrimSpace(key) == "")
+	if code == "parse_error" {
+		// macrev2-1348-1: ZCode rewrites the file in place; a read caught mid-write is not a classification.
+		return zcodeProviderUnknown
+	}
+	// macrev2-1348-1 (round 2): a refused endpoint is a selected key only when the rule carries key text; a selected
+	// rule with an empty key selects no key, wherever it points.
+	keyless := (state != "" && (code == "unsupported_login" || code == "no_key")) || (state == "" && strings.TrimSpace(key) == "") ||
+		(code == "region_refused" && !zcodeSelectedKeyText(b))
 	zcodeKeylessMemo[path] = zcodeKeylessEntry{stamp, keyless}
-	return keyless
+	if keyless {
+		return zcodeProviderKeyless
+	}
+	return zcodeProviderKeyed
 }
 
 type zcodeKeylessEntry struct {

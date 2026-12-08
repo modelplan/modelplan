@@ -321,7 +321,7 @@ class Script(unittest.TestCase):
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
+                 "collapsed", "allOnScreen", "fits", "bodyFits", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -429,11 +429,21 @@ class Steps(unittest.TestCase):
 
     def test_the_hud_row_is_clicked_by_its_title_not_inside_the_field_key(self):
         step = next(s for s in self.STEPS if s["id"] == "hud-select")
-        self.assertEqual(step["actions"][0], {"op": "click", "target": "title^:1 "})
-        row = {"title": "1 Astra \u2605Med", "frame": [1372, 142, 168, 12]}
-        key = {"title": "Open the 3D launch field \u00b7 Or click anywhere on the field", "frame": [1834, 97, 22, 22]}
-        tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, row]}]}
-        self.assertIs(w.resolve(tree, "title^:1 "), row)
+        # Test build 10 (run 47962558746): since D474/#1291 each row is titled by its model first, then its rank.
+        self.assertEqual(step["actions"][0], {"op": "click", "target": "label~:· No. 1 ·"})
+        row = {"label": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price",
+               "title": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price", "frame": [1372, 142, 168, 12]}
+        second = {"label": "GPT-6.2 Sol · No. 2 · ★Med · ranked by ability and price", "frame": [1372, 154, 168, 12]}
+        key = {"title": "Open the 3D launch field · Or click anywhere on the field", "frame": [1834, 97, 22, 22]}
+        tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
+        self.assertIs(w.resolve(tree, "label~:· No. 1 ·"), row)
+
+    def test_the_effort_page_is_recognised_by_its_chart_label(self):
+        # Test build 10: the chart reads "<model>: ability (left axis) and cost per task (right axis) by effort: ..." (D515 effort screen v2).
+        step = next(s for s in self.STEPS if s["id"] == "j-press-strip")
+        exists = [c["exists"] for c in step["checks"] if "exists" in c]
+        self.assertIn("label~:ability (left axis) and cost per task (right axis) by effort", exists)
+        self.assertNotIn("label~:ability, cost and time for the published efforts", exists)
 
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
@@ -616,6 +626,28 @@ class NewChecks(unittest.TestCase):
         walk.facts = facts
         with self.assertRaises(w.WalkthroughError):
             walk.check({"fits": "label:ModelPlan Cockpit"}, self.out, {})
+
+    STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+
+    def test_the_air_steps_let_only_the_flame_hang_below_the_visible_area(self):
+        # D500 (2026-11-30): the window may run its flame-only part (page px 128 - 46) past the Dock; the body stays inside.
+        # Test build 10: 1600x900 gave [1070, 35, 530, 861] in visible [0, 25, 1600, 802], 1280x960 [710, 35, 570, 926] in [0, 25, 1280, 862].
+        for step_id in ("air-1440x900", "air-1470x956"):
+            step = next(s for s in self.STEPS if s["id"] == step_id)
+            self.assertIn({"bodyFits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
+            self.assertNotIn({"fits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
+        for window, visible in (([1070, 35, 530, 861], [0, 25, 1600, 802]), ([710, 35, 570, 926], [0, 25, 1280, 862])):
+            facts = {"screens": [{"frame": [0, 0, visible[2], visible[3] + 98], "visible": [0, 73, visible[2], visible[3]]}]}
+            self.assertEqual(w.visible_area(facts), visible)
+            walk = walker(FakeHost({"windows": [{"frame": window, "label": "ModelPlan Cockpit"}]}), self.out, [])
+            walk.facts = facts
+            walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
+            # The body past the Dock, or the whole window shifted down, still fails.
+            for bad in ([window[0], window[1], window[2], window[3] + 40], [window[0], window[1] + 40, window[2], window[3]]):
+                walk = walker(FakeHost({"windows": [{"frame": bad, "label": "ModelPlan Cockpit"}]}), self.out, [])
+                walk.facts = facts
+                with self.assertRaises(w.WalkthroughError):
+                    walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
 
     def test_a_harness_fault_fails_the_step_and_the_walk_goes_on(self):
         class Broken(FakeHost):

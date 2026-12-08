@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
+import { readFileSync } from "node:fs";
+import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const files = {
   "desktop/native/Package.swift": "",
@@ -167,4 +168,28 @@ test("invariant: every row a PR can schedule has its products built by the seed 
   for (const f of swift) {
     for (const r of withTestTargets(plan([f], gAll, gRead), gAll, [f], gRead)) assert.ok(seeded.has(key(r)), `${f}: ${key(r)} is not seeded`);
   }
+});
+
+test("D480: the hosted pool never runs SettingsB5GridTests; the owner pool still does", () => {
+  assert.deepEqual([...HOSTED_NEVER_RUN], ["SettingsB5GridTests"]);
+  const ownerRows = [
+    { dir: "desktop/native/ModelPlanSettings", scratch: "s", mode: "filter", filter: "SettingsB5GridTests|SettingsOtherTests", skip: NEVER_RUN.join("|") },
+    { dir: "desktop/native/Only", scratch: "o", mode: "filter", filter: "SettingsB5GridTests", skip: NEVER_RUN.join("|") },
+    { dir: "desktop/native/Big", scratch: "b", mode: "skip", filter: "", skip: NEVER_RUN.join("|") },
+  ];
+  assert.ok(ownerRows.every((r) => !r.skip.includes("SettingsB5GridTests")), "owner rows are untouched");
+  const hosted = forHosted(ownerRows);
+  assert.equal(hosted[0].filter, "SettingsOtherTests");
+  assert.equal(hosted[0].mode, "filter");
+  assert.equal(hosted[1].mode, "build-tests", "a package left with no class only builds its tests");
+  assert.ok(hosted.every((r) => r.skip.split("|").includes("SettingsB5GridTests") && NEVER_RUN.every((c) => r.skip.split("|").includes(c))));
+  assert.equal(ownerRows[0].filter, "SettingsB5GridTests|SettingsOtherTests", "forHosted does not mutate");
+});
+
+test("D480: the workflow passes --hosted to the plan only when the pool is hosted", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  assert.match(yml, /POOL: \$\{\{ steps\.pick\.outputs\.pool \|\| steps\.pr\.outputs\.pool \}\}/);
+  assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
+  assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
+  assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
 });

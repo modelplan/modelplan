@@ -43,7 +43,17 @@ The owner approved the round 3 header layout on 2026-11-18 (confirm folder `08-h
 
 | File | SHA-256 |
 | --- | --- |
-| porthole-switch-open@3x.png | `5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4` |
+| porthole-switch-open@3x.png | `7a49b8b31006f0aa99488b37e265b4e97868096aa5b9db51ac21b13343bc9a11` |
 | porthole-switch-closed@3x.png | `8798983b0c62bf4cc1e84b99a8bcb4cda4ef98e3ff63ce52de47b27bac76ded8` |
 | date-key-normal@3x.png | `a096e46cd80f36fac698da91770c520e0efacda07a050984ccb84bc7be8f06f1` |
 | date-key-selected@3x.png | `3a20ae9edc6c41fe343fdcb8ebab268c83da093fc6d80a82523485e75f78d1e9` |
+
+## Open-window switch, 1x and @2x (D604, 2026-12-07)
+
+The owner's deep-graphite pack (`交付-夜间舷窗与关闭态-20261126`) carries the open-window switch at 1x and @2x beside the `@3x` already listed above (identical bytes). The grey colourway keeps the app's earlier `@3x` (the version before the graphite pack), stored as `porthole-switch-open-grey@3x.png` and chosen by `hull/skin.css` on `html[data-skin="grey"]`. `header.css` is unchanged. The 1x and @2x files are not drawn yet and are not shipped.
+
+| File | SHA-256 |
+| --- | --- |
+| porthole-switch-open.png | `eb15ebdd5ff2699995f0b9884fcef4caf4cfd03b61a253b28e936de9eb18224e` |
+| porthole-switch-open@2x.png | `4a0912f8fcb11578b8dda5664802c6df7ffb072ff46e26f908c830566aafb354` |
+| porthole-switch-open-grey@3x.png | `5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4` |

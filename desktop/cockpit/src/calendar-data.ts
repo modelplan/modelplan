@@ -4,10 +4,13 @@
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
 // 5 h / weekly resets come from the local quota readings, all inside the `display` data the native host already sends.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {exact,record} from './schema.js';
+import {newsLive} from './news-clock.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
 
 export interface CalendarSub {readonly abbr:string;readonly colour:string;readonly name:{readonly en:string;readonly zh:string}}
 /** A published peak window; `to` is null when the publication shows no end inside its horizon. */
@@ -69,37 +72,58 @@ export function abbreviation(rowId:string,vendorKey:string|null,name:string):str
  const own=ROW_ABBR[rowId]??(vendorKey?VENDOR_ABBR[vendorKey]:undefined);if(own)return own;
  const letters=name.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,2);return letters||'XX';
 }
-/** The publication's peak windows (details.peaks, cockpitPeaksV1). Read structurally: the generated wire type of
- *  this branch's base predates the field, and an older engine omits it (then there are no peaks). */
-const peakFeed=(data:WireCockpitData)=>Array.isArray((data.details as {peaks?:unknown}|null|undefined)?.peaks);
-function wirePeaks(data:WireCockpitData):{rowId:string;startsAt:string;endsAt:string|null;status:string}[] {
- const raw=(data.details as {peaks?:unknown}|null|undefined)?.peaks;
- if(!Array.isArray(raw))return [];
- return raw.slice(0,32).flatMap(p=>record(p)&&typeof p.rowId==='string'&&typeof p.startsAt==='string'&&(p.endsAt===null||typeof p.endsAt==='string')&&typeof p.status==='string'?[{rowId:p.rowId,startsAt:p.startsAt,endsAt:p.endsAt as string|null,status:p.status}]:[]);
-}
+/** Older engines may omit the negotiated peak feed. */
+const peakFeed=(data:WireCockpitData)=>Array.isArray(data.details?.peaks);
 const label=(v:string,fallback:string)=>v.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,64)||fallback.slice(0,64);
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
 /** When an announced reset takes effect: the middle of its window down to the half hour (never into the next local day), a
  *  date-only schedule at that local day's start, no schedule: unknown. */
-function effectiveAt(schedule:{from:string;through:string;precision:string}|undefined):number|null {
+export function effectiveAt(schedule:{from:string;through:string;precision:string}|undefined):number|null {
  if(!schedule)return null;const from=ms(schedule.from),through=ms(schedule.through);if(from===null)return null;
  if(schedule.precision==='date'){const d=new Date(from);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
  const mid=through===null?from:(from+through)/2;// Floor on the local day's own half-hour grid (a zone like Kathmandu, UTC+5:45, has no UTC-aligned half hours).
  const d=new Date(mid),day0=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();return day0+Math.floor((mid-day0)/1_800_000)*1_800_000;
 }
+type Member=ReturnType<typeof cockpitMembers>[number];
+/** The banked reset cards of one member: the future expiries the producer states, and the exact count, or null when it has none.
+ *  The producer may list only part of the cards (state partial, truncated, or a count above the items): then there is no
+ *  exact count and no expiry beyond the one it states itself (macrevc-844-5/6, as the alert list does). `expiries` is every
+ *  known future expiry, earliest first (the 7- and 30-day calendar draws each one, macrev2-1291-5). */
+export function cardFacts(data:WireCockpitData,m:Member,now:number):{count:number|null;partial:boolean;expiries:number[]}|null {
+  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
+  if(m.unstable||!verified.has(m.key))return null;
+  const details=data.details?.subscriptions.filter(s=>s.subscriptionRef===m.key)??[],cards=details.length===1?details[0]!.resetCards:null;
+  if(!cards||cards.state==='unknown')return null;
+  const items=cards.items??[],partial=cards.truncated||cards.state!=='complete'||cards.count!==null&&cards.count>items.length;
+  const live=items.filter(c=>{const t=ms(c.expiresAt);return t===null||t>now;});
+  const known=live.flatMap(c=>{const t=ms(c.expiresAt);return t!==null?[t]:[];}).sort((a,b)=>a-b);
+  // A stated earliest expiry that has passed is not a reason to drop the cards: any listed card still live keeps the
+  // span, with no date beyond a stated future one (macrevc-844-8).
+  const stated=ms(cards.earliestExpiresAt),statedFuture=stated!==null&&stated>now;
+  if(!live.length&&!statedFuture&&(!partial||stated!==null||cards.count===0))return null;
+  const expiries=partial?(statedFuture?[stated!]:[]):known.length?known:statedFuture?[stated!]:[];
+  return {count:partial?null:live.length,partial,expiries:[...new Set(expiries)]};
+}
 /** Shape the calendar from the cockpit display data at `now`. Only the user's own subscriptions (the engine's members)
  *  appear; a peak, reset event or banked reset of a row the user does not have is left out. */
-export function calendarFromCockpit(data:WireCockpitData,now:number):CalendarData {
- const members=cockpitMembers(data).slice(0,LIMITS.subs);
+/** `keepFrom`: a peak that ended before it is dropped (the day view of the 日历 page keeps today's earlier peaks, so it passes today's midnight). */
+export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true,keepFrom=now):CalendarData {
+ // `bounded` is the plugin seam's transport cap (16 subscriptions, 64 peaks, ...). The fixed 日历 page and the strips read
+ // the whole display (macrev2-1291-7), so the band's last bank still has its strip.
+ const members=bounded?cockpitMembers(data).slice(0,LIMITS.subs):cockpitMembers(data);
  const colours=memberColours(members);
- const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??'#c6ccd4',name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
- const subOfRow=(rowId:string)=>{const i=members.findIndex(m=>m.row.id===rowId);return i<0?null:i;};
+ const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??UI_TOKEN.ink2,name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
+ // A published peak is plan-wide for its row: every subscription on that row has it (two ZCode accounts share one window),
+ // not only the first (macrev2-1291-4).
+ const subsOfRow=(rowId:string)=>members.flatMap((m,i)=>m.row.id===rowId?[i]:[]);
  const peaks:CalendarPeak[]=[];
- for(const p of wirePeaks(data)){
-  const sub=subOfRow(p.rowId),from=ms(p.startsAt),to=ms(p.endsAt);
-  if(sub===null||from===null||to!==null&&(to<=from||to<=now))continue;
-  if(peaks.some(x=>x.sub===sub&&x.from===from))continue;
-  peaks.push({sub,from,to,tentative:p.status!=='confirmed'});
+ for(const p of data.details?.peaks??[]){
+  const from=ms(p.startsAt),to=ms(p.endsAt);
+  if(from===null||to!==null&&(to<=from||to<=keepFrom))continue;
+  for(const sub of subsOfRow(p.rowId)){
+   if(peaks.some(x=>x.sub===sub&&x.from===from&&x.to===to))continue;
+   peaks.push({sub,from,to,tentative:p.status!=='confirmed'});
+  }
  }
  // The user's own resets: the next reset of each current 5-hour (session) and weekly window.
  const resets:CalendarReset[]=[];
@@ -110,28 +134,20 @@ export function calendarFromCockpit(data:WireCockpitData,now:number):CalendarDat
  }});
  const spans:CalendarSpan[]=[];
  // Reset cards: personal facts, joined only through a verified subscription reference (as the alert list does).
- const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
  members.forEach((m,sub)=>{
-  if(m.unstable||!verified.has(m.key))return;
-  const details=data.details?.subscriptions.filter(s=>s.subscriptionRef===m.key)??[],cards=details.length===1?details[0]!.resetCards:null;
-  if(!cards||cards.state==='unknown')return;
-  // The producer may list only part of the cards (state partial, truncated, or a count above the items): then there is no
-  // exact count and no expiry beyond the one it states itself (macrevc-844-5/6, as the alert list does).
-  const items=cards.items??[],partial=cards.truncated||cards.state!=='complete'||cards.count!==null&&cards.count>items.length;
-  const live=items.filter(c=>{const t=ms(c.expiresAt);return t===null||t>now;});
-  const expiries=live.flatMap(c=>{const t=ms(c.expiresAt);return t!==null?[t]:[];}).sort((a,b)=>a-b);
-  // A stated earliest expiry that has passed is not a reason to drop the cards: any listed card still live keeps the
-  // span, with no date beyond a stated future one (macrevc-844-8).
-  const stated=ms(cards.earliestExpiresAt),statedFuture=stated!==null&&stated>now;
-  const to=partial?(statedFuture?stated:null):(expiries[0]??(statedFuture?stated:null));
-  if(!live.length&&!statedFuture&&(!partial||stated!==null||cards.count===0))return;
-  spans.push({sub,kind:'cards',from:now,to,count:partial?null:live.length});
+  const facts=cardFacts(data,m,now);if(!facts)return;
+  spans.push({sub,kind:'cards',from:now,to:facts.expiries[0]??null,count:facts.count});
  });
  // Announced (or confirmed) public resets for the user's rows, still current.
- for(const e of data.details?.resetEvents??[]){
-  const sub=subOfRow(e.rowId),published=ms(e.publishedAt),expires=ms(e.expiresAt);
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
+  // A plan-scoped announcement belongs to that plan's subscription only (as the alert list and the key dot join it).
+  const found=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id))),sub=found<0?null:found;
+  const published=ms(e.publishedAt),expires=ms(e.expiresAt);
   if(sub===null||published===null||expires===null||expires<=now)continue;
   const at=effectiveAt(e.schedule);
+  // D466 (macrevb-1290-2): the same news clock as the key dot, the reserve "+1" and the alert list. An announcement is
+  // drawn while it is news; a timed one also until its time passes. An untimed banked reset leaves with the others.
+  if(!newsLive(e,data,now)&&!(at!==null&&at>now))continue;
   // A banked reset (+1) is placed where the website puts it: the stated time, else the day it was published.
   if(e.kind==='reset_credit'){spans.push({sub,kind:e.status==='confirmed'?'creditConfirmed':'credit',from:at??published,to:at,count:1});continue;}
   spans.push({sub,kind:e.status==='confirmed'?'confirmed':'announced',from:Math.min(published,now),to:at!==null&&at>=Math.min(published,now)?at:null,count:null});
@@ -142,5 +158,6 @@ export function calendarFromCockpit(data:WireCockpitData,now:number):CalendarDat
  // fact for this, so the page names the one provider (D406).
  const hasRules=members.some(m=>m.row.id.startsWith('declared:')||m.row.id==='zai');
  const peakRules:PeakRules=!peakFeed(data)?'unknown':hasRules?'yes':'no';
- return {version:1,peakRules,subs,peaks:clip(peaks.sort((a,b)=>a.from-b.from),LIMITS.peaks),resets:clip(resets.sort((a,b)=>a.at-b.at),LIMITS.resets),spans:clip(spans,LIMITS.spans)};
+ const cap=<T,>(xs:T[],n:number)=>bounded?clip(xs,n):xs;
+ return {version:1,peakRules,subs,peaks:cap(peaks.sort((a,b)=>a.from-b.from),LIMITS.peaks),resets:cap(resets.sort((a,b)=>a.at-b.at),LIMITS.resets),spans:cap(spans,LIMITS.spans)};
 }

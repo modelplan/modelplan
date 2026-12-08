@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import OSLog
+import CoreGraphics
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
 import ModelPlanCommunityHost
 import ModelPlanSettings
 import ModelPlanDock
+import ModelPlanCockpitWeb
 import ModelPlanResources
 
 @MainActor private final class EngineDockClock {
@@ -24,6 +26,8 @@ public struct EngineMenuRefreshResult {
     public let provider: EngineDockMenuProvider
     public let dock: StaticDockPreviewHost
     private let adapter: EngineDockContentProvider
+    /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
+    var contentProvider: EngineDockContentProvider { adapter }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
     private var pendingProjectionReplacement = false
@@ -62,6 +66,9 @@ public struct EngineMenuRefreshResult {
         HostDeadlineDriver(wallNow: deadlineWall, elapsed: deadlineElapsed, scheduler: deadlineScheduler,
             clear: { [weak self] in
                 guard let self else { return }
+                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its readings; the
+                // driver's withdrawals (a stale source, a timer) leave the face, and the resume after the hold reinstalls.
+                if self.provider.holdsLastReading, self.admittedCache.hasAdmittedContent { return }
                 self.admittedCache.clear()
                 // WP-17: the same empty state was withdrawn already and nothing was installed since; withdrawing and
                 // redrawing it again changes nothing (a kept card is never skipped: its replacement decides it).
@@ -119,6 +126,22 @@ public struct EngineMenuRefreshResult {
             })
     }()
     private var activityExpiryTask: Task<Void, Never>?
+    /// b8-owner-63: how long the widget may keep its readings while the engine is away; after that the hold ends and the
+    /// widget shows what the engine has (nothing yet), as before. Tests shorten it.
+    var readingHoldLimitDuration: Duration = .seconds(300)
+    private var readingHoldLimit: Task<Void, Never>?
+    private func armReadingHoldLimit() {
+        guard readingHoldLimit == nil else { return }
+        let wait = readingHoldLimitDuration
+        DiagnosticsLog.shared.info("widget", "reading-hold start limitS=\(Int(wait.components.seconds))")
+        readingHoldLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self else { return }
+            self.readingHoldLimit = nil
+            DiagnosticsLog.shared.info("widget", "reading-hold limit reached")
+            self.provider.releaseHold()
+        }
+    }
     private let clock: EngineDockClock
     // Internal injection seam: the production entry retains the system clock.
     var currentDate: @MainActor () -> Date {
@@ -128,6 +151,10 @@ public struct EngineMenuRefreshResult {
     private var resetNotifier:EngineResetNotifier?
     private var forecastNotifier:EngineForecastNotifier?
     private var resetScratch:URL?
+    private var newsPresence: NewsPresenceMonitor?
+    private var seenBinding: SeenSubscriptionsBinding?
+    /// Decision 3 (D474): the seen-subscriptions memory, for the cockpit's `seen` message. Nil unless the live app installed it.
+    public private(set) var seenSubscriptions: DockSeenSubscriptionsStore?
     public var menuDidChange: (() -> Void)?
     public private(set) var latestSettings: SettingsApplication?
     public var settingsDidChange: ((SettingsApplication) -> Void)?
@@ -163,6 +190,12 @@ public struct EngineMenuRefreshResult {
         adapter = EngineDockContentProvider(source: provider)
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
+        // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.
+        adapter.todayFigures = { [weak store] ref in
+            guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
+            return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
+        }
+        dock.newsClock = adapter.newsClock
         _ = pairedProjection
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
@@ -177,6 +210,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.isHeld = { [weak self] in self?.provider.holdsLastReading == true }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -190,6 +224,15 @@ public struct EngineMenuRefreshResult {
         dock.setDockContentProvider(admittedCache)
         provider.dockContentDidChange = { [weak self] in
             guard let self else { return }
+            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the painted
+            // readings (no withdrawal, no redraw) and refresh only the menu; the hold ends with the engine's next rows,
+            // a privacy clear, or the hold limit.
+            if self.provider.holdsLastReading {
+                self.armReadingHoldLimit()
+                self.menuDidChange?()
+                return
+            }
+            self.readingHoldLimit?.cancel(); self.readingHoldLimit = nil
             let inputs = self.dockInputs()
             if inputs.status == .cleared { self.replacedInputs = nil; self.emptyClearInputs = nil }
             // WP-17: nothing the Dock projects changed (a health, consent or cockpit reply). The admitted content
@@ -312,6 +355,28 @@ public struct EngineMenuRefreshResult {
         } else if live {
             base=ProfileRoot.current.modelPlanSupport
         } else { base=FileManager.default.temporaryDirectory.appendingPathComponent("modelplan-s4-"+UUID().uuidString,isDirectory:true);resetScratch=base }
+        // D466: the news clock survives a restart (one small JSON beside the notification ledger); the content provider
+        // ticks it and the Dock host records looks on the same instance.
+        if live, isolatedLedger == nil {
+            let clock = DockNewsClockStore(url: base.appendingPathComponent("news-clock.json"))
+            adapter.newsClock = clock; dock.newsClock = clock
+            // Master spec §5.3: present = awake, unlocked, in the console session and not idle (read at the refresh
+            // tick); sleep, screen sleep and lock close the span through their notifications.
+            adapter.isPresent = { NewsPresenceMonitor.isPresentNow() }
+            newsPresence?.stop(); newsPresence = NewsPresenceMonitor(clock: clock)
+            // Decision 3 / C45 (D474): rings and cockpit columns only after a first good reading on this Mac. Member
+            // keys only, 0600, cleared with Forget and a privacy clear.
+            let seen = DockSeenSubscriptionsStore(url: base.appendingPathComponent("seen-subscriptions.json"))
+            adapter.seenSubscriptions = seen; seenSubscriptions = seen
+            // macrev2-1289-5: once the first delivery names the consent scope, the widget projects again with (or without)
+            // the saved memory.
+            seen.onScopeChange = { [weak self] in
+                guard let self else { return }
+                self.pairedProjection.invalidate()
+                if !self.deadlineLifecycleSuspended { self.deadlineDriver.replace() }
+            }
+            seenBinding?.stop(); seenBinding = SeenSubscriptionsBinding(store: store, seen: seen)
+        }
         do {
             let notifier=try EngineResetNotifier.recovering(composition:self,settings:settings,cacheURL:isolatedLedger ?? base.appendingPathComponent("reset-notifications.json"),deliverToSystem:live && isolatedLedger == nil)
             resetNotifier=notifier;notifier.start()
@@ -354,7 +419,7 @@ public struct EngineMenuRefreshResult {
         case .loading:
             fallback = english ? "Loading readings. If this persists, check Settings." : "正在读取；若持续无响应，请检查设置。"
         case .empty:
-            fallback = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+            fallback = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed:
             fallback = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared:
@@ -382,7 +447,8 @@ public struct EngineMenuRefreshResult {
         if provider.dockContent.status == .cleared || provider.dockContent.status == .empty { return .none }
         let now = deadlineWall()
         guard let content = admittedCache.admittedContent(.init(snapshot: nil, diagnostics: .init(), now: now)) else { return .unavailable }
-        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now)
+        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now,
+                                            fullWindowIDs: content.snapshot.presentationRows.mapValues(\.fullWindowIDs))
     }
     public var menuPresentation: CommunityMenuBarPresentation {
         let now = deadlineWall()
@@ -419,5 +485,5 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

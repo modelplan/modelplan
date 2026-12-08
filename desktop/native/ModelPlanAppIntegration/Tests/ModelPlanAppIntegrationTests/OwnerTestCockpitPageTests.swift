@@ -281,7 +281,7 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(window.frame.size, start.size, "the same cockpit, not a resized one")
     }
 
-    /// D66 on the real page and panel: Auto draws 85 % on an Air-width screen and 100 % when the same cockpit is placed
+    /// D500 on the real page and panel: Auto draws the room-bound 95.6 % (909 / 951) on the Air's 919 pt and 100 % when the same cockpit is placed
     /// on an external display, and back; the page zoom follows.
     @MainActor func testD66AutoSizeFollowsTheScreenTheCockpitOpensOn() async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -302,9 +302,10 @@ extension CommunityCockpitEntryTests {
         page.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
         page.open()
         let window = try XCTUnwrap(page.window), web = try XCTUnwrap(page.verificationWebView)
-        for (screen, expected) in [(air, CGFloat(0.85)), (external, 1), (air, 0.85)] {
+        for (screen, expected) in [(air, CGFloat(909) / 951), (external, 1), (air, CGFloat(909) / 951)] {
             page.verificationPlacement = (usable: screen, anchor: CGRect(x: 1100, y: screen.maxY, width: 28, height: 24))
             XCTAssertEqual(page.verificationLayout?.scale, expected, "\(Int(screen.width)) pt wide")
+            XCTAssertEqual(page.verificationLayout?.scale ?? 0, expected, accuracy: 1e-9, "\(Int(screen.width)) pt wide")
             XCTAssertEqual(window.frame.width, 636 * expected, accuracy: 1)
             XCTAssertEqual(web.pageZoom, expected, accuracy: 1e-6)
             XCTAssertEqual(page.verificationShellState?.tier, .tall)
@@ -333,9 +334,8 @@ extension CommunityCockpitEntryTests {
         let client = RouteClient(); await client.suspendCockpit()
         let composition = EngineDockMenuComposition(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:]), createsNativePanels: false, makeClient: { _, _ in client })
         let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
-        // An Air-width screen: Auto would draw 85 %, so 90 % and 100 % can only come from the setting. Tall enough
-        // for the full 1017 pt canvas (905 canopy + 112 flame reserve, D454) at 100 %, so only the setting, never the height
-        // fit, sets the scale.
+        // An Air-width screen, tall enough for the 951 pt body (905 canopy + 46 bell row, D500) at 100 %, so Auto is 100 %
+        // and only the setting, never the height fit, sets the scale.
         let air = CGRect(x: 0, y: 0, width: 1470, height: 1100)
         var page: CockpitWindowController?
         let coordinator = EngineCockpitCoordinator { context in
@@ -352,7 +352,7 @@ extension CommunityCockpitEntryTests {
         for _ in 0..<500 where page?.window == nil { try await Task.sleep(for: .milliseconds(10)) }
         let opened = try XCTUnwrap(page, "the coordinator opens the real page")
         let window = try XCTUnwrap(opened.window), web = try XCTUnwrap(opened.verificationWebView)
-        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 85 %")
+        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 100 %")
         XCTAssertEqual(window.frame.width, 636 * 0.9, accuracy: 1)
         XCTAssertEqual(web.pageZoom, 0.9, accuracy: 1e-6)
         // Live: a change on the open cockpit redraws it without reopening.
@@ -366,7 +366,8 @@ extension CommunityCockpitEntryTests {
         _ = try await settings.update { $0.cockpitSize = .automatic }
         await settingsApp.reload()
         surface.applySettings(try XCTUnwrap(applied.last))
-        XCTAssertEqual(opened.verificationLayout?.scale, 0.85, "back to Auto: 85 % on this screen")
+        XCTAssertEqual(opened.verificationLayout?.scale, 1, "back to Auto: 100 % on this screen (D500)")
+        XCTAssertEqual(window.frame.width, 636, accuracy: 1)
         surface.hide(); await coordinator.shutdown(); await composition.stop()
     }
 
@@ -522,9 +523,9 @@ extension CommunityCockpitEntryTests {
             throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
         }
         let cases: [(String, CGRect, CockpitSize?, CGFloat)] = [
-            // D454: the canvas holds the whole flame, so the Air with the Dock draws at 839 / 1017 (82.5 %), under Auto's 85 %.
-            ("1470x956, Dock at the bottom (Auto 85 %, capped by the room)", CGRect(x: 0, y: 70, width: 1470, height: 849), nil, 839 / 1017),
-            ("lowest full scale", CGRect(x: 0, y: 0, width: 1440, height: 720), nil, (720 - CockpitShellLayout.menuBarGap) / 1017),
+            // D500: the body (951 pt) is what the room holds, so the Air with the Dock draws at 839 / 951 (88.2 %); the flame hangs below.
+            ("1470x956, Dock at the bottom (Auto, capped by the room)", CGRect(x: 0, y: 70, width: 1470, height: 849), nil, 839 / 951),
+            ("lowest full scale", CGRect(x: 0, y: 0, width: 1440, height: 720), nil, (720 - CockpitShellLayout.menuBarGap) / 951),
             ("80 % chosen live", CGRect(x: 0, y: 0, width: 1680, height: 1026), .percent80, 0.8),
         ]
         for (name, usable, live, expected) in cases {
@@ -557,18 +558,19 @@ extension CommunityCockpitEntryTests {
             XCTAssertEqual(painted["root"]!, 905, accuracy: 0.5, "\(name): the full root")
             // The whole canvas, root plus the flame reserve, is laid out at 636 CSS px and fits the window.
             XCTAssertEqual(painted["width"]!, 636, accuracy: 1, name)
-            XCTAssertEqual(painted["height"]!, 1017, accuracy: 1, name)
+            XCTAssertEqual(painted["height"]!, 905 + Double(CockpitShellLayout.baseReserve), accuracy: 1, name) // 1033: root plus the 128 px flame reserve (#1432)
             // Whole-point window frames (fit rounds up) leave under 1 pt of transparent slack below the page: up to 1/scale CSS px.
             let reserve = painted["height"]! - painted["rootBottom"]!
-            XCTAssertGreaterThanOrEqual(reserve, 111, "\(name): the whole flame reserve is inside the window")
-            XCTAssertLessThanOrEqual(reserve, 112 + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
+            XCTAssertGreaterThanOrEqual(reserve, Double(CockpitShellLayout.baseReserve) - 1, "\(name): the whole flame reserve is inside the window")
+            XCTAssertLessThanOrEqual(reserve, Double(CockpitShellLayout.baseReserve) + 1 / Double(scale) + 0.01, "\(name): the flame reserve plus at most 1 pt of rounding slack")
             // The window server places borderless panels on whole points.
             XCTAssertEqual(window.frame.width, 636 * scale, accuracy: 1, name)
-            XCTAssertEqual(window.frame.height, 1017 * scale, accuracy: 1, name)
+            XCTAssertEqual(window.frame.height, (905 + CockpitShellLayout.baseReserve) * scale, accuracy: 1, name)
             // Placement on the requested screen (the hosted runner's real display is smaller, so the window
             // server may move the panel; its size is what the test can hold it to).
             XCTAssertEqual(layout.frame.maxY, usable.maxY - CockpitShellLayout.menuBarGap, accuracy: 1e-6, name)
-            XCTAssertGreaterThanOrEqual(layout.frame.minY, usable.minY - 1e-6, name)
+            // D500: the body's bottom is inside the room; only the flame-only part of the window hangs below it.
+            XCTAssertGreaterThanOrEqual(layout.frame.minY + layout.canvasHeight - CockpitShellLayout.fitBody * scale, usable.minY - 1e-6, name)
             // Crisp: WebKit draws the page at the final size; no view scales a bitmap of it.
             XCTAssertEqual(web.pageZoom, scale, accuracy: 1e-6, name)
             let content = try XCTUnwrap(window.contentView)

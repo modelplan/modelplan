@@ -26,15 +26,20 @@ func sourceScope(source string) string {
 
 func currentEpoch(a consent.Admission, source string) *GrantEpoch {
 	scope := sourceScope(source)
-	state := a.State()
+	if scope == "" {
+		return nil
+	}
+	// ScopeGrant reads the admission in place: this runs once per ledger row in every view, and
+	// copying the whole consent state for it dominated the views after a history import.
+	allowed, storeEpoch, revoked, at := a.ScopeGrant(scope)
 	tool, _, _ := strings.Cut(scope, ".")
-	if scope == "" || state.StoreEpoch == "" || !state.AllowsScope(scope, a.Mode()) || a.CleanupPending(scope) || a.CleanupPending(tool) {
+	if storeEpoch == "" || !allowed || a.CleanupPending(scope) || a.CleanupPending(tool) {
 		return nil
 	}
-	if state.Revoked[scope] > 0 && state.Scopes[scope].At.IsZero() {
+	if revoked > 0 && at.IsZero() {
 		return nil
 	}
-	return &GrantEpoch{StoreEpoch: state.StoreEpoch, RevokedGeneration: state.Revoked[scope]}
+	return &GrantEpoch{StoreEpoch: storeEpoch, RevokedGeneration: revoked}
 }
 
 // grantStart keeps a newly authorized scan from reclassifying observations
@@ -62,6 +67,17 @@ func (v PerfView) Admitted(a consent.Admission) PerfView {
 	for _, r := range v.Ledger.UsageRows {
 		if allowed(r.Source, r.GrantEpoch) {
 			l.UsageRows = append(l.UsageRows, r)
+		}
+	}
+	l.UsageSessions = nil
+	for key, rs := range v.Ledger.UsageSessions {
+		for _, r := range rs {
+			if allowed(r.Source, r.GrantEpoch) {
+				if l.UsageSessions == nil {
+					l.UsageSessions = map[string][]SessionResponse{}
+				}
+				l.UsageSessions[key] = append(l.UsageSessions[key], r)
+			}
 		}
 	}
 	l.Rows = nil
@@ -122,6 +138,15 @@ func LegacyAdmitted(ledger Ledger, perf PerfLedger, long LongLedger, admission c
 		}
 	}
 	perf.UsageRows = usageRows
+	usageSessions := map[string][]SessionResponse{}
+	for key, rs := range perf.UsageSessions {
+		for _, r := range rs {
+			if allowed(r.Source) {
+				usageSessions[key] = append(usageSessions[key], r)
+			}
+		}
+	}
+	perf.UsageSessions = usageSessions
 	hourly := make([]Hourly, 0, len(perf.Hourly))
 	for _, r := range perf.Hourly {
 		if allowed(r.Source) {

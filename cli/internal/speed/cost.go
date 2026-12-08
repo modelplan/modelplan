@@ -73,6 +73,20 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 			r.UnpricedTokens = sat(r.UnpricedTokens, tokens)
 		}
 	}
+	addAggregate := func(k key, b tokenacct.Buckets, reported *int64, known bool) {
+		classified := b.Sum()
+		total := classified
+		if reported != nil {
+			total = max(total, *reported)
+		}
+		if !known {
+			add(k, 0, total, false, false)
+			return
+		}
+		usd, ok, approximate := p.Aggregate(k.source, k.model, b)
+		add(k, usd, classified, ok, approximate)
+		add(k, 0, total-classified, false, false)
+	}
 	perResponse := map[string]bool{} // sources whose hours come from their responses
 	for _, r := range v.Ledger.UsageRows {
 		perResponse[r.Source] = true
@@ -93,16 +107,7 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 			continue
 		}
 		b, known := rowBuckets(r)
-		if !known {
-			tokens := b.Sum()
-			if r.TotalTokens != nil && *r.TotalTokens > tokens {
-				tokens = *r.TotalTokens
-			}
-			add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, 0, tokens, false, false)
-			continue
-		}
-		usd, ok, approximate := p.Aggregate(r.Source, r.Model, b)
-		add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, b.Sum(), ok, approximate)
+		addAggregate(key{r.Day, "", r.Source, r.Model, r.Origin, false}, b, r.TotalTokens, known)
 	}
 	for _, h := range v.costHourly() {
 		at, err := time.Parse(time.RFC3339, h.Hour)
@@ -111,12 +116,7 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 		}
 		row := PerfRow{TokenKinds: h.TokenKinds, ObservedOutputTokens: h.ObservedOutputTokens}
 		b, known := rowBuckets(&row)
-		if !known {
-			add(key{day(at), h.Hour, h.Source, h.Model, "", true}, 0, b.Sum(), false, false)
-			continue
-		}
-		usd, ok, approximate := p.Aggregate(h.Source, h.Model, b)
-		add(key{day(at), h.Hour, h.Source, h.Model, "", true}, usd, b.Sum(), ok, approximate)
+		addAggregate(key{day(at), h.Hour, h.Source, h.Model, "", true}, b, h.TotalTokens, known)
 	}
 	out := make([]CostRow, 0, len(sums))
 	for _, r := range sums {

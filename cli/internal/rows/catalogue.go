@@ -4,7 +4,9 @@ package rows
 import (
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 type title struct{ ID, EN, ZH, Vendor string }
@@ -155,7 +157,7 @@ func planValue(tool, raw, declared string) Plan {
 	return Plan{ID: "unknown"}
 }
 
-var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "other": true}
+var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}
 var poolKeys = map[string]bool{"main": true, "reserve": true, "code_review": true, "premium_interactions": true, "other": true}
 
 func limitKey(raw string) string {
@@ -169,16 +171,86 @@ func limitKey(raw string) string {
 	if raw == "MCP" {
 		return "mcp"
 	}
+	// b8-owner-1: Antigravity's reviewed quota group names (quota.antigravityGroupName) name their pools.
+	if key, ok := namedLimits[raw]; ok {
+		return key
+	}
+	// D507: Kiro's two monthly pools name themselves (display name or resource type, any case).
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "credit", "credits":
+		return "kiro_credits"
+	case "agentic request", "agentic requests":
+		return "kiro_agentic_requests"
+	}
 	return "other"
 }
 
 // D417: an extra window is named by what it is. These short forms are the labels the widget and the
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
-var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
+var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
+
+// otherModelLabel is the D516 glossary label of a per-model quota without a reviewed model name (G8): "Other model" /
+// 其他模型, numbered only when an account has two or more of them.
+func otherModelLabel(n, count int) Text {
+	if count < 2 {
+		return Text{EN: "Other model", ZH: "其他模型"}
+	}
+	return Text{EN: "Other model " + strconv.Itoa(n), ZH: "其他模型 " + strconv.Itoa(n)}
+}
+
+func isOtherModel(v WindowInput, scope *ModelScope, key string) bool {
+	return v.OtherModel && key == "other" && scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown"
+}
+
+func otherModelCount(raw []WindowInput) int {
+	n := 0
+	for _, v := range raw {
+		if scope, ok := modelScope(v.ModelIDs); ok && isOtherModel(v, scope, limitKey(v.Limit)) {
+			n++
+		}
+	}
+	return n
+}
+
+// ScopeLabel is the fixed label a reviewed single-model scope shows (scopeLabels), so a reader can keep its other
+// windows' names distinct from it.
+func ScopeLabel(model string) (string, bool) {
+	label, ok := scopeLabels[model]
+	return label, ok
+}
+
+// namedLimits: a provider's reviewed pool name, its limit key and the short label (at most 6 characters) both
+// surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is
+// the account's main pool and "Other models" stays generic.
+var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
+var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
 
 // windowLabel is the one label for a window: a single reviewed model scope names the model, the
 // MCP key names itself, an unknown limit stays generic, and anything else keeps its role label.
-func windowLabel(r Role, key string, scope *ModelScope) Text {
+// SafeScopeName reduces a provider-supplied model name to what fits the label column in full: letters,
+// digits and . + - joined by single spaces, at most 6 characters. Empty when nothing safe remains.
+func SafeScopeName(raw string) string {
+	var out []rune
+	space := false
+	for _, c := range raw {
+		switch {
+		case unicode.IsLetter(c) || unicode.IsDigit(c) || c == '.' || c == '+' || c == '-':
+			if space && len(out) > 0 {
+				out = append(out, ' ')
+			}
+			space = false
+			out = append(out, c)
+		default:
+			space = true
+		}
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	if scope != nil && len(scope.Models) == 1 {
 		if name, ok := scopeLabels[scope.Models[0]]; ok {
 			return Text{EN: name, ZH: name}
@@ -186,6 +258,19 @@ func windowLabel(r Role, key string, scope *ModelScope) Text {
 	}
 	if key == "mcp" {
 		return Text{EN: "MCP", ZH: "MCP"}
+	}
+	// An unreviewed model scope still names itself by its safe provider name.
+	if scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown" && key == "other" && name != "" {
+		return Text{EN: name, ZH: name}
+	}
+	if name, ok := namedLimitLabels[key]; ok {
+		return Text{EN: name, ZH: name}
+	}
+	switch key {
+	case "kiro_credits":
+		return Text{EN: "Credit", ZH: "积分"}
+	case "kiro_agentic_requests":
+		return Text{EN: "Agent", ZH: "智能体"}
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}

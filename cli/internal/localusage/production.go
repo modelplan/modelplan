@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -44,7 +45,7 @@ func productionHistoryRoot(home, tool string) string {
 	case "droid":
 		return filepath.Join(home, ".factory", "sessions")
 	case "kimi":
-		return filepath.Join(home, ".kimi", "sessions")
+		return kimiHistoryRoot(home)
 	case "copilot":
 		return filepath.Join(home, ".copilot", "session-state")
 	case "grok":
@@ -57,8 +58,87 @@ func productionHistoryRoot(home, tool string) string {
 		return QwenHome(home)
 	case "gemini":
 		return GeminiHome(home)
+	case antigravityTool:
+		// The home directory itself: resolving it touches nothing. The conversation store is
+		// listed only after antigravity.local_history is granted (HistoryToolRootLive).
+		return home
 	}
 	return ""
+}
+
+// kimiHistoryRoot keeps the configured order and store set independent of
+// availability (ccusage@fa4fdc22 rust/adapters/kimi/src/paths.rs). Presence
+// checks and discovery decide separately which stores can be read.
+func kimiHistoryRoot(home string) string {
+	var roots []string
+	for _, p := range filepath.SplitList(os.Getenv("KIMI_DATA_DIR")) {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			roots = append(roots, filepath.Join(p, "sessions"))
+		}
+	}
+	if len(roots) == 0 {
+		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(home, ".kimi-code", "sessions")}
+	}
+	return strings.Join(roots, string(os.PathListSeparator))
+}
+
+// HistoryRootLive reports whether a history root exists. Only Kimi's root is a
+// path list; it is live when any listed store is.
+func HistoryRootLive(multi bool, root string) bool {
+	if multi {
+		for _, r := range filepath.SplitList(root) {
+			if detect.LocalRoot(r) {
+				return true
+			}
+		}
+		return false
+	}
+	return detect.LocalRoot(root)
+}
+
+// HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
+// conversation directory exists, which lists nothing; Copilot is live with either its
+// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
+func HistoryToolRootLive(tool, root string) bool {
+	if tool == "copilot" {
+		return HistoryDetected(tool, root)
+	}
+	if tool == antigravityTool {
+		for _, r := range antigravityRoots {
+			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
+				return true
+			}
+		}
+		return false
+	}
+	return HistoryRootLive(tool == "kimi", root)
+}
+
+// HistoryDetected is the live check the diagnostics and the reader share: Kimi is detected when
+// any listed store exists; Gemini only when its own sign-in file or chat history exists, because
+// Google Antigravity also creates ~/.gemini (G3-104); every other tool needs its root directory.
+func HistoryDetected(tool, root string) bool {
+	switch tool {
+	case "kimi":
+		return HistoryRootLive(true, root)
+	case "copilot":
+		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
+	case antigravityTool:
+		// Presence of the tool's own directory, the same signal detection already uses; the
+		// conversation store below it is not listed.
+		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity"))
+	case "gemini":
+		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
+		if safePath(root, true) != nil {
+			return false
+		}
+		if safePath(filepath.Join(root, "tmp"), true) == nil {
+			return true
+		}
+		info, err := os.Lstat(filepath.Join(root, "oauth_creds.json"))
+		return err == nil && info.Mode().IsRegular()
+	}
+	return detect.LocalRoot(root)
 }
 
 // ProductionHistoryAccess resolves consent and a compiled local root. It reads
@@ -78,6 +158,11 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 	if decided || state.ScopeDecided(tool, consent.Local) {
 		allowed = state.Allows(tool, consent.Local, mode)
 	}
+	// Antigravity local history needs its own recorded scope decision: a quota-only grant of the
+	// tool, or no decision at all, reads nothing and lists nothing (macrevb-1442-1).
+	if tool == antigravityTool && !state.ScopeDecided(tool, consent.Local) {
+		allowed = false
+	}
 	// The original per-source local opt-out remains a veto even when the shared
 	// record still permits this tool's independent account reader.
 	if err == nil && ((tool == "gemini" && !setting.Enabled) || (tool == "qwen" && !setting.Qwen)) {
@@ -90,10 +175,17 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		mode = consent.Off
 	}
 	root := productionHistoryRoot(home, tool)
-	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+	if !allowed || mode == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || (tool != "kimi" && !HistoryToolRootLive(tool, root)) {
 		return root, a
 	}
-	if (err != nil || setting.Key == "") && createKey {
+	live := HistoryRootLive(tool == "kimi", root)
+	if tool == "copilot" {
+		live = true // HistoryToolRootLive above admitted session-state or the OTel export
+	}
+	if !live && tool != "kimi" {
+		return root, a
+	}
+	if live && (err != nil || setting.Key == "") && createKey {
 		if setSource(home, "identity", true) == nil {
 			setting, err = loadSetting(SettingsPath(home))
 		}
@@ -104,6 +196,9 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 	a.Key, _ = hex.DecodeString(setting.Key)
 	if len(a.Key) == 32 {
 		a.ProfileRef = historyHash(a.Key, "production/profile", tool+"\x00"+root)
+		if tool == "kimi" {
+			a.kimiProfiles = kimiPreviousProfiles(root, a.Key)
+		}
 	}
 	fence := state.Fence()
 	a.StillValid = func() bool {
@@ -168,7 +263,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 func ProductionHistoryDue(home, cache string, now time.Time) bool {
 	for _, tool := range HistoryProviders() {
 		root, a := ProductionHistoryAccess(home, tool, false)
-		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !detect.LocalRoot(root) {
+		if !a.Allowed || a.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" || !HistoryToolRootLive(tool, root) {
 			continue
 		}
 		if len(a.Key) != 32 {

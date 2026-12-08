@@ -4,7 +4,7 @@ import {mountHeaderRange} from './header-range.js';
 import type { WireCockpitData } from '../generated/wire.js';
 import {websiteAction} from './website-link.js';
 import type { Appearance,CockpitView,LiveAppearance,ShellState,PageAction } from './bridge.js';
-import {effectiveRedBelow} from './threshold.js';
+import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
 import { mountPrototypeHelp } from './prototype-help.js';
 import { prototypeFrame } from './prototype-frame.js';
 import { cockpitLayout } from './prototype-layout.js';
@@ -12,13 +12,18 @@ import { renderPrototypeEngine } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
 import { mountPrototypeTape } from './prototype-tape.js';
-import { cockpitMembers,setMemberOrder,setHiddenMembers } from './members.js';
+import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
+import { thrustState } from './thrust.js';
 import { mountPrototypeBase } from './prototype-base.js';
-import { cautionItems,lights,readWindows } from './caution.js';
+import { cautionItems,counted,lights,readWindows,type CautionItem } from './caution.js';
 import { createCautionMemory } from './caution-ack.js';
 import {currentWindow,withoutProjectNames} from './prototype-data-adapter.js';
 import {INITIAL_RANGE,nextCockpitRange,type CockpitRange} from './range.js';
 import {mountPluginHost,pluginHostOf,type PluginReports} from './plugin-host.js';
+import {newsClock,drawnNews,newsMark,renderedMarks} from './news-clock.js';
+import {mountHoverCards} from './hover-card.js';
+import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from './session-activity.js';
+import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from './first-run-guide.js';
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -29,35 +34,65 @@ export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:stri
  let nativeShell:ShellState|null=null;
  // D459 (owner, 2026-11-26): the engine flames are the cockpit's own thrust, not subscription output (the bells'
  // subscription glow is a separate layer). While the host ignites (the launch burn after a key detach or a drag
- // tear-off, a put-back flight, the approach in the catch zone) = full; detached and parked = short; docked = ember.
+ // tear-off, a put-back flight, the approach in the catch zone) = full; docked = ember. D468 (owner, 2026-11-26): detached and
+ // parked = out (the flame fades away after the burn and stays out; thrust.ts), replacing D459's short flame.
  // The host owns every timing (the page runs no timers); under Reduce Motion it never ignites.
  let ignited=false;
- function syncThrust(){root.dataset.thrust=ignited?'full':(nativeShell?.attached??true)?'ember':'short';}
+ // data-fade marks an `out` that follows full thrust (the page was showing the burn): only that one fades; a page that opens detached is out at once.
+function syncThrust(){const prev=root.dataset.thrust,next=thrustState(ignited,nativeShell?.attached??true);root.dataset.fade=String(next==='out'&&(prev==='full'||root.dataset.fade==='true')&&document.documentElement.dataset.reduceMotion!=='true'&&!matchMedia('(prefers-reduced-motion: reduce)').matches);root.dataset.thrust=next;}
  syncThrust();
+ // The fade runs once per full->out transition, and only if motion is allowed at that moment (syncThrust). animationend ends the latch; any change of
+ // either motion setting ends it too, so it never outlives a suppressed animation (window shown again, motion restored, a shell re-sync).
+ const clearFade=()=>{root.dataset.fade='false';};
+ root.addEventListener('animationend',e=>{if((e as AnimationEvent).animationName==='cockpit-flame-out')clearFade();});
+ try{const osReduced=window.matchMedia('(prefers-reduced-motion: reduce)');if(osReduced.matches)clearFade();osReduced.addEventListener('change',clearFade);}catch{}
  // CKP-SHELL-50 / MENU-52: the range is the app's. A key or T asks for it and mirrors it at once, as a scope key does; the
  // host's shell echo is the same value, so nothing repaints twice.
  const requestRange=(range:CockpitRange):boolean=>{if(!active||disposed||!nativeShell)return false;action('rangeSelect',range);nativeShell={...nativeShell,range};engineRange?.();return true;};
- let engineRange:(()=>void)|null=null,applyScope:((scope:string)=>void)|null=null,refreshEngine:((now?:number)=>void)|null=null,localiseEngine:((value:Appearance['locale'],now:number)=>void)|null=null,quotaFocusIdentity:((element:HTMLElement)=>string|null)|null=null,lastData:WireCockpitData|null=null;
+ let detachEngineHover:(()=>void)|null=null,pageEngine:((step:number)=>boolean)|null=null,engineRange:(()=>void)|null=null,applyScope:((scope:string)=>void)|null=null,refreshEngine:((now?:number)=>void)|null=null,localiseEngine:((value:Appearance['locale'],now:number)=>void)|null=null,quotaFocusIdentity:((element:HTMLElement)=>string|null)|null=null,lastData:WireCockpitData|null=null;
  let heldHistory:{history:NonNullable<WireCockpitData['history']>;at:number}|null=null;
- let lastRenderedAt=0;const retiredUnstableScopes=new Set<string>();
+ // Review 11-24 #11: the payload as the host sent it, apart from the drawn one (which may carry held history), and whether
+ // the drawn one does. A redraw starts from the received payload so the hold keeps its original time; the hold's end is a
+ // page deadline, and passing it repaints the received payload.
+ let lastReceived:WireCockpitData|null=null,showingHeld=false,workingSig='';
+ const holdEnds=()=>showingHeld&&heldHistory?heldHistory.at+HISTORY_HOLD_MS:null;
+ // Any entry that carries a new time (a tick, an appearance update, the page becoming active) ends an expired hold at once, so held history is
+ // never redrawn past its end (macrevc-1216-2).
+ const expireHold=(now?:number):boolean=>{const hold=holdEnds();if(now===undefined||hold===null||now<hold||!lastReceived)return false;renderData(lastReceived,now);return true;};
+  // macrev2-1289-1 (C6, §3.3): a look is the user's: the cockpit coming into view with the item on its page (the first paint
+ // while visible), or their own input (paging, the alert list, a hover's click or key). A routine refresh or tick that
+ // delivers news while the page is already open is never a look.
+ let openLook=true;
+ let lastRenderedAt=0,present=false;const minDeadline=(a:number|null,b:number|null)=>a===null?b:b===null?a:Math.min(a,b);const retiredUnstableScopes=new Set<string>();
  let hudSelected:string|null=null;const hudOptions=()=>({scope:nativeShell?.scope??'all',now:lastRenderedAt,selected:hudSelected,closed:nativeShell?.profile==='closed'});
- let selectedRedBelow=effectiveRedBelow(undefined);const redBelow=()=>selectedRedBelow;let showUsedPercent=false;const showUsed=()=>showUsedPercent;
+ let selectedRedBelow=effectiveRedBelow(undefined);const redBelow=()=>selectedRedBelow;let selectedYellowBelow=effectiveYellowBelow(undefined,selectedRedBelow);const yellowBelow=()=>selectedYellowBelow;let showUsedPercent=false;const showUsed=()=>showUsedPercent;
  let stripSelected:string|null=null;
- const frame=prototypeFrame(root);const help=mountPrototypeHelp(root,()=>locale,()=>active,()=>nativeShell?.attached??true);const deck=mountPrototypeDeck(root,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();applyScope?.(key);return true;},undefined,redBelow,reportPins,()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},range=>{const ok=requestRange(range);if(ok)headerRange.set(range);return ok;},key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,()=>nativeShell?.refreshing===true,()=>plugins.dismissScreen());const tape=mountPrototypeTape(root,{knows:ref=>deck.knowsSession(ref),hover(session){deck.highlightSession(session?.sessionRef??null);const key=session?.subscriptionRef??null;for(const el of root.querySelectorAll<HTMLElement>('[data-col]'))el.classList.toggle('xhl',!!key&&el.dataset.col===key);},select(session){if(!active)return;if(stripSelected===session.sessionRef&&deck.sessionSelected(session.sessionRef)){stripSelected=null;deck.clearSession();return;}stripSelected=session.sessionRef;const key=session.subscriptionRef;if(key&&[...root.querySelectorAll<HTMLElement>('.ek[data-sub]')].some(el=>el.dataset.sub===key)){retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();applyScope?.(key);deck.scope(key);}deck.selectSession(session.sessionRef);},more(){if(active)deck.showWhere();},clear(){if(!active||stripSelected===null)return;const ref=stripSelected;stripSelected=null;if(deck.sessionSelected(ref))deck.clearSession();}});
+ const frame=prototypeFrame(root);const help=mountPrototypeHelp(root,()=>locale,()=>active,()=>nativeShell?.attached??true);const deck=mountPrototypeDeck(root,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();applyScope?.(key);return true;},undefined,redBelow,reportPins,()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},range=>{const ok=requestRange(range);if(ok)headerRange.set(range);return ok;},key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,()=>nativeShell?.refreshing===true,()=>plugins.dismissScreen(),()=>{expireHold(Date.now());},showUsed,yellowBelow);const tape=mountPrototypeTape(root,{knows:ref=>deck.knowsSession(ref),hover(session){deck.highlightSession(session?.sessionRef??null);const key=session?.subscriptionRef??null;for(const el of root.querySelectorAll<HTMLElement>('[data-col]'))el.classList.toggle('xhl',!!key&&el.dataset.col===key);},select(session){if(!active)return;if(stripSelected===session.sessionRef&&deck.sessionSelected(session.sessionRef)){stripSelected=null;deck.clearSession();return;}stripSelected=session.sessionRef;const key=session.subscriptionRef;if(key&&[...root.querySelectorAll<HTMLElement>('.ek[data-sub]')].some(el=>el.dataset.sub===key)){retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();applyScope?.(key);deck.scope(key);}deck.selectSession(session.sessionRef);},more(){if(active)deck.showWhere();},clear(){if(!active||stripSelected===null)return;const ref=stripSelected;stripSelected=null;if(deck.sessionSelected(ref))deck.clearSession();}});
  // G3-47: base bells under the engine columns; repainted from the drawn engine table.
  const base=mountPrototypeBase(root,()=>lastData,z=>{
   if(z.state==='plugin')return ht(locale,'plugin.nozzle',{name:z.name??''});
   const member=lastData?cockpitMembers(lastData).find(m=>m.key===z.key):undefined,name=member?(locale==='en'?member.row.name.en:member.row.name.zh):'';
   const what=z.state==='work'?(ht(locale,'host.workingNow'))+(z.rate===null?'':` · ${Math.round(z.rate)} t/s`):z.state==='stale'?(ht(locale,'host.readingIsNotCurrent')):(ht(locale,'host.idle'));
   return name?`${name} · ${what}`:what;});
+ const hudCards=mountHoverCards(frame.hud,{owner:'hud',container:()=>root.querySelector<HTMLElement>('#cockpit')??root});
  function updateScopeHud(){if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());}
  const scopeShortcut=(event:KeyboardEvent)=>{if(!event.isTrusted||!active||disposed||!nativeShell||nativeShell.profile!=='open'||nativeShell.forcedClosed||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.repeat||!/^[0-6]$/.test(event.key))return;const target=event.target;if(target instanceof Element&&(target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;const button=event.key==='0'?frame.engine.querySelector<HTMLButtonElement>('.ek[data-all]'):[...frame.engine.querySelectorAll<HTMLButtonElement>('.eng-keys .ek[data-sub]')][Number(event.key)-1];if(!button||!applyScope)return;const key=button.dataset.scope;if(key===undefined)return;const scope=key||'all';event.preventDefault();retiredUnstableScopes.delete(scope);action('scopeSelect',scope);nativeShell={...nativeShell,scope};plugins.openScreen(null);deck.scope(scope);applyScope(scope);updateScopeHud();};
  window.addEventListener('keydown',scopeShortcut);
+ // D474 §7.3: ⌘1–⌘5 open the five pages (总览 · 订阅 · 模型 · 去向 · 日历); ⌥← / ⌥→ page the band (the D376 pager). Both ignore
+ // text fields; neither fires with Shift or Ctrl, and a key held down does not repeat.
+ const pageKeys=(event:KeyboardEvent)=>{if(!event.isTrusted||!active||disposed||!nativeShell||nativeShell.forcedClosed||event.ctrlKey||event.shiftKey||event.repeat)return;const target=event.target;if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
+  if(event.metaKey&&!event.altKey&&/^[1-5]$/.test(event.key)){event.preventDefault();deck.openPage(Number(event.key)-1);return;}
+  if(event.altKey&&!event.metaKey&&(event.key==='ArrowLeft'||event.key==='ArrowRight')&&pageEngine?.(event.key==='ArrowRight'?1:-1))event.preventDefault();};
+ window.addEventListener('keydown',pageKeys);
  const rangeShortcut=(event:KeyboardEvent)=>{if(!event.isTrusted||!active||disposed||!nativeShell||event.altKey||event.ctrlKey||event.metaKey||event.repeat||event.key.toLowerCase()!=='t')return;const target=event.target;if(target instanceof Element&&(target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;const next=nextCockpitRange(nativeShell.range??INITIAL_RANGE);event.preventDefault();if(requestRange(next)){deck.range(next);headerRange.set(next);}};
  window.addEventListener('keydown',rangeShortcut);
  const caution=root.querySelector<HTMLButtonElement>('[data-caution]')!;const cautions=createCautionMemory(reportAcked);const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');const finishCaution=(e:AnimationEvent)=>{if(e.animationName==='cockpit-caution-blink')caution.classList.remove('flash');};const syncReduced=()=>document.body.classList.toggle('reduced',reduceMotion||motionQuery.matches);/* body.reduced is the carried prototype CSS's Reduce Motion switch: app setting or OS preference. */const motionChanged=()=>{syncReduced();if(motionQuery.matches){caution.classList.remove('flash');stop();}};caution.addEventListener('animationend',finishCaution);motionQuery.addEventListener('change',motionChanged);
- function syncCaution(data:WireCockpitData,now:number){const items=cautionItems(data,now,redBelow()),fresh=cautions.update(items,readWindows(data,now),active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches);if(!items.some(lights))caution.classList.remove('flash');else if(fresh&&active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches){caution.classList.remove('flash');void caution.offsetWidth;caution.classList.add('flash');}}
- caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;deck.showAlerts(deck.alertsOpen()?undefined:cautions.acknowledge());};
+ function syncCaution(data:WireCockpitData,now:number){const items=cautionItems(data,now,redBelow(),yellowBelow());lampTip(items);const fresh=cautions.update(items,readWindows(data,now),active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches);if(!items.some(lights))caution.classList.remove('flash');else if(fresh&&active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches){caution.classList.remove('flash');void caution.offsetWidth;caution.classList.add('flash');}}
+ // D474 §7.1: the lamp's tooltip is the worst quota condition's long sentence, then how to open the list and its count
+ // (amber and red, the reserve included); no count in the first line. Unlit: no tooltip.
+ function lampTip(items:readonly CautionItem[]){const worst=items.find(lights),n=items.filter(counted).length;
+  if(!worst){caution.removeAttribute('title');return;}caution.title=`${locale==='en'?worst.text.en:worst.text.zh}\n${ht(locale,'host.lampHint',{n})}`;}
+ caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');if(e.detail>0)caution.blur();/* b8-owner-35: a pointer press leaves no focus (and no gold ring) on the lamp; Enter/Space (detail 0) keeps it */const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;deck.showAlerts(deck.alertsOpen()?undefined:cautions.acknowledge());};
  const head=root.querySelector<HTMLElement>('.ck-head')!;head.style.pointerEvents='auto';
  const shutter=root.querySelector<HTMLButtonElement>('[data-shutter]')!;
  const requestShutter=(closed:boolean)=>{if(active&&nativeShell&&!nativeShell.forcedClosed&&(nativeShell.profile==='closed')!==closed)action('shutterToggle');};
@@ -88,6 +123,16 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  // G3-153: a blur because the whole window stopped being key (the page is no longer the focused document) is not the user
  // leaving the control: macOS refocuses it on reactivation and WebKit treats that as keyboard focus, so the mark stays.
  const pointerFocusEnds=(e:FocusEvent)=>{if(!(e.target instanceof HTMLElement))return;if(e.relatedTarget===null&&!document.hasFocus())return;delete e.target.dataset.pointerFocus;};
+ // G3-165 (owner test build 3): the gold ring on the "7d" key showed on the first and later opens although nothing was
+ // pressed: the window reactivation or open refocuses the page's tab stop programmatically and WebKit matches
+ // :focus-visible for a focus that follows no pointer press. So the ring follows input modality, not WebKit's guess:
+ // root[data-kbd-nav] is set by a trusted navigation key (Tab, arrows, Home/End, Space, Enter) and cleared by any pointer
+ // press and by window or page activation, so a programmatic focus never draws a ring. CSS draws rings only under it.
+ const NAV_KEYS=new Set(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End',' ','Enter']);
+ const kbdNavOn=(e:KeyboardEvent)=>{if(e.isTrusted&&NAV_KEYS.has(e.key)&&!e.metaKey&&!e.ctrlKey&&!e.altKey)root.setAttribute('data-kbd-nav','');};
+ const kbdNavOff=()=>root.removeAttribute('data-kbd-nav');
+ root.addEventListener('keydown',kbdNavOn,true);root.addEventListener('pointerdown',kbdNavOff,true);root.addEventListener('mousedown',kbdNavOff,true);
+ window.addEventListener('focus',kbdNavOff);window.addEventListener('blur',kbdNavOff);document.addEventListener('visibilitychange',kbdNavOff);
  root.addEventListener('mousedown',pointerKeepsFocus,true);root.addEventListener('focusin',pointerFocusStarts,true);
  window.addEventListener('mouseup',pointerPressEnds,true);root.addEventListener('focusout',pointerFocusEnds,true);
  frame.settings.classList.add('s6-strip-key');attach.classList.add('s6-strip-key');close.classList.add('s6-strip-key');
@@ -102,6 +147,8 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  let showProjectNames=true;
  const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);deck.render(shown,at);tape.render(shown,showProjectNames,at);};
  function shellControls(){
+  // D532 option B: a small blue lamp on the gear while an app update waits; the ALERT lamp keeps meaning alerts only.
+  const update=nativeShell?.updateAvailable===true;frame.settings.toggleAttribute('data-update',update);frame.settings.setAttribute('aria-label',ht(locale,update?'host.settingsUpdateAria':'host.settingsAria'));
   const zh=locale==='zh-CN', closed=nativeShell?.profile==='closed', forced=!!nativeShell?.forcedClosed;
   const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.setAttribute('aria-label',alert.classList.contains('lit')?(ht(locale,'host.alertActive')):(ht(locale,'host.alertInactive')));
   attach.setAttribute('aria-pressed',String(!nativeShell?.attached));attach.setAttribute('aria-label',nativeShell?.attached?(ht(locale,'host.detachAria')):(ht(locale,'host.attach')));close.setAttribute('aria-label',ht(locale,'host.closeAria'));
@@ -152,12 +199,21 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   delete root.dataset.shutterMotion;drawShell(nativeShell?.profile==='closed');
  }
  function localise(now?:number){
-  document.documentElement.lang=locale;deck.locale(locale,now);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));
+  document.documentElement.lang=locale;deck.locale(locale,now);tape.locale(locale);
   for(const e of root.querySelectorAll<HTMLElement>('[data-en][data-zh]')){e.textContent=locale==='en'?e.dataset.en!:e.dataset.zh!;if(e.tagName==='BUTTON')e.setAttribute('aria-label',e.textContent);else if(e.classList.contains('ek-name'))e.parentElement?.setAttribute('aria-label',e.textContent);}
   shellControls();help.refresh();
  }
  const bilingual=(e:HTMLElement,en:string,zh:string)=>{e.dataset.en=en;e.dataset.zh=zh;return e;};
- frame.settings.onclick=e=>{if(e.isTrusted)action('openSettings');};
+ // b8-owner-55: the host's detection list (`detected`); the empty quota table and the MFD guide name what it found.
+ let detection:readonly DetectedTool[]=[],detectionIdle=false;
+ // The same destination as the Overview's key, as a text link. With accounts read but none shown here (every subscription
+ // unticked for the widget), the link opens Settings › Subscriptions as before (CKP-SHELL-39).
+ const emptyLines=()=>{const en=engineEmptyLines((k,v)=>ht('en',k,v),detection),zh=engineEmptyLines((k,v)=>ht('zh-CN',k,v),detection),now=locale==='en'?en:zh;
+  const accounts=!!lastData?.projection.rows.some(r=>r.accounts.length>0),target=(l:string)=>connectTarget((k,v)=>ht(l,k,v),detection);
+  const link=accounts?bilingual(element('button',ht(locale,'host.emptyOpen'),'ec-empty-link'),ht('en','host.emptyOpen'),ht('zh-CN','host.emptyOpen')):bilingual(element('button',target(locale).label,'ec-empty-link'),target('en').label,target('zh-CN').label);
+  (link as HTMLButtonElement).type='button';link.onclick=e=>{if(!e.isTrusted)return;if(accounts)action('openSettingsSubscriptions');else action('openSettingsRow',connectTarget((k,v)=>ht(locale,k,v),detection).key);};
+  return [bilingual(element('p',now.title,'ec-empty ec-empty-title'),en.title,zh.title),bilingual(element('p',now.text,'ec-empty-sub'),en.text,zh.text),link];};
+ frame.settings.onclick=e=>{if(e.isTrusted)action(nativeShell?.updateAvailable===true?'openSettingsUpdate':'openSettings');};
  // A website link never navigates the page: native opens the typed page it names, on a real press only.
  root.addEventListener('click',e=>{const link=(e.target as Element).closest?.<HTMLAnchorElement>('a.website-link');if(!link)return;e.preventDefault();const target=websiteAction(link.href);if(e.isTrusted&&target)action('openWebsite',target);});
  const stop=()=>frame.lamp.classList.remove('state-pulse');
@@ -169,13 +225,30 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  deck.bindScreen(()=>{plugins.openScreen(null);});plugins.onScreen(screen=>deck.screen(screen));
  // S18 (sampling 11-21, ADR 0005): the engine's floating tooltip is appended outside the table (the document body when
  // the page root is #cockpit itself); it goes with the table, synchronously, so no private text outlives a clear or a re-render.
+ // A clear, a consent change or an empty delivery takes every floating card away: the quota hint, the shared hover cards and the strip card carry subscription names (privacy contract).
  const dropEngineTips=()=>{for(const tip of root.ownerDocument.querySelectorAll('.eng-hint'))tip.remove();};
- const setEmpty=(key:'waiting'|'cleared'|'empty',keepDeck=false)=>{dropEngineTips();root.dataset.engineEmpty=String(key==='empty');headerRange.dim(key==='empty');plugins.bindEngine(null);plugins.clearPlacement();plugins.display(null,lastRenderedAt);base.clear();frame.hud.replaceChildren();frame.hud.hidden=true;hudSelected=null;markPorthole(null);caution.classList.remove('flash');refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.classList.remove('lit','red','amber');alert.setAttribute('aria-label',ht(locale,'host.alertInactive'));applyScope=null;engineRange=null;const line=bilingual(element('p',ht(locale,'host.'+key),'ec-empty'),ht('en','host.'+key),ht('zh-CN','host.'+key));
-  // CKP-SHELL-39: with no subscription read yet the screen says so in one line and offers one way in, Settings > Subscriptions.
-  if(key==='empty'){const open=element('button',ht(locale,'host.emptyOpen'),'ec-empty-open');bilingual(open,ht('en','host.emptyOpen'),ht('zh-CN','host.emptyOpen'));open.type='button';open.setAttribute('aria-label',ht(locale,'host.emptyOpen'));open.onclick=e=>{if(e.isTrusted)action('openSettingsSubscriptions');};const box=element('div',undefined,'ec-empty-box');box.append(line,open);frame.engine.replaceChildren(box);}
+ // G3-201 (macrevb-1205-1, -4): the grace for the waiting/cleared line counts from the moment the page is actually shown. The page
+ // owns no timers (bundle audit), so the grace is a CSS animation delay that this attribute restarts: it is removed while hidden
+ // and set again, after a style flush, on every show and every new waiting/cleared line.
+ let pageShown=false;
+ const stopWait=()=>{delete root.dataset.waitShown;};
+ // The grace restarts on every show and every new waiting/cleared line while no display has been painted since the last show or clear
+ // (so a clear then a quick display paints no line); a clear on a page that already shows a display ('now') goes straight to the line, no animation.
+ let painted=false;
+ const armWait=(now=false)=>{stopWait();if(pageShown&&root.dataset.engineWait){void root.offsetWidth;root.dataset.waitShown=now?'now':'true';}};
+ // b8-owner-63 (D516 notice level): while the engine is slow to answer (the host's shell `busy`), the waiting line says so
+ // calmly instead of an alert; the host retries on its own. Only the waiting line changes; a cleared or empty screen keeps its words.
+ const waitLineKey=(key:'waiting'|'cleared'|'empty'):string=>key==='waiting'&&nativeShell?.busy===true?'waitingBusy':key;
+ const syncWaitLine=()=>{if(root.dataset.engineWait!=='waiting')return;const line=frame.engine.querySelector<HTMLElement>('.ec-empty');if(!line)return;const k=waitLineKey('waiting');line.textContent=ht(locale,'host.'+k);bilingual(line,ht('en','host.'+k),ht('zh-CN','host.'+k));};
+ const dropFloatingCards=()=>{dropEngineTips();for(const tip of root.ownerDocument.querySelectorAll('.hc-card,.ec-next'))tip.remove();};
+ const waitLine=(key:'waiting'|'cleared'|'empty')=>{const k=waitLineKey(key);return bilingual(element('p',ht(locale,'host.'+k),'ec-empty'),ht('en','host.'+k),ht('zh-CN','host.'+k));};
+ const setEmpty=(key:'waiting'|'cleared'|'empty',keepDeck=false)=>{detachEngineHover?.();detachEngineHover=null;dropFloatingCards();caution.removeAttribute('title');/* the lamp's tooltip names a subscription, its quota and reset */root.dataset.engineEmpty=String(key==='empty');root.dataset.engineWait=key==='empty'?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait(now);headerRange.dim(key==='empty');plugins.bindEngine(null);plugins.clearPlacement();plugins.display(null,lastRenderedAt);base.clear();frame.hud.replaceChildren();frame.hud.hidden=true;hudSelected=null;markPorthole(null);caution.classList.remove('flash');refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.classList.remove('lit','red','amber');alert.setAttribute('aria-label',ht(locale,'host.alertInactive'));applyScope=null;engineRange=null;const lineKey=waitLineKey(key);const line=bilingual(element('p',ht(locale,'host.'+lineKey),'ec-empty'),ht('en','host.'+lineKey),ht('zh-CN','host.'+lineKey));
+  // CKP-SHELL-39, b8-owner-55 (D549): with no subscription read yet the quota table says so in two lines, naming a detected
+  // tool when the host found one. The one way in is the Overview's key (and a text link on the other pages), not a button here.
+  if(key==='empty'){const box=element('div',undefined,'ec-empty-box');box.dataset.detected=String(foundTools(detection).length);box.append(...emptyLines());frame.engine.replaceChildren(box);}
   else frame.engine.replaceChildren(line);frame.hud.replaceChildren();if(!keepDeck){deck.clear(key==='empty');tape.clear();}};
  function nextDeadline(data:WireCockpitData,now:number):number|null {
-  let next=Infinity;
+  let next=nextSessionActivityDeadline(data,now);
   for(const row of data.projection.rows)for(const account of row.accounts)if(account.valueState==='current')for(const w of account.windows){
    if(!w.current||w.remainingPercent===null||w.validUntil===null)continue;
    const at=Date.parse(w.validUntil);if(Number.isFinite(at)&&at>now)next=Math.min(next,at);
@@ -227,7 +300,21 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   if(!target&&path&&key!=='data-al-id'){let e:Element|null=area;for(const i of path)e=e?.children.item(i)??null;if(e instanceof HTMLElement&&e.tagName===focused.tagName&&(key?e.getAttribute(key)===keyValue:e.className===focused.className))target=e;}
   if(target)restore(target);
  }
- function refreshDeadlines(now:number){if(!lastData||disposed)return;lastRenderedAt=now;preserveFocus(()=>{refreshEngine?.(now);deck.refresh(now);tape.refresh(now);syncCaution(lastData!,now);plugins.tick(now);});}
+ // D466 (macrevb-1290-1): the news clock records a look only for news whose mark is rendered on screen in this paint (a key
+ // dot on the shown page, a reserve +1, an alert line inside the overview budget or the open alert list). Called after
+ // every render and tick, and after the user's own clicks and keys (paging, the alert list), which repaint in place.
+ function noteNews(now:number,looked:boolean):boolean{
+  if(!lastData||disposed)return false;const marks=renderedMarks(root);
+  const recorded=newsClock.observe(drawnNews(lastData,now).filter(e=>marks.has(newsMark(e))),now,present,looked&&present);
+  if(present)openLook=false;
+  return recorded;
+ }
+ const noteAfterInput=()=>{if(noteNews(Math.max(lastRenderedAt,Date.now()),true))root.dispatchEvent(new CustomEvent('cockpit-deadline'));};
+ root.addEventListener('click',noteAfterInput);window.addEventListener('keyup',noteAfterInput);
+ function refreshDeadlines(now:number){
+  if(!lastData||disposed)return;
+  if(expireSessionActivity(lastData,now)!==lastData||workingSignature(lastData,now)!==workingSig){renderData(lastReceived??lastData,now);return;}
+  lastRenderedAt=now;preserveFocus(()=>{refreshEngine?.(now);deck.refresh(now);tape.refresh(now);syncCaution(lastData!,now);plugins.tick(now);});noteNews(now,openLook);}
  // Recovery contract: a render is transactional. If it throws, the last rendered data is painted again (or the page
  // returns to its waiting state when there was none) and the error goes back to the bridge, which refuses the display
  // and keeps the page. Whether that repaint succeeds or fails, the whole cockpit view is
@@ -266,9 +353,11 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   // and a newer local history always replace it.
   const held=heldHistory&&data.history?.coverage==='unavailable'&&now-heldHistory.at>=0&&now-heldHistory.at<HISTORY_HOLD_MS?heldHistory:null;
   const nextHeld=data.history?.coverage==='local-history'?{history:data.history,at:now}:held;
+  const received=data;
+  data=expireSessionActivity(data,now);
   if(held)data={...data,history:held.history};
   const previous=lastData,previousAt=lastRenderedAt,restore=snapshot(),restoreDeck=deck.checkpoint();
-  try{renderInto(data,now);heldHistory=nextHeld;}
+  try{renderInto(data,now);workingSig=workingSignature(data,now);heldHistory=nextHeld;lastReceived=received;showingHeld=!!held;}
   catch(error){
    if(!restoring&&!disposed){
     restoring=true;
@@ -282,40 +371,51 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  function renderInto(data:WireCockpitData,now:number){
   preserveFocus(()=>{
    const previousData=lastData;lastData=data;lastRenderedAt=now;
-   if(disposed)throw Error('closed');const before=displayedState();const priorPage=Number(frame.engine.querySelector('[data-page][aria-current="true"]')?.getAttribute('data-page')??0);const priorButton=frame.engine.querySelector<HTMLButtonElement>('.ek[aria-pressed="true"]');const selectedScope=nativeShell?.scope??priorButton?.dataset.scope??'all';const unstable=(previousData?cockpitMembers(previousData):[]).some(m=>m.key===selectedScope&&m.unstable)||cockpitMembers(data).some(m=>m.key===selectedScope&&m.unstable);const priorScope=unstable?'':selectedScope==='all'?'':selectedScope;if(unstable){retiredUnstableScopes.add(selectedScope);if(nativeShell)nativeShell={...nativeShell,scope:'all'};}applyScope=null;engineRange=null;pluginHostOf(root)?.hold();dropEngineTips();frame.engine.replaceChildren();
-   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE);
+   if(disposed)throw Error('closed');const before=displayedState();const priorPage=Number(frame.engine.querySelector('[data-page][aria-current="true"]')?.getAttribute('data-page')??0);const priorButton=frame.engine.querySelector<HTMLButtonElement>('.ek[aria-pressed="true"]');const selectedScope=nativeShell?.scope??priorButton?.dataset.scope??'all';const unstable=(previousData?cockpitMembers(previousData):[]).some(m=>m.key===selectedScope&&m.unstable)||cockpitMembers(data).some(m=>m.key===selectedScope&&m.unstable);const priorScope=unstable?'':selectedScope==='all'?'':selectedScope;if(unstable){retiredUnstableScopes.add(selectedScope);if(nativeShell)nativeShell={...nativeShell,scope:'all'};}detachEngineHover?.();detachEngineHover=null;applyScope=null;engineRange=null;pluginHostOf(root)?.hold();dropEngineTips();frame.engine.replaceChildren();
+   const engine=renderPrototypeEngine(data,locale,root,priorScope,key=>{if(!active)return false;retiredUnstableScopes.delete(key);action('scopeSelect',key);if(nativeShell)nativeShell={...nativeShell,scope:key};updateScopeHud();deck.scope(key);return true;},()=>{if(!active)return false;action('openSettingsSubscriptions');return true;},priorPage,lastRenderedAt,redBelow,showUsed,key=>{if(!active)return false;action('refreshMember',key);return true;},()=>nativeShell?.range??INITIAL_RANGE,yellowBelow);
    // No widget subscription yet (every row still lacks a dock surface): the engine says so, but admitted sessions and
    // the publication's faders stay visible (post-merge sample 11-11, #847 finding 1).
    if(!engine){
     // A routine refresh must not reset an open alert list: when the deck still has something to show (details, or list-only
     // alerts) it is kept and repainted from the new data; only a projection with nothing left clears it.
-    const keep=!!data.details||cautionItems(data,now,redBelow()).length>0;
-    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';headerRange.dim(false);frame.engine.append(engine.table);engine.fit();plugins.display(data,now);applyScope=engine.applyScope;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
+    const keep=!!data.details||cautionItems(data,now,redBelow(),yellowBelow()).length>0;
+    setEmpty('empty',keep);if(keep){deck.scope('all');paintRecords(data,lastRenderedAt);}return;}root.dataset.engineEmpty='false';root.dataset.engineWait='';painted=true;stopWait();headerRange.dim(false);frame.engine.append(engine.table);engine.fit();plugins.display(data,now);applyScope=engine.applyScope;pageEngine=engine.pageBy;detachEngineHover=engine.detachHover;engineRange=engine.setRange;refreshEngine=engine.refresh;localiseEngine=engine.setLocale;quotaFocusIdentity=engine.focusIdentity;deck.scope(nativeShell?.scope??'all');paintRecords(data,lastRenderedAt);paintHud(frame.hud,data,locale,hudOptions());syncCaution(data,now);help.refresh();
    if(before!==displayedState())pulse();
   },true);
+  // D466: every surface has read the clock; now record what this paint put on screen. Only the first paint after the
+  // cockpit came into view is a look (macrev2-1289-1); later refreshes count present time only.
+  noteNews(now,openLook);
  }
  setEmpty('waiting');
+ // b8-owner-55 (D549): the empty state's connect key and links open Settings › Subscriptions at the row the host named.
+ deck.bindConnect(key=>{if(!active)return false;action('openSettingsRow',key);return true;});
  return {
   restoreAcked(ids){cautions.restore(ids);},
   restorePins(ids){deck.restorePins(ids);},
   forgetAcked(){cautions.forget();},
-  configure(value,threshold,used=false,allModels=false,order=[],hidden=[]){setMemberOrder(order);setHiddenMembers(hidden);selectedRedBelow=threshold;showUsedPercent=used;deck.showAllModels(allModels);locale=value.locale;headerRange.locale(locale);showProjectNames=value.showProjectNames;reduceMotion=value.reduceMotion;syncReduced();document.documentElement.lang=locale;document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);deck.locale(locale);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));setEmpty('waiting');},
-  updateAppearance(value:LiveAppearance,now:number,threshold,used=false,allModels=false,order=[],hidden=[]){const orderChanged=setMemberOrder(order),hiddenChanged=setHiddenMembers(hidden);if(hiddenChanged&&nativeShell&&hidden.includes(nativeShell.scope))nativeShell={...nativeShell,scope:'all'};showUsedPercent=used;deck.showAllModels(allModels);const namesChanged=showProjectNames!==value.showProjectNames;showProjectNames=value.showProjectNames;selectedRedBelow=threshold;locale=value.locale;headerRange.locale(locale);reduceMotion=value.reduceMotion;syncReduced();document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);if(reduceMotion){stop();caution.classList.remove('flash');}if(lastData){lastRenderedAt=now;preserveFocus(()=>{localise(lastRenderedAt);localiseEngine?.(locale,lastRenderedAt);paintHud(frame.hud,lastData!,locale,hudOptions());if(namesChanged)paintRecords(lastData!,lastRenderedAt);syncCaution(lastData!,lastRenderedAt);});if(orderChanged||hiddenChanged)renderData(lastData,now);}else localise();},
-  shell(value:ShellState){if(lastData&&value.scope!=='all'&&!cockpitMembers(lastData).some(m=>m.key===value.scope))value={...value,scope:'all'};if(retiredUnstableScopes.has(value.scope))value={...value,scope:'all'};const changed=(nativeShell?.scope??'all')!==value.scope,refreshChanged=(nativeShell?.refreshing??false)!==(value.refreshing??false);nativeShell=value;syncThrust();preserveFocus(()=>{const layout=cockpitLayout(890);document.documentElement.dataset.profile='full';root.dataset.layout='890';root.style.setProperty('--console-h',layout.console+'px');root.style.setProperty('--tape-h',layout.tapeH+'px');root.style.setProperty('--eng-h',layout.eng+'px');tape.layout(layout.tapeLines);shellControls();headerRange.set(value.range??INITIAL_RANGE);deck.range(value.range??INITIAL_RANGE);engineRange?.();if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());if(changed){applyScope?.(value.scope);deck.scope(value.scope);}else if(refreshChanged)deck.refresh();});},
+  /** D604: the night colourway; hull/skin.css keys its overrides on `html[data-skin="grey"]`, graphite is the default. */
+  skin(value){document.documentElement.dataset.skin=value;},
+  configure(value,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){setMemberOrder(order);setHiddenMembers(hidden);selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);showUsedPercent=used;deck.showAllModels(allModels);locale=value.locale;headerRange.locale(locale);showProjectNames=value.showProjectNames;if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.lang=locale;document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);deck.locale(locale);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));setEmpty('waiting');},
+  updateAppearance(value:LiveAppearance,now:number,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){const orderChanged=setMemberOrder(order),hiddenChanged=setHiddenMembers(hidden);if(hiddenChanged&&nativeShell&&hidden.includes(nativeShell.scope))nativeShell={...nativeShell,scope:'all'};showUsedPercent=used;deck.showAllModels(allModels);const namesChanged=showProjectNames!==value.showProjectNames;showProjectNames=value.showProjectNames;selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);locale=value.locale;headerRange.locale(locale);if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);if(reduceMotion){stop();caution.classList.remove('flash');}if(lastData){lastRenderedAt=now;preserveFocus(()=>{localise(lastRenderedAt);localiseEngine?.(locale,lastRenderedAt);paintHud(frame.hud,lastData!,locale,hudOptions());if(namesChanged)paintRecords(lastData!,lastRenderedAt);syncCaution(lastData!,lastRenderedAt);});if(orderChanged||hiddenChanged)renderData(lastReceived??lastData,now);else expireHold(now);}else localise();},
+  shell(value:ShellState){if(lastData&&value.scope!=='all'&&!cockpitMembers(lastData).some(m=>m.key===value.scope))value={...value,scope:'all'};if(retiredUnstableScopes.has(value.scope))value={...value,scope:'all'};const changed=(nativeShell?.scope??'all')!==value.scope,refreshChanged=(nativeShell?.refreshing??false)!==(value.refreshing??false),busyChanged=(nativeShell?.busy??false)!==(value.busy??false);nativeShell=value;if(busyChanged)syncWaitLine();syncThrust();preserveFocus(()=>{const layout=cockpitLayout(890);document.documentElement.dataset.profile='full';root.dataset.layout='890';root.style.setProperty('--console-h',layout.console+'px');root.style.setProperty('--tape-h',layout.tapeH+'px');root.style.setProperty('--eng-h',layout.eng+'px');tape.layout(layout.tapeLines);shellControls();headerRange.set(value.range??INITIAL_RANGE);deck.range(value.range??INITIAL_RANGE);engineRange?.();if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());if(changed){applyScope?.(value.scope);deck.scope(value.scope);}else if(refreshChanged)deck.refresh();});},
   ignite(on){ignited=on;if(on)root.dataset.ignite='true';else delete root.dataset.ignite;syncThrust();},
   // WP-22 (macrevb-1062-3): a rocket chosen or cleared in the enlarged field selects the same model on the HUD, the
   // faders and the porthole. Selection only: the MFD page does not change and no tried effort arrives with it.
   fieldClosed(){root.dispatchEvent(new CustomEvent('field-closed'));},
   selectModel(id){hudSelected=id;markPorthole(id);deck.selectModel(id);if(lastData)preserveFocus(()=>paintHud(frame.hud,lastData!,locale,hudOptions()));},
   render:renderData,
-  nextDeadline(){if(!lastData)return null;const own=nextDeadline(lastData,lastRenderedAt),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
-  tick(now){refreshDeadlines(now);},
-  clear(){retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;stop();setEmpty('cleared');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
-  active(value,now){const was=active;active=value;plugins.setInteractive(value);root.dataset.active=String(value);if(!value)finishShutter();frame.settings.disabled=!value;shellControls();if(!value){deck.cancelPress();stop();caution.classList.remove('flash');help.hide();}else if(!was&&lastData){if(now!==undefined)lastRenderedAt=now;syncCaution(lastData,lastRenderedAt);}},
-  visible(value){plugins.setVisible(value);},
+  nextDeadline(){if(!lastData)return null;const own=minDeadline(minDeadline(nextDeadline(lastData,lastRenderedAt),newsClock.nextChange(drawnNews(lastData,lastRenderedAt),lastRenderedAt)),holdEnds()),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
+  expire(now){expireHold(now);},
+  tick(now){if(expireHold(now))return;refreshDeadlines(now);},
+  clear(){const seen=pageShown&&(painted||root.dataset.engineWait==='cleared');forgetSeenSubscriptions();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();/* b9-owner-82: 'cleared' only when the clear happens under the user's eyes; a hidden or never-painted page (open after a close or an engine start) is just waiting */setEmpty(seen?'cleared':'waiting');if(detectionIdle)setEmpty('empty');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
+  active(value,now){const was=active;active=value;plugins.setInteractive(value);root.dataset.active=String(value);if(!value)finishShutter();frame.settings.disabled=!value;shellControls();if(!value){deck.cancelPress();stop();caution.classList.remove('flash');help.hide();}else if(!was&&lastData){if(now!==undefined)lastRenderedAt=now;syncCaution(lastData,lastRenderedAt);expireHold(now);}},
+  news(items){newsClock.host(items);if(lastData)refreshDeadlines(lastRenderedAt);},
+  seen(ids){if(setSeenSubscriptions(ids)&&lastData)renderData(lastData,lastRenderedAt);},
+  detected(tools,idle=false){detection=tools;detectionIdle=idle;/* macrevb-1463-1: nothing is allowed to be read, so no display will come: with none shown, the guide replaces "Reading" */if(idle&&!lastData&&root.dataset.engineEmpty!=='true')setEmpty('empty');else if(!idle&&!lastData&&root.dataset.engineEmpty==='true')setEmpty('waiting');deck.detection(tools);const box=root.dataset.engineEmpty==='true'?frame.engine.querySelector<HTMLElement>('.ec-empty-box'):null;if(box){box.dataset.detected=String(foundTools(tools).length);box.replaceChildren(...emptyLines());}},
+  visible(value){root.dataset.visible=String(value);plugins.setVisible(value);if(value!==pageShown){pageShown=value;painted=false;/* macrevc-1486-1: 'cleared' reports a withdrawal the user saw; once the page is hidden or shown again it is past, and the page just waits. Native's close sends the clear and the hidden state in either order, so the line is relabelled here, whichever came first */if(root.dataset.engineWait==='cleared'){root.dataset.engineWait='waiting';frame.engine.replaceChildren(waitLine('waiting'));}armWait();}if(present!==value)newsClock.present(value,lastRenderedAt);if(value&&!present)openLook=true;present=value;},
   plugins(raw){return plugins.applyHostState(raw);},
   pluginData(id,data){return plugins.deliver(id,data);},
   openPluginScreen(id){return plugins.openScreen(id,true);},
-  dispose(){if(disposed)return;disposed=true;shutterRun=null;plugins.dispose();base.dispose();unwireHud();document.removeEventListener('contextmenu',noMenu);root.removeEventListener('mousedown',pointerKeepsFocus,true);root.removeEventListener('focusin',pointerFocusStarts,true);window.removeEventListener('mouseup',pointerPressEnds,true);root.removeEventListener('focusout',pointerFocusEnds,true);pressed=null;window.removeEventListener('keydown',scopeShortcut);window.removeEventListener('keydown',rangeShortcut);caution.onclick=null;caution.removeEventListener('animationend',finishCaution);motionQuery.removeEventListener('change',motionChanged);applyScope=null;engineRange=null;refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;lastData=null;nativeShell=null;deck.dispose();help.dispose();stop();frame.settings.onclick=null;attach.onclick=null;shutter.onclick=null;shutter.onpointerdown=null;shutter.onpointermove=null;shutter.onpointerup=null;shutter.onpointercancel=null;shutter.onlostpointercapture=null;shutter.onkeydown=null;close.onclick=null;root.replaceChildren();root.removeAttribute('data-active');delete root.dataset.scope;},
+  dispose(){if(disposed)return;disposed=true;stopWait();hudCards.dispose();detachEngineHover?.();caution.removeAttribute('title');forgetSeenSubscriptions();root.removeEventListener('click',noteAfterInput);window.removeEventListener('keyup',noteAfterInput);shutterRun=null;plugins.dispose();base.dispose();unwireHud();document.removeEventListener('contextmenu',noMenu);root.removeEventListener('keydown',kbdNavOn,true);root.removeEventListener('pointerdown',kbdNavOff,true);root.removeEventListener('mousedown',kbdNavOff,true);window.removeEventListener('focus',kbdNavOff);window.removeEventListener('blur',kbdNavOff);document.removeEventListener('visibilitychange',kbdNavOff);root.removeEventListener('mousedown',pointerKeepsFocus,true);root.removeEventListener('focusin',pointerFocusStarts,true);window.removeEventListener('mouseup',pointerPressEnds,true);root.removeEventListener('focusout',pointerFocusEnds,true);pressed=null;window.removeEventListener('keydown',scopeShortcut);window.removeEventListener('keydown',rangeShortcut);caution.onclick=null;caution.removeEventListener('animationend',finishCaution);motionQuery.removeEventListener('change',motionChanged);applyScope=null;engineRange=null;refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;lastData=null;lastReceived=null;heldHistory=null;showingHeld=false;nativeShell=null;deck.dispose();help.dispose();stop();frame.settings.onclick=null;attach.onclick=null;shutter.onclick=null;shutter.onpointerdown=null;shutter.onpointermove=null;shutter.onpointerup=null;shutter.onpointercancel=null;shutter.onlostpointercapture=null;shutter.onkeydown=null;close.onclick=null;root.replaceChildren();root.removeAttribute('data-active');delete root.dataset.scope;},
  };
 }

@@ -68,6 +68,10 @@ var outcomes = map[Code]Outcome{
 	CodeCodexCustomProvider:           {State: StateNeedsAction, Code: CodeCodexCustomProvider, Action: ActionNone, Text: Text{EN: "Codex uses another model provider, so there are no ChatGPT plan limits to read", ZH: "Codex 使用的是其他模型服务商，没有 ChatGPT 套餐额度可读"}},
 	CodeTeamUnsupported:               {State: StateNeedsAction, Code: CodeTeamUnsupported, Action: ActionNone, Text: Text{EN: "Team and enterprise usage cannot be read from this tool", ZH: "团队版和企业版的用量无法从这个工具读取"}},
 	CodeNoPlan:                        {State: StateNeedsAction, Code: CodeNoPlan, Action: ActionNone, Text: Text{EN: "This key has no GLM Coding Plan", ZH: "这个密钥没有开通 GLM 编程套餐"}},
+	// G8 (owner 50, A24): two causes that are neither a sign-in nor a retry. Signing in again cannot bring back a tool the
+	// provider retired for this account, and retrying cannot make an installed tool accept an option it rejects.
+	CodeUnsupportedClient: {State: StateNeedsAction, Code: CodeUnsupportedClient, Action: ActionNone, Text: Text{EN: "The provider no longer serves this tool for this account; use its replacement", ZH: "服务商已停止为此账户提供这个工具，请改用替代工具"}},
+	CodeOptionRejected:    {State: StateNeedsAction, Code: CodeOptionRejected, Action: ActionNone, Text: Text{EN: "The installed tool rejected an option the reader uses; update the tool", ZH: "已安装的工具不接受读取器使用的选项，请更新该工具"}},
 }
 
 // Describe returns only compiled messages. Unknown codes never carry caller text.
@@ -76,6 +80,14 @@ func Describe(code Code) Outcome {
 		return out
 	}
 	return outcomes[CodeOther]
+}
+
+func reasonForTool(tool string, outcome Outcome) Reason {
+	text := outcome.Text
+	if tool == "opencodego" && outcome.Code == CodeNoPlan {
+		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
+	}
+	return Reason{Code: outcome.Code, Text: text}
 }
 
 // SignalChannel separates identical strings with different meanings. In
@@ -132,6 +144,8 @@ var signalCodes = map[signalKey]Code{
 	{SignalError, "codex_custom_provider"}:              CodeCodexCustomProvider,
 	{SignalError, "team_unsupported"}:                   CodeTeamUnsupported,
 	{SignalError, "no_plan"}:                            CodeNoPlan,
+	{SignalError, "unsupported_client"}:                 CodeUnsupportedClient,
+	{SignalError, "option_rejected"}:                    CodeOptionRejected,
 	{SignalBlocked, "native-off"}:                       CodePrivacyBlocked,
 	{SignalBlocked, "codexbar-off"}:                     CodePrivacyBlocked,
 	{SignalBlocked, "off"}:                              CodePrivacyBlocked,
@@ -214,6 +228,7 @@ var signalCodes = map[signalKey]Code{
 	// D369: ZCode's QR-code sign-in. Its own saved-login scope is off (the tool's local reader is
 	// implicit, so the tool-level consent cannot say so), or the sign-in has ended.
 	{SignalError, "consent_required"}: CodeConsentRequired,
+	{SignalError, "consent_denied"}:   CodeConsentDenied,
 	{SignalError, "login_expired"}:    CodeLoginExpired,
 }
 

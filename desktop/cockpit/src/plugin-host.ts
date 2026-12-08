@@ -17,7 +17,7 @@
 // title bar and lifecycle stay here. A draw that throws falls back to the plugin's cells or lines; a size change draws
 // again; focus on a `data-focus` element survives every redraw.
 //
-// State: the host (Settings › Subscriptions › Plugins) owns the durable copy and sends it as a `plugins` message. Until
+// State: the host (Settings › Plugins) owns the durable copy and sends it as a `plugins` message. Until
 // the host has sent one, page edits stay in this page only and nothing is posted, so an older host never sees an action
 // it does not know, and default-on plugins stay off (an older host's cockpit is the v1 table).
 //
@@ -118,7 +118,7 @@ export interface MenuOptions {readonly data:WireCockpitData|null;readonly locale
 export interface PluginHost {
   readonly registry:PluginRegistry;
   state():PluginState;
-  layout(subscriptions:number):PluginLayout;
+  layout(subscriptions:number,per?:number):PluginLayout;
   /** The engine's repaint; replaced by each new engine table. */
   bindEngine(repaint:(()=>void)|null):void;
   /** Turn the first empty slots of a drawn page into this page's plugin columns, then re-check the lifecycle. */
@@ -232,14 +232,15 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
     const before=column.querySelector<HTMLElement>(':scope > .pl-draw');
     const area=typeof drawn.draw==='function'&&rows>0?(before&&before.dataset.plugin===plugin.id?before:el('div','pl-draw')):null;
     for(const old of column.querySelectorAll<HTMLElement>(':scope > .pl-draw'))if(old!==area)watch?.unobserve(old);
-    if(area){area.style.gridRow=`1 / span ${rows}`;area.dataset.plugin=plugin.id;}
+    const spanFoot=!!area&&drawn.drawFoot===true;// D465: the draw also covers the bottom-line row
+    if(area){area.style.gridRow=`1 / span ${rows+(spanFoot?1:0)}`;area.dataset.plugin=plugin.id;}
     const parts:HTMLElement[]=area?[area]:cells();
     const foot=el('div','qrow qrow-t pl-foot');
     if(drawn.foot){foot.setAttribute('role','group');foot.setAttribute('aria-label',[drawn.foot.label.full,drawn.foot.value?.full].filter(Boolean).join(' · '));foot.append(fitted('pl-foot-l',drawn.foot.label));if(drawn.foot.value){const v=fitted('pl-foot-v',drawn.foot.value);v.title=drawn.foot.value.full;foot.append(v);}}// D406: one line with an ellipsis (CSS); the tooltip holds the full text
-    parts.push(foot);if(reserve)parts.push(el('div','qrow qrow-r'));
+    if(!spanFoot)parts.push(foot);if(reserve)parts.push(el('div','qrow qrow-r'));
     column.replaceChildren(...parts);column.dataset.rows=String(rows);column.dataset.reserve=String(reserve);
     const ink=plugin.ink;if(ink)column.style.setProperty('--pl-ink',ink);else column.style.removeProperty('--pl-ink');
-    if(area){const ok=paint(area,plugin.id,drawn.draw!,false);column.dataset.draw=ok?'custom':'fallback';if(!ok){watch?.unobserve(area);area.replaceWith(...cells());}}
+    if(area){const ok=paint(area,plugin.id,drawn.draw!,false);column.dataset.draw=ok?'custom':'fallback';if(!ok){watch?.unobserve(area);area.replaceWith(...cells());if(spanFoot){const r=column.querySelector(':scope > .qrow-r');if(r)r.before(foot);else column.append(foot);}}}
     else delete column.dataset.draw;
     refocus(column,key);restoreHeld(column,plugin.id);
     if(column.isConnected)column.querySelectorAll<HTMLElement>('.pl-cell:not(.pl-cal)').forEach(fitIn);// a redrawn Resources cell (the calendar's cells and bottom line keep main's later fit) is measured at once (the table's own fit() only runs on a resize)
@@ -315,6 +316,8 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
   function openScreen(id:string|null,keep=false):boolean {
     if(id===null){closeScreen();return true;}
     const plugin=registry.get(id);
+    // D466: a page-only plugin (the calendar) is the deck's fixed page; the deck opens it.
+    if(plugin?.pageOnly){if(disposed)return false;closeScreen();root.dispatchEvent(new CustomEvent('cockpit-calendar',{detail:{scope:null}}));return true;}
     if(disposed||!enabled(id)||!plugin)return false;
     if(screen?.id===id){if(!keep)closeScreen();return true;}
     const well=root.querySelector<HTMLElement>('.dk-mfd .mfd-screen');if(!well)return false;
@@ -362,7 +365,7 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
     registry,
     state:()=>state,
     // A host-sampled plugin is laid out only once the host has sent its plugin state (it is the one that samples).
-    layout:subscriptions=>pluginLayout(subscriptions,active().filter(p=>negotiated||!registry.get(p.id)?.hostSampled)),
+    layout:(subscriptions,per)=>pluginLayout(subscriptions,active().filter(p=>(negotiated||!registry.get(p.id)?.hostSampled)&&!registry.get(p.id)?.pageOnly),per),
     bindEngine(next){repaint=next;},
     decorate(table,page,value){
       locale=value;forget();placed.clear();columns.clear();
@@ -453,7 +456,7 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
       }
       const more=item('pm-more',()=>{options.connect();});more.dataset.pmAll='';more.append(fitted('pm-n',w('plugin.allSubscriptions')));m.append(more);
       m.append(el('div','pm-sep'),fitted('pm-h',w('plugin.addPlugin')));
-      for(const plugin of registry.list().filter(p=>!p.frameworkOnly)){
+      for(const plugin of registry.list().filter(p=>!p.frameworkOnly&&!p.pageOnly)){
         const added=enabled(plugin.id),b=item('pm-plugin'+(added?' on':''),()=>{host.add(plugin.id);},added);b.dataset.pmPlugin=plugin.id;
         b.append(icon(plugin,'pm-ic'),fitted('pm-n',pluginWords(options.locale,plugin.title)),added?fitted('pm-ok',w('plugin.added')):el('b','pm-go',w('plugin.addGo').full));m.append(b);
       }

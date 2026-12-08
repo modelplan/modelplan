@@ -91,6 +91,14 @@ test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-3
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsSubscriptions');assert.equal(last.key,undefined);assert.equal(last.tool,undefined);
 });
+test('D532 option B: the update lamp rides the shell and its gear action is fixed with no payload',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.action('openSettingsUpdate'),true);
+  const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
+});
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{
   const f=fixture();assert.equal(f.bridge.action('openURL'),false);assert.equal(f.bridge.action('chooseSetup','x'),false);
   assert.equal(f.bridge.action('openHistory','unknown'),false);assert.equal(f.bridge.action('openSettings'),true);
@@ -299,7 +307,7 @@ test('redBelow is optional, validated and logged on load and appearance without 
    assert.deepEqual(seen,[expected,expected]);assert.equal(logs.length-before,warn?2:0);
    assert.equal(b.receive(send('appearance',{...appearance,...extra,unknown:true}),source),false);
   }
-  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using default 25.'));
+  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using the default.'));
  }finally{console.warn=original;}
 });
 
@@ -323,6 +331,28 @@ test('showAllModels (D135) is an optional boolean on load and appearance; off by
    assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{showAllModels:true}}),source),false);
   }
  }finally{console.warn=original;}
+});
+
+test('skin (D604) is an optional graphite|grey colourway on load and appearance; absent means graphite; anything else is rejected',()=>{
+ for(const [input,expected] of [['grey','grey'],['graphite','graphite'],[undefined,'graphite']]){
+  const seen=[],view={clear(){},configure(){},updateAppearance(){},skin(value){seen.push(value);},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  const extra=input===undefined?{}:{skin:input};
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,...extra}),source),true);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,...extra}),source),true);
+  assert.deepEqual(seen,[expected,expected]);
+ }
+ for(const bad of ['Grey','slate','',1,true,null,{}]){
+  const view={clear(){},configure(){},updateAppearance(){},skin(){throw Error('a rejected message must not reach the view');},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{skin:'grey'}}),source),false);
+ }
+ // A view without the optional hook keeps working (older pages).
+ const view={clear(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+ const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+ assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:'grey'}),source),true);
 });
 
 test('pinnedModels (D136): restored from load before configure, reported after each long-press, strictly validated',()=>{
@@ -469,6 +499,22 @@ test('appearance, shell and tick view exceptions are refused without unloading t
   }
   assert.equal(f.calls.includes('dispose'),false);
 });
+// macrevc-1216-3: the expiry check runs after the context fence and never before a terminal unload.
+test('a failing expiry check neither blocks an unload nor changes the context-check result',()=>{
+  const f=failing();let throwing=false;
+  f.bridge.view.expire=()=>{if(throwing)throw Error('synthetic expiry render failure');};
+  assert.equal(f.bridge.receive(f.send('display',{data:capture()}),source),true);
+  throwing=true;
+  // A message for a stale context is refused as a stale context, whatever the expiry would do.
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,generation:'9999'}),source),false);
+  assert.equal(f.bridge.lastReject,'recv.context');
+  // A same-context message that reaches the expiry is refused for it, and the page stays loaded.
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),false);
+  assert.equal(f.bridge.lastReject,'expire.view');assert.equal(f.bridge.disposed,false);
+  // The unload is terminal and does not wait on the expiry.
+  assert.equal(f.bridge.receive(f.send('unload'),source),true);
+  assert.equal(f.bridge.disposed,true);assert.equal(f.bridge.state,'unloaded');
+});
 test('the real Go cockpit capture, as the host sends it, validates and renders through the bridge',()=>{
   // The host decodes this capture into WireCockpitData and encodes it unchanged (BridgeTests in ModelPlanCockpitWeb
   // asserts the encoded display equals the capture); the page takes it, reset events included.
@@ -494,4 +540,40 @@ test('CKP-SHELL-50: the app range arrives in the shell before the first render a
   for(const bad of [undefined,'24h','month','all','7']) assert.equal(f.bridge.action('rangeSelect',bad),false,String(bad));
   assert.equal(f.bridge.receive(f.send('visibility',{visible:true,occluded:true,key:true}),source),true);
   assert.equal(f.bridge.action('rangeSelect','7d'),false,'an inactive page cannot ask');
+});
+test('D466 the shared news clock: strict news message, newsLook only to a host that sent one',()=>{
+  const f=fixture(),got=[];
+  const view=f.bridge['view'];view.news=items=>got.push(items);
+  assert.equal(f.bridge.newsLook([{id:'e1',status:'confirmed'}]),false,'no news host yet: nothing is posted');
+  for(const items of [[{id:'e1',status:'done',untilUnixMs:null}],[{id:'e1',status:'confirmed'}],[{id:'',status:'confirmed',untilUnixMs:null}],[{id:'e1',status:'confirmed',untilUnixMs:'1.5'}],Array.from({length:65},()=>({id:'e',status:'announced',untilUnixMs:null}))])
+    assert.equal(f.bridge.receive(f.send('news',{items}),source),false);
+  assert.equal(got.length,0);
+  assert.equal(f.bridge.receive(f.send('news',{items:[{id:'e1',status:'confirmed',untilUnixMs:'1795770000000'},{id:'e2',status:'announced',untilUnixMs:null}]}),source),true);
+  assert.deepEqual(got.at(-1),[{id:'e1',status:'confirmed',until:1795770000000},{id:'e2',status:'announced',until:null}]);
+  assert.equal(f.bridge.newsLook([{id:'e1',status:'confirmed'}]),true);
+  assert.deepEqual(f.events.at(-1).events,[{id:'e1',status:'confirmed'}]);assert.equal(f.events.at(-1).action,'newsLook');
+  assert.equal(f.bridge.newsLook([{id:'e1',status:'later'}]),false);
+});
+test('macrevb-1290-1 late negotiation: looks before the first news message are replayed once, with their time, if still live',()=>{
+  const f=fixture(),looks=()=>f.events.filter(e=>e.type==='action'&&e.action==='newsLook');
+  const at=Date.now()-60_000;
+  assert.equal(f.bridge.newsLook([{id:'live',status:'confirmed'},{id:'gone',status:'announced'}],at),false);
+  assert.equal(f.bridge.newsLook([{id:'live',status:'confirmed'}],at+5000),false,'a second look at the same news keeps the first time');
+  assert.equal(looks().length,0);
+  const until=String(Date.now()+3_600_000);
+  assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until},{id:'gone',status:'announced',untilUnixMs:null}]}),source),true);
+  assert.deepEqual(looks().map(e=>e.events),[[{id:'live',status:'confirmed',atUnixMs:String(at)}]]);
+  // Replayed once only: a later news message posts nothing more.
+  assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until}]}),source),true);
+  assert.equal(looks().length,1);
+});
+test('b8-owner-63: the shell carries an optional boolean busy to the view; anything else is refused',()=>{
+  const seen=[];const f=fixture();f.bridge.view.shell=v=>seen.push(v);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:true}),source),true);
+  assert.equal(seen.at(-1)?.busy,true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:false}),source),true);
+  assert.equal(seen.at(-1)?.busy,false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
+  assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
 });

@@ -6,17 +6,16 @@ import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixtur
 import {visualFixture} from '../visual-fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
-const model=(id,developerId)=>({id,name:'Synthetic '+id,developerId,recommended:'medium',efforts:[{effort:'low',label:'Low',star:false,ability:30,cost:1,time:null},{effort:'medium',label:'Med',star:true,ability:40,cost:2,time:null}]});
-// The faders order by recency, so each session gets an explicit age: two `new Date()` reads one millisecond apart swapped slots 0 and 1
-// on a loaded runner (a2 newer than a1), and the trial then sat on slot 0 while the test looked at slot 1.
+// C8 (owner 11-29): the faders order by 7-day tokens, then ability, so each fixture model has its own ability (Low is 75 % of Med).
+const model=(id,developerId,ability=40)=>({id,name:'Synthetic '+id,developerId,recommended:'medium',efforts:[{effort:'low',label:'Low',star:false,ability:ability*.75,cost:1,time:null},{effort:'medium',label:'Med',star:true,ability,cost:2,time:null}]});
 const NOW=Date.now();
 const session=(ref,source,model,effort,agoSec=0)=>({sessionRef:ref,source,subscriptionRef:null,model,effort,projectLabel:null,lastObservedAt:new Date(NOW-agoSec*1000).toISOString(),state:'running',rate:null});
 // As c-fader-banks.spec.mjs: faders used, also-used, lineup-1, lineup-2, more-1, more-2, more-3 (banks 3, 3, 1).
-function fixture(){
+function fixture(abilities={}){
  const data=visualFixture().data;
- const publication=[model('used','openai'),model('lineup-1','openai'),model('lineup-2','anthropic')];
+ const publication=[model('used','openai',abilities.used??50),model('lineup-1','openai',48),model('lineup-2','anthropic',abilities['lineup-2']??47)];
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-10-24T12:00:00Z',source:'client',truncated:true,models:publication};
- data.details.publishedModels=[...publication,model('more-1','openai'),model('xai-1','xai'),model('more-2','openai'),model('also-used','anthropic'),model('more-3','openai')];
+ data.details.publishedModels=[...publication,model('more-1','openai',46),model('xai-1','xai'),model('more-2','openai',45),model('also-used','anthropic',49),model('more-3','openai',44)];
  data.details.sessions=[session('00000000000000a1','codex','used','medium',20),session('00000000000000a2','claude','also-used','medium',40)];
  return data;
 }
@@ -37,8 +36,8 @@ test('audit F 1 (CKP-FAD-09): an open trial stays on its model when a session up
  await fader(page,'lineup-1').locator('.fd-strip').click();
  await screen(page).locator('.cmp-lad [data-mfd="try:Low"]').click();
  await expect(page.locator('.mfd-title')).toHaveText('Effort · Synthetic lineup-1');
- // lineup-2 starts a session: it moves ahead of lineup-1 and takes lineup-1's old position.
- const data=fixture();data.details.sessions.push(session('00000000000000a3','claude','lineup-2','medium'));
+ // lineup-2 becomes the strongest model: it moves ahead of lineup-1 and takes lineup-1's old position.
+ const data=fixture({'lineup-2':60});
  await display(data);
  await expect(page.locator('.mfd-title')).toHaveText('Effort · Synthetic lineup-1');
  await expect(page.locator('.fd-ch.trying')).toHaveCount(0); // lineup-1 is on bank 2 now; nothing on bank 1 is in a trial
@@ -51,9 +50,9 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  const display=await open(page,fixture());
  await fader(page,'used').locator('.fd-strip').click();
  const chart=screen(page).locator('.cmp-chart');
- const current=chart.locator('.pc-band-current'),bars=screen(page).locator('svg.cmp-bars');
- // the bars carry one current number per bar (ability, cost) and no trial lane
- const nums=role=>bars.locator(`.pc-num[data-role="${role}"]`);
+ const current=chart.locator('.pc-band-current'),bars=screen(page).locator('.er-cols');
+ // the gauges carry one current number each (cost, ability) and no trial lane
+ const nums=role=>bars.locator(`.ev[data-role="${role}"]`);
  await expect(current).toHaveAttribute('data-effort','Med');
  await expect(nums('current')).toHaveCount(2);
  const before=await nums('current').allTextContents();
@@ -65,10 +64,11 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  // No new trial of the old effort appeared; the card opened from the LCD still tries nothing.
  await expect(chart.locator('.pc-band-trial')).toHaveCount(0);
  await expect(nums('trial')).toHaveCount(0);
- // The session ends: current is unreported (unknown), the chart has no current column or label.
+// The session ends: current is unreported (unknown), the chart has no current column or line.
  const ended=fixture();ended.details.sessions=ended.details.sessions.slice(1);await display(ended);
  await expect(current).toHaveCount(0);
- await expect(chart.locator('.pc-col-l[data-role="current"]')).toHaveCount(0);
+ await expect(chart.locator('.pc-cur-line')).toHaveCount(0);
+ await expect(screen(page).locator('.er-now.ref')).toHaveCount(1);
  await expect(nums('current')).toHaveCount(0);
 });
 

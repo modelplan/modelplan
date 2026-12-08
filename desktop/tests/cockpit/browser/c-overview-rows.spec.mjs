@@ -8,12 +8,12 @@ import {visualFixture} from '../visual-fixture.mjs';
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=new Date(2026,10,4,12).getTime(),H=36e5;
 const localDay=back=>{const d=new Date(2026,10,4-back);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
-async function open(page,data,locale='en'){
+async function open(page,data,locale='en',range){
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  await page.clock.setFixedTime(new Date(NOW));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,locale},shell:range?{...shell,range}:shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive};
@@ -32,8 +32,7 @@ function history(dailyFrom=localDay(39)){
 }
 const grid=page=>page.locator('[data-opt="chart"] b',{hasText:/^Grid$/}).click();
 
-// D390 (CKP-MFD-62): the Grid key draws the current range as days (columns) by four-hour bands (rows). The wire keeps
-// hourly rows for today and yesterday only, so older days have no cell.
+// Hourly rows: the wire keeps 30 days (D402); a day without rows has no cell.
 const hours=[[0,9,500],[0,10,300],[1,22,1000],[1,23,400],[1,14,0]];
 function hourly(){
  const data=history();
@@ -44,11 +43,19 @@ test('CKP-MFD-62 the Grid key draws days by four-hour bands for the 7-day range,
  await open(page,hourly());await grid(page);
  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toBeVisible();
  await expect(heat).toHaveAttribute('aria-label','Output tokens by day and hour, last 7 days');await expect(heat).not.toHaveClass(/\bvendor\b/);
- const cells=await heat.locator('rect.hm').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),y:Number(e.getAttribute('y')),step:[...e.classList].find(c=>/^s\d$/.test(c)),today:e.classList.contains('today'),tip:e.dataset.tip})));
+ // Four-hour bands stay where hourly rows exist.
+ const cells=await heat.locator('rect.hm:not(.nohour)').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),y:Number(e.getAttribute('y')),step:[...e.classList].find(c=>/^s\d$/.test(c)),today:e.classList.contains('today'),tip:e.dataset.tip})));
  // Today 08-12h (800) and 20-24h yesterday (1400), plus yesterday's recorded zero 12-16h.
  expect(cells.length).toBe(3);expect(new Set(cells.map(c=>c.x)).size).toBe(2);
  expect(cells.find(c=>c.tip.startsWith('Nov 4')).tip).toBe('Nov 4 08:00-12:00\nCodex 800');
  expect(cells.find(c=>c.step==='s0')).toBeTruthy();
+ // b7-owner-5: a day with a daily total but no hourly rows (Nov 2 zero, Nov 1 4k, Oct 30 9k) is one day band, never empty;
+ // Nov 3 and Oct 31 have no record at all and stay empty.
+ const bands=await heat.locator('rect.hm.nohour').evaluateAll(list=>list.map(e=>({x:Number(e.getAttribute('x')),h:Number(e.getAttribute('height')),step:[...e.classList].find(c=>/^s\d$/.test(c)),tip:e.dataset.tip})));
+ expect(bands.length).toBe(3*6);expect(new Set(bands.map(b=>b.x)).size).toBe(3);
+ expect(Math.max(...bands.map(b=>b.h))).toBeLessThanOrEqual(20);
+ expect(bands.find(b=>b.tip.startsWith('Nov 1')).tip).toBe('Nov 1 · whole day\nCodex 4k\nNo hourly record this day; drawn from the daily total');
+ expect(bands.find(b=>b.tip.startsWith('Nov 2')).step).toBe('s0');
  await expect(page.locator('[data-opt="range"]')).toHaveCount(1);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
 });
 
@@ -70,11 +77,21 @@ test('CKP-MFD-62 a subscription scope draws the heatmap in its vendor colour',as
  expect(await page.locator('.pg-overview svg.ov-heat rect.hm.s4').first().evaluate(e=>getComputedStyle(e).fill)).not.toBe(rgb);
 });
 
-test('CKP-MFD-62 without hourly rows the grid says there is no hourly record, and Chinese reads 点阵',async({page})=>{
+test('CKP-MFD-62 without hourly rows the grid draws day bands from the daily totals, and Chinese reads 点阵',async({page})=>{
  await open(page,history(),'zh-CN');
  await page.locator('[data-opt="chart"] b',{hasText:/^点阵$/}).click();
- await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(0);
- await expect(page.locator('.pg-overview .ov-heat-empty')).toContainText('小时');
+ const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toBeVisible();
+ await expect(heat.locator('rect.hm:not(.nohour)')).toHaveCount(0);
+ // Today, Nov 3 (1k), Nov 2 (0), Nov 1 and Oct 30 have a daily record: five bands; the two days with none stay empty.
+ await expect(heat.locator('rect.hm.nohour')).toHaveCount(5*6);
+ expect(await heat.locator('rect.hm.nohour').first().getAttribute('data-tip')).toContain('这天没有按小时的记录');
+ await expect(page.locator('.pg-overview .ov-heat-empty')).toHaveCount(0);
+});
+test('CKP-MFD-62 with neither hourly rows nor daily totals the grid says there is no hourly record',async({page})=>{
+ const data=history();data.history.daily=[];
+ await open(page,data,'zh-CN');
+ await page.locator('[data-opt="chart"] b',{hasText:/^点阵$/}).click();
+ await expect(page.locator('.pg-overview svg.ov-heat rect.hm')).toHaveCount(0);
 });
 
 // macrevb-1212-1: a 25-hour fall-back day. America/Los_Angeles falls back on 2026-11-01 01:00 PDT -> 01:00 PST; at 23:30 on
@@ -156,15 +173,15 @@ const blue=page=>page.locator('.pg-overview .mfd-alerts li.al-blue');
 test('CKP-MFD-27 a running session on a red quota gets one blue lower-effort line that does not light the lamp more',async({page})=>{
  await open(page,advice());
  await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-red\b/);
- await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toHaveText('●Synthetic A High→★Med ×0.50 cost, −2.0');
+ await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
  await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
  await expect(page.locator('[data-caution]')).toHaveClass(/\bred\b/);
  // The full list from the lamp carries it too.
- await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toHaveText('●Synthetic A High→★Med ×0.50 cost, −2.0');
+ await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
 });
 test('CKP-MFD-27 Chinese advice line',async({page})=>{
  await open(page,advice(),'zh-CN');
- await expect(blue(page)).toHaveText('●Synthetic A High→★Med 成本×0.50 能力−2.0');
+ await expect(blue(page)).toHaveText('Synthetic A High→★Med 成本×0.50 能力−2.0');
 });
 for(const [name,options] of [['an idle session',{state:'idle'}],['the recommended effort',{effort:'medium'}],['a lower effort',{effort:'low'}],['a quota above the red line',{remaining:40}],['another subscription',{bound:false}]])
  test(`CKP-MFD-27 no advice for ${name}`,async({page})=>{
@@ -184,21 +201,21 @@ function reset(status,schedule,kind){
 }
 const window_=(a,b,precision='window')=>({from:new Date(NOW+a*H).toISOString(),through:new Date(NOW+b*H).toISOString(),precision});
 for(const [name,status,schedule,en,zh,kind] of [
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'●Codex official limit reset · ~in 3h00','●Codex 官方额度重置 · 约 3h00后'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'●Codex official limit reset · ~in 5h00','●Codex 官方额度重置 · 约 5h00后'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'●Codex official limit reset · time TBA','●Codex 官方额度重置 · 待定'],
- ['an announcement without a schedule','announced',null,'●Codex official limit reset · time TBA','●Codex 官方额度重置 · 待定'],
- ['a confirmed reset','confirmed',window_(-2,-1),'●Codex official limit reset confirmed','●Codex 官方额度重置已确认'],
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'●Codex official limit reset · ~in 3h00','●Codex 官方额度重置 · 约 3h00后','direct_reset'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'●Codex official limit reset · ~in 5h00','●Codex 官方额度重置 · 约 5h00后','direct_reset'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'●Codex official limit reset · time TBA','●Codex 官方额度重置 · 待定','direct_reset'],
- ['an announcement without a schedule','announced',null,'●Codex official limit reset · time TBA','●Codex 官方额度重置 · 待定','direct_reset'],
- ['a confirmed reset','confirmed',window_(-2,-1),'●Codex official limit reset confirmed','●Codex 官方额度重置已确认','direct_reset'],
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'●Codex official banked reset · ~in 3h00','●Codex 官方额外重置 · 约 3h00后','reset_credit'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'●Codex official banked reset · ~in 5h00','●Codex 官方额外重置 · 约 5h00后','reset_credit'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'●Codex official banked reset · time TBA','●Codex 官方额外重置 · 待定','reset_credit'],
- ['an announcement without a schedule','announced',null,'●Codex official banked reset · time TBA','●Codex 官方额外重置 · 待定','reset_credit'],
- ['a confirmed reset','confirmed',window_(-2,-1),'●Codex official banked reset confirmed','●Codex 官方额外重置已确认','reset_credit'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official reset · in 3h00 · announced','Codex 官方额度重置 · 3h00后 · 已公告'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official reset · in 5h00 · announced','Codex 官方额度重置 · 5h00后 · 已公告'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定'],
+ ['an announcement without a schedule','announced',null,'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official reset · confirmed','Codex 官方额度重置 · 已确认'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official reset · in 3h00 · announced','Codex 官方额度重置 · 3h00后 · 已公告','direct_reset'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official reset · in 5h00 · announced','Codex 官方额度重置 · 5h00后 · 已公告','direct_reset'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定','direct_reset'],
+ ['an announcement without a schedule','announced',null,'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定','direct_reset'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official reset · confirmed','Codex 官方额度重置 · 已确认','direct_reset'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official banked reset · in 3h00 · announced','Codex 官方额外重置 · 3h00后 · 已公告','reset_credit'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official banked reset · in 5h00 · announced','Codex 官方额外重置 · 5h00后 · 已公告','reset_credit'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official banked reset · time TBA','Codex 官方额外重置 · 时间待定','reset_credit'],
+ ['an announcement without a schedule','announced',null,'Codex official banked reset · time TBA','Codex 官方额外重置 · 时间待定','reset_credit'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official banked reset confirmed','Codex 官方额外重置 · 已确认','reset_credit'],
 ])test(`CKP-MFD-28 ${name}${kind?' ('+kind+')':' (legacy, no kind)'}, blue and list-only`,async({page})=>{
  const {send,receive}=await open(page,reset(status,schedule,kind));
  await expect(blue(page)).toHaveText(en);
@@ -206,3 +223,17 @@ for(const [name,status,schedule,en,zh,kind] of [
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });
+
+// D402: the wire keeps 30 days of hourly rows, so the 7天 and 30天 Grid fill every day and no "only two days" note shows.
+for(const [range,days] of [['7d',7],['30d',30]])
+ for(const locale of ['en','zh-CN'])
+ test(`D402 the Grid fills ${days} days from 30 days of hourly rows (${range}, ${locale})`,async({page})=>{
+  const data=history();
+  data.history.hourly=Array.from({length:30*24},(_,i)=>({at:new Date(2026,10,4-29,i).toISOString(),source:'codex',origin:'live',observedOutputTokens:10})).filter(r=>new Date(r.at).getTime()<=NOW);
+  await open(page,data,locale,range);
+  await page.locator('[data-opt="chart"] b',{hasText:locale==='en'?/^Grid$/:/^点阵$/}).click();
+  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toBeVisible();
+  const columns=await heat.locator('rect.hm').evaluateAll(l=>new Set(l.map(e=>e.getAttribute('x'))).size);
+  expect(columns).toBe(days);
+  await expect(page.locator('.pg-overview')).not.toContainText(/today and yesterday|只保留今天和昨天/);
+ });

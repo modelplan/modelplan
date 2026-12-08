@@ -41,7 +41,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         let targets = model.added.map { $0.fix?.target }
         XCTAssertEqual(targets, [.allowKeychain, .installTool, .addKey, .installTool, .addKey])
         XCTAssertEqual(model.added[1].fix?.action.english, "Open install page", "a hint and the install page, not a path chooser")
-        XCTAssertEqual(model.added[1].status.chinese, "找不到 Codex 命令")
+        XCTAssertEqual(model.added[1].status.chinese, "读不到 · 需要安装 Codex CLI", "master spec §3.4: the card's rung")
         XCTAssertEqual(model.added[3].fix?.action.english, "Install kiro-cli")
         XCTAssertTrue(model.added.allSatisfy(\.needsAttention))
         // Without the key area the GLM row falls back to opening ZCode.
@@ -88,6 +88,22 @@ final class SubscriptionRowModelTests: XCTestCase {
         let p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(p.redBelow, 25); XCTAssertEqual(p.effectiveRedBelow, 25)
         XCTAssertFalse(p.showAllModels); XCTAssertEqual(p.cockpitSize, .automatic)
+    }
+
+    /// b8-owner-25: "Show all models" is a cockpit model filter only. On then off leaves the subscriptions (order, hidden set,
+    /// per-subscription settings) exactly as they were; nothing writes an enabled flag for a detected tool.
+    func testShowAllModelsRoundTripLeavesSubscriptionsUnchanged() throws {
+        var p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
+        p.subscriptions = .init(order: ["a", "b"], hiddenIDs: ["b"])
+        p.subscriptionSettings["a"] = .init()
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let before = try encoder.encode(p)
+        try SettingsB20Edit.showAllModels(true).apply(to: &p)
+        XCTAssertTrue(p.showAllModels)
+        XCTAssertEqual(p.subscriptions.order, ["a", "b"]); XCTAssertEqual(p.subscriptions.hiddenIDs, ["b"])
+        XCTAssertEqual(p.subscriptionSettings.keys.sorted(), ["a"])
+        try SettingsB20Edit.showAllModels(false).apply(to: &p)
+        XCTAssertEqual(try encoder.encode(p), before, "the whole document is unchanged after on then off")
     }
 
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
@@ -137,12 +153,36 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertNil(calm.added[0].fix)
     }
 
+    /// b7-owner-11g: ZCode's saved-login scope is off by default; the engine reports consent_required and has no row.
+    /// The row says so and needs attention instead of "Reading..." forever.
+    func testConsentRequiredWithNoEngineRowShowsThePermissionReason() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_required")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "consent_required", tool: "zai", toolName: "Zai"))
+        XCTAssertEqual(row.status, entry.reason)
+        XCTAssertEqual(row.status.english, "ZCode sign-in found; reading it needs your permission")
+        XCTAssertEqual(row.fix?.action, entry.action)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: the button grants the sign-in, it does not just open Settings")
+        XCTAssertTrue(row.needsAttention)
+    }
+
+    func testConsentDeniedWithNoEngineRowIsNotShownAsReading() throws {
+        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_denied")]
+        let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
+        let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
+        XCTAssertNotEqual(row.status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertTrue(row.needsAttention)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: allowing it again is one click")
+    }
+
     func testDetectedNotAddedAndNotInstalledSections() {
         let tools = [tool("claude"), tool("codex"), tool("cursor"), tool("grok", block: .notSignedIn, readable: false), tool("gemini", detected: false)]
         let model = build([sub("claude", vendor: "claude")], order: ["claude"], tools: tools, reading: ["codex"])
         XCTAssertEqual(model.detected.map(\.id), ["cursor", "grok"], "a tool already added or already read is not offered again")
         XCTAssertEqual(model.added.map(\.id), ["claude", "codex"], "a tool that reads by default but has no row yet is listed as added")
         XCTAssertEqual(model.added[1].status, SettingsText("Reading…", "正在读取…"))
+        XCTAssertFalse(model.added[1].visible, "b8-owner-25: a reading tool with no subscription yet is never auto-ticked")
         XCTAssertTrue(model.added[1].isPending); XCTAssertFalse(model.added[1].canMoveUp); XCTAssertFalse(model.added[1].canMoveDown)
         XCTAssertEqual(model.detected.map(\.canAdd), [true, false], "a signed-out tool cannot be added yet")
         XCTAssertEqual(model.detected[1].fix?.target, .openTool)
@@ -242,7 +282,7 @@ final class RowFixTableTests: XCTestCase {
         let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
                      "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused",
-                     "codex_custom_provider", "team_unsupported", "no_plan", "other"]
+                     "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "other"]
 
         for code in codes {
             let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "codex", toolName: "Codex"), code)

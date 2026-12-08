@@ -36,8 +36,8 @@ test('CKP-PORT-03 G3-202 the tall HUD axis starts at 11 px, below the plot top i
  const box=await axis.evaluate(p=>{const b=p.getBBox();return [b.x,b.y,b.width,b.height];});
  expect(box).toEqual([8,11,145,54]);
 });
-test('CKP-PORT-03 HUD B sits at window-local (76,24)',async({page})=>{
- await open(page);expect(await local(page)).toEqual([76,24,180,160]);
+test('CKP-PORT-03 HUD B sits at window-local (76,34) (b7-owner-1: 10 px lower than (76,24))',async({page})=>{
+ await open(page);expect(await local(page)).toEqual([76,34,180,160]);
 });
 // D371 B2 option A (owner 11-21): no panel, one edge-fading scrim, a 1 px dark text outline, inside the safe area, whole rows only.
 test('CKP-PORT-03 D371 the HUD has no panel: transparent box, no border, no shadow, one scrim fading to nothing at its edge',async({page})=>{
@@ -118,7 +118,7 @@ test('D386 a running dominated model remains selectable in the scoped Models lis
  await expect(row).toHaveClass(/\bsel\b/);
 });
 
-test('D386 all eleven running models precede unused scoped Models rows',async({page})=>{
+test('D386 + D494 all eleven running models precede unused scoped Models rows',async({page})=>{
  test.setTimeout(60000);await excludePortholeFlicker(page);
  const fleet=Array.from({length:10},(_,i)=>model('front-'+i,40+i,.1*(i+1)));
  const sessions=Array.from({length:11},(_,i)=>{
@@ -129,7 +129,7 @@ test('D386 all eleven running models precede unused scoped Models rows',async({p
  expect(await receive(send('shell',{...shell,scope:ref}))).toBe(true);
  await page.getByRole('button',{name:'Models',exact:true}).click();
  const ids=await page.locator('.md-row').evaluateAll(rows=>rows.map(row=>row.dataset.model));
- expect(ids.slice(0,11)).toEqual(Array.from({length:11},(_,i)=>'running-'+i));
+ expect(ids.slice(0,11).sort()).toEqual(Array.from({length:11},(_,i)=>'running-'+i).sort()); // D494 (owner 11-29): a model with a session running now leads
  expect(ids.slice(11).some(id=>id.startsWith('front-'))).toBe(true);
  for(let i=0;i<11;i++){const row=page.locator(`.md-row[data-model="running-${i}"]`);await row.click();await expect(row).toHaveClass(/\bsel\b/);}
  await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
@@ -302,8 +302,8 @@ test('WP-22 the field\'s selection shows the selected fader\'s bank and the effo
  expect(await receive(send('select',{model:null}))).toBe(true);
  expect(await selected()).toEqual([]);
  expect(await visible()).toEqual(bank);
- expect(await receive(send('select',{model:'m0'}))).toBe(true);
- expect(await visible()).toEqual(first);expect(await selected()).toEqual(['Synthetic m0']);
+ expect(await receive(send('select',{model:'m7'}))).toBe(true); // C8: the strongest model leads bank 1
+ expect(await visible()).toEqual(first);expect(await selected()).toEqual(['Synthetic m7']);
 });
 // Owner 11-19 (#1062): the enlarged field opens on a click on the port, not on a drag across it, and not on the click
 // that bounces off the field's close (the cockpit, inactive while the field held key, becomes active again).

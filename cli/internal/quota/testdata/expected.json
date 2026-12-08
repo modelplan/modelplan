@@ -43,11 +43,11 @@
           "ageMinutes": 2,
           "recentPercentPerHour": null,
           "runsOutInMinutes": null,
-          "pace": "on_track"
+          "pace": "surplus"
         }
       ],
       "headroom": "spend",
-      "deciding": "five_hour"
+      "deciding": "weekly"
     },
     {
       "source": "codex",
@@ -91,15 +91,16 @@
           "ageMinutes": 5,
           "recentPercentPerHour": 20,
           "runsOutInMinutes": 205,
-          "pace": "tight"
+          "pace": "on_track"
         }
       ],
       "credits": {
         "balance": 1250.5,
+        "unit": "credits",
         "observedAt": "2026-10-14T09:55:00Z",
         "ageMinutes": 5
       },
-      "headroom": "conserve",
+      "headroom": "normal",
       "deciding": "weekly"
     },
     {
@@ -122,7 +123,7 @@
           "ageMinutes": 60,
           "recentPercentPerHour": null,
           "runsOutInMinutes": null,
-          "pace": "on_track"
+          "pace": "surplus"
         }
       ],
       "cards": [
@@ -132,7 +133,7 @@
           "expiresAt": "2026-10-19T16:00:00Z"
         }
       ],
-      "headroom": "normal",
+      "headroom": "spend",
       "deciding": "weekly"
     },
     {

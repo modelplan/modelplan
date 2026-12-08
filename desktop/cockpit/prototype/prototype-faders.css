@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ModelPlan. Owner-released G/P6 port; source 1d3f82429f1b853314ee120d4bd0007f84fc051d. */
 :root[data-theme]{--fd-unlit:#ffffff2b;--fd-eb:#e9edf03d}
-:root[data-theme="night"]{--fd-lowbezel:#2c3238;--fd-tick:#ffffff33;--fd-dot:#e9edf0e0;--fd-dot-ring:#00000000;--fd-dot-ink:#e9edf0}
+:root[data-theme="night"]{--fd-lowbezel:#2c3238;--fd-tick:#ffffff33;--fd-dot:#e9edf0e0;--fd-dot-ring:#00000000;--fd-dot-ink:var(--lcd-ink)}
 :root[data-theme="day"]{--fd-tick:#0000002e;--fd-dot:#ffffff;--fd-dot-ring:#0000007a;--fd-dot-ink:#15181c}
 
 
@@ -64,7 +64,7 @@
 .dk-fad .fd-indicator{display:grid;place-items:center;width:12px;height:12px;color:var(--fd-unlit)}
 .dk-fad .fd-indicator:not(.fast)::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;box-shadow:0 0 4px currentColor}
 /* CKP-FAD-55: lit in the subscription colour = a session runs; dim = used in this range; off = none. */
-.dk-fad .fd-indicator.live{color:var(--lamp,var(--lcd-ink))}
+.dk-fad .fd-indicator.live{color:var(--lcd-ink)}/* D505 (reverts D467/C10 teal): the live lamp is the pale LCD ink (white-cyan), never a subscription brand colour */
 .dk-fad .fd-indicator.used{color:color-mix(in srgb,var(--lcd-muted) 55%,transparent)}
 .dk-fad .fd-indicator.used::before{box-shadow:none}
 /* owner 11-12: fast mode = a symbol-only bolt beside the lamp (white real, solid blue trial on, blue outline trial off) */
@@ -109,8 +109,16 @@
 .dk-fad .cd-rec{display:inline-flex;align-items:center;gap:1px;color:var(--gold)}
 .dk-fad .cd-follows .cd-rec{color:color-mix(in srgb,var(--gold) 72%,var(--lcd-glass,#000))}
 .dk-fad .cd-rec .g-star{flex:none;width:7px;height:7px;fill:currentColor}
-.dk-fad .cd-try{flex:none;margin-top:5px;font:600 12px/14px var(--f-lcd);letter-spacing:-.03em;white-space:nowrap;color:var(--trial)}
-.dk-fad .cd-now{flex:none;margin-top:1px;font:10px/11px var(--f-lcd);letter-spacing:-.02em;white-space:nowrap;color:var(--lcd-muted)}
+.dk-fad .cd-try{flex:none;margin-top:5px;overflow:hidden;font:600 11px/14px var(--f-lcd);letter-spacing:-.05em;white-space:nowrap;color:var(--trial)}
+.dk-fad .cd-foot{flex:none;margin-top:auto;display:flex;flex-direction:column;gap:1px;min-width:0}
+.dk-fad .cd-rb{display:flex;align-items:baseline;overflow:hidden;font:600 11px/12px var(--f-lcd);letter-spacing:-.03em;white-space:nowrap;color:var(--trial)}
+.dk-fad .cd-rb.long{font-size:10px}.dk-fad .cd-rb.long small{font-size:10px}
+.dk-fad .cd-rb.row{gap:4px}.dk-fad .cd-rb.row>span{display:inline-flex;align-items:baseline}
+.dk-fad .cd-rb small{font-size:10px;font-weight:400;opacity:.65;margin-left:.3px;letter-spacing:0}
+.dk-fad .cd-rb .cd-usd{font-style:normal;font-weight:400;opacity:.65;margin-right:1px}
+.dk-fad .cd-rb .cd-arw{flex:none;align-self:center;width:5px;height:8px;margin-right:1px;overflow:visible}
+.dk-fad .cd-rb .cd-arw path{fill:none;stroke:currentColor;stroke-width:1.2}
+.dk-fad .cd-now{flex:none;margin-top:0;margin-bottom:1px;display:flex;align-items:center;gap:3px;overflow:hidden;font:10px/11px var(--f-lcd);letter-spacing:-.02em;white-space:nowrap;color:var(--lcd-muted)}
 /* Unused: the whole card dims (the edge keeps its colour so the subscription still reads); the lever is drawn dashed. */
 .dk-fad .fd-strip[data-card="unused"]>:not(.st-vend){opacity:.5}
 .dk-fad .fd-cap.unused{opacity:.55;outline:1px dashed color-mix(in srgb,var(--lcd-ink) 75%,transparent);outline-offset:1px;box-shadow:none}
@@ -180,6 +188,10 @@ body.reduced #cockpit .dk-fad .fd-ch .fd-ghost.back{transition:opacity .12s line
 /* D453 (owner 11-26): the lever tier's front edge is flush with the bottom of the big screen's frame (.ck-deck::after reaches 2 px below
    the column, D434). With one bank the panel therefore bleeds 2 px past the column; the slots and detents keep the column's length. */
 .dk-fad:not(.paged)::after{bottom:calc(100% - var(--fd-tier-bot) - 2px)}
+/* D455 (owner 11-27, build 6): with several banks the face used to stop at --fd-tier-bot, 21 px above the big screen's bottom, and the bank keys
+   hung below it. The face now runs to the same frame bottom (2 px under the column) and the bank row (aligned with the screen's key row) sits ON it;
+   the slots, detents and travels keep the paged tier length (--fd-tier-bot). */
+.dk-fad.paged::after{bottom:-2px}
 
 /* CKP-FAD-54 step 2: the effort page comes in over 150 ms when a card is clicked (none with reduced motion). */
 @keyframes cd-page-in{from{opacity:0}to{opacity:1}}

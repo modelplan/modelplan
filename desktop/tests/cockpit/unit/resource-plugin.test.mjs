@@ -155,8 +155,9 @@ test('D407 R1 column: every arc (CPU, memory, disk) has a leader line, a label a
   const label=all(row[0],n=>n.attrs['data-label']!==undefined);assert.equal(label.length,1,`${id} label`);
   assert.ok(label[0].textContent.length>0);
   assert.equal(Number(leader[0].attrs.x1),Number(leader[0].attrs.x2),'the leader drops straight down');
-  assert.equal(Number(label[0].attrs.x),Number(leader[0].attrs.x1),'the label sits under its leader foot');
-  assert.ok(Number(leader[0].attrs.y2)<Number(label[0].attrs.y),'the leader ends above its label');
+  assert.equal(Number(label[0].attrs.x),Number(leader[0].attrs.x1)-3,'D465 the label sits left of its leader');
+  assert.equal(label[0].attrs['text-anchor'],'end');
+  assert.ok(Number(leader[0].attrs.y2)>=Number(label[0].attrs.y),'the leader drops to its label row');
  }
  assert.deepEqual(all(area,n=>n.attrs['data-label']!==undefined).map(n=>n.textContent),['CPU','内存','磁盘']);
  // Network: one text row, never an arc or a bar.
@@ -189,17 +190,55 @@ test('D407 R1 arcs take the status colour by level (normal / amber / red), track
  assert.equal(stroke('cpu'),TOKENS.low);assert.equal(stroke('memory'),TOKENS.mid);assert.equal(stroke('disk'),TOKENS.ok);
 });
 
-test('D407 R1 the radar fills the whole area: the network row sits at the bottom whatever the height',()=>{
+test('D548 each ring is a bright head with an afterglow fading linearly to 15 % at the start; the sweep line follows the higher of CPU and memory in its own colour',()=>{
+ const state=resourcePlugin.accept({samples:[sample(T0,{cpuUser:30,cpuSystem:10,memApp:26*GB,memWired:0,memCompressed:0,memCached:0,diskFree:300*GB})]},undefined);
+ const area=drawInto(resourcePlugin.column(state,context('en')).draw);
+ for(const id of ['cpu','memory','disk']){
+  const arc=all(area,n=>n.attrs['data-arc']===id)[0],segs=all(arc,n=>n.attrs['data-seg']!==undefined).map(n=>Number(n.attrs['stroke-opacity']));
+  assert.ok(segs.length>=10,`${id} is drawn in segments`);
+  assert.equal(segs[segs.length-1],1,`${id} head is full`);
+  assert.equal(segs[0],0.15,`${id} start is 15 %`);
+  for(let i=1;i<segs.length;i++)assert.ok(segs[i]>segs[i-1],`${id} fades along the arc`);
+  const step=segs[1]-segs[0];for(let i=2;i<segs.length;i++)assert.ok(Math.abs(segs[i]-segs[i-1]-step)<0.011,`${id} fade is linear`);
+ }
+ const sweep=all(area,n=>n.attrs['data-sweep']!==undefined)[0];
+ assert.equal(sweep.attrs['data-sweep'],'memory','memory 81 % is higher than CPU 40 %');
+ assert.equal(sweep.attrs['data-load'],'81');
+ assert.equal(all(sweep,n=>n.tag==='line')[0].attrs.stroke,TOKENS.mid,'memory is amber, so is its sweep line');
+ assert.equal(all(area,n=>n.attrs['data-arc']==='cpu')[0].attrs.stroke,TOKENS.ok,'the CPU ring keeps its own colour');
+ assert.equal(all(area,n=>n.attrs['data-disc']!==undefined).length,1,'one tinted disc');
+});
+
+test('D465 the radar radius follows the column width, rows share the height, five rows incl. pressure, nothing dropped but side values',()=>{
  const state=history(10);
- for(const [w,h] of [[150,160],[190,240],[190,420],[420,300]]){
-  const L=radarLayout(w,h,true);
-  assert.ok(L.cy<h&&L.cy-L.scale-5>=0,`radar inside ${w}×${h}`);
-  assert.ok(L.cx+L.scale<=w&&L.cx-L.scale>=0,`radar inside width ${w}`);
-  assert.ok(h-L.netY<=12,`network row at the bottom of ${h}`);
-  assert.ok(L.rows.every((r,i)=>i===0||r>L.rows[i-1]));
+ for(const [w,h] of [[146,200],[146,260],[198,260],[198,330]]){
+  const L=radarLayout(w,h);
+  assert.ok(L.cx+L.scale+5.5<=w&&L.cx-L.scale-5.5>=0,`ink inside width ${w}`);
+  assert.ok((2*(L.scale+5.5))/w>=0.74,`radar ink width >= 74% of ${w}: ${2*(L.scale+5.5)}`);
+  assert.equal(L.rows.length,5);assert.ok(L.rows.every((r,i)=>i===0||r>L.rows[i-1]));
   assert.ok(L.rows[0]>L.cy,'rows below the radar');
+  assert.ok(L.rows[4]+L.heights[4]<=h,'rows inside the height');
   const area=drawInto(resourcePlugin.column(state,context('en')).draw,'en',w,h);
-  assert.ok(all(area,n=>n.attrs['data-row']).length===4);
+  assert.deepEqual(all(area,n=>n.attrs['data-row']).map(n=>n.attrs['data-row']),['cpu','memory','disk','network','pressure']);
+ }
+ // A short column shrinks the radar, never the rows below their minimum.
+ const short=radarLayout(146,150);assert.ok(short.rowH>=13.5);assert.ok(short.scale<radarLayout(146,260).scale);
+});
+
+test('D465 a11y: the pressure name, severity and swap are in the svg name and in their own labelled row',()=>{
+ const state=resourcePlugin.accept({samples:[sample(T0,{pressure:'critical',swapUsed:2.1*GB})]},undefined);
+ const area=drawInto(resourcePlugin.column(state,context('en')).draw,'en',146,220);
+ const svg=all(area,n=>n.tag==='svg')[0];assert.equal(svg.attrs.role,'group');assert.match(svg.attrs['aria-label'],/Mem pressure Critical · swap 2\.1 GB/);
+ const p=all(area,n=>n.attrs['data-row']==='pressure')[0];assert.equal(p.attrs.role,'img');assert.match(p.attrs['aria-label'],/Mem pressure Critical · swap 2\.1 GB/);
+ for(const id of ['cpu','memory','disk','network'])assert.equal(all(area,n=>n.attrs['data-row']===id)[0].attrs.role,'img');
+});
+
+test('D465 the column draws its own bottom line (drawFoot) and the pressure row keeps its whole name',()=>{
+ const state=resourcePlugin.accept({samples:[sample(T0,{pressure:'warn',swapUsed:0.8*GB})]},undefined);
+ const col=resourcePlugin.column(state,context('zh-CN'));assert.equal(col.drawFoot,true);
+ for(const [w,h] of [[146,220],[198,260]]){
+  const area=drawInto(col.draw,'zh-CN',w,h),p=all(area,n=>n.attrs['data-row']==='pressure')[0];
+  assert.ok(text(p).startsWith('内存压力'),'whole name');assert.match(text(p),/偏高/);
  }
 });
 
@@ -324,12 +363,13 @@ for(const locale of ['en','zh-CN'])
   const area=drawInto(resourcePlugin.screen(state,context(locale)).draw,locale,362,213);
   for(const card of all(area,n=>n.attrs['data-card'])){
    const pick=a=>all(card,n=>n.attrs[a]!==undefined)[0],name=pick('data-name'),det=pick('data-detail'),val=pick('data-value'),pv=pick('data-pv');
-   if(det)assert.ok(span(name)[1]+4<=span(det)[0],`${card.attrs['data-card']} name vs detail`);
-   if(val&&pv){const vr=Number(val.attrs.x)+est(val.textContent,16)+val.children.reduce((n,k)=>n+est(text(k),Number(k.attrs['font-size'])),0);assert.ok(vr+4<=span(pv)[0],`${card.attrs['data-card']} value vs peak/avg`);}
+   // D502: name and reading share line 1, detail and peak/average share line 2.
+   if(val){const vl=Number(val.attrs.x)-est(val.textContent,16)-val.children.reduce((n,k)=>n+est(text(k),Number(k.attrs['font-size'])),0);assert.ok(span(name)[1]+4<=vl,`${card.attrs['data-card']} name vs reading`);}
+   if(det&&pv)assert.ok(span(det)[1]+4<=span(pv)[0],`${card.attrs['data-card']} detail vs peak/avg`);
   }
  });
 test('N1 the network card with no readings says so, explicitly, instead of drawing a blank graph',()=>{
- for(const [locale,words] of [['en','No network data yet'],['zh-CN','暂无网络数据']]){
+ for(const [locale,words] of [['en','No network data yet'],['zh-CN','还没有网络数据']]){
   const state=history(30);// the host sends no rates (first read primes the counters)
   const area=drawInto(resourcePlugin.screen(state,context(locale)).draw,locale,362,213);
   const net=all(area,n=>n.attrs['data-card']==='network')[0];
@@ -374,3 +414,39 @@ test('N6 the column text row keeps the last known rate when the latest tick had 
  const area=drawInto(resourcePlugin.column(state,context('en')).draw);
  assert.match(text(all(area,n=>n.attrs['data-row']==='network')[0]),/1\.2M/);
 });
+
+test('b7-owner-2 the rows are not capped: values grow with the height, stay readable, and still fit the smallest column',()=>{
+ let last=0;
+ for(const h of [200,260,330,420]){
+  const L=radarLayout(146,h);
+  assert.ok(L.rows[4]+L.heights[4]<=h,`rows inside the height ${h}`);
+  assert.ok(L.vfs>=last,`the value font never shrinks as the column grows (${h})`);last=L.vfs;
+ }
+ const tall=radarLayout(146,330);
+ assert.ok(tall.rowH>26,`the rows share the remaining height, no 26 px cap: ${tall.rowH}`);
+ assert.ok(tall.vfs>=16,`values at least 16 px at a normal column height: ${tall.vfs}`);
+ assert.ok(radarLayout(198,330).vfs>=16);
+ for(const [w,h] of [[150,160],[178,184]])assert.ok(radarLayout(w,h).vfs>=16,`values >= 16 px in a ${w}x${h} card (the default cockpit): ${radarLayout(w,h).vfs}`);
+ assert.ok(radarLayout(146,330).vfs<=146*0.16+1e-9,'a value never outgrows its column');
+ const small=radarLayout(146,150);// the smallest supported column: rows keep their floor and stay inside
+ assert.ok(small.rowH>=13.5&&small.vfs>=9&&small.rows[4]+small.heights[4]<=150);
+});
+
+// D502 (owner 11-30, option A): each panel's first line is icon + name (11.5 bold white) + reading; the second line is detail + peak/average; the chart is taller.
+test('D502 the big-screen panels read icon + name + reading on line 1, detail + peak/average on line 2',()=>{
+ const state=history(30,()=>({netIn:45_000,netOut:7_000}));
+ const area=drawInto(resourcePlugin.screen(state,context('zh-CN')).draw,'zh-CN',362,213);
+ const cards=all(area,n=>n.attrs['data-card']);assert.equal(cards.length,4);
+ for(const card of cards){
+  const pick=a=>all(card,n=>n.attrs[a]!==undefined)[0],name=pick('data-name'),val=pick('data-value'),det=pick('data-detail'),pv=pick('data-pv'),icon=pick('data-icon');
+  assert.ok(icon,'an icon per panel');assert.equal(Number(name.attrs['font-size']),11.5);assert.equal(Number(name.attrs['font-weight']),700);assert.equal(name.attrs.fill,'#ffffff');
+  assert.ok(Math.abs(Number(val.attrs.y)-Number(name.attrs.y))<=1.5,'name and reading are on one line');
+  assert.ok(Number(det.attrs.y)>Number(name.attrs.y)+8,'detail sits on the second line');assert.equal(det.attrs.y,pv.attrs.y,'detail and peak/average share line 2');
+  assert.ok(Number(det.attrs.y)<Number(all(card,n=>n.attrs['data-bearing']!==undefined)[0].attrs.y1),'the chart starts below line 2');
+ }
+ assert.deepEqual(cards.map(c=>c.attrs['data-card']),['cpu','memory','disk','network']);
+ assert.equal(text(all(cards[3],n=>n.attrs['data-name']!==undefined)[0]),'网络');assert.match(text(all(cards[3],n=>n.attrs['data-value']!==undefined)[0]),/↓/);
+ const chartH=card=>{const b=all(card,n=>n.attrs['data-bearing']!==undefined)[0];return Number(b.attrs.y2)-Number(b.attrs.y1);};
+ assert.ok(chartH(cards[0])>=36,'the chart is taller than the 33 pt of option B');
+});
+

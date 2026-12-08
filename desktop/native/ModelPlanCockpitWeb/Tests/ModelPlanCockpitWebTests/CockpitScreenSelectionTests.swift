@@ -38,7 +38,10 @@ import XCTest
     return page
   }
   private func assertInside(_ frame: CGRect, _ usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(usable.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
+    // b8-owner-44 (G3-159, D204, D500): a dragged or replayed cockpit may hang the whole reserve under the hull (bell row and
+    // flame) below the visible frame, so the hull reaches the bottom edge; everything else stays inside it.
+    let allowed = CGRect(x: usable.minX, y: usable.minY - CockpitShellLayout.baseReserve, width: usable.width, height: usable.height + CockpitShellLayout.baseReserve)
+    XCTAssertTrue(allowed.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
   }
 
   private func hull(_ windowFrame: CGRect, reserve: CGFloat) -> CGRect {
@@ -170,7 +173,8 @@ import XCTest
     page.titleDrag(.moved, point: CGPoint(x: 2800, y: 900))
     page.titleDrag(.ended, point: CGPoint(x: 2800, y: 900))
     XCTAssertFalse(page.isAttached, "a drag detaches")
-    assertInside(window.frame, b.visibleFrame, "the window followed the pointer onto B")
+    let reserve = try XCTUnwrap(page.placement()).fit.hullBottomInset
+    assertInside(hull(window.frame, reserve: reserve), b.visibleFrame, "the window followed the pointer onto B (a drag may hang the base reserve below the frame)")
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place on B is remembered")
   }
 
@@ -215,8 +219,7 @@ import XCTest
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
   }
 
-  /// G3-132 (owner, 11-18; D66 amended): Auto is judged on the set of connected displays (85 % if any is laptop-width,
-  /// 100 % only if all are wider), and every choice is capped by the smallest display's visible height, down to
+  /// G3-132 (owner, 11-18) and D500 (owner, 11-30: no 85 % laptop cap): Auto is 100 %, and every choice is capped by the smallest display's visible height, down to
   /// the D444 floor. Headless: the pure fit with the displays' basis, and the controller's `screens` seam.
   func testAutoAndTheCapFollowTheSetOfDisplays() throws {
     let air = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 70, width: 1470, height: 849))
@@ -228,28 +231,27 @@ import XCTest
       return try set.map { screen in
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame),
                                                       shutterClosed: false, size: size, screenWidth: screen.frame.width, basis: basis))
-        XCTAssertTrue(screen.visibleFrame.contains(fit.frame), "fully visible on \(NSStringFromRect(screen.frame))")
+        XCTAssertTrue(CockpitShellLayout.bodyContained(fit.frame, in: screen.visibleFrame), "body fully visible on \(NSStringFromRect(screen.frame))")
         return fit.scale
       }
     }
-    // A laptop and an external display: Auto is 85 % on both (before, 100 % on the external one), capped on both by the
-    // Air's 839 pt under the gap now that the canvas holds the whole flame (D454: 839 / 1017, 82.5 %).
+    // A laptop and an external display: Auto is 100 % capped on both by the Air's 839 pt under the gap (D500: 839 / 951, 88.2 %).
     for order in [[air, wide], [wide, air]] {
-      for value in try scales(order) { XCTAssertEqual(value, 839 / 1017, accuracy: 1e-9, "whichever display is listed first") }
+      for value in try scales(order) { XCTAssertEqual(value, 839 / 951, accuracy: 1e-9, "whichever display is listed first") }
     }
     // Two external displays: 100 % on both, capped by neither (the 1080p one has 1045 pt under the gap).
     XCTAssertEqual(try scales([wide, hd]), [1, 1])
-    // A fixed 100 % with a small display connected: capped on both by the small display's room (765 / 1017).
-    for value in try scales([small, wide], .percent100) { XCTAssertEqual(value, 765 / 1017, accuracy: 1e-9) }
-    // D454: 80 % (814 pt with the whole flame) no longer fits the small display's 765 pt either.
-    for value in try scales([small, wide], .percent80) { XCTAssertEqual(value, 765 / 1017, accuracy: 1e-9, "80 % capped by the small display") }
+    // A fixed 100 % with a small display connected: capped on both by the small display's room (765 / 951).
+    for value in try scales([small, wide], .percent100) { XCTAssertEqual(value, 765 / 951, accuracy: 1e-9) }
+    // D500: 80 % needs 761 pt of the 951 pt body, which the small display's 765 pt holds, so it draws at 80 % on both.
+    for value in try scales([small, wide], .percent80) { XCTAssertEqual(value, 0.8, accuracy: 1e-9, "80 % fits the small display") }
     // D444: a display too short for the full cockpit at 75 % scales the one layout down on every display (no short version).
     let tiny = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 720), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 695))
     let basis = try XCTUnwrap(CockpitSizeBasis(screens: [tiny, wide]))
     let onWide = try XCTUnwrap(CockpitShellLayout.fit(usable: wide.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: wide.visibleFrame),
                                                       shutterClosed: false, screenWidth: wide.frame.width, basis: basis))
     XCTAssertEqual(onWide.profile, .full)
-    XCTAssertEqual(onWide.scale, (695 - 10) / 1017, accuracy: 1e-9, "the tiny display's scale on the wide display too")
+    XCTAssertEqual(onWide.scale, (695 - 10) / 951, accuracy: 1e-9, "the tiny display's scale on the wide display too")
     XCTAssertFalse(onWide.forcedClosed)
     XCTAssertNil(CockpitSizeBasis(screens: []))
 
@@ -264,14 +266,14 @@ import XCTest
     session.remember(CGPoint(x: 200, y: 200), arrangement: page.arrangement)
     let onTheAir = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(onTheWide.size, onTheAir.size, "the same size on both displays")
-    XCTAssertEqual(onTheWide.width, 525, "Auto 85 %, judged on the set, capped by the Air (D454: 839 / 1017)")
+    XCTAssertEqual(onTheWide.width, 562, "Auto 100 %, capped by the Air (D500: 839 / 951)")
     page.screens = { [wide] }
     session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, 636, "the Air unplugged: the external display alone is 100 %")
     page.screens = { [wide, small] }
     session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 1017).rounded(.up), accuracy: 1,
-                   "a small display plugged in: Auto 85 % capped by its 775 pt")
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 951).rounded(.up), accuracy: 1,
+                   "a small display plugged in: Auto capped by its 775 pt")
   }
 
   /// A remembered origin on a display that is no longer there is not replayed; the open goes to the click's display.
@@ -291,15 +293,53 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
     session.detached = true
-    let origin = CGPoint(x: 200, y: 0)
+    // D204 + D500: the cockpit is taller than A's room (its flame hangs below). An origin whose body is on screen is kept.
+    // The home frame is the one on A (where the replay lands), not the open placement, which is on B (the click).
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    let origin = CGPoint(x: 200, y: home.minY + 5)
+    XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
     session.remember(origin, arrangement: page.arrangement)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement())
     XCTAssertEqual(placed.frame.origin, origin, "replayed where it was left")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: a.visibleFrame))
+    // A bottom-flush origin has its body's top above the menu bar: it moves down by the least needed.
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    let pulled = try XCTUnwrap(page.placement())
+    XCTAssertEqual(pulled.frame.origin.x, 200); XCTAssertEqual(pulled.frame.maxY, a.visibleFrame.maxY, accuracy: 1e-9)
     // Partly off A's bottom: pulled back inside A rather than dropped.
     let clamped = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 1300, y: -100), size: CGSize(width: 400, height: 300), screens: [a, b]))
     assertInside(clamped, a.visibleFrame, "clamped into the display it overlaps most")
+  }
+
+  /// macrev2-1349-1 (D500/D204): a FRESH controller (no layout yet) judges a remembered detached origin by the fit of the display
+  /// that holds it. A short display A beside a taller B: A's window is shorter than B's, so a probe at B's size overlapped B
+  /// more and replayed the larger size onto A, shifting the window 20 pt and raising its top into A's menu-bar band.
+  func testAColdDetachedReplayOnAShortDisplayKeepsItsOriginAndSize() throws {
+    let shortA = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1024, height: 576), visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 546))
+    let tallB = CockpitScreen(frame: CGRect(x: 1024, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1024, y: 0, width: 1920, height: 1050))
+    let shortIcon = CGRect(x: 900, y: 546, width: 28, height: 30)
+    let displays = [shortA, tallB]
+    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: shortA.visibleFrame, anchor: shortIcon, shutterClosed: false,
+                                                        screenWidth: shortA.frame.width, basis: CockpitSizeBasis(screens: displays)))
+    // Flush to A's right edge, at the permitted flame overhang: a legitimate remembered frame.
+    let origin = CGPoint(x: shortA.visibleFrame.maxX - attached.frame.width, y: attached.frame.minY)
+    XCTAssertLessThan(origin.y, shortA.visibleFrame.minY, "only the flame is below A")
+    let session = CockpitShellSession()
+    session.detached = true
+    let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
+    let fresh = CockpitWindowController(bundle: try bundle(), context: context, appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: false),
+                                        shellSession: session, anchor: { shortIcon }, openPoint: { nil })
+    fresh.screens = { displays }
+    session.remember(origin, arrangement: fresh.arrangement)
+    let (usable, _) = try XCTUnwrap(fresh.environment())
+    XCTAssertEqual(usable, shortA.visibleFrame, "the display that holds the remembered window, not the taller one")
+    let placed = try XCTUnwrap(fresh.placement())
+    XCTAssertEqual(placed.fit.scale, attached.scale, accuracy: 1e-9, "A's real fit")
+    XCTAssertEqual(placed.frame.size, attached.frame.size)
+    XCTAssertEqual(placed.frame.origin, origin, "the valid origin is kept")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: shortA.visibleFrame))
   }
 
   func testReopeningAfterABottomEdgeDragKeepsTheTargetDisplayAndSize() throws {

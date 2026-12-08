@@ -9,6 +9,7 @@
 // plain lines.
 // All times are local. The page has no timers: the host's minute tick moves the now line and rolls the day over.
 import {PLUGIN_ICON_FRAME,type CockpitPlugin,type PluginCell,type PluginColumn,type PluginContext,type PluginDrawContext,type PluginLocale} from './plugin-registry.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {CALENDAR_MAX_BYTES,calendarFromCockpit,emptyCalendar,parseCalendarData,shortName,type CalendarData,type CalendarSpan} from './calendar-data.js';
 import {HOUR,WEEK_DAYS,addDays,dayOffset,dayPieces,dayWindow,hhmm,hourMarks,isWeekend,midnights,monthDay,nextMinute,packLanes,startOfDay,stripWindow,wallHours} from './calendar-time.js';
 
@@ -55,7 +56,7 @@ function spanText(data:CalendarData,s:CalendarSpan,w:Words,zh:boolean,full=false
 const peakTitle=(data:CalendarData,p:{sub:number;from:number;to:number|null;tentative:boolean},w:Words,zh:boolean)=>`${nameOf(data,p.sub,zh)} ${w.peak} ${hhmm(p.from)}–${p.to===null?'…':hhmm(p.to)}${p.tentative?` · ${w.tentative}`:''}`;
 /** The name the calendar writes for a subscription (D375): its full name in the locale, kept short for narrow places. */
 const nameOf=(data:CalendarData,sub:number,zh:boolean)=>{const s=data.subs[sub]!;return shortName(zh?s.name.zh:s.name.en);};
-const colourOf=(data:CalendarData,sub:number)=>data.subs[sub]?.colour??'#c6ccd4';
+const colourOf=(data:CalendarData,sub:number)=>data.subs[sub]?.colour??UI_TOKEN.ink2;
 
 // --- the column (the next 12 hours) ------------------------------------------------------------------------------
 function paintStrip(context:PluginDrawContext,reading:CalendarData) {
@@ -336,6 +337,8 @@ export const calendarPlugin:CockpitPlugin=Object.freeze({
  icon:`<svg viewBox="0 0 16 16" aria-hidden="true">${PLUGIN_ICON_FRAME}<path d="M1 6h14M5 0.5v3M11 0.5v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/></svg>`,
  underline:'#87939e',
  defaultEnabled:true,
+ // D466: the calendar is the big screen's fixed 日历 page (calendar-page.ts); it no longer takes a column or a key.
+ pageOnly:true,
  settings:Object.freeze([]),
  /** A host push or the page's own shaping (`derive`): bounded as JSON, then the strict parser. */
  accept(data:unknown){

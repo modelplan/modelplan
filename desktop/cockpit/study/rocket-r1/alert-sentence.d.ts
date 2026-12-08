@@ -10,8 +10,10 @@ export type AlertSentenceInput=
  | {readonly kind:'unreadable';readonly subscription:Both;readonly cause:string|null;readonly tool?:string|null}
  | {readonly kind:'unreadableMany';readonly count:number};
 export function alertDuration(minutes:number):string;
+export function unreadableCauseKey(code:string,tool?:string|null):string|null;
 export function unreadableCause(code:string,tool?:string|null):Both|null;
 export function isUnreadable(code:string|null|undefined):boolean;
 export function alertSentence(input:AlertSentenceInput):AlertSentence;
 export function openSettingsAction():Both;
+export function adviceAction():Both;
 export function resetsAvailable(n:number|null):Both;

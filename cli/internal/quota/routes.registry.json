@@ -1,0 +1,944 @@
+{
+  "schema": "modelplan-route-registry/1",
+  "decision": "D507",
+  "note": "One entry per native reader route. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here.",
+  "routes": [
+    {
+      "id": "zcode.provider_file_key",
+      "reader": "zai",
+      "scope": "zai.account_usage.api_key",
+      "configSource": "zcode",
+      "status": "pilot",
+      "summary": "GLM Coding Plan key selected in ZCode's provider_config.json, sent to Z.ai's quota/limit endpoint (G3-21, default on)",
+      "ours": [
+        {
+          "path": "cli/internal/quota/zaiconfig.go",
+          "lines": "266-345",
+          "covers": "provider file path and selected-key parse (zcodeProviderKey)"
+        },
+        {
+          "path": "cli/internal/quota/production.go",
+          "lines": "311-336",
+          "covers": "route admission (defaultZCodeGrant, ConfigSource zcode)"
+        },
+        {
+          "path": "cli/internal/quota/zai.go",
+          "lines": "55-193",
+          "covers": "quota/limit request and parse (fetchZai, parseZai)"
+        }
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "lines": "204-272",
+            "covers": "parseZaiUsage: quota/limit windows"
+          },
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "lines": "320-523",
+            "covers": "fetchZaiLimits: request and failure classes"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "files": [
+            {
+              "path": "Sources/CodexBarCore/Resources/Plugins/zai.js",
+              "lines": "29-275",
+              "covers": "quota/limit windows"
+            },
+            {
+              "path": "Sources/CodexBarCore/Providers/Zai/ZaiSettingsReader.swift",
+              "lines": "24-53",
+              "covers": "key from Z_AI_API_KEY (env only)"
+            }
+          ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "3673dd333e89a77e89d4bf36cc72ad0046f59fc9",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Providers/ZaiUsageService.swift",
+              "lines": "56-127",
+              "covers": "entered key, then key files"
+            },
+            {
+              "path": "Sources/Pulse/Providers/ZaiUsageService.swift",
+              "lines": "178-246",
+              "covers": "quota/limit windows"
+            }
+          ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/UsageCache.swift",
+              "lines": "20-30",
+              "covers": "last good reading kept, marked stale, up to 24 h; a window past its reset drops (b8-owner-61 retention, ours zcodeKeep)"
+            },
+            {
+              "path": "Sources/Pulse/App/AppSettings+Accounts.swift",
+              "lines": "270-272",
+              "covers": "an enabled account keeps its slot whatever its reading (b8-owner-61 established placeholder)"
+            }
+          ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "the key comes from ZCode's provider_config.json (selected rule, coding-plan template or access type only)",
+          "gap": "no_coverage",
+          "reason": "no reference app reads provider_config.json: searched CodexBar, Pulse, Token Monitor and ccusage at the pins for provider_config (only Bifrost's unrelated provider_configs matched); the references read env keys, key files or ZCode's sign-in store",
+          "ours": "cli/internal/quota/zaiconfig.go:279"
+        },
+        {
+          "behaviour": "no BIGMODEL_/ZHIPU_/GLM_ env keys or ~/.config key files are harvested",
+          "gap": "privacy",
+          "reason": "docs/readers/zai.md:35: mere environment or config presence does not grant access",
+          "ours": "cli/internal/quota/zaiconfig.go:138"
+        },
+        {
+          "behaviour": "after a provider-file rewrite the kept reading is hidden until a read checks the key; a failed read whose key looks up to the same verified subscription keeps it stale under the new generation, any other key never borrows it (b8-owner-61)",
+          "gap": "privacy",
+          "reason": "Pulse keys its cache by account and never re-checks a rewritten key file; G3-21 / macrev2-1284-2: a rewritten file may name another account, so numbers wait for the key check",
+          "ours": "cli/internal/quota/zaiconfig_state.go:322"
+        },
+        {
+          "behaviour": "a moved route generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike (b8-owner-61, macrevb-1413-1)",
+          "gap": "no_coverage",
+          "reason": "no reference app has a provider-file generation; Pulse re-reads on its own timer only",
+          "ours": "cli/internal/quota/quota_native.go:1233"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.provider_file_key/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/0|TestReview1413GenerationRetryReachesTheExecutor/provider_file' -count=1",
+        "cases": [
+          "testdata/replay/zcode.provider_file_key/g3-21-zcode-provider-key.json"
+        ]
+      },
+      "reuse": {
+        "verdict": "reuse_as_oracle",
+        "runtime": "node",
+        "io": "parseZaiUsage(quotaBody, subscriptionBody) is a pure exported function of the two response bodies",
+        "note": "differential test under Node 24 on the replay bodies; the provider-file discovery has no upstream and stays ours"
+      }
+    },
+    {
+      "id": "zcode.signin",
+      "reader": "zai",
+      "scope": "zai.account_usage.saved_login",
+      "configSource": "zcode-login",
+      "status": "pilot",
+      "summary": "ZCode's own sign-in (QR/OAuth, D369): setting.json selection, config.json registry, the account's key entry from the sealed credentials.json store (D380 Keychain choice)",
+      "ours": [
+        {
+          "path": "cli/internal/quota/zcode_login.go",
+          "lines": "99-115",
+          "covers": "selected provider (zcodeSelectedProvider)"
+        },
+        {
+          "path": "cli/internal/quota/zcode_login.go",
+          "lines": "360-388",
+          "covers": "registry selection (zcodeSelect)"
+        },
+        {
+          "path": "cli/internal/quota/zcode_login.go",
+          "lines": "389-523",
+          "covers": "store read, key choice, mirror rules (readZCodeLogin)"
+        },
+        {
+          "path": "cli/internal/quota/zcode_login.go",
+          "lines": "839-880",
+          "covers": "provider-file keyless verdict that hands the zai key scope to this route"
+        }
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/zcodeDiscovery.js",
+            "lines": "232-352",
+            "covers": "discoverZcodeConnection: selection, registry, disabled reasons, key or mirror"
+          },
+          {
+            "path": "src/shared/providers/zai/zcodeDiscovery.js",
+            "lines": "126-210",
+            "covers": "store decrypt, profile identity, account key entry"
+          },
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "lines": "204-272",
+            "covers": "parseZaiUsage"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "3673dd333e89a77e89d4bf36cc72ad0046f59fc9",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/Readers/ZCodeReader.swift",
+              "lines": "27-185",
+              "covers": "usage history only (no quota)"
+            }
+          ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/UsageCache.swift",
+              "lines": "20-30",
+              "covers": "last good reading kept, marked stale, up to 24 h; a window past its reset drops (b8-owner-61 retention, ours zcodeKeep)"
+            },
+            {
+              "path": "Sources/Pulse/App/AppSettings+Accounts.swift",
+              "lines": "270-272",
+              "covers": "an enabled account keeps its slot whatever its reading (b8-owner-61 established placeholder)"
+            }
+          ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "an account key entry that is present but does not decrypt is login_expired, never the provider mirror",
+          "gap": "privacy",
+          "reason": "the entry names an account; a mirror may hold whoever wrote it before a switch (Token Monitor's own identityWithoutKey rule, zcodeDiscovery.js:197-210 and 322, applied to a decrypt failure too); no decision id yet (parity audit D!)",
+          "ours": "cli/internal/quota/zcode_login.go:508"
+        },
+        {
+          "behaviour": "a provider_config.json classified keyless keeps this route across rewrites and engine restarts until an admitted scan finds a key (#1348)",
+          "gap": "no_coverage",
+          "reason": "no reference app has a provider-file key route, so none arbitrates between it and the sign-in",
+          "ours": "cli/internal/quota/zcode_login.go:839"
+        },
+        {
+          "behaviour": "one quota request per read for the selected plan, no billing (Start/Weekend) leg",
+          "gap": "privacy",
+          "reason": "docs/readers/zai.md:117 one request per read; the pinned request set (cli/internal/readers/request_set.go)",
+          "ours": "cli/internal/quota/zcode_login.go:595"
+        },
+        {
+          "behaviour": "after a reseal the last reading stays stale only while the sealed store's account is unresolved (including a settling read that fails at the Keychain before it opens the store); a resolved other account, a withdrawn scope or the 24 h keep ends it (b8-owner-61, macrevb-1413-2)",
+          "gap": "privacy",
+          "reason": "Pulse and Token Monitor key their caches by the account they already know; ZCode reseals values the projection cannot open, so nothing may be shown once another account is proven (macrev2-1284-2)",
+          "ours": "cli/internal/quota/quota_native.go:1183"
+        },
+        {
+          "behaviour": "a moved sign-in generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike; the settling read counts for the generation it resolves (macrevb-1413-1, -6)",
+          "gap": "no_coverage",
+          "reason": "no reference app has a sealed-store generation; Pulse re-reads on its own timer only",
+          "ours": "cli/internal/quota/quota_native.go:1233"
+        }
+      ],
+      "openDeviations": [
+        {
+          "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it); two docs contradict",
+          "where": "cli/internal/quota/zcode_login.go:52",
+          "decide": "docs fix or port, owner of #295"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile|TestReview1413OldLoginReappearsAfterNewAccountReseal|TestReview1413ProjectionShowsOnlyItsOwnAccount' -count=1",
+        "cases": [
+          "testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"
+        ]
+      },
+      "reuse": {
+        "verdict": "reuse_as_oracle",
+        "runtime": "node",
+        "io": "discoverZcodeConnection(options, deps) takes readFileSync, env, homeDir and zcodeDir as injected dependencies; decrypt is node:crypto with the injected secret",
+        "note": "run on the replay fixture folder with the test secret (never a real store); the Go port stays the shipped reader"
+      }
+    },
+    {
+      "id": "antigravity.hub",
+      "reader": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "status": "pilot",
+      "summary": "Antigravity 2.34 hub mode: language_server found by ps, port and token from ~/.gemini/antigravity/daemon/hub_<port>.json, socket owner checked, RetrieveUserQuotaSummary with GetUserStatus fallback before any grouped reading",
+      "ours": [
+        {
+          "path": "cli/internal/quota/antigravity_hub.go",
+          "lines": "32-99",
+          "covers": "descriptor read and socket-owner check"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "177-316",
+          "covers": "fetch: summary first, keep grouped readings through transient failures"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "320-449",
+          "covers": "parseAntigravitySummary, group names, bucket kinds"
+        }
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "185-212",
+            "covers": "readDesktopHubs: hub descriptor"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "417-464",
+            "covers": "desktopSocketOwned, connectVerifiedDesktopSocket"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "569-629",
+            "covers": "quotaGroupName, quotaBucketKind, quotaSummaryWindows"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "790-841",
+            "covers": "groupedQuotaFromCandidates: summary first, GetUserStatus fallback"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "files": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityQuotaSummaryParser.swift",
+              "lines": "28-92",
+              "covers": "summary parse"
+            },
+            {
+              "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe.swift",
+              "lines": "196-353",
+              "covers": "summary windows: Gemini primary, Claude/GPT secondary"
+            }
+          ]
+        },
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "3673dd333e89a77e89d4bf36cc72ad0046f59fc9",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Providers/AntigravityUsageService.swift",
+              "lines": "75-160",
+              "covers": "language server, app before IDE, both answer the same summary"
+            },
+            {
+              "path": "Sources/Pulse/Providers/AntigravityUsageService.swift",
+              "lines": "441-516",
+              "covers": "windows and group names"
+            }
+          ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "summary group names map to fixed labels (Gemini, Gemini 4 Argon, Claude/GPT, Other models); vendor text is never stored",
+          "gap": "privacy",
+          "reason": "a group name is free vendor text; only reviewed names are kept (code comment antigravity.go:419)",
+          "ours": "cli/internal/quota/antigravity.go:421"
+        },
+        {
+          "behaviour": "no CSRF token read from another process's environment when the flag is absent (Pulse 87eb909 reads KERN_PROCARGS2)",
+          "gap": "privacy",
+          "reason": "existence-only rule for other processes; the hub descriptor route (Token Monitor 417f84d2) needs no process environment",
+          "ours": "cli/internal/quota/antigravity.go:166"
+        }
+      ],
+      "openDeviations": [
+        {
+          "behaviour": "more than one candidate language server is unsupported_login; references try each (Pulse: a 401 from the IDE's second server means keep looking)",
+          "where": "cli/internal/quota/antigravity.go:193",
+          "decide": "port the candidate loop (parity audit risk 4)"
+        },
+        {
+          "behaviour": "first failure waits 10 min (references retry in seconds to minutes; CodexBar hides the first failure)",
+          "where": "cli/internal/quota/antigravity_state.go:318",
+          "decide": "D507 step 4"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/antigravity.hub/' -count=1",
+        "cases": [
+          "testdata/replay/antigravity.hub/b8-owner-1-antigravity-weekly-groups.json"
+        ]
+      },
+      "reuse": {
+        "verdict": "reuse_as_oracle",
+        "runtime": "node",
+        "io": "quotaSummaryWindows(payload) is pure and exported as _quotaSummaryWindows; descriptor and socket checks read files and launch lsof, so they are ported, never run",
+        "note": "differential test on the replay summary body; CodexBar's parseQuotaSummaryResponse(Data) is pure Swift and could be a second oracle on macOS CI only"
+      }
+    },
+    {
+      "id": "antigravity.language_server",
+      "reader": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "status": "pilot",
+      "summary": "Antigravity app or IDE language server before 2.34: --csrf_token and port from argv, listener owner checked, GetUserStatus per-model quota and model roster",
+      "ours": [
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "75-111",
+          "covers": "ps candidates"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "451-506",
+          "covers": "parseAntigravity: per-model windows, reported models"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "512-563",
+          "covers": "listener verification"
+        }
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "94-175",
+            "covers": "process kinds and flags"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "542-549",
+            "covers": "poolForModel"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "630-704",
+            "covers": "collapsePools, endpointCandidates"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "files": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe.swift",
+              "lines": "404-560",
+              "covers": "display labels, canonical model ids, families"
+            }
+          ]
+        },
+        {
+          "app": "ccusage",
+          "repo": "ccusage/ccusage",
+          "commit": "c8ecd32d3d676d546936fdc0724d55417912cac6",
+          "licence": "MIT",
+          "files": [
+            {
+              "path": "rust/adapters/antigravity/src/parser/model.rs",
+              "lines": "70-147",
+              "covers": "normalize_antigravity_model: placeholder enums and labels to model slugs (#1352 ports the label part)"
+            }
+          ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "picker labels other than gemini-/claude-/gpt- names are never stored",
+          "gap": "privacy",
+          "reason": "labels are vendor or user text; only model-name slugs are kept (#1352)",
+          "ours": "cli/internal/quota/antigravity.go:451"
+        }
+      ],
+      "openDeviations": [
+        {
+          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is labelled by its reviewed model slug (A22), not Other limit",
+          "where": "cli/internal/quota/antigravity.go:475",
+          "decide": "D99 review against Token Monitor collapsePools (two rows labelled Other limit remain after #1348 and #1352)"
+        },
+        {
+          "behaviour": "non-hub servers never ask RetrieveUserQuotaSummary, so one account shows pools or 5h/weekly depending on the app version",
+          "where": "cli/internal/quota/antigravity.go:311",
+          "decide": "port groupedQuotaFromCandidates for every candidate (parity audit risk 7)"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/antigravity.language_server/' -count=1",
+        "cases": [
+          "testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-a.json",
+          "testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-b.json"
+        ]
+      },
+      "reuse": {
+        "verdict": "reuse_as_oracle",
+        "runtime": "node",
+        "io": "poolForModel and collapsePools are pure and exported (_poolForModel, _collapsePools); callLs does network I/O and is ported",
+        "note": "ccusage normalize_antigravity_model is pub(super) Rust inside the adapter crate: port the one function (MIT), as #1352 does"
+      }
+    },
+    {
+      "id": "zai.env_key",
+      "reader": "zai",
+      "scope": "zai.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "configSource": "env",
+      "summary": "Z_AI_API_KEY from the environment",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "zai.claude_code_settings_key",
+      "reader": "zai",
+      "scope": "zai.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "configSource": "claude-code",
+      "summary": "GLM key in Claude Code's settings.json env block",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "zai.manual_key",
+      "reader": "zai",
+      "scope": "zai.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "Pulse"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "configSource": "manual",
+      "summary": "key entered in ModelPlan (D90), wins over every other source",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude.saved_login",
+      "reader": "claude",
+      "scope": "claude.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "covers": "usage limits, scoped weekly windows, profile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "gemini.saved_login",
+      "reader": "gemini",
+      "scope": "gemini.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Gemini/GeminiStatusProbe.swift",
+            "covers": "quota endpoint, refresh policy, consumer-tier migration"
+          }
+        ]
+      }
+    },
+    {
+      "id": "grok.saved_login",
+      "reader": "grok",
+      "scope": "grok.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/GrokUsageService.swift",
+            "covers": "billing credits request and parse"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kimi.saved_login",
+      "reader": "kimi",
+      "scope": "kimi.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kimi.api_key",
+      "reader": "kimi",
+      "scope": "kimi.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
+            "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cursor.saved_login",
+      "reader": "cursor",
+      "scope": "cursor.account_usage.saved_login",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/CursorUsageService.swift",
+            "covers": "get-plan-info and current-period requests"
+          }
+        ]
+      }
+    },
+    {
+      "id": "minimax.api_key",
+      "reader": "minimax",
+      "scope": "minimax.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxUsageFetcher.swift",
+            "covers": "token_plan/remains request, region, legacy fallback"
+          }
+        ]
+      }
+    },
+    {
+      "id": "opencodego.api_key",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoUsageFetcher.swift",
+            "covers": "fetchAPIUsage: zen/go usage request and parse"
+          }
+        ]
+      }
+    },
+    {
+      "id": "opencodego.opencode_store",
+      "reader": "opencodego",
+      "scope": "opencodego.account_usage.opencode_store",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
+    },
+    {
+      "id": "kiro.runtime",
+      "reader": "kiro",
+      "scope": "kiro.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/KiroACPClient.swift",
+            "covers": "kiro-cli acp getUsage client (our port source)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "copilot.runtime",
+      "reader": "copilot",
+      "scope": "copilot.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+    },
+    {
+      "id": "antigravity.local_history",
+      "reader": "antigravity",
+      "scope": "antigravity.local_history",
+      "status": "local",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations and ~/.config/antigravity/conversations, protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "ours": [
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "62-110",
+          "covers": "AntigravityDatabases: newest-first discovery, bounded, no symlinks"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "160-480",
+          "covers": "protobuf decode of generation, step and trajectory blobs, retry mirror drop"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "496-640",
+          "covers": "model id table, display-name table, provider-name form"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "682-870",
+          "covers": "usage events, identity and step-index de-duplication"
+        },
+        {
+          "path": "cli/internal/localusage/antigravity_usage.go",
+          "lines": "875-1290",
+          "covers": "read-only database read and per-day, per-model aggregation"
+        },
+        {
+          "path": "cli/internal/localusage/production.go",
+          "lines": "1-260",
+          "covers": "consent gate before any listing, production refresh and snapshot rows"
+        }
+      ],
+      "authority": {
+        "app": "ccusage",
+        "repo": "ccusage/ccusage",
+        "commit": "fa4fdc2262cafe07cc3db64857d7f885977f2d5e",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "rust/adapters/antigravity/src/parser/sqlite.rs",
+            "lines": "28-220",
+            "covers": "parse_sqlite_file: tables, timestamp map, event order"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/proto.rs",
+            "lines": "21-306",
+            "covers": "generation and step metadata, usage, retry mirror drop, varint decode"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser.rs",
+            "lines": "98-300",
+            "covers": "identity keys, mirror test, append_usage_event, merge_usage_event"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/loader.rs",
+            "lines": "46-94",
+            "covers": "deduplicate_events across databases"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/parser/model.rs",
+            "lines": "17-147",
+            "covers": "model id table and display-name normalization"
+          },
+          {
+            "path": "rust/adapters/antigravity/src/paths.rs",
+            "lines": "12-48",
+            "covers": "default conversation roots"
+          }
+        ]
+      },
+      "custom": [
+        {
+          "behaviour": "a model label is an id-table or display-name match or a provider-name form; free text and the word unknown become Antigravity",
+          "gap": "privacy",
+          "reason": "ccusage passes unmapped display text through; model text is free vendor text (D541)",
+          "ours": "cli/internal/localusage/antigravity_usage.go:592"
+        },
+        {
+          "behaviour": "the conversation store is not listed or opened before antigravity.local_history is recorded",
+          "gap": "privacy",
+          "reason": "ccusage reads without consent; consent boundary of this reader (D542)",
+          "ours": "cli/internal/localusage/production.go:167"
+        },
+        {
+          "behaviour": "records with no timestamp at all are dropped and the result is partial; ccusage falls back to file modification time",
+          "gap": "no_coverage",
+          "reason": "a file time is not an observation time and would put usage on the wrong day",
+          "ours": "cli/internal/localusage/antigravity_usage.go:682"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/localusage -run 'TestAntigravity' -count=1",
+        "cases": [
+          "TestAntigravityLoadsBucketsAndCarriesModelForward",
+          "TestAntigravityStepIndexDedupesUnkeyedMirrorUsage",
+          "TestAntigravityRetryMirrorDroppedDistinctRetryKept",
+          "TestAntigravityDedupesAcrossRootsAndKeepsBetterModel",
+          "TestAntigravityTimestampFallbackAndDroppedRecords",
+          "TestAntigravityNothingListedBeforeScopeGranted",
+          "TestAntigravityModelLabelsAreProviderNamesOnly",
+          "TestAntigravityDiscoveryKeepsNewestAndReportsLimit"
+        ]
+      },
+      "reuse": {
+        "verdict": "port",
+        "runtime": "none",
+        "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
+        "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
+      }
+    }
+  ]
+}
