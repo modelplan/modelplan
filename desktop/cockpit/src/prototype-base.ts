@@ -9,13 +9,14 @@
 import type { WireCockpitData } from '../generated/wire.js';
 import { cockpitMembers } from './members.js';
 import { sessionMember } from './session-binding.js';
+import { UI_TOKEN } from './ui-tokens.js';
 import { accountWorkingUntil } from './session-activity.js';
 type Session=NonNullable<WireCockpitData['details']>['sessions'][number];
 type Member=ReturnType<typeof cockpitMembers>[number];
 
 const INSET=4,FLAME_MIN=12,FLAME_MAX=24;
 // Status colours shared with the engine fills (study colour-mode.js STATUS_HEX).
-const FUEL:Readonly<Record<string,string>>={ok:'#5ad9ba',mid:'#eac17b',low:'#ef4444'};
+const FUEL:Readonly<Record<string,string>>={ok:UI_TOKEN.ok,mid:UI_TOKEN.warn,low:UI_TOKEN.crit};
 const RANK:Readonly<Record<string,number>>={ok:1,mid:2,low:3};
 const COLOUR=/^#[0-9a-f]{6}$/i;
 
@@ -69,13 +70,13 @@ export function baseLights(root:HTMLElement,data:WireCockpitData,now:number=Date
   const level=[...(column?.querySelectorAll<HTMLElement>('.qcell')??[])].map(c=>['ok','mid','low'].find(l=>c.classList.contains('lv-'+l))).filter((l):l is string=>!!l).sort((a,b)=>RANK[b]-RANK[a])[0];
   const grey=!!column?.classList.contains('grey'),live=keys.has(member)?running(data,members,member,now):{working:false,observedActivity:false,rate:null};
   const state=grey?'stale':live.working?'work':'idle',cw=r.width*k;
-  lights.push({key:member,col:id,x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:COLOUR.test(vendor)?vendor:'#7d868e',
-   fuel:level?FUEL[level]:'#7d868e',state,rate:live.rate,len:state==='work'?flameLength(live.rate):0,observedActivity:live.observedActivity});
+  lights.push({key:member,col:id,x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:COLOUR.test(vendor)?vendor:UI_TOKEN.ink3,
+   fuel:level?FUEL[level]:UI_TOKEN.ink3,state,rate:live.rate,len:state==='work'?flameLength(live.rate):0,observedActivity:live.observedActivity});
  }
  // D377: a plugin column (Calendar, Resources) hangs the same nozzle. It is never working or stale: dark at rest, lit only by the landing burn with the whole row.
  for(const column of root.querySelectorAll<HTMLElement>('.ck-eng .eng-cols .ec.pl-col[data-plugin]')){
   const r=column.getBoundingClientRect();if(!r.width)continue;const cw=r.width*k;
-  lights.push({key:'',col:'',x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:'#7d868e',fuel:'#7d868e',state:'plugin',rate:null,len:0,name:column.getAttribute('aria-label')??column.dataset.plugin??''});
+  lights.push({key:'',col:'',x:(r.left+r.width/2-box.left)*k,w:Math.max(8,cw-2*INSET),cw,colour:UI_TOKEN.ink3,fuel:UI_TOKEN.ink3,state:'plugin',rate:null,len:0,name:column.getAttribute('aria-label')??column.dataset.plugin??''});
  }
  lights.sort((a,b)=>a.x-b.x);
  const sockets=[...root.querySelectorAll<HTMLElement>('.ck-eng .eng-cols .ec-bay')].map(e=>{const r=e.getBoundingClientRect();return {x:(r.left+r.width/2-box.left)*k,cw:r.width*k};}).filter(s=>s.cw>0);

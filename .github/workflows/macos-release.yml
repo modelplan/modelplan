@@ -1,0 +1,171 @@
+name: macOS release signing
+# D594: Developer ID signing and notarization of the official app (Bundle ID ai.modelplan.app, D550), Apple silicon only.
+# Manual only, from the protected main branch: a tag would select the very workflow code that is meant to check it
+# (macrevb-1550-1), so tags never reach this workflow's jobs. The build job has no secrets and no environment; only the
+# sign job is bound to the macos-release environment (owner as required reviewer, deployment ref main), so no pull
+# request, merge group, train or other workflow can reach the Developer ID key or the notary key. The ad-hoc CI path
+# (macos-distribution.yml) is unchanged. Ported from CodexBar's release.yml (validate/build, then sign with an ephemeral
+# keychain removed in an always() step) and Sparkle's code-signing notes (inside-out, never --deep). Actions are pinned by
+# commit SHA because the sign job's runner later holds the Developer ID key.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.24"
+      - name: Pin Xcode 26.6 (17F113)
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, subprocess
+          from pathlib import Path
+          WANT_VERSION, WANT_BUILD = '26.6', '17F113'
+          for app in sorted(Path('/Applications').glob('Xcode*.app')):
+              try:
+                  info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+                  build = plistlib.loads((app / 'Contents/version.plist').read_bytes())['ProductBuildVersion']
+              except (OSError, KeyError):
+                  continue
+              if info['CFBundleShortVersionString'] == WANT_VERSION and build == WANT_BUILD:
+                  developer_dir = f'{app}/Contents/Developer'
+                  break
+          else:
+              raise SystemExit(f'Pinned Xcode {WANT_VERSION} ({WANT_BUILD}) is not installed on this runner')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'DEVELOPER_DIR={developer_dir}\n')
+          print(f'DEVELOPER_DIR={developer_dir}', flush=True)
+          subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
+          PY
+      - name: Test release gates with synthetic values only
+        run: python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
+      - name: Fetch the approved prebuilt credential helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - name: Fetch CLI archives from the reviewed native consent pin
+        run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
+      - name: Build the Apple silicon release app (ad-hoc, signed later)
+        env:
+          MODELPLAN_EDITION: official
+        run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
+      - name: Require the one-app name, identifier and official edition
+        run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
+      - name: Require the bundled helper to be the pinned CLI release
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+      - name: Reject known private SPI in the built release binary
+        working-directory: cli
+        run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"
+      - name: Archive the unsigned app for the signing job
+        id: archive
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/release-build/ModelPlan.app" "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modelplan-macos-release-unsigned
+          path: ${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    environment: macos-release
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Pin Xcode 26.6 (17F113)
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, subprocess
+          from pathlib import Path
+          WANT_VERSION, WANT_BUILD = '26.6', '17F113'
+          for app in sorted(Path('/Applications').glob('Xcode*.app')):
+              try:
+                  info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+                  build = plistlib.loads((app / 'Contents/version.plist').read_bytes())['ProductBuildVersion']
+              except (OSError, KeyError):
+                  continue
+              if info['CFBundleShortVersionString'] == WANT_VERSION and build == WANT_BUILD:
+                  developer_dir = f'{app}/Contents/Developer'
+                  break
+          else:
+              raise SystemExit(f'Pinned Xcode {WANT_VERSION} ({WANT_BUILD}) is not installed on this runner')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'DEVELOPER_DIR={developer_dir}\n')
+          print(f'DEVELOPER_DIR={developer_dir}', flush=True)
+          subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: modelplan-macos-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Check the unsigned archive is the build job's
+        env:
+          EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
+          [ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$EXPECTED" ] || { echo "::error::unsigned archive changed between jobs"; exit 1; }
+          python3 desktop/native/tools/distribution/release.py check-archive --archive "$archive"
+          mkdir "$RUNNER_TEMP/release-app"
+          ditto -x -k "$archive" "$RUNNER_TEMP/release-app"
+      - name: Import the Developer ID identity into a temporary keychain
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: python3 desktop/native/tools/distribution/developer_id.py keychain
+      - name: Sign nested code and the app with Developer ID
+        env:
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app"
+      - name: Notarize, staple and verify
+        env:
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modelplan-macos-developer-id
+          path: ${{ runner.temp }}/signed-artifact/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Delete the temporary keychain
+        if: always()
+        run: python3 desktop/native/tools/distribution/developer_id.py cleanup

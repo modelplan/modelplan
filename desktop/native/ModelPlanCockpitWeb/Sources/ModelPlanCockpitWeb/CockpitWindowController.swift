@@ -798,7 +798,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         entering = true; rackHidesInHome = true
         panel.alphaValue = 0
         panel.setFrame(target.offsetBy(dx: 0, dy: CockpitLaunchRackTiming.openRise), display: false)
-        panel.makeKeyAndOrderFront(nil)
+        orderFrontActivated(panel)
         rackExtension = 0; rackTarget = 0
         // D299 (amends D188; WP-17, CKP-SHELL-53): one overlapped motion. The rack leads; the cockpit starts
         // `cockpitOpenDelay` after the click, before the rack's visible part is out, and both end together.
@@ -831,7 +831,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
         refreshRack()
         panel.alphaValue = appearance.reduceMotion ? 1 : 0
-        panel.makeKeyAndOrderFront(nil)
+        orderFrontActivated(panel)
         if !appearance.reduceMotion {
           fadeEntranceTimingCount += 1
           let fade = fadeEntranceTimingCount
@@ -882,6 +882,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
     panel.alphaValue = 1
+    // b9-owner-81: every open path (cold or shown, attached or detached) activates the app before ordering front.
     bringToFront(panel)
     timing(transitionTiming.openStage("window-visible"))
     // A re-open during the fade-in sets full alpha above, which ends that entrance now (its own completion is then a
@@ -904,6 +905,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
+    activateForFront()
     if panel.isMiniaturized { panel.deminiaturize(nil) }
     occlusionReported = false
     let behavior = panel.collectionBehavior
@@ -1447,6 +1449,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #endif
     return window.isKeyWindow && NSApp.isActive
   }
+  /// b9-owner-81: the panel is the key window of the active app (a covered or background detached cockpit is not).
+  public var isInFront: Bool { guard let window, shown, closeTask == nil, !ending else { return false }; return windowIsKey(window) }
   private var applicationIsActive: Bool {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationApplicationActive { return verificationApplicationActive() }
@@ -1463,7 +1467,19 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationActivateApplication { verificationActivateApplication(); return }
     #endif
-    NSApp.activate()
+    // b9-owner-81 (Pulse/CodexBar menu-bar "show window": NSApp.activate(ignoringOtherApps: true) before ordering front):
+    // the cooperative `activate()` is refused while another app is frontmost, so a click on the menu bar icon left the
+    // cockpit under that app's windows.
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  /// b9-owner-81: the one "show cockpit frontmost" step every open path ends in (the ignition, status icon, card rocket,
+  /// menu item and shortcut all reach `open()`): bring the app forward unless the user is switching away.
+  private func activateForFront() {
+    if !applicationIsActive, !commandKeyHeld, !putBackActivation.userSwitching { activateApplication() }
+  }
+  private func orderFrontActivated(_ panel: NSWindow) {
+    activateForFront()
+    panel.makeKeyAndOrderFront(nil)
   }
   /// G3-129 (owner, 11-18): a detached cockpit is a normal window (normal level, not always on top), but the one the
   /// user has just detached comes to the front and is key. Root cause of it dropping behind: the detach lowers the
@@ -1823,7 +1839,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let resized = value.size != appearance.size
     if value.hiddenMembers.contains(scope) { scope = "all" }
     appearance = CockpitAppearance(theme: CockpitDayPolicy.resolve(value.theme), locale: value.locale, profile: appearance.profile,
-      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers)
+      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin)
     applyPresentationTraits()
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
@@ -1832,6 +1848,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     // Settings "Cockpit size" applies live to an open cockpit; the relayout publishes the appearance.
     if resized, window != nil { applyLayout() } else { publishAppearance() }
+  }
+  private var updateAvailable = false
+  /// D532 option B: the update service reports a waiting version; the cockpit lights the gear's blue lamp.
+  public func setUpdateAvailable(_ value: Bool) {
+    guard value != updateAvailable else { return }
+    updateAvailable = value
+    guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
+    do {
+      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+    } catch { degrade("shell", error: error) }
   }
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
   public private(set) var engineBusy = false
@@ -1856,10 +1882,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var currentShell: CockpitShellState? {
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
     }
     #endif
-    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy)
+    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2029,7 +2055,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
-      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers)
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
     // it, open or closed. So the page's own relayout, whenever its message lands, never moves the body; only the window
     // frame does, and only where the owner wants it to (attached: the bottom edge, top pinned under the icon;

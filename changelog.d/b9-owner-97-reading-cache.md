@@ -1,1 +1,0 @@
-Reopening the cockpit keeps showing the last readings (with their age) until fresh ones arrive; that kept copy is one snapshot in memory only, at most 1 MB, and is dropped on any consent or store change, an engine restart or quit.

@@ -85,7 +85,7 @@ the second open (G3-42). `setDisplay` records the display it set and `fits` the 
 
 Step checks beyond presence: `cardNamed` (the open card carries the name of the ring `clickRing` clicked),
 `collapsed` (the remembered window is gone or less than half its area), `allOnScreen` (every match lies on the
-screen, for the help map), `fits` (inside the visible area between the menu bar and the Dock, for the cockpit at
+screen, for the help map), `fits` (inside the visible area between the menu bar and the Dock) and `bodyFits` (the same, but the flame-only strip under the bell row, 82 page px at the window's scale, may hang below the Dock, D500; used for the cockpit at
 1440x900 and 1470x956; hosted modes are 1x and list neither, so 1440x900 is walked at 1600x900, the same height, and 1470x956 is skipped). `noGaps` scans the step's `window` capture (so the step must name one) for a see-through
 hairline inside the silhouette: the first fully opaque row down to the last row that is 90 % opaque must be opaque across
 at least 80 % of the central 60 % width (`silhouette_gaps.py`; the browser spec `shutter-closed-no-gap` applies the same rule). It reads

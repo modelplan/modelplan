@@ -31,6 +31,8 @@ type RequestUsage struct {
 	Remaining *int64 `json:"remaining,omitempty"` // independently reported; never inferred as a limit
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.
@@ -60,6 +62,9 @@ type Window struct {
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
 	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
 	ScopeName string `json:"scopeName,omitempty"`
+	// OtherModel marks a per-model quota whose model has no reviewed name (G8): the row labels it "Other model",
+	// numbered when an account has two or more. No provider text is kept for it.
+	OtherModel bool `json:"otherModel,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
 	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
 	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
@@ -74,7 +79,10 @@ type Window struct {
 	UsedUSD            *float64   `json:"usedUsd,omitempty"`
 	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
-	Requests         *RequestUsage `json:"requests,omitempty"`
+	Requests *RequestUsage `json:"requests,omitempty"`
+	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
+	// it does not say, and then 100% still reads as spent. When true, 100% is "full", not "exhausted".
+	OverageAllowed   *bool `json:"overageAllowed,omitempty"`
 	observedRequests *RequestUsage
 
 	RemainingPercent *float64 `json:"remainingPercent"`
@@ -91,7 +99,7 @@ type Window struct {
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
 	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
-	Pace             string `json:"pace"`                    // exhausted | tight | on_track | surplus | reset_passed | unknown
+	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
@@ -139,6 +147,10 @@ const (
 	recentMinRise = 2.0
 )
 
+// PaceMargin is how many points allowance left must lead or trail the share of time left before
+// a window is called surplus or tight.
+const PaceMargin = 5.0
+
 // RunsOutTight: a run-out at the recent rate within this many minutes, before the reset (or with
 // no reset known), makes a window tight.
 const RunsOutTight = 180
@@ -181,22 +193,28 @@ type Credits struct {
 // CreditsFresh: a balance read this recently is quoted without its age.
 const CreditsFresh = 15 * time.Minute
 
+var plainBalance = regexp.MustCompile(`^(?:\d+(?:\.\d+)?|\.\d+)$`)
+
 // creditsFrom: has, unlimited and balance as sent (a decimal string, a number or null). Nil
 // when the account has no credits.
 func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Credits {
-	if !has && !unlimited {
-		return nil
-	}
 	// Codex's usage credits are credits (owner bad case 2026-11-28): without the unit the card's
 	// reserve row repeated its own label ("储备 储备 1,865"). CodexBar a26ca57b5
 	// Sources/CodexBarCore/UsageFetcher.swift:1508-1512 shows the balance as credits.
 	c := &Credits{Unlimited: unlimited, Unit: "credits", ObservedAt: at.UTC()}
 	raw := strings.Trim(strings.TrimSpace(string(balance)), `"`)
-	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v < 1e12 {
-		c.Balance = &v
+	// Token Monitor@e154726c: only a plain non-negative decimal is a balance (no exponent, hex or sign).
+	if plainBalance.MatchString(raw) {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v < 1e12 {
+			c.Balance = &v
+		}
 	}
 	if c.Balance == nil && !unlimited {
 		return nil // credits with no figure tell the user nothing they can check
+	}
+	// An unflagged zero is no wallet; a positive balance is one even when the flag is missing.
+	if !has && !unlimited && *c.Balance <= 0 {
+		return nil
 	}
 	return c
 }
@@ -496,6 +514,9 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	if used >= 100 {
 		w.Pace = "exhausted"
+		if w.OverageAllowed != nil && *w.OverageAllowed {
+			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
+		}
 		return
 	}
 	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
@@ -512,18 +533,23 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	if elapsed >= 0.1 {
+	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
+	// One measure: allowance left against time left in the window (usage runs ahead of or behind
+	// time). Tight needs the window to be underway (a fifth of it gone or half used), or a recent
+	// burst that runs it out within three hours, before the reset, whatever the average. A burst
+	// that runs it out later never makes it surplus. A nearly full window is not tight while
+	// less of it remains to wait: 8% left with 6% of the week to go is on track.
+	rem, timeLeft := 100-used, left/length*100
 	switch {
-	// Early in a window the projection is noisy, so it alone decides only after a fifth of it; a
-	// window already half used that is on pace to run out is tight however early it is. A recent
-	// burst that runs it out within three hours, before the reset, is tight whatever the average.
-	case used >= 90 || (w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && (elapsed >= 0.2 || used >= 50)) ||
-		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight):
+	case (rem < timeLeft-PaceMargin && (elapsed >= 0.2 || used >= 50)) ||
+		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
+		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case 100-used >= 30 && (left <= length*0.25 || (w.ProjectedPercent != nil && *w.ProjectedPercent <= 60 && elapsed >= 0.5)):
+	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"
@@ -711,38 +737,26 @@ func (w Window) sampleOf() (Sample, bool) {
 	return Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt}, true
 }
 
-// headroom: an exhausted or tight window decides (longest window first). Spending more is
-// suggested only when a window will end with allowance left and no window is near its limit.
+// headroom: an exhausted window decides; else the longest window with a known pace decides in
+// both directions (tight: conserve, surplus: spend, on pace: normal). A tight shorter window under
+// a relaxed longer one is a short wait, not a reason to save: it never makes the account conserve.
 func headroom(ws []Window) (string, string) {
 	sorted := append([]Window(nil), ws...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].WindowMinutes > sorted[j].WindowMinutes })
-	for _, p := range [][2]string{{"exhausted", "exhausted"}, {"tight", "conserve"}} {
-		for _, w := range sorted {
-			if w.Pace == p[0] {
-				return p[1], w.Kind
-			}
+	for _, w := range sorted {
+		if w.Pace == "exhausted" {
+			return "exhausted", w.Kind
 		}
 	}
-	spend, known := "", false
 	for _, w := range sorted {
 		switch w.Pace {
+		case "tight":
+			return "conserve", w.Kind
 		case "surplus":
-			known = true
-			if spend == "" {
-				spend = w.Kind
-			}
+			return "spend", w.Kind
 		case "on_track":
-			known = true
-			if w.ProjectedPercent == nil || *w.ProjectedPercent > 80 {
-				return "normal", w.Kind
-			}
+			return "normal", w.Kind
 		}
-	}
-	switch {
-	case spend != "":
-		return "spend", spend
-	case known:
-		return "normal", ""
 	}
 	return "unknown", ""
 }
