@@ -468,7 +468,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else if n.Collect != nil {
 				e = n.Collect(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Balance != nil {
-				e, bal = n.Balance(ctx, nativeClient, x.Region, key, now)
+				e, bal = n.Balance(keyCtx, nativeClient, x.Region, key, now)
 			} else if x.Provider == "opencodego" {
 				switch openCodeGoSource(p, x.KeyEnv) {
 				case openCodeGoFromStore:

@@ -328,3 +328,26 @@ func TestDeepSeekForgetErasesBalanceAndPeak(t *testing.T) {
 		t.Fatal("a reading made across a consent withdrawal was written:", left)
 	}
 }
+
+// macrevb-1447-9: a refusal committed after admission but before the balance request is dispatched
+// must stop it. The balance branch carries the same consent-bound admission context as the other key reads.
+func TestDeepSeekRefusalAfterAdmissionSendsNothing(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	hits, _ := deepseekTwoAccounts(t)
+	cache := t.TempDir()
+	productionConsent(t, "deepseek", true)
+	t.Setenv("DEEPSEEK_API_KEY", "synthetic-key-a")
+	orig := deepseekReader.Balance
+	deepseekReader.Balance = func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits) {
+		productionConsent(t, "deepseek", false) // the refusal commits after admission, before dispatch
+		return orig(ctx, c, region, key, now)
+	}
+	t.Cleanup(func() { deepseekReader.Balance = orig })
+	_ = RefreshNative(context.Background(), ProductionPaths(cache, "1.0.0"), deepseekNow)
+	if hits() != 0 {
+		t.Fatalf("%d balance request(s) sent after the refusal", hits())
+	}
+}
