@@ -213,3 +213,14 @@ test('the host answers the due phase under its clock id',()=>{
  assert.equal(c.isNews(ann,due+MIN),true);
  assert.equal(c.isNews(ann,due+H),false);
 });
+
+// Reset lifecycle (design-audit-1202 LIFECYCLE.md): a dated announcement whose window has passed is "awaiting
+// confirmation"; that record stays 24 h past the window's end and then retires, the same bound the widget card uses.
+test('a dated announcement past its window is awaiting confirmation and retires 24 h after the window ends',async()=>{
+ const mod=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ assert.equal(mod.NEWS_PENDING_RETIRE_MS,24*H);
+ const data=capture(),e={...announced,rowId:data.projection.rows[0].id,expiresAt:iso(T0+30*24*H),schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'minute'}};
+ assert.equal(mod.newsRetired(e,data,T0+73*H+23*H),false,'still awaiting confirmation');
+ assert.equal(mod.newsRetired(e,data,T0+73*H+24*H),true,'the pending record has run out');
+ assert.equal(mod.newsRetired({...e,status:'confirmed',confirmedAt:iso(T0+80*H)},data,T0+100*H),false,'a confirmation is not bound by the pending cap');
+});

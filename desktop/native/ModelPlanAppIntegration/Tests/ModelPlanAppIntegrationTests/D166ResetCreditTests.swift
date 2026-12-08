@@ -249,6 +249,32 @@ final class D166ResetCreditTests: XCTestCase {
                        "a banked reset never waits for or clears with a window restart")
     }
 
+    /// Reset lifecycle: the dot goes out with the news clock, the card keeps saying the message until the record settles,
+    /// the same on a second Mac that never saw the dot.
+    @MainActor func testCardKeepsTheMessageAfterTheDotAndSettlesOnTheLocalReadingOrCap() throws {
+        let confirmed = at("2026-11-12T10:00:00Z"), week: Int64 = 604800
+        let routine = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(TimeInterval(week) - 86400), duration: week)
+        let restarted = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + TimeInterval(week)), duration: week)
+        let direct = event("direct", kind: "direct_reset", confirmed: confirmed)
+        let clock = DockNewsClockStore(), now = confirmed.addingTimeInterval(180)
+        clock.look([DockNewsClock.key(eventID: "direct", status: "confirmed")], at: now)
+        let later = now.addingTimeInterval(DockNewsClock.lookGrace)
+        XCTAssertNil(EngineDockContentProvider.newsEvent([direct], account: routine, clock: clock, at: later), "the dot is out 30 min after the look")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: later)?.id, "direct", "the card still says it")
+        XCTAssertNil(EngineDockContentProvider.cardEvent([direct], account: restarted, at: later), "the local reading caught up: the block is gone")
+        // An announcement whose window has passed is awaiting confirmation for 24 h, then the record retires.
+        let through = confirmed.addingTimeInterval(3600)
+        let announced = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
+            expiresAt: confirmed.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(23 * 3600))?.id, "a")
+        XCTAssertNil(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(24 * 3600)))
+        // An announcement a confirmation names gives way to it; a banked confirmation stays until it expires.
+        let credit = event("credit", kind: "reset_credit", confirmed: confirmed)
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([credit], account: restarted, at: later)?.id, "credit")
+        // Second Mac: a clock with no entry for this event and a confirmed event first seen late still shows the card.
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: confirmed.addingTimeInterval(20 * 3600))?.id, "direct")
+    }
+
     /// macrev2-1289-2: a retired newer event gives the slot to a still-live older one.
     @MainActor func testAStillLiveOlderEventTakesTheSlotWhenTheNewerRetires() throws {
         let confirmed = at("2026-11-12T10:00:00Z")

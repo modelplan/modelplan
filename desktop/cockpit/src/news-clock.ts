@@ -137,6 +137,9 @@ export function createNewsClock():NewsClock {
 }
 /** D474 §5.1: an undated announcement (no schedule) that is never confirmed retires 48 h after publication. */
 export const NEWS_UNDATED_RETIRE_MS=48*3_600_000;
+/** Reset lifecycle (design-audit-1202): a dated announcement whose window has ended is "awaiting confirmation"; that record
+ *  stays this long past the window's end and then retires (the widget card uses the same bound). */
+export const NEWS_PENDING_RETIRE_MS=24*3_600_000;
 /** macrevb-1290-7: a direct reset counts as applied only when a window's current cycle began at or after its confirmation.
  *  The only tolerance is clock skew between the provider's reset stamp and the confirmation stamp: reset times arrive at
  *  whole-second or whole-minute precision, so 60 s covers rounding plus ordinary clock drift while a cycle that began
@@ -149,6 +152,8 @@ export const NEWS_RESTART_SKEW_MS=60_000;
 export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number):boolean {
  const published=ms(e.publishedAt);
  if(e.status==='announced'&&!e.schedule&&published!==null&&now>=published+NEWS_UNDATED_RETIRE_MS)return true;
+ const through=ms(e.schedule?.through);
+ if(e.status==='announced'&&through!==null&&now>=through+NEWS_PENDING_RETIRE_MS)return true;
  if(e.status!=='confirmed'||e.kind==='reset_credit')return false;
  const confirmed=ms(e.confirmedAt)??published;if(confirmed===null)return false;
  for(const m of cockpitMembers(data,true)){

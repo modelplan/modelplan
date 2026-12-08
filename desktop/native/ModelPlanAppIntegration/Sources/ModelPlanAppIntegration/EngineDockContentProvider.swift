@@ -125,8 +125,11 @@ public enum EngineDeadlineFacts {
             if event.status == "confirmed" {
                 includeDate((event.confirmedAt ?? event.publishedAt).addingTimeInterval(DockResetSignal.confirmedDotHardCap))
             } else if let through = event.scheduledThrough {
-                // The card turns to "awaiting confirmation" when the forecast window ends.
+                // The card turns to "awaiting confirmation" when the forecast window ends, and drops the record at the pending cap.
                 includeDate(through)
+                includeDate(through.addingTimeInterval(EngineResetEvent.pendingRetention))
+            } else {
+                includeDate(event.publishedAt.addingTimeInterval(EngineResetEvent.undatedRetention))
             }
         }
         if let next { return .scheduled(next, hasUnknownDeadline: unknown) }
@@ -175,6 +178,19 @@ public enum EngineDeadlineFacts {
             // b8-owner-65: an announcement in its due phase (its scheduled time within 24 h) has a fresh clock entry.
             let identity = event.newsIdentity(at: now)
             return clock.isLive(DockNewsClock.key(eventID: identity.id, status: event.status), anchor: identity.anchor, at: now)
+        }.max { $0.publishedAt < $1.publishedAt }
+    }
+    /// Reset lifecycle (design-audit-1202): the event the card keeps saying after its dot has gone out. The dot and the
+    /// news clock only say "there is something new"; the card also answers "what became of this announcement" until the
+    /// record is settled: an announcement stays (awaiting confirmation once its window has passed) until the pending cap,
+    /// a confirmed banked reset until it expires, a confirmed direct reset until this Mac's own reading shows the new
+    /// period (that is the "caught up" end). A second Mac that never saw the dot (or whose clock ran out) still shows it.
+    static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, at now: Date) -> EngineResetEvent? {
+        let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
+        return events.filter { event in
+            guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
+            if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
+            return !event.pendingRetired(at: now)
         }.max { $0.publishedAt < $1.publishedAt }
     }
     /// The one question every surface asks (the cockpit's alert list and key dot ask it too): is this event still news?
@@ -299,13 +315,16 @@ public enum EngineDeadlineFacts {
                 }
             }
             passSignals.append(signal)
-            if let event = preferred {
+            // The card keeps the message after the dot is out (neutral state word, no dot glyph).
+            if let event = preferred ?? Self.cardEvent(memberEvents, account: member.account, at: context.now) {
+                let isNews = preferred != nil
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
                     detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
-                    pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
+                    pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
+                                                      : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告"))))
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
