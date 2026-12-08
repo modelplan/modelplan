@@ -28,8 +28,8 @@ func TestAdviceLines(t *testing.T) {
 	}{
 		{advise.Event{Type: advise.ResetSoonSurplus, Source: "claude-code", Window: "five_hour", InMinutes: n(42), RemainingPercent: f(61),
 			Suggest: &advise.Step{Action: "step_up", Effort: "high", Label: "High", AbilityDelta: f(4.8), CostRatio: f(1.37)}},
-			"Claude Code 5小时还剩 61%，42分后重置，用不完就作废：可升到 High（+4.8分 ×1.37）",
-			"Claude Code 5h window has 61% left and resets in 42m; unused allowance is lost: step up to High (+4.8 pts ×1.37)"},
+			"Claude Code 5小时额度有余量（还剩 61%，42分后重置）：按现在的速度重置前用不完：可升到 High（+4.8分 ×1.37）",
+			"Claude Code 5h window has room to spare (61% left, resets in 42m): at this pace it resets unused: step up to High (+4.8 pts ×1.37)"},
 		{advise.Event{Type: advise.WindowTight, Source: "codex", Window: "weekly", InMinutes: n(1500), RemainingPercent: f(8),
 			Suggest: &advise.Step{Action: "step_down", Label: "Med", Recommended: true, AbilityDelta: f(-4.8), CostRatio: f(0.73)}},
 			"Codex 每周额度偏紧（剩 8%，25时后重置）：降到 ★Med（-4.8分 ×0.73）",
@@ -188,8 +188,20 @@ func TestTaskBriefCarriesNoQuota(t *testing.T) {
 	}
 	for _, h := range []string{"spend", "normal", "unknown", ""} {
 		b.Headroom = h
-		if got := TaskBrief(b); !strings.Contains(got, "High or XHigh of the default for a complex, cross-module task, back to the default after).") || strings.Contains(got, "39") {
-			t.Errorf("%s:\n%s", h, got)
+		got := TaskBrief(b)
+		if strings.Contains(got, "39") {
+			t.Errorf("%s: brief carries quota:\n%s", h, got)
+		}
+		step := "High or XHigh of the default for a complex, cross-module task, back to the default after"
+		if h == "spend" {
+			step = "there is room to spare, so do not hold back"
+		}
+		if !strings.Contains(got, step) {
+			t.Errorf("%s: missing %q:\n%s", h, step, got)
+		}
+		// Pace-led: nothing steers below the default unless quota is unknown.
+		if below := strings.Contains(got, "one step below the default"); below != (h == "unknown" || h == "") {
+			t.Errorf("%s: step below offered = %v", h, below)
 		}
 	}
 }

@@ -389,6 +389,26 @@ class ReservePool(unittest.TestCase):
             self.assertEqual((pool, room, deciding), (a.get("pool"), a["headroom"], a.get("deciding")))
 
 
+class Headroom(unittest.TestCase):
+    """The longest window decides, in both directions; a tight shorter window is a wait (same cases as Go TestHeadroom)."""
+
+    def room(self, *ws):
+        now = NOW
+        windows = [{"kind": k, "usedPercent": used, "resetsAt": now + dt.timedelta(minutes=left), "resetMode": "fixed"} for k, used, left in ws]
+        a = {"windows": windows, "observedAt": now}
+        quota.evaluate(a, now)
+        return a["headroom"], a.get("deciding")
+
+    def test_longest_window_decides(self):
+        self.assertEqual(("spend", "weekly"), self.room(("five_hour", 80, 150), ("weekly", 30, 5040)))
+        self.assertEqual(("conserve", "weekly"), self.room(("five_hour", 10, 150), ("weekly", 70, 5040)))
+        self.assertEqual(("normal", "weekly"), self.room(("five_hour", 10, 150), ("weekly", 48, 5040)))
+        self.assertEqual(("exhausted", "five_hour"), self.room(("five_hour", 100, 30), ("weekly", 10, 600)))
+
+    def test_owner_example_spends(self):
+        self.assertEqual(("spend", "weekly"), self.room(("weekly", 80, 660)))
+
+
 class ClaudeSubscription(unittest.TestCase):
     """The subscription reference the CLI's status line records travels as it is (identity.go)."""
 
