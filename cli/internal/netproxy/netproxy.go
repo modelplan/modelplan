@@ -191,7 +191,14 @@ func (r *Resolver) ChildEnv(env []string) []string {
 		}
 	}
 	s := r.system()
-	if s.HTTP == "" && s.HTTPS == "" {
+	if s.HTTP == "" && s.HTTPS == "" || s.PAC {
+		return env // nothing fixed to export, or a PAC / auto-discovery setting decides the route
+	}
+	if s.ExcludeSimple {
+		return env // "no dots" has no spelling in NO_PROXY; exporting would proxy hosts the app reaches directly
+	}
+	exceptions, ok := childExceptions(s.Exceptions)
+	if !ok {
 		return env
 	}
 	out := append([]string(nil), env...)
@@ -207,10 +214,37 @@ func (r *Resolver) ChildEnv(env []string) []string {
 		no = append(no, noProxy)
 	}
 	no = append(no, "localhost", "127.0.0.1", "::1")
-	for _, e := range s.Exceptions {
-		no = append(no, strings.TrimPrefix(e, "*"))
-	}
+	no = append(no, exceptions...)
 	return append(out, "HTTP_PROXY=http://"+http, "HTTPS_PROXY=http://"+https, "NO_PROXY="+strings.Join(no, ","))
+}
+
+// childExceptions spells the macOS exceptions the way every NO_PROXY reader understands: *.suffix becomes .suffix and
+// abbreviated blocks (169.254/16) are written in full. An entry with no such spelling makes the list unusable.
+func childExceptions(entries []string) ([]string, bool) {
+	var out []string
+	for _, raw := range entries {
+		e := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case e == "":
+			continue
+		case strings.Contains(e, "/"):
+			full := fullBlock(e)
+			if _, _, err := net.ParseCIDR(full); err != nil {
+				return nil, false
+			}
+			out = append(out, full)
+		case strings.HasPrefix(e, "*."):
+			if strings.Contains(e[2:], "*") {
+				return nil, false
+			}
+			out = append(out, e[1:])
+		case strings.Contains(e, "*"):
+			return nil, false
+		default:
+			out = append(out, e)
+		}
+	}
+	return out, true
 }
 
 // Status reads the system proxy on macOS when the environment sets none.
