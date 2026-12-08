@@ -24,9 +24,12 @@ import (
 // reported total the other buckets leave unexplained is kept apart in the recorded total.
 //
 // opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
-// counted as generated output (#1433). Usage saved as /1 is replaced from the database's own rows where
-// they are still there (reconcile.go) and keeps /1 where they are not.
+// counted as generated output (#1433). Rows saved by the earlier definition keep their /1 stamp, so the two
+// definitions never merge into one row; they are not rewritten.
 const ParserOpenCode = "opencode-db/2"
+
+// parserOpenCodeV1 is the earlier definition's stamp.
+const parserOpenCodeV1 = "opencode-db/1"
 
 // OpenCodeDB: $MODELPLAN_OPENCODE_DB, else <data home>/opencode/opencode.db, else the first
 // release channel's opencode-<channel>.db there.
@@ -129,9 +132,7 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
-		fixed := l.reconcileFromDB(cache, path, reconSpec{source: "opencode", stamp: reconStampOpenCode, mode: reconOutput, read: readOpenCode,
-			reqs: openCodeReconReqs, from: parserOpenCodeV1, to: ParserOpenCode})
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated || fixed
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
 	})
 }
 

@@ -69,7 +69,7 @@ func LoadLong(cache string) (l LongLedger, ok bool) {
 
 // observeLong rolls perf.json's rows (roll, taken before perf.json pruned them) into the ledger.
 // The caller holds perf.flock and has just written perf.json, whose since is perfSince.
-func observeLong(cache string, now, perfSince time.Time, roll []Daily, fixes ...func(*LongLedger) bool) error {
+func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 	l, ok := LoadLong(cache)
 	if !ok {
 		return nil // not ours to overwrite
@@ -82,11 +82,7 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily, fixes ...
 			l.Since = start
 		}
 	}
-	changed := false
-	for _, fix := range fixes { // before the merge, which keeps the larger figure
-		changed = fix(&l) || changed
-	}
-	changed = l.merge(roll) || changed
+	changed := l.merge(roll)
 	b, dropped := l.prune(now)
 	if !created && !changed && !dropped && !l.zsplit {
 		return nil

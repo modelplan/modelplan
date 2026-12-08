@@ -119,9 +119,7 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
-		fixed := l.reconcileFromDB(cache, path, reconSpec{source: "zcode", stamp: reconStampZCode, mode: reconInput, read: readZCode,
-			reqs: zcodeReconReqs, from: ParserZCode, imported: true})
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated || fixed
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
 	})
 }
 

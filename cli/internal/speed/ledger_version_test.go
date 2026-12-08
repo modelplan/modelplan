@@ -8,6 +8,24 @@ import (
 	"time"
 )
 
+func readPerfFile(t *testing.T, cache string) PerfLedger {
+	t.Helper()
+	var l PerfLedger
+	b, err := os.ReadFile(PerfPath(cache))
+	if err != nil || json.Unmarshal(b, &l) != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func writePerfFile(t *testing.T, cache string, l PerfLedger) {
+	t.Helper()
+	b, _ := json.Marshal(l)
+	if err := os.WriteFile(PerfPath(cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func schemaOf(t *testing.T, path string) int {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -23,7 +41,7 @@ func schemaOf(t *testing.T, path string) int {
 	return v.SchemaVersion
 }
 
-// A build that migrates (splits ZCode input, reconciles from source rows) writes schema 2 into perf.json
+// A build that migrates (splits ZCode input once) writes schema 2 into perf.json
 // and daily-long.json. An older CLI refuses anything but 1 (its loader returns not-ok, so it neither
 // reads nor writes the file), so it cannot append unsplit rows to the migrated ledger.
 func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
