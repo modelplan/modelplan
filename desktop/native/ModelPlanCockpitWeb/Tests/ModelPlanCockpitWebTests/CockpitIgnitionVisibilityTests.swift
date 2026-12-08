@@ -168,7 +168,7 @@ import XCTest
     XCTAssertTrue(CockpitShellLayout.bodyContained(placement.frame, in: b.visibleFrame))
     XCTAssertEqual(page.rackIcon(), CockpitShellLayout.menuBarEdgeAnchor(screen: b), "the launch tower hangs from that edge")
     // The same open with the widget on A: under the real icon there.
-    let home = try page(click: CGPoint(x: 300, y: 300), target: a.frame)
+    let home = try self.page(click: CGPoint(x: 300, y: 300), target: a.frame)
     XCTAssertEqual(try XCTUnwrap(home.environment()).1, icon)
     XCTAssertEqual(home.rackIcon(), icon)
   }
