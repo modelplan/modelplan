@@ -161,3 +161,52 @@ func TestChildEnvDoesNotModifyItsInput(t *testing.T) {
 		t.Fatalf("input mutated: %v", in[:2])
 	}
 }
+
+// The app splits NO_PROXY on commas and spaces; the tools read commas only. Export only where both agree.
+func TestChildEnvDeclinesWhereTheAppAndTheToolsWouldDisagree(t *testing.T) {
+	child := fixture(t, "scutil-child.txt")
+	httpOnly := strings.Replace(child, "HTTPSEnable : 1", "HTTPSEnable : 0", 1)
+	httpsOnly := strings.Replace(child, "HTTPEnable : 1", "HTTPEnable : 0", 1)
+	cases := map[string]struct {
+		env    []string
+		system string
+	}{
+		"whitespace separated NO_PROXY": {[]string{"NO_PROXY=a.corp b.corp"}, child},
+		"space after comma":             {[]string{"NO_PROXY=a.corp, b.corp"}, child},
+		"both case forms differ":        {[]string{"NO_PROXY=a.corp", "no_proxy=b.corp"}, child},
+		"macOS HTTP proxy only":         {nil, httpOnly},
+		"macOS HTTPS proxy only":        {nil, httpsOnly},
+	}
+	for name, c := range cases {
+		in := append([]string{"PATH=/usr/bin"}, c.env...)
+		got := resolver(nil, c.system).ChildEnv(in)
+		if strings.Join(got, "\n") != strings.Join(in, "\n") {
+			t.Fatalf("%s: export not declined: %v", name, got)
+		}
+	}
+}
+
+func TestChildEnvExportsWhereTheSelectorsAgree(t *testing.T) {
+	child := fixture(t, "scutil-child.txt")
+	for name, env := range map[string][]string{
+		"upper only":     {"NO_PROXY=a.corp,b.corp"},
+		"lower only":     {"no_proxy=a.corp,b.corp"},
+		"both identical": {"NO_PROXY=a.corp,b.corp", "no_proxy=a.corp,b.corp"},
+		"none":           nil,
+	} {
+		got := resolver(nil, child).ChildEnv(env)
+		if envValue(got, "HTTPS_PROXY") != "http://proxy.example.com:7891" {
+			t.Fatalf("%s: not exported: %v", name, got)
+		}
+		if env != nil && !strings.HasPrefix(envValue(got, "NO_PROXY"), "a.corp,b.corp,") {
+			t.Fatalf("%s: inherited bypass lost: %v", name, got)
+		}
+		if envValue(got, "no_proxy") != "" && envValue(got, "no_proxy") != envValue(got, "NO_PROXY") {
+			t.Fatalf("%s: case forms disagree: %v", name, got)
+		}
+		routes := childRoutes(t, got, "https://a.corp/", "https://intranet.example.com/", "https://api.example.org/")
+		if routes["https://a.corp/"] != "direct" && env != nil || routes["https://intranet.example.com/"] != "direct" || routes["https://api.example.org/"] != "proxy" {
+			t.Fatalf("%s: routes %v", name, routes)
+		}
+	}
+}

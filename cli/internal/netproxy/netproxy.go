@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Status sources. They are the only proxy facts reported anywhere.
@@ -172,27 +173,46 @@ func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
 	return nil, nil
 }
 
-// ChildEnv returns env for a spawned tool probe. When env sets no proxy variable and macOS has a fixed HTTP or HTTPS
-// system proxy, HTTP_PROXY, HTTPS_PROXY and NO_PROXY (the system exceptions, merged with an inherited NO_PROXY, plus
-// loopback) are added, so the child follows the same policy as our own requests. Anything else is returned as is.
-// PAC and SOCKS-only settings cannot be written as variables the tools agree on, so they are left out. The input is
+// ChildEnv returns env for a spawned tool probe. When env sets no proxy variable and macOS has both a fixed HTTP and a
+// fixed HTTPS system proxy, HTTP_PROXY, HTTPS_PROXY and NO_PROXY (the system exceptions, merged with an inherited NO_PROXY, plus
+// loopback) are added, so the child follows the same policy as our own requests. Anything else is returned as is,
+// including a NO_PROXY the tools and the app would read differently (whitespace, two differing case forms) and a
+// system proxy for one scheme only. PAC and SOCKS-only settings cannot be written as variables the tools agree on. The input is
 // never modified.
 func (r *Resolver) ChildEnv(env []string) []string {
-	var noProxy string
+	var noProxy, upperNo, lowerNo string
 	for _, entry := range env {
 		name, value, _ := strings.Cut(entry, "=")
+		switch name {
+		case "NO_PROXY":
+			upperNo = strings.TrimSpace(value)
+		case "no_proxy":
+			lowerNo = strings.TrimSpace(value)
+		}
 		switch strings.ToUpper(name) {
 		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
 			if strings.TrimSpace(value) != "" {
 				return env
 			}
-		case "NO_PROXY":
-			noProxy = strings.TrimSpace(value)
 		}
 	}
+	// The app splits NO_PROXY on commas and spaces and prefers the upper-case form; the tools split on commas only
+	// and differ on which form wins. Export only when every reader sees the same list.
+	if upperNo != "" && lowerNo != "" && upperNo != lowerNo {
+		return env
+	}
+	noProxy = upperNo
+	if noProxy == "" {
+		noProxy = lowerNo
+	}
+	if strings.ContainsFunc(noProxy, unicode.IsSpace) {
+		return env
+	}
 	s := r.system()
-	if s.HTTP == "" && s.HTTPS == "" || s.PAC {
-		return env // nothing fixed to export, or a PAC / auto-discovery setting decides the route
+	if s.HTTP == "" || s.HTTPS == "" || s.PAC {
+		// nothing fixed to export, a PAC / auto-discovery setting decides the route, or one scheme has no fixed proxy:
+		// the app sends that scheme direct or through SOCKS, and a variable cannot say so without filling it
+		return env
 	}
 	if s.ExcludeSimple {
 		return env // "no dots" has no spelling in NO_PROXY; exporting would proxy hosts the app reaches directly
@@ -202,20 +222,18 @@ func (r *Resolver) ChildEnv(env []string) []string {
 		return env
 	}
 	out := append([]string(nil), env...)
-	http, https := s.HTTP, s.HTTPS
-	if http == "" {
-		http = https
-	}
-	if https == "" {
-		https = http
-	}
 	no := []string{}
 	if noProxy != "" {
 		no = append(no, noProxy)
 	}
 	no = append(no, "localhost", "127.0.0.1", "::1")
 	no = append(no, exceptions...)
-	return append(out, "HTTP_PROXY=http://"+http, "HTTPS_PROXY=http://"+https, "NO_PROXY="+strings.Join(no, ","))
+	list := strings.Join(no, ",")
+	out = append(out, "HTTP_PROXY=http://"+s.HTTP, "HTTPS_PROXY=http://"+s.HTTPS, "NO_PROXY="+list)
+	if lowerNo != "" {
+		out = append(out, "no_proxy="+list) // curl reads the lower-case form first
+	}
+	return out
 }
 
 // childExceptions spells the macOS exceptions the way every NO_PROXY reader understands: *.suffix becomes .suffix and
