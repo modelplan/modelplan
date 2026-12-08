@@ -9,7 +9,7 @@ on:
     branches: [main]
     paths: ["desktop/native/**"]
     # "edited" only counts when the base changed (the job's if): a PR stacked on another branch, or opened elsewhere, is
-    # retargeted to main after its head events, and none of the types above fires then. #1129 head 4ec0791 never had a
+    # retargeted to main after its head events, and none of the types above fires then. a PR head once never had a
     # trigger run for that reason: it was ready_for_review while based on another branch, then base_ref_changed to main.
     types: [opened, synchronize, reopened, ready_for_review, edited]
 permissions: {}

@@ -107,6 +107,7 @@ struct StatusNoticePresentation {
     /// True only for a sealed owner-test package; a release package never offers or applies these.
     private var memberRefreshInFlight = Set<String>()
     private var unavailableMemberRefreshes = Set<String>()
+    private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -217,6 +218,12 @@ struct StatusNoticePresentation {
     static let policyChangeHoldMilliseconds: UInt64 = 250
     /// Set by the cockpit factory: the page currently made, attached or not.
     var currentCockpitPage: (() -> CockpitWindowController?)?
+    /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
+    public private(set) var appUpdateAvailable = false
+    public func setAppUpdateAvailable(_ value: Bool) {
+        appUpdateAvailable = value
+        currentCockpitPage?()?.setUpdateAvailable(value)
+    }
     public init(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                 createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
                 cockpitEntryEnabled: Bool? = nil,
@@ -285,7 +292,11 @@ struct StatusNoticePresentation {
         #endif
         composition.menuDidChange = { [weak self] in
             guard let self else { return }
-            if self.composition.provider.dockContent.status == .cleared { self.unavailableMemberRefreshes.removeAll() }
+            if self.composition.provider.dockContent.status == .cleared {
+                self.unavailableMemberRefreshes.removeAll(); self.providerReadHistory.reset()
+            }
+            let delivered = self.composition.provider.dockContent
+            self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
             self.updateForecastProducerCapability()
             self.updateReaderKeyCapability()
@@ -651,6 +662,7 @@ struct StatusNoticePresentation {
         if let value = composition.latestSettings { console?.applySettings(value) }
         console?.show(fromStatusItem: rackEntrance && console?.isDetached != true)
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
+        currentCockpitPage?()?.setUpdateAvailable(appUpdateAvailable)
         refreshStatusTooltip()
     }
     /// D88: the cockpit opened, closed, detached or was put back: the icon highlight and the one-time
@@ -689,6 +701,9 @@ struct StatusNoticePresentation {
     func toggleConsole() {
         // A second click during launch takes the kept open back, like closing an open cockpit.
         if launchOpen != nil, lifecyclePaused { launchOpen = nil; statusClickAnchor = nil; refreshStatusTooltip(); return }
+        // b9-owner-81: a detached cockpit that is open but not in front (covered, another app active) comes to the front
+        // like the widget's red ignition does; only a click on one already in front closes it.
+        if let console, console.isShowing, console.isDetached, !console.isInFront { showConsole(fromStatusItem: true); return }
         if let console, console.isShowing { console.requestClose(); refreshStatusTooltip() } else { showConsole(fromStatusItem: true) }
     }
     /// OS accessibility changes are presentation facts, never saved user choices.
@@ -1537,7 +1552,8 @@ struct StatusNoticePresentation {
         // Some reader failures publish an admitted provider row without any
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
-            guard row.state == .failed, row.accounts.isEmpty else { return nil }
+            // D636: never read on this Mac -> Settings only.
+            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
@@ -1552,7 +1568,7 @@ struct StatusNoticePresentation {
                 if member.row.consent == .denied || member.row.consent == .unset || member.row.state == .needsConsent || member.row.state == .needsKeychain {
                     condition = .permission
                 } else if member.row.state == .failed {
-                    condition = .failed
+                    condition = providerReadHistory.hasRead(member.rowID) ? .failed : .normal
                 } else { condition = .normal }
             }
             let provider = english ? member.row.name.en : member.row.name.zh

@@ -76,6 +76,14 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
 }
 // An extra quota (专项) as a cell: its own period and run-out time, and its name for the tag (Fable·周). `short` is the
 // narrow tag used next to +1: a name of up to three characters as it is, else its initial (which then takes the period).
+// G8: an unreviewed per-model quota is labelled "Other model" (numbered when an account has two or more). Its compact
+// English form keeps the number inside six characters: "Other", "Other2"; the Chinese label already fits and is shown
+// as a named scope. The native table (EngineDockContentProvider.otherModelShort) and
+// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+export function otherModelShort(name) {
+  const m = /^Other model(?: (\d+))?$/.exec(name || '');
+  return m ? 'Other' + (m[1] ?? '') : null;
+}
 function extraCell(a, w, ui, grey) {
   const period = PERIODS[w.period || w.kind] || w.kind;
   const own = w.trend != null && w.trend < 0 && w.runOutMin != null && w.remaining != null && !grey && a.state !== 'stale' && a.state !== 'error' && !lapsed(a, w) ? w.runOutMin : null;
@@ -83,6 +91,8 @@ function extraCell(a, w, ui, grey) {
   const name = w.name || w.scope?.label || '';
   // D417: only a window the engine names (a model scope or MCP) is shown in full, up to 6 characters; an unnamed
   // window's generic label ("Other limit", 其他限额) keeps the compact first-character fallback.
+  const other = otherModelShort(name);
+  if (other) return {...c, extra: true, named: true, period, name: other, label: w.label || name, tag: other, tagPeriod: false};
   const full = w.named ? [...name].length <= 6 : [...name].length <= 3;
   return {...c, extra: true, named: !!w.named, period, name, label: w.label || name, tag: full ? name : [...name][0], tagPeriod: !full};
 }
