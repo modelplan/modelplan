@@ -91,6 +91,14 @@ test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-3
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsSubscriptions');assert.equal(last.key,undefined);assert.equal(last.tool,undefined);
 });
+test('D532 option B: the update lamp rides the shell and its gear action is fixed with no payload',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.action('openSettingsUpdate'),true);
+  const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
+});
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{
   const f=fixture();assert.equal(f.bridge.action('openURL'),false);assert.equal(f.bridge.action('chooseSetup','x'),false);
   assert.equal(f.bridge.action('openHistory','unknown'),false);assert.equal(f.bridge.action('openSettings'),true);
@@ -299,7 +307,7 @@ test('redBelow is optional, validated and logged on load and appearance without 
    assert.deepEqual(seen,[expected,expected]);assert.equal(logs.length-before,warn?2:0);
    assert.equal(b.receive(send('appearance',{...appearance,...extra,unknown:true}),source),false);
   }
-  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using default 25.'));
+  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using the default.'));
  }finally{console.warn=original;}
 });
 
@@ -323,6 +331,28 @@ test('showAllModels (D135) is an optional boolean on load and appearance; off by
    assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{showAllModels:true}}),source),false);
   }
  }finally{console.warn=original;}
+});
+
+test('skin (D604) is an optional graphite|grey colourway on load and appearance; absent means graphite; anything else is rejected',()=>{
+ for(const [input,expected] of [['grey','grey'],['graphite','graphite'],[undefined,'graphite']]){
+  const seen=[],view={clear(){},configure(){},updateAppearance(){},skin(value){seen.push(value);},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  const extra=input===undefined?{}:{skin:input};
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,...extra}),source),true);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,...extra}),source),true);
+  assert.deepEqual(seen,[expected,expected]);
+ }
+ for(const bad of ['Grey','slate','',1,true,null,{}]){
+  const view={clear(){},configure(){},updateAppearance(){},skin(){throw Error('a rejected message must not reach the view');},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{skin:'grey'}}),source),false);
+ }
+ // A view without the optional hook keeps working (older pages).
+ const view={clear(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+ const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+ assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:'grey'}),source),true);
 });
 
 test('pinnedModels (D136): restored from load before configure, reported after each long-press, strictly validated',()=>{
@@ -536,4 +566,14 @@ test('macrevb-1290-1 late negotiation: looks before the first news message are r
   // Replayed once only: a later news message posts nothing more.
   assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until}]}),source),true);
   assert.equal(looks().length,1);
+});
+test('b8-owner-63: the shell carries an optional boolean busy to the view; anything else is refused',()=>{
+  const seen=[];const f=fixture();f.bridge.view.shell=v=>seen.push(v);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:true}),source),true);
+  assert.equal(seen.at(-1)?.busy,true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:false}),source),true);
+  assert.equal(seen.at(-1)?.busy,false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
+  assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
 });

@@ -13,6 +13,8 @@ import (
 // adapters must be silent and return unknown when checking might prompt.
 type Env struct {
 	Home, Path, OS, ClaudeConfigDir, CodexHome string
+	AntigravityCLIPath                         string
+	AntigravityCLIPathSet                      bool
 	// OpenCode Go evidence (D230): XDG_DATA_HOME, OPENCODE_DB, and whether OPENCODE_API_KEY is set
 	// (its value is never kept).
 	DataHome, OpenCodeDB string
@@ -23,7 +25,8 @@ type Env struct {
 
 func Local() Env {
 	home, _ := os.UserHomeDir()
-	return Env{Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"),
+	agy, agySet := os.LookupEnv("ANTIGRAVITY_CLI_PATH")
+	return Env{AntigravityCLIPath: agy, AntigravityCLIPathSet: agySet, Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"),
 		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeKeySet: os.Getenv("OPENCODE_API_KEY") != ""}
 }
 
@@ -37,6 +40,8 @@ type Tool struct {
 	Subscription string `json:"subscription,omitempty"`
 	// zcodeLogin: ZCode's sign-in files are there (D369); presence only, never exported.
 	zcodeLogin bool
+	// openCodeGoStore: OpenCode's own store has an opencode-go entry (D529); presence only, never exported.
+	openCodeGoStore bool
 }
 type Report struct {
 	SchemaVersion     int    `json:"schemaVersion"`
@@ -74,6 +79,9 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 			}
 			unknown = unknown || status == "unknown"
 		}
+		if !t.Detected && entry.ProviderID == "antigravity" && entry.DetectionStatus == "signals" && e.antigravityCLI("/Applications") != "" {
+			t.Detected, t.Status = true, "detected"
+		}
 		if !t.Detected && unknown {
 			t.Status = "unknown"
 		}
@@ -81,7 +89,11 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 			t.zcodeLogin = ZCodeLoginPresent(e.Home)
 		}
 		if t.Detected && entry.ProviderID == "opencodego" {
-			t.Subscription = e.openCodeGoSubscription()
+			t.openCodeGoStore = e.OpenCodeGoStorePresent()
+			t.Subscription = SubscriptionNotFound
+			if e.OpenCodeKeySet || t.openCodeGoStore {
+				t.Subscription = SubscriptionFound
+			}
 		}
 		if entry.DetectionStatus == "no-safe-signal" {
 			t.Status = "no-safe-signal"
@@ -157,15 +169,8 @@ func (e Env) presence(s Signal) string {
 		}
 		return confinedPresence(e.Home, p)
 	case "command":
-		dirs := append(filepath.SplitList(e.Path), toolcli.SearchDirs(e.Home)...)
-		for _, dir := range dirs {
-			if !filepath.IsAbs(dir) {
-				continue
-			}
-			fi, err := os.Stat(filepath.Join(dir, s.Name))
-			if err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0111 != 0 {
-				return "present"
-			}
+		if e.commandPath(s.Name) != "" {
+			return "present"
 		}
 		return "absent"
 	case "bundleId":
@@ -191,4 +196,45 @@ func LocalRoot(root string) bool {
 	}
 	info, err := os.Lstat(root)
 	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+}
+
+func isExecutable(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
+}
+
+func (e Env) commandPath(name string) string {
+	for _, dir := range append(filepath.SplitList(e.Path), toolcli.SearchDirs(e.Home)...) {
+		if path := filepath.Join(dir, name); isExecutable(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// CodexBar@8c0541ec4 PathEnvironment.swift: an explicit override controls agy
+// lookup, followed by normal CLI locations and then the bundled helper. This
+// detector uses executable metadata only.
+func (e Env) antigravityCLI(systemApplications string) string {
+	if e.AntigravityCLIPathSet {
+		if isExecutable(e.AntigravityCLIPath) {
+			return e.AntigravityCLIPath
+		}
+		return ""
+	}
+	if path := e.commandPath("agy"); path != "" {
+		return path
+	}
+	if e.OS != "darwin" {
+		return ""
+	}
+	for _, applications := range []string{systemApplications, filepath.Join(e.Home, "Applications")} {
+		if path := filepath.Join(applications, "Gemini.app", "Contents", "Helpers", "agy"); isExecutable(path) {
+			return path
+		}
+	}
+	return ""
 }

@@ -58,8 +58,8 @@ for(const [lang,unreadable,usedUp,quotaOnly,r90,r3000] of [['en','no reading','u
 test('CKP-ENG-50 the hover of a reading with an unknown reset says so (macrevb-1020-2)',()=>{
  const html=view([account('a',[win('5h',75,null),win('week',40,3000)])]);
  const cells=[...html.matchAll(/<div class="qcell[^"]*"[^>]*>/g)].map(m=>m[0]);
- assert.match(cells[0],/data-hc-facts="[^"]*reset \?/,'the unknown-reset cell carries a visible hover');
- assert.doesNotMatch(cells[1],/data-hc-facts="[^"]*reset \?/,'a cell with a known reset shows its time instead');
+ assert.match(cells[0],/data-hc-facts="[^"]*reset time unknown/,'the unknown-reset cell carries a visible hover');
+ assert.doesNotMatch(cells[1],/data-hc-facts="[^"]*reset time unknown/,'a cell with a known reset shows its time instead');
 });
 
 for(const [lang,tag] of [['en','MCP · mo'],['zh-CN','MCP · 月']])test(`CKP-ENG-51 the Other row's tag and +N (${lang})`,()=>{
@@ -192,7 +192,7 @@ test('the cockpit honors the local visibility setting while the ZCode ring is un
 
 // G3-156 (owner build 2, CKP-ENG-53): the range row follows the header range; history read but nothing recorded in the range
 // says so; "quota only" is for a subscription with no usage record at all.
-for(const [lang,range,none] of [['en','today','No usage today'],['en','7d','No usage in 7d'],['en','30d','No usage in 30d'],['zh-CN','today','今天暂无用量'],['zh-CN','7d','7天暂无用量'],['zh-CN','30d','30天暂无用量']])
+for(const [lang,range,none] of [['en','today','No usage today'],['en','7d','No usage in 7d'],['en','30d','No usage in 30d'],['zh-CN','today','今天没有用量'],['zh-CN','7d','7天没有用量'],['zh-CN','30d','30天没有用量']])
  test(`G3-156 the range row says no usage when history is read but nothing is recorded (${lang} ${range})`,()=>{
   const html=view([
    account('quiet',[win('5h',80,90)],{support:'quota-only',noUsage:true}),
@@ -214,4 +214,17 @@ for(const [range,zh,en] of [['today','今天','Today'],['7d','7天','7d'],['30d'
    // D464: tokens first in the row, then ≈cost, then speed (the host drops from the end).
    assert.ok(row.indexOf('qtokens')<row.indexOf('qcost')&&row.indexOf('qcost')<row.indexOf('qaverage'));
   }
+ });
+
+// D507 step 3 / Pulse b22fcc3: a window that may run over is "full" at 100%, not used up (no red, no crit line).
+for(const [lang,full,usedUp] of [['en','Full · overage allowed','used up'],['zh-CN','已满 · 可超额','已用完']])
+ test(`D507 full pace is not used up (${lang})`,()=>{
+  const html=view([
+   account('over',[win('5h',0,90,{full:true}),win('week',40,3000)]),
+   account('spent',[win('5h',0,90),win('week',40,3000)])
+  ],lang);
+  const over=col(html,'over'),spent=col(html,'spent');
+  assert.ok(!lines(over).some(l=>l.full===full||l.full===usedUp),'line 2 stays empty for a full window');
+  assert.doesNotMatch(over,/qcell lv-low/);assert.ok(!lines(over).some(l=>l.full===usedUp||l.cls==='crit'));
+  assert.ok(lines(spent).some(l=>l.full===usedUp&&l.cls==='crit'));
  });

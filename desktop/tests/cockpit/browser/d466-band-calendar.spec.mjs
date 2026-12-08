@@ -143,7 +143,10 @@ for(const locale of ['zh-CN','en'])test(`D466 strip hover: the card opens to the
  await expect(card).toBeVisible();
  await expect(card.locator('.h')).toHaveText(zh?'ZCode · 接下来 24 小时':'ZCode · next 24 hours');
  await expect(card.locator('.ln.now')).toContainText(zh?'闲时':'Off-peak');
- await expect(card).toContainText('13:04');await expect(card).toContainText('22:00–02:00');
+ await expect(card).toContainText('13:04');
+ const peak=card.locator('.ln.peak');await expect(peak.locator('b')).toHaveText('22:00');
+ await expect(peak.locator('em')).toHaveText(zh?'进入高峰 · 持续 4h':'Peak starts · lasts 4h');
+ expect(await peak.locator('em').evaluate(e=>getComputedStyle(e).color)).toBe('rgb(159, 210, 255)');
  const [c,s]=await Promise.all([card.boundingBox(),z.boundingBox()]);
  expect(c.x+c.width).toBeLessThanOrEqual(s.x+.5);
  expect(s.x-(c.x+c.width)).toBeLessThanOrEqual(0.5);// no gap between the strip and the card
@@ -172,7 +175,8 @@ test('D466 keyboard: Tab walks the band column by column and ends each column on
  for(let i=0;i<14;i++){
   stops.push(await page.evaluate(()=>{const e=document.activeElement,c=e.closest('.ec[data-col]');if(!c)return null;
    return {col:[...document.querySelectorAll('.eng-cols > .ec[data-col]')].indexOf(c),kind:e.classList.contains('ec-strip')?'strip':e.classList.contains('qcell')?'cell':e.classList.contains('qrow-t')?'range':e.classList.contains('qrow-r')?'reserve':'other'};}));
-  await page.keyboard.press('Tab');
+  // macOS WebKit's default Tab skips buttons. Option-Tab walks the full focus order.
+  await page.keyboard.press(process.platform==='darwin'?'Alt+Tab':'Tab');
  }
  const seq=stops.filter(Boolean);
  const firstStrip=seq.findIndex(x=>x.kind==='strip');
@@ -244,7 +248,7 @@ test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with 
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  await expect(cal).toHaveAttribute('data-view','30d');
  await expect(cal.locator('.cal-mo .mo-day[data-day]')).toHaveCount(30);await expect(cal.locator('.cal-30')).toHaveCount(0);// D466 grid, see d466-calendar-grid-ranges.spec.mjs
- await expect(cal.locator('.cal-mo .mo-m.resetWeek').first()).toBeVisible();await expect(cal).not.toContainText('高峰');
+ await expect(cal.locator('.cal-mo .mo-m.resetWeek').first()).toBeVisible();await expect(cal.locator('.cal-mo .mo-m.peak').first()).toBeVisible();
 });
 
 for(const locale of ['zh-CN','en'])test(`D466 five page keys and the Resources switch fit without clipping (${locale})`,async({page})=>{

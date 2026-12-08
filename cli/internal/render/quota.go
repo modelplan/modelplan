@@ -14,20 +14,42 @@ import (
 )
 
 // QuotaNotice is a single factual line for the prompt hook's model context, with the one step
-// advise.NoticeSteps allows (to ★ from above it, or a cheaper model as strong).
+// advise.NoticeSteps allows (to ★ from above it, or a cheaper model as strong). It always says
+// both numbers (allowance left, share of the window still to go) and what they mean.
 func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 	q := s.qt()
+	share, hasShare := noticeShare(n)
 	if s.T == EN {
 		label := map[string]string{"five_hour": "5-hour quota", "weekly": "Weekly quota"}[n.Window]
 		if n.Kind == "reset" {
 			label = map[string]string{"five_hour": "5-hour window reset", "weekly": "Weekly window reset"}[n.Window]
 		}
-		x := fmt.Sprintf("%s: %g%% left, resets in %s", label, n.Remaining, q.Dur(n.ResetsIn))
-		if n.RunsOutIn != nil {
-			x += fmt.Sprintf("; at the %s rate it runs out in ~%s", map[string]string{"day": "last day's", "recent": "recent"}[n.RateOver], q.Dur(*n.RunsOutIn))
-		}
-		if n.Kind == "surplus" {
-			x += "; what is left lapses at the reset"
+		var x string
+		switch {
+		case n.Kind == "wait":
+			longer := map[string]string{"weekly": "weekly", "monthly": "monthly"}[n.Longer]
+			x = fmt.Sprintf("5-hour quota has %g%% left, refills in %s; %s quota is ample, no need to cut work", n.Remaining, q.Dur(n.ResetsIn), longer)
+		case n.Kind == "reset" || !hasShare:
+			x = fmt.Sprintf("%s: %g%% left, resets in %s", label, n.Remaining, q.Dur(n.ResetsIn))
+			if n.RunsOutIn != nil {
+				x += fmt.Sprintf("; at the %s rate it runs out in ~%s", map[string]string{"day": "last day's", "recent": "recent"}[n.RateOver], q.Dur(*n.RunsOutIn))
+			}
+		default:
+			x = fmt.Sprintf("%s: %g%% left, %d%% of the window to go · ", label, n.Remaining, share)
+			verdict := n.Verdict
+			if n.Kind == "low" {
+				verdict = "tight"
+			}
+			switch {
+			case verdict == "surplus":
+				x += fmt.Sprintf("slower than time, use it freely, step up if useful; resets in %s", q.Dur(n.ResetsIn))
+			case verdict == "tight" && n.RunsOutIn != nil:
+				x += fmt.Sprintf("at the %s rate it runs out in ~%s, before the reset in %s · stay at ★ or step down", map[string]string{"day": "last day's", "recent": "recent"}[n.RateOver], q.Dur(*n.RunsOutIn), q.Dur(n.ResetsIn))
+			case verdict == "tight":
+				x += fmt.Sprintf("faster than time · stay at ★ or step down; resets in %s", q.Dur(n.ResetsIn))
+			default:
+				x += fmt.Sprintf("on pace, use the ★ effort, no need to save; resets in %s", q.Dur(n.ResetsIn))
+			}
 		}
 		x += s.otherPlan(n.Other)
 		x += "."
@@ -42,12 +64,32 @@ func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 	if n.Kind == "reset" {
 		label = map[string]string{"five_hour": "5小时窗口已重置", "weekly": "每周窗口已重置"}[n.Window]
 	}
-	x := fmt.Sprintf("%s：剩余%g%%，%s后重置", label, n.Remaining, q.Dur(n.ResetsIn))
-	if n.RunsOutIn != nil {
-		x += fmt.Sprintf("；按%s的用量约%s后用完", map[string]string{"day": "最近一天", "recent": "最近"}[n.RateOver], q.Dur(*n.RunsOutIn))
-	}
-	if n.Kind == "surplus" {
-		x += "，没用完的届时作废"
+	var x string
+	switch {
+	case n.Kind == "wait":
+		longer := map[string]string{"weekly": "每周", "monthly": "每月"}[n.Longer]
+		x = fmt.Sprintf("5小时额度只剩 %g%%，%s后恢复；%s额度宽裕，不必削减任务", n.Remaining, q.Dur(n.ResetsIn), longer)
+	case n.Kind == "reset" || !hasShare:
+		x = fmt.Sprintf("%s：剩余%g%%，%s后重置", label, n.Remaining, q.Dur(n.ResetsIn))
+		if n.RunsOutIn != nil {
+			x += fmt.Sprintf("；按%s的用量约%s后用完", map[string]string{"day": "最近一天", "recent": "最近"}[n.RateOver], q.Dur(*n.RunsOutIn))
+		}
+	default:
+		x = fmt.Sprintf("%s：剩 %g%%，周期剩 %d%% 时间 · ", label, n.Remaining, share)
+		verdict := n.Verdict
+		if n.Kind == "low" {
+			verdict = "tight"
+		}
+		switch {
+		case verdict == "surplus":
+			x += fmt.Sprintf("用得比时间慢，放开用，可以升档；%s后重置", q.Dur(n.ResetsIn))
+		case verdict == "tight" && n.RunsOutIn != nil:
+			x += fmt.Sprintf("按%s的用量约%s后用完，早于%s后的重置 · 保持 ★ 或降一档", map[string]string{"day": "最近一天", "recent": "最近"}[n.RateOver], q.Dur(*n.RunsOutIn), q.Dur(n.ResetsIn))
+		case verdict == "tight":
+			x += fmt.Sprintf("用得比时间快 · 保持 ★ 或降一档；%s后重置", q.Dur(n.ResetsIn))
+		default:
+			x += fmt.Sprintf("节奏正常，按 ★ 推荐档用，不必节省；%s后重置", q.Dur(n.ResetsIn))
+		}
 	}
 	x += s.otherPlan(n.Other)
 	x += "。"
@@ -57,6 +99,22 @@ func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 		x += fmt.Sprintf("%s %s 能力相当，成本 ×%.2f%s。", c.ModelName, c.Label, *c.CostRatio, pts(c.AbilityDelta, "（%+.1f 分）"))
 	}
 	return x
+}
+
+// noticeWindowMinutes are the window lengths a notice falls back to when it carries none.
+var noticeWindowMinutes = map[string]int{"five_hour": 300, "weekly": 10080}
+
+// noticeShare is the share of the window still to go, from the countdown the notice already
+// carries and the window's length. Reset and wait notices have none.
+func noticeShare(n advise.QuotaNotice) (int, bool) {
+	length := n.WindowMinutes
+	if length <= 0 {
+		length = noticeWindowMinutes[n.Window]
+	}
+	if n.Kind == "reset" || n.Kind == "wait" || length <= 0 {
+		return 0, false
+	}
+	return int(math.Round(math.Max(0, math.Min(100, float64(n.ResetsIn)/float64(length)*100)))), true
 }
 
 // otherPlan names another connected plan with room, after a low notice's facts.
@@ -121,13 +179,14 @@ type quotaText struct {
 	Day, Hour, Min                                            string
 	RunsOut, RunsOutShort                                     string // at the recent rate: used up in …
 	Left, WeekNarrow, RunsOutNarrow                           string // status line: "剩65%", the narrow week label, "≈35分"
-	Requests                                                  string
+	Requests, Over                                            string
 	Credits, Unlimited, ReadAgo, OnCredits                    string // usage credits: "点数 73,172", "不限量", "3分前读取"
 }
 
 var quotaZH = quotaText{
 	RecentThread: "最近本机会话，不一定是当前对话",
 	Requests:     "请求",
+	Over:         "超出",
 	Title:        "额度", Observed: "观测于", Stale: "读数较旧", Reset: "重置", Remaining: "剩", Projected: "按当前速度重置时用到", None: "没有可读的本机额度。",
 	StaleCodex:        "（modelplan quota --refresh-account 可刷新）",
 	RefreshTooSoon:    "Codex 读数刚问过，%s后才能再问；上面是已有读数。",
@@ -137,8 +196,8 @@ var quotaZH = quotaText{
 	ConsentNewer:      "授权记录由更新版本的 ModelPlan 写入，这个 CLI 读不了，所以没有读取额度。请更新插件或 CLI。",
 	Kinds:             map[string]string{"five_hour": "5小时", "weekly": "每周", "monthly": "每月", "spend": "限额", "full": "完整", "unknown": "窗口"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "手填"},
-	Headroom:          map[string]string{"spend": "额度富余：重置前用不完，可以升档", "normal": "额度正常：按 ★ 推荐档用", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知"},
-	Pace:              map[string]string{"surplus": "富余", "on_track": "正常", "tight": "偏紧", "exhausted": "用完", "reset_passed": "已过重置，等待读数", "unknown": "—"},
+	Headroom:          map[string]string{"spend": "额度有余量：按现在的速度重置前用不完，可以升档或换更强的模型，直到用量追上时间", "normal": "额度正常：按 ★ 推荐档用，不必节省", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知"},
+	Pace:              map[string]string{"surplus": "有余量", "on_track": "正常", "tight": "偏紧", "exhausted": "用完", "full": "已满 · 可超额", "reset_passed": "已过重置，等待读数", "unknown": "—"},
 	Day:               "天", Hour: "时", Min: "分",
 	RunsOut: "按最近的用量约 %s后用完", RunsOutShort: "≈%s用完",
 	Left: "剩%s", WeekNarrow: "周", RunsOutNarrow: "≈%s",
@@ -148,6 +207,7 @@ var quotaZH = quotaText{
 var quotaEN = quotaText{
 	RecentThread: "latest local thread, may not be this one",
 	Requests:     "requests",
+	Over:         "over",
 	Title:        "Quota", Observed: "observed", Stale: "old reading", Reset: "resets", Remaining: "left", Projected: "at this pace, used by reset", None: "No local quota readings.",
 	StaleCodex:        "(modelplan quota --refresh-account refreshes it)",
 	RefreshTooSoon:    "Codex was asked moments ago; it can be asked again in %s. Figures above are the existing reading.",
@@ -157,8 +217,8 @@ var quotaEN = quotaText{
 	ConsentNewer:      "A newer ModelPlan wrote the consent record and this CLI cannot read it, so no quota was read. Update the plugin or the CLI.",
 	Kinds:             map[string]string{"five_hour": "5h", "weekly": "week", "monthly": "month", "spend": "spend", "full": "full", "unknown": "window"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "manual"},
-	Headroom:          map[string]string{"spend": "Surplus: it resets unused, worth stepping up", "normal": "On track: use the ★ effort", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown"},
-	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "tight": "tight", "exhausted": "exhausted", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
+	Headroom:          map[string]string{"spend": "Room to spare: at this pace it resets unused; step up the effort or use the stronger model until usage catches up", "normal": "On pace: use the ★ effort, no need to save", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown"},
+	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "tight": "tight", "exhausted": "exhausted", "full": "full · overage allowed", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
 	Day:               "d", Hour: "h", Min: "m",
 	RunsOut: "at the recent rate, used up in %s", RunsOutShort: "out ~%s",
 	Left: "%s left", WeekNarrow: "wk", RunsOutNarrow: "~%s",
@@ -280,6 +340,9 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 					limit = q.Unlimited
 				}
 				line += fmt.Sprintf(" · %s %s / %s", q.Requests, used, limit)
+				if r.Over != nil && *r.Over > 0 {
+					line += fmt.Sprintf(" (+%g %s)", *r.Over, q.Over)
+				}
 			}
 			fmt.Fprintln(w, line)
 		}
@@ -382,7 +445,16 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			continue
 		}
 		left := math.Max(0, 100-*x.UsedPercent)
-		tone := leftColour(left, x.Pace)
+		if x.RemainingPercent != nil {
+			left = *x.RemainingPercent
+		}
+		fresh := !a.Stale && !x.Stale
+		forecast := x.RunOutForecast()
+		beforeReset := forecast != nil && forecast.RunsOutAt != nil
+		tone := quotaColour(left, fresh, beforeReset, s.QuotaRed, s.QuotaYellow)
+		if x.Pace == "full" { // D507: may run over, so 0% left is not an alarm
+			tone = okc
+		}
 		pct := fmt.Sprintf("%.0f%%", left)
 		reset := ""
 		if x.ResetsInMinutes != nil && (x.Kind == "five_hour" || *x.ResetsInMinutes < 24*60) {
@@ -405,7 +477,7 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			}
 		}
 		// Only a run-out soon enough to make the window tight; a long one over a week overstates a burst.
-		if x.RunsOutInMinutes != nil && *x.RunsOutInMinutes <= quota.RunsOutTight {
+		if fresh && x.RunsOutInMinutes != nil && *x.RunsOutInMinutes <= quota.RunsOutTight {
 			f := q.RunsOutShort
 			if s.Narrow {
 				f = q.RunsOutNarrow
@@ -422,6 +494,9 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		gap, join = " ", " "
 	}
 	arrow := map[string]string{"spend": s.c(okc, "↑"), "conserve": s.c(warn, "↓"), "exhausted": s.c(warn, "✕")}[a.Headroom]
+	if a.Stale {
+		arrow = ""
+	}
 	if hint != "" {
 		arrow = hint
 	}
@@ -429,18 +504,6 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		arrow = gap + arrow
 	}
 	return strings.Join(parts, join) + arrow
-}
-
-// leftColour: green with 30% or more left, amber from 10%, red below; amber too when the pace
-// says tight while plenty is left.
-func leftColour(left float64, pace string) string {
-	switch {
-	case left < 10 || pace == "exhausted":
-		return warn
-	case left < 30 || pace == "tight":
-		return above
-	}
-	return okc
 }
 
 func (s Style) leftBar(left float64, cells int, tone string) string {

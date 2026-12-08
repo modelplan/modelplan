@@ -37,6 +37,10 @@ type ReaderDiagnostic struct {
 	// CodexCLI: the Codex CLI the newest read ran, "<source> <version>": source is override, app (the
 	// desktop app's own CLI), homebrew, npm or path. Never a path (codexbin.go). Codex only.
 	CodexCLI string `json:"codexCli,omitempty"`
+	// ZCodeLogin (b8-owner-61): which branch decided ZCode's sign-in route in this projection, a
+	// fixed name (Paths.ZCodeLoginRoute: "selected", "selected_unresolved", "login_file_missing:<file>",
+	// "login_dir_not_local", "login_stamp_unkeyed", "provider_key_route", ...). GLM (zai) only.
+	ZCodeLogin string `json:"zcodeLogin,omitempty"`
 }
 
 // readingLostState: the reader read this subscription under the current consent, but the report
@@ -262,6 +266,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		if id == "zai" {
+			row.ZCodeLogin = p.ZCodeLoginRoute
+		}
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"
@@ -326,7 +333,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
 				row.Last = diagnosticAge(e.ObservedAt, now)
 				row.Windows = diagnosticWindows(e.Windows, now)
-				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > nativeKeep || e.ObservedAt.After(now)) {
+				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > readingKeep(p, id) || e.ObservedAt.After(now)) {
 					row.State = "stale"
 				}
 			}
@@ -423,7 +430,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 // historyDiagnosticAdmission applies the production reader's own admission and liveness check;
 // Kimi's root is a path list that is live when any listed store is.
 func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) bool {
-	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryRootLive(tool == "kimi", root) && (a.StillValid == nil || a.StillValid())
+	return a.Allowed && !a.Denied && a.Privacy != consent.Off && os.Getenv("MODELPLAN_HISTORY") != "off" && localusage.HistoryToolRootLive(tool, root) && (a.StillValid == nil || a.StillValid())
 }
 
 // RefreshReaderDiagnostics is an explicit foreground read. Existing provider

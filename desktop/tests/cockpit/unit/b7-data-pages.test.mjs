@@ -6,7 +6,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {overview,heatCells,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {usageBlock,creditsBlock} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
@@ -17,7 +17,7 @@ import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 globalThis.document??={documentElement:{}};
 setLanguage('en');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',compiled)))symlinkSync('../../study',new URL('study',compiled).pathname);
+linkCompiledStudy();
 const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
 
 const HOUR=36e5,now=new Date(2026,10,4,12,30).getTime(),top=new Date(2026,10,4,12).getTime();
@@ -101,7 +101,7 @@ test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and 
  assert.doesNotMatch(html,/<em>30 d/,'no bare "30 d N"');
  assert.match(html,/Credits used in 30 d 60/);
  setLanguage('zh-CN');
- assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗积分 60/);
+ assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗点数 60/);
  setLanguage('en');
 });
 

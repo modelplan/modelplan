@@ -62,7 +62,7 @@
           "ageMinutes": 59,
           "recentPercentPerHour": null,
           "runsOutInMinutes": null,
-          "pace": "on_track"
+          "pace": "surplus"
         }
       ],
       "headroom": "normal",

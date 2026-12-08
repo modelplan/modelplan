@@ -54,7 +54,7 @@ test('CKP-MFD-55 / ALR-50 / ALR-51 the list: title, order, two lines, the shared
  // ALR-50: the overview line is the same sentence as the list row.
  await expect(page.locator('.pg-overview .mfd-alerts li').first()).toContainText('Claude Code 5h 10% · resets in 1h00');
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 3');// D474: the news and grey rows are not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 3');// D474: the news and grey rows are not counted
  await expect(rows(page)).toHaveCount(5);
  expect(await rows(page).evaluateAll(li=>li.map(x=>x.className.split(' ')[0]))).toEqual(['al-red','al-red','al-amber','al-blue','al-grey']);
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Claude Code 5h 10% · resets in 1h00');
@@ -78,8 +78,8 @@ test('CKP-MFD-55 an unlit lamp still opens the list; with nothing to show it say
  await open(page,calm());
  await expect(lamp(page)).not.toHaveClass(/\blit\b/);
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');
- await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-none')).toHaveText('No alerts');
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');
+ await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-none')).toHaveText('No notices');
  await lamp(page).click();
  await expect(page.locator('.pg-alerts')).toHaveCount(0);
 });
@@ -147,7 +147,7 @@ test('ALR-51 / CKP-MFD-56 a signed-out row the producer kept off the Dock still 
  await open(page,data);
  await expect(page.locator('.ec[data-col]')).toHaveCount(2);
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');// D474: a grey row is listed, not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');// D474: a grey row is listed, not counted
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');
  await expect(rows(page).nth(0).locator('.al-l2')).toHaveText('Open Settings ›');
  await rows(page).nth(0).click();
@@ -160,8 +160,8 @@ test('CKP-MFD-55 a partial reset-card list says resets are available without a c
  detail.resetCards={state:'partial',count:2,truncated:false,sources:[{observedAt:iso(-5),source:'saved_login'}],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(60*30)}]};
  await open(page,data);await lamp(page).click();
  const text=await rows(page).locator('.al-l2').allTextContents();
- expect(text.join('|')).toContain('Resets available');
- expect(text.join('|')).not.toMatch(/\b1 reset available\b/);
+ expect(text.join('|')).toContain('Banked resets available');
+ expect(text.join('|')).not.toMatch(/\b1 banked reset available\b/);
 });
 
 // macrev2 11-19 finding 4: a refresh that re-sorts the list keeps keyboard focus on the same alert, never on another subscription.
@@ -183,13 +183,13 @@ test('ALR-51 a one-row signed-out projection without details still lists its gre
  const row=data.projection.rows[0];row.surfaces=['menu','settings'];row.state='needs_action';row.reason={...row.reason,code:'not_signed_in'};
  const c=row.accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  const {send,receive}=await open(page,data);await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');// D474: grey rows are not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');// D474: grey rows are not counted
  await expect(rows(page)).toHaveCount(1);
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');
  // A routine refresh with the same account keeps the list open and the focus on the same row (never closes a live alert).
  await rows(page).nth(0).locator('button').focus();
  for(let i=0;i<2;i++){expect(await receive(send('display',{data}))).toBe(true);}
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');await expect(rows(page)).toHaveCount(1);
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');await expect(rows(page)).toHaveCount(1);
  expect(await page.evaluate(()=>document.activeElement?.closest('li')?.textContent??'')).toContain('Cursor');
 });
 
