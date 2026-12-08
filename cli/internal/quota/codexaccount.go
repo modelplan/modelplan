@@ -916,6 +916,9 @@ type rlResetCredit struct {
 	ExpiresAt *int64 `json:"expiresAt"`
 }
 
+// codexFailedWhoWait bounds the account/read a failed runtime session is asked (owner D624).
+const codexFailedWhoWait = 2 * time.Second
+
 func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
 	return askCodexAs(ctx, codex, nil)
 }
@@ -1028,7 +1031,16 @@ func askCodexAs(ctx context.Context, codex string, who *string) (*rlResponse, er
 		rpcMessage = ""
 		if snap == nil {
 			if who != nil && ctx.Err() == nil {
-				*who = readWho() // a session still open says which account failed; a closed one says nothing
+				// A session still open says which account failed; a closed one says nothing. Bounded, so a
+				// runtime that never answers cannot hold the failed read (or shutdown) for the whole timeout.
+				got := make(chan string, 1)
+				go func() { got <- readWho() }()
+				select {
+				case w := <-got:
+					*who = w
+				case <-time.After(codexFailedWhoWait):
+				case <-ctx.Done():
+				}
 			}
 			return nil, err
 		}

@@ -782,3 +782,22 @@ func TestCodexUnconfirmedGetsNoOtherModels(t *testing.T) {
 		t.Fatalf("the kept reading's own list changed: %+v", s.Good)
 	}
 }
+
+// A failed runtime session that never answers account/read does not hold the failed read for the whole timeout.
+func TestCodexFailedRuntimeAccountReadIsBounded(t *testing.T) {
+	home, _, _, _ := audRuntimeOnly(t)
+	writeCodexAuth(t, home, audAuth(t, "a@example.com", "acct-a"))
+	bin := filepath.Join(t.TempDir(), "codex")
+	script := "#!/bin/sh\n[ \"$1\" = app-server ] || exit 2\nwhile IFS= read -r line; do\n  case \"$line\" in\n" +
+		"    *'\"id\":1,'*) echo '{\"id\":1,\"result\":{\"userAgent\":\"x\"}}' ;;\n" +
+		"    *'\"method\":\"account/rateLimits/read\"'*) echo '{\"id\":2,\"error\":{\"code\":-32000,\"message\":\"upstream unavailable\"}}' ;;\n" +
+		"  esac\ndone\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_ = RefreshCodexAccount(context.Background(), t.TempDir(), bin, acctNow)
+	if d := time.Since(start); d > codexFailedWhoWait+5*time.Second {
+		t.Fatalf("failed read took %v", d)
+	}
+}
