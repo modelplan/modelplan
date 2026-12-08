@@ -14,26 +14,30 @@ public struct FirstUseHintPreferences: Codable, Equatable, Sendable {
     public private(set) var seen: Set<FirstUseHintKind>
     public private(set) var opens: Int
     public private(set) var reveals: Int
-    public init(seen: Set<FirstUseHintKind> = [], opens: Int = 0, reveals: Int = 0) {
-        self.seen = seen; self.opens = max(0,min(2,opens)); self.reveals = max(0,min(2,reveals))
+    /// D641: the first-run tour's one stored state; reset together with the hints.
+    public internal(set) var tour: TourProgress
+    public init(seen: Set<FirstUseHintKind> = [], opens: Int = 0, reveals: Int = 0, tour: TourProgress = .init()) {
+        self.seen = seen; self.opens = max(0,min(2,opens)); self.reveals = max(0,min(2,reveals)); self.tour = tour
     }
-    private enum CodingKeys: CodingKey { case seen, opens, reveals, cockpitOpens }
+    private enum CodingKeys: CodingKey { case seen, opens, reveals, cockpitOpens, tour }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(seen: c.contains(.seen) ? try c.decode(Set<FirstUseHintKind>.self, forKey: .seen) : [],
                   opens: c.contains(.opens) ? try c.decode(Int.self, forKey: .opens)
                     : c.contains(.cockpitOpens) ? try c.decode(Int.self, forKey: .cockpitOpens) : 0,
-                  reveals: c.contains(.reveals) ? try c.decode(Int.self, forKey: .reveals) : 0)
+                  reveals: c.contains(.reveals) ? try c.decode(Int.self, forKey: .reveals) : 0,
+                  tour: (try? c.decodeIfPresent(TourProgress.self, forKey: .tour)) ?? .init())
         // The obsolete first-pin field is intentionally not decoded or re-encoded.
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(FirstUseHintKind.allCases.filter { seen.contains($0) }, forKey: .seen)
         try c.encode(opens, forKey: .opens); try c.encode(reveals, forKey: .reveals)
+        if tour != TourProgress() { try c.encode(tour, forKey: .tour) }
     }
     fileprivate mutating func opened() { opens = min(2,opens + 1) }
     fileprivate mutating func revealed() { reveals = min(2,reveals + 1) }
-    fileprivate mutating func mark(_ kind: FirstUseHintKind) { seen.insert(kind) }
+    mutating func mark(_ kind: FirstUseHintKind) { seen.insert(kind) }
 }
 /// Opaque view identity of the travel, shared by its cap and track; never persisted.
 public struct TrialHintTarget: Equatable, Hashable, Sendable {
@@ -119,7 +123,8 @@ public struct FirstUseHints: Sendable {
         try tick(now)
         guard [.ignition,.field,.drag].contains(kind), !preferences.seen.contains(kind),
               kind == .field ? context.cockpitOpen != nil : context.dockReveal != nil,
-              kind != .drag || reservedDockHint == .drag else { return }
+              kind != .drag || reservedDockHint == .drag,
+              !context.v1MinimalHints || contextSupports(kind) else { return }
         if dwell[kind] == nil { dwell[kind] = now + Self.dwellSeconds }
     }
     public mutating func cancelDwell(_ kind: FirstUseHintKind) {
@@ -160,10 +165,19 @@ public struct FirstUseHints: Sendable {
     }
     public var reservedDockHint: FirstUseHintKind? {
         guard context.dockReveal != nil else { return nil }
-        if context.v1MinimalHints { return nil }
+        if context.v1MinimalHints {
+            // D641: the Launch button hint comes back only for a skipped tour step; drag is always a v1 hint.
+            if v1IgnitionPending { return .ignition }
+            return preferences.reveals >= 2 && !preferences.seen.contains(.drag) ? .drag : nil
+        }
         if context.ignitionAvailable && !preferences.seen.contains(.ignition) { return .ignition }
         return preferences.reveals >= 2 && !preferences.seen.contains(.drag) ? .drag : nil
     }
+    private var v1IgnitionPending: Bool {
+        context.ignitionAvailable && !preferences.seen.contains(.ignition) && preferences.tourEnablesHint(.ignition)
+    }
+    /// D641: the tour's reducer changes the stored tour state through here; the host persists the result.
+    public mutating func updateTour(_ body: (inout FirstUseHintPreferences) -> Void) { body(&preferences) }
     public mutating func advance(at now: TimeInterval) throws { try tick(now) }
     /// Placement is supplied by the native adapter; an offer itself spends no flag or budget.
     public mutating func nextOffer(placeable: Set<FirstUseHintKind>, at now: TimeInterval) throws -> HintOffer? {
@@ -202,6 +216,11 @@ public struct FirstUseHints: Sendable {
             case .widgetOff: return context.dockReveal != nil && context.widgetTurnedOff && context.statusAnchorAvailable
             case .detach: return context.dockReveal != nil && context.cockpitAttached == true
             case .putBack: return context.dockReveal != nil && context.cockpitAttached == false
+            // D641: drag is a standing v1 hint; the tour-owned hints return only for the steps that were skipped.
+            case .drag: return context.dockReveal != nil && preferences.reveals >= 2 && !v1IgnitionPending
+            case .ignition: return context.dockReveal != nil && v1IgnitionPending
+            case .shutter: return context.cockpitOpen != nil && context.captureReady && preferences.opens >= 2 && preferences.tourEnablesHint(.shutter)
+            case .field, .trial: return context.cockpitOpen != nil && context.captureReady && preferences.tourEnablesHint(kind)
             default: return false
             }
         }
@@ -228,6 +247,7 @@ public struct FirstUseHints: Sendable {
         if context.v1MinimalHints {
             if context.dockReveal != nil && context.widgetTurnedOff { request(.widgetOff) }
             if context.dockReveal != nil, let attached = context.cockpitAttached { request(attached ? .detach : .putBack) }
+            if context.cockpitOpen != nil && preferences.opens >= 2 { request(.shutter) }
             if context.dockReveal != nil { request(.findWidget) }
             if context.dockReveal != nil && (!context.widgetConcealed || preferences.seen.contains(.findWidget)) { request(.ringRefresh) }
             return
