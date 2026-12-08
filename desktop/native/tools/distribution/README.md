@@ -35,12 +35,15 @@ trees and unreadable helpers fail closed; nothing is tagged or published.
 ## Developer ID release (D594)
 
 `.github/workflows/macos-release.yml` produces the signed, notarized official app. It
-starts only from a manual dispatch on `main` or a `macos-vX.Y.Z` tag (a tag must
-name a commit already on `main`). Its `build` job has no secrets and builds the
-same ad-hoc package as the CI path. Only its `sign` job is bound to the
-`macos-release` environment (owner as required reviewer, deployment refs `main`
-and `macos-v*` only), and `scripts/workflow-policy.mjs` refuses any other
-workflow that names that environment. `developer_id.py` runs four steps:
+starts only from a manual dispatch on the protected `main` branch; tags are refused,
+because a tag would select the very workflow code that is meant to check it. Its
+`build` job has no secrets and builds the same ad-hoc package as the CI path. Only
+its `sign` job is bound to the `macos-release` environment (owner as required
+reviewer), and `scripts/workflow-policy.mjs` reads the parsed YAML to refuse any other
+workflow or job that names that environment in any form, and any read of the
+protected keys outside the `sign` job's step-level `env` bindings. A failed keychain
+restore or delete fails the cleanup step. A rejected notarization prints only the
+status, summary and issues from Apple's log, redacted.
 
 1. `keychain`: imports the Developer ID Application identity from
    `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned
