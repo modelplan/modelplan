@@ -268,6 +268,41 @@ func TestKiroRetriesWithoutOptionsAfterSilentExit(t *testing.T) {
 	}
 }
 
+// A08: the first invocation prints a non-JSON line on stdout, rejects the option on stderr and exits before
+// initialize. The bare retry still runs; a non-JSON line with nothing recognizable stays a parse error.
+func TestKiroRetriesAfterRejectionWithStdoutNoise(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	bin, log := filepath.Join(dir, "kiro-cli"), filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+echo "args: $*" >> "` + log + `"
+case "$*" in *agent-engine*)
+  IFS= read -r line
+  echo "kiro-cli 2.0 usage: kiro-cli acp [OPTIONS]"
+  echo "error: unexpected argument '--agent-engine' found" >&2
+  exit 2;;
+esac
+while IFS= read -r line; do
+  m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  case "$m" in
+    initialize) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+    _kiro/account/getUsage) printf '{"jsonrpc":"2.0","id":2,"result":%s}\n' '` + strings.ReplaceAll(kiroUsage, "\n", "") + `' ;;
+  esac
+done
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	e := fetchKiro(context.Background(), nil, "local", "", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if e.Status != "ok" || len(e.Windows) == 0 {
+		t.Fatalf("%+v", e)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 || calls[1] != "args: acp" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
 // Still closed after the retry: one more attempt at most, and the cause stays "closed" (never "too old").
 func TestKiroRetryHappensOnce(t *testing.T) {
 	isolateHome(t)
