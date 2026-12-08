@@ -16,6 +16,16 @@ import XCTest
         XCTAssertEqual(try decoder.decode(SettingsPreferences.self, from: JSONEncoder().encode(round)).updateChannel, .beta)
     }
 
+    /// #1393 P1-1: with no saved choice a copy reads the channel its build was packaged for, so a beta build stays on beta.
+    func testUnsetChannelFollowsThePackagedChannel() {
+        XCTAssertEqual(UpdateChannel.packaged(info: ["ModelPlanUpdateChannel": "beta"]), .beta)
+        XCTAssertEqual(UpdateChannel.packaged(info: ["ModelPlanUpdateChannel": "stable"]), .stable)
+        XCTAssertEqual(UpdateChannel.packaged(info: ["ModelPlanUpdateChannel": "nightly"]), .stable)
+        XCTAssertEqual(UpdateChannel.packaged(info: [:]), .stable)
+        XCTAssertEqual(UpdateChannel.packaged(info: nil), .stable)
+        let decoded = try? JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
+        XCTAssertEqual(decoded?.updateChannel, UpdateChannel.installed)    }
+
     func testSparkleChannelsOnlyWidenForBeta() {
         XCTAssertEqual(UpdateChannel.stable.sparkleChannels, [])
         XCTAssertEqual(UpdateChannel.beta.sparkleChannels, ["beta"])

@@ -135,6 +135,44 @@ class ChannelFeedTests(unittest.TestCase):
             self.assertEqual(versions((out / 'beta/appcast-beta.xml').read_bytes()), [('11', 'beta')])
 
 
+class SignEntryTests(unittest.TestCase):
+    """P1-1 (#1393 pre-review): the production sign entry publishes a build only on the channel it was packaged for,
+    so a copy's default channel (ModelPlanUpdateChannel) is always the feed its updates arrive in."""
+    STABLE = 'https://updates.example.invalid/macos/appcast.xml'
+    BASE = 'https://updates.example.invalid/macos'
+
+    def run_sign(self, channel, **info_change):
+        import argparse, plistlib, types
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'ModelPlan.app/Contents').mkdir(parents=True)
+        info = {'SUFeedURL': self.STABLE, 'CFBundleShortVersionString': '1.1.0-beta.1', 'CFBundleVersion': '42',
+                'ModelPlanUpdateChannel': 'beta'}
+        info.update(info_change)
+        info = {k: v for k, v in info.items() if v is not None}
+        (root / 'ModelPlan.app/Contents/Info.plist').write_bytes(plistlib.dumps(info))
+        archive = root / 'ModelPlan-1.1.0-beta.1-42-arm64.zip'; archive.write_bytes(b'PK-zip')
+        (root / 'en.md').write_text('Fixes.'); (root / 'zh.md').write_text('修复。')
+        original = feed_module.load_release_module
+        feed_module.load_release_module = lambda: types.SimpleNamespace(sign_archive=lambda *a: SIG)
+        self.addCleanup(setattr, feed_module, 'load_release_module', original)
+        args = argparse.Namespace(app=root / 'ModelPlan.app', archive=archive, archive_url=f'{self.BASE}/{archive.name}',
+                                  download_base=self.BASE, tool=root / 'sign_update', feed=self.STABLE, channel=channel,
+                                  notes_en=root / 'en.md', notes_zh=root / 'zh.md', output_dir=root / 'out')
+        feed_module.sign(args)
+        return sorted(p.name for p in (root / 'out').iterdir())
+
+    def test_a_beta_package_signs_into_the_beta_feed(self):
+        self.assertEqual(self.run_sign('beta'), ['appcast-beta.xml'])
+
+    def test_the_package_channel_must_be_the_published_channel(self):
+        for channel, change in (('stable', {}), ('beta', {'ModelPlanUpdateChannel': 'stable'}),
+                                ('beta', {'ModelPlanUpdateChannel': None}), ('beta', {'SUFeedURL': self.BASE + '/other.xml'})):
+            with self.subTest(channel=channel, change=change):
+                with self.assertRaises(ValueError):
+                    self.run_sign(channel, **change)
+
+
 class UpdateWorkflowShapeTests(unittest.TestCase):
     """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
     def setUp(self):
@@ -164,6 +202,9 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertNotIn('--output "$RUNNER_TEMP/update-artifact/appcast.xml"', self.feed)
         self.assertIn('appcast*.xml > SHA256SUMS', self.feed)
         self.assertIn('>> "$GITHUB_STEP_SUMMARY"', self.feed)
+        # #1393 P1-1: the package's default channel is the channel it is published on.
+        self.assertIn("MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}", self.before)
+        self.assertIn('--channel "$CHANNEL"', self.feed)
         self.assertIn('"$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json', self.feed)
 
     def test_draft_only_one_release_per_feed_and_no_upload(self):

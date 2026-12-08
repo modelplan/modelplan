@@ -711,6 +711,10 @@ export const RELEASE_ENVIRONMENTS = {
 };
 // R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
 const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
+// #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
+// workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
+const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")})\\b`, "i");
+const INHERIT_SECRETS = /(?:^|[\s{,"'])secrets["']?\s*:\s*["']?inherit\b/im;
 const SECRET_REF = /\bsecrets\b/;
 const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
 const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
@@ -722,11 +726,14 @@ function secretUses(node, path = [], out = []) {
 }
 export function macosReleaseProblems(text, path = "") {
   const problems = [];
-  const live = [text, decodedVariant(text)].flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  // P2-6: NFKC folds compatibility spellings (U+017F long s and the like) before the case-insensitive match.
+  const live = [text, decodedVariant(text)].flatMap((t) => [t, t.normalize("NFKC")]).flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
   const mentioned = RELEASE_ENV_WORD().test(live);
   if (path !== MACOS_RELEASE_PATH) {
     // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
     if (mentioned) problems.push("only macos-release.yml may use the release environments");
+    if (INHERIT_SECRETS.test(live)) problems.push("secrets: inherit is refused (a called workflow could request a release environment)");
+    if (RELEASE_SECRET_WORD().test(live)) problems.push("only macos-release.yml may name a release secret");
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
@@ -739,7 +746,7 @@ export function macosReleaseProblems(text, path = "") {
     const holders = {};
     for (const [id, job] of Object.entries(jobs)) {
       const env = environmentName(job?.environment);
-      const key = env === null ? null : env.toLowerCase();
+      const key = env === null ? null : env.normalize("NFKC").toLowerCase();
       const rule = key !== null && Object.hasOwn(RELEASE_ENVIRONMENTS, key) ? RELEASE_ENVIRONMENTS[key] : null;
       if (env !== null) {
         if (!rule?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);

@@ -66,6 +66,9 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateFeed.url(for: .stable, configured: configured), configured)
         XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: configured).absoluteString,
                        "https://updates.modelplan.ai/macos/appcast-beta.xml")
+        // #1393 P1-1: a beta package with no saved choice reads the beta feed.
+        XCTAssertEqual(AppUpdateFeed.url(for: UpdateChannel.packaged(info: ["ModelPlanUpdateChannel": "beta"]), configured: configured)
+            .lastPathComponent, "appcast-beta.xml")
         let other = URL(string: "https://updates.modelplan.ai/macos/feed.xml")!
         XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: other), other)
     }

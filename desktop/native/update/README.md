@@ -27,6 +27,10 @@ written to both, so beta copies are offered it too. Beta items also carry `<spar
 Build numbers rise across both channels, signatures are 64-byte EdDSA, URLs plain HTTPS, notes inline in English and
 Chinese.
 
+A copy whose user has not picked a channel reads the channel its build was packaged for (`ModelPlanUpdateChannel` in
+Info.plist, from the run's `channel` input), so beta testers stay on the beta feed. The feed job publishes a build only
+on that channel.
+
 For now each feed file holds one release only (CR-1796701374), so publishing a new build replaces the previous entry
 of the feeds it writes; the GitHub releases keep every build.
 
@@ -37,7 +41,7 @@ of the feeds it writes; the GitHub releases keep every build.
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
-   `appcast.xml`, `SHA256SUMS` and the build receipt.
+   the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
@@ -47,29 +51,31 @@ Settings > About, where "Check for updates" shows Sparkle's window. A scheduled 
 ## Publishing a reviewed draft (manual for now, CR-1796701374)
 
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
-(`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. CI uploads nothing to
-the update host. The owner does it by hand, in this order:
+(`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files are the
+run's `modelplan-macos-update-signed` artifact (kept 30 days). CI uploads nothing to the update host. The owner does
+it by hand, in this order:
 
-1. Review: open the run's summary. It lists one `--approve <file>=<sha256>` line per file to upload. Copy those lines
-   into the approval note (the GitHub release body or your own notes) when you approve. They are the approval: the
-   draft's own `SHA256SUMS` travels with the draft and proves nothing on its own (R1393-5).
+1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
+   access can replace the draft's files, its `SHA256SUMS` and its release body together, but nobody can replace a
+   finished run's artifact (R1393-5). Never take digests from the release body.
 2. Download the draft files into an empty folder. In `build-receipt.json` check `notarized: true`, `stapled: true`,
    `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build. Optional: unzip,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
-3. Right before uploading, from a main checkout:
-   `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --approve ... --approve ...`
-   (the lines from step 1). It refuses, before anything is written, when a file differs from its approved digest, when
-   a live feed it would replace already offers this build or a newer one (an older draft never replaces a newer feed,
-   R1393-8), when a beta draft carries `appcast.xml`, or when a live feed cannot be read. Add
+3. Right before uploading, from a main checkout with `gh` signed in:
+   `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
+   It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
+   refuses, before anything is written, when a draft file differs from it, when a live feed it would replace already
+   offers this build or a newer one (an older draft never replaces a newer feed, R1393-8), when a beta draft carries
+   `appcast.xml`, or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
    `--first-publication appcast.xml` (or `appcast-beta.xml`) only for a feed that has never been published. It prints
    the files to upload, in order; upload exactly those and nothing else. A stable release older than the live beta
    leaves `appcast-beta.xml` out of the list.
 4. Make sure `macos/<zip name>` does not exist yet in the `modelplan-updates` bucket (archives are never replaced),
    then upload the zip first (`Content-Type: application/zip`; the host's rule serves it immutable for a year).
-5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the approved digest.
+5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the zip's digest from the run.
 6. Only then upload the listed feed file(s) under `macos/` (`Content-Type: application/xml`; cached 5 minutes).
 7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/<feed file> | shasum -a 256` must print each
-   feed's approved digest. Wait for this before the next publication: its check-upload reads the public feeds.
+   feed's digest from the run.
 8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
 
 ## Rolling back

@@ -11,19 +11,21 @@ one even if it ever read the beta feed. Each feed file holds one release (CR-179
 Rules enforced here, before anything is uploaded:
 - every URL is credential-free HTTPS, the feed's own <link> is the configured feed;
 - every enclosure carries a 64-byte EdDSA signature and a positive length;
-- CFBundleVersion strictly increases over every item already published, on any channel,
-  so a rollback is always "publish the old code as a new, higher build", never a downgrade;
+- CFBundleVersion is a fresh, higher build: `sign` starts every feed file empty (one release per file), and
+  update_publish.py check-upload refuses a draft unless its build is higher than every build in the live feed it
+  replaces, so a rollback is always "publish the old code as a new, higher build", never a downgrade
+  (add_item still refuses a lower build when given a previous feed, as `withdraw` output);
 - no sparkle:releaseNotesLink (Sparkle would load a remote page in a web view); notes are
   inline <description xml:lang> text, escaped, English and Simplified Chinese;
 - a beta item is never written to the stable feed;
-- at most MAX_ITEMS items are kept, newest first.
+- `sign` publishes a build only on the channel it was packaged for (ModelPlanUpdateChannel).
 
 `withdraw` removes one build from the feed (rollback step one); copies that already
 installed it keep it until the next, higher build is published.
 
 `sign` signs the archive with the SPARKLE_ED25519_PRIVATE_KEY environment secret through
 release.py's sign_archive (key on stdin only, verified against the app's own SUPublicEDKey)
-and writes the merged feed. Nothing here uploads; publication is a separate, reviewed step.
+and writes the channel's one-release feed file(s). Nothing here uploads; publication is a separate, reviewed step.
 """
 import argparse
 import base64
@@ -214,6 +216,10 @@ def sign(args):
     info = plistlib.loads((args.app / 'Contents/Info.plist').read_bytes())
     if info.get('SUFeedURL') != args.feed:
         raise ValueError('The app was built for a different feed')
+    # #1393 P1-1: a copy with no saved choice reads the feed of the channel it was packaged for (ModelPlanUpdateChannel),
+    # so a build is published only on that channel: beta testers keep being offered the next beta.
+    if info.get('ModelPlanUpdateChannel') != args.channel:
+        raise ValueError('The app was packaged for a different update channel')
     if args.archive_url != archive_url_for(args.download_base, info['CFBundleShortVersionString'], info['CFBundleVersion']):
         raise ValueError('The archive URL is not the update host name for this version and build')
     signature = release.sign_archive(info, args.archive, args.tool)

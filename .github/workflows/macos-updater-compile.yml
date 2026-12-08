@@ -8,6 +8,9 @@ on:
       - "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppUpdate.swift"
       - "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/AppUpdateTests.swift"
       - "desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/UpdateChannelSettingsTests.swift"
+      - "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Preferences.swift"
+      - "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+      - "desktop/native/tools/package-neutral.sh"
       - ".github/workflows/macos-updater-compile.yml"
       - "!**/*.md"
   workflow_dispatch:

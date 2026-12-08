@@ -55,6 +55,9 @@ class BundleArchitectureTests(unittest.TestCase):
             info.write_bytes(plistlib.dumps({'SUFeedURL': 'https://example.invalid/feed'}))
             with self.assertRaisesRegex(ValueError, 'update feed'):
                 arch.validate(app, main, cli, pin, lambda _: ['arm64'])
+            info.write_bytes(plistlib.dumps({'ModelPlanUpdateChannel': 'beta'}))
+            with self.assertRaisesRegex(ValueError, 'channel'):
+                arch.validate(app, main, cli, pin, lambda _: ['arm64'])
             info.write_bytes(plistlib.dumps({}))
             (app / 'Contents/Frameworks/Sparkle.framework').mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, 'Sparkle'):
@@ -93,6 +96,13 @@ class BundleArchitectureTests(unittest.TestCase):
                 info.write_bytes(plistlib.dumps({**plist, name: True}))
                 with self.assertRaisesRegex(ValueError, name):
                     arch.validate(app, main, cli, pin, arm64, update=(FEED, KEY))
+            # P1-1: the build's default update channel is beta or stable, and only an updater build names one.
+            for channel in ('beta', 'stable'):
+                info.write_bytes(plistlib.dumps({**plist, 'ModelPlanUpdateChannel': channel}))
+                arch.validate(app, main, cli, pin, arm64, update=(FEED, KEY))
+            info.write_bytes(plistlib.dumps({**plist, 'ModelPlanUpdateChannel': 'nightly'}))
+            with self.assertRaisesRegex(ValueError, 'channel'):
+                arch.validate(app, main, cli, pin, arm64, update=(FEED, KEY))
             info.write_bytes(plistlib.dumps(plist))
             # Universal Sparkle slices must be thinned like every other bundled executable.
             with self.assertRaisesRegex(ValueError, 'exactly arm64'):

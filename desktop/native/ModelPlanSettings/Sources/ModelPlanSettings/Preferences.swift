@@ -129,8 +129,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public var openAtLogin = true
     /// Saved preference only; observing/performing update checks belongs to the application service.
     public var automaticUpdates = true
-    /// D531: which update builds this copy is offered. Missing reads stable; any other stored value fails closed.
-    public var updateChannel: UpdateChannel = .stable
+    /// D531: which update builds this copy is offered. Missing reads the channel this build was packaged for (#1393
+    /// P1-1: a beta build keeps its testers on the beta feed; stable otherwise); any other stored value fails closed.
+    public var updateChannel: UpdateChannel = UpdateChannel.installed
     /// D377: automatic is the default: the icon alone, a compact number below the alert line, a red dot when used up.
     public var menuDisplay: MenuDisplay = .automatic
     public var openShortcut = ShortcutChord.unassigned
@@ -345,4 +346,11 @@ public enum UpdateChannel: String, CaseIterable, Codable, Sendable {
     case stable, beta
     /// The Sparkle channels this choice allows, beyond the default channel every copy reads.
     public var sparkleChannels: Set<String> { self == .beta ? ["beta"] : [] }
+    /// #1393 P1-1: the channel a copy reads until its user picks one: `ModelPlanUpdateChannel` in Info.plist, which
+    /// package-neutral.sh writes from the release run's channel; stable for anything else (D5 builds have no updater).
+    public static func packaged(info: [String: Any]?) -> UpdateChannel {
+        (info?["ModelPlanUpdateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)) ?? .stable
+    }
+    /// This app's packaged channel.
+    public static let installed = packaged(info: Bundle.main.infoDictionary)
 }

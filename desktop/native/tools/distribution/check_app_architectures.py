@@ -29,6 +29,8 @@ def check_update_configuration(app, info, update):
     sparkle_parts = [path for path in app.rglob('*')
                      if any(part.lower() == 'sparkle.framework' for part in path.relative_to(app).parts)]
     if update is None:
+        if 'ModelPlanUpdateChannel' in info:
+            raise ValueError('update channel is not allowed without the updater')
         if 'SUFeedURL' in info:
             raise ValueError('update feed is not allowed in v1')
         if sparkle_parts:
@@ -44,6 +46,9 @@ def check_update_configuration(app, info, update):
             raise ValueError
     except ValueError:
         raise ValueError('update public key must be a 32-byte EdDSA key') from None
+    # #1393 P1-1: the channel a copy reads before its user picks one; a beta build defaults to the beta feed.
+    if info.get('ModelPlanUpdateChannel', 'stable') not in ('beta', 'stable'):
+        raise ValueError('update channel must be beta or stable')
     for name in FORBIDDEN_UPDATE_KEYS:
         if info.get(name) is True:
             raise ValueError(f'{name} is not allowed')

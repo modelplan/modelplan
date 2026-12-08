@@ -10,11 +10,11 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
 Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
 their own Mac:
 
-  check-upload  the draft files must have exactly the SHA-256 digests the owner recorded at review, taken from the
-                feed job's run summary and passed as --approve NAME=SHA256 (R1393-5; SHA256SUMS in the draft is not
-                trusted); every feed it would replace must hold only older builds (R1393-8); a beta release replaces
-                appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload order: archive first,
-                then the feeds. It writes nothing.
+  check-upload  the draft files must be byte for byte the files of the owner-approved release run's own artifact
+                (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
+                but not a finished run's artifact. Every feed it would replace must hold only older builds (R1393-8); a
+                beta release replaces appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload
+                order: archive first, then the feeds. It writes nothing to the update host.
 """
 import argparse
 import hashlib
@@ -22,8 +22,11 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import secrets
 import shutil
+import subprocess
 import sys
+import tempfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -31,6 +34,9 @@ APP_ID = 'ai.modelplan.app'
 FEED_URL = 'https://updates.modelplan.ai/macos/appcast.xml'
 DOWNLOAD_BASE = 'https://updates.modelplan.ai/macos'
 CONTENT_TYPES = {'zip': 'application/zip', 'xml': 'application/xml'}
+REPOSITORY = 'modelplan/modelplan'
+RELEASE_WORKFLOW = '.github/workflows/macos-release.yml'
+UPDATE_ARTIFACT = 'modelplan-macos-update-signed'
 ARCHIVE_NAME = re.compile(r'ModelPlan-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?-[0-9]+-arm64\.zip')
 
 
@@ -160,9 +166,43 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
     return plan
 
 
+def _gh(args):
+    return subprocess.run(['gh', *args], check=True, capture_output=True, text=True, timeout=300).stdout
+
+
+def approved_from_run(run_id, *, gh=_gh):
+    """#1393 P1-2: {file name: SHA-256} of the zip and feed files in the update artifact of a finished, successful
+    manual main run of the release workflow (both environments were owner-approved for it to succeed)."""
+    if not re.fullmatch(r'[1-9][0-9]{0,19}', str(run_id)):
+        raise PublishError('--run-id must be the numeric id of the release run')
+    try:
+        run = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run_id}']))
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        raise PublishError(f'release run {run_id} could not be read ({type(error).__name__})') from None
+    expected = {'path': RELEASE_WORKFLOW, 'head_branch': 'main', 'event': 'workflow_dispatch', 'status': 'completed',
+                'conclusion': 'success'}
+    for key, value in expected.items():
+        if run.get(key) != value:
+            raise PublishError(f'run {run_id} {key} is {run.get(key)!r}, expected {value!r}')
+    if (run.get('repository') or {}).get('full_name') != REPOSITORY:
+        raise PublishError(f'run {run_id} is not a {REPOSITORY} run')
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', UPDATE_ARTIFACT, '-D', directory])
+        except (subprocess.SubprocessError, OSError) as error:
+            raise PublishError(f'the {UPDATE_ARTIFACT} artifact of run {run_id} could not be downloaded ({type(error).__name__})') from None
+        approved = {path.name: sha256(path) for path in Path(directory).iterdir()
+                    if path.is_file() and not path.is_symlink()
+                    and (ARCHIVE_NAME.fullmatch(path.name) or path.name in ('appcast.xml', 'appcast-beta.xml'))}
+    if not approved:
+        raise PublishError(f'run {run_id} has no update files in {UPDATE_ARTIFACT}')
+    return approved
+
+
 def fetch_public(url):
-    """The live feed straight from the host (no cache), None for a 404; any other failure refuses."""
-    request = Request(url, headers={'Cache-Control': 'no-cache', 'User-Agent': 'modelplan-update-check'})
+    """The live feed from the host, None for a 404; any other failure refuses. A one-off query string makes the CDN
+    miss its cache (Cloudflare ignores a request's Cache-Control: no-cache), so the origin's current copy is read."""
+    request = Request(f'{url}?check={secrets.token_hex(8)}', headers={'Cache-Control': 'no-cache', 'User-Agent': 'modelplan-update-check'})
     try:
         with urlopen(request, timeout=30) as response:
             return response.read(4 * 1024 * 1024 + 1)
@@ -186,18 +226,12 @@ def main(argv=None):
     r.add_argument('--github-output', type=Path)
     c = sub.add_parser('check-upload', help='check a reviewed draft before any bucket write; prints the upload order')
     c.add_argument('--draft', type=Path, required=True)
-    c.add_argument('--approve', action='append', default=[], metavar='NAME=SHA256',
-                   help='a digest recorded at review (from the feed job summary), once per file to upload')
+    c.add_argument('--run-id', required=True, help='the owner-approved macos-release run that made this draft')
     c.add_argument('--first-publication', action='append', default=[], metavar='NAME',
                    help='a feed file that has never been published (appcast.xml or appcast-beta.xml)')
     args = parser.parse_args(argv)
     if args.stage == 'check-upload':
-        approved = {}
-        for pair in args.approve:
-            name, _, digest = pair.partition('=')
-            if not re.fullmatch(r'[0-9a-fA-F]{64}', digest) or name in approved:
-                raise PublishError(f'--approve {name or pair!r}: give NAME=SHA256 once per file')
-            approved[name] = digest
+        approved = approved_from_run(args.run_id)
         plan = check_upload(args.draft, approved, fetch_public, first_publication=set(args.first_publication))
         for number, step in enumerate(plan, 1):
             print(f'{number}. {step["file"].name} -> {step["key"]} (Content-Type: {step["contentType"]}), then check {step["url"]}')

@@ -170,5 +170,83 @@ class CheckUpload(unittest.TestCase):
             self.check(out, dict(approved, **{'appcast.xml': sha(stable_bytes)}), first=('appcast.xml', 'appcast-beta.xml'))
 
 
+
+class ApprovalFromRun(unittest.TestCase):
+    """P1-2 (#1393 pre-review): the approved digests come from the owner-approved release run's own artifact, which a
+    draft editor cannot change, never from the draft or its release body."""
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.helper = CheckUpload(); self.helper.root = self.root; self.helper.host = {}
+        self.draft, approved = self.helper.draft(10, 'beta')
+        self.files = {name: (self.draft / name).read_bytes() for name in approved}
+        self.files['build-receipt.json'] = b'{}'
+        self.run_info = {'path': '.github/workflows/macos-release.yml', 'head_branch': 'main', 'event': 'workflow_dispatch',
+                         'status': 'completed', 'conclusion': 'success', 'repository': {'full_name': 'modelplan/modelplan'}}
+        self.calls = []
+
+    def gh(self, args):
+        self.calls.append(args)
+        if args[0] == 'api':
+            self.assertEqual(args[1], 'repos/modelplan/modelplan/actions/runs/123')
+            return json.dumps(self.run_info)
+        self.assertEqual(args[:3], ['run', 'download', '123'])
+        self.assertIn('modelplan-macos-update-signed', args)
+        target = Path(args[args.index('-D') + 1])
+        for name, data in self.files.items():
+            (target / name).write_bytes(data)
+        return ''
+
+    def test_digests_are_the_run_artifact_files(self):
+        approved = publish.approved_from_run('123', gh=self.gh)
+        self.assertEqual(approved, {name: sha(data) for name, data in self.files.items() if name.endswith(('.zip', '.xml'))})
+        publish.check_upload(self.draft, approved, lambda url: None, feed=FEED, download_base=BASE,
+                             first_publication={'appcast-beta.xml'})
+
+    def test_a_draft_whose_files_and_release_body_were_edited_together_is_refused(self):
+        approved = publish.approved_from_run('123', gh=self.gh)
+        forged = self.files['appcast-beta.xml'].replace(b'Fixes.', b'Other.')
+        (self.draft / 'appcast-beta.xml').write_bytes(forged)
+        (self.draft / 'SHA256SUMS').write_text(f'{sha(forged)}  appcast-beta.xml\n')
+        with self.assertRaisesRegex(publish.PublishError, 'approved'):
+            publish.check_upload(self.draft, approved, lambda url: None, feed=FEED, download_base=BASE,
+                                 first_publication={'appcast-beta.xml'})
+
+    def test_only_a_successful_main_dispatch_of_the_release_workflow_counts(self):
+        for change in ({'path': '.github/workflows/other.yml'}, {'head_branch': 'feature'}, {'event': 'push'},
+                       {'conclusion': 'failure'}, {'status': 'in_progress'}, {'repository': {'full_name': 'fork/modelplan'}}):
+            with self.subTest(change=change):
+                saved = dict(self.run_info); self.run_info.update(change)
+                with self.assertRaises(publish.PublishError):
+                    publish.approved_from_run('123', gh=self.gh)
+                self.run_info = saved
+        for bad in ('12a', '', '-1'):
+            with self.assertRaises(publish.PublishError):
+                publish.approved_from_run(bad, gh=self.gh)
+
+    def test_check_upload_cli_requires_the_run(self):
+        with self.assertRaises(SystemExit):
+            publish.main(['check-upload', '--draft', str(self.draft)])
+
+
+class FetchPublic(unittest.TestCase):
+    """P2-1/P2-3: a live-feed read bypasses the CDN cache; only a 404 means 'not published'."""
+    def test_404_is_absent_other_errors_refuse_and_the_cache_is_bypassed(self):
+        from urllib.error import HTTPError
+        seen = []
+        def answer(code):
+            def fake(request, timeout):
+                seen.append(request.full_url)
+                raise HTTPError(request.full_url, code, 'x', {}, None)
+            return fake
+        original = publish.urlopen; self.addCleanup(setattr, publish, 'urlopen', original)
+        publish.urlopen = answer(404)
+        self.assertIsNone(publish.fetch_public(FEED))
+        publish.urlopen = answer(503)
+        with self.assertRaises(publish.PublishError):
+            publish.fetch_public(FEED)
+        self.assertTrue(all(url.startswith(FEED + '?') for url in seen), seen)
+
+
 if __name__ == '__main__':
     unittest.main()

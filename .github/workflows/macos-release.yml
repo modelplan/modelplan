@@ -13,8 +13,9 @@ name: macOS release signing
 # approval again), signs the stapled archive with the Sparkle EdDSA key, writes the channel's feed (appcast-beta.xml for
 # beta; appcast.xml and appcast-beta.xml for stable, R1393-9) and leaves a draft GitHub release. Each feed holds this one
 # release only (CR-1796701374: no earlier entries are carried forward). Nothing is uploaded to the update host: the
-# owner records the digests from the run summary, and update_publish.py check-upload compares the draft with them and
-# with the live feeds before the owner uploads the archive, then the feeds, by hand (desktop/native/update/README.md). Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
+# owner runs update_publish.py check-upload --run-id, which compares the draft with this run's own artifact and with the
+# live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
+# default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 on:
   workflow_dispatch:
     inputs:
@@ -116,6 +117,7 @@ jobs:
         env:
           MODELPLAN_EDITION: official
           MODELPLAN_SPARKLE: ${{ inputs.updater && '1' || '0' }}
+          MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}
           MODELPLAN_APP_VERSION: ${{ inputs.version }}
           MODELPLAN_APP_BUILD: ${{ steps.version.outputs.build }}
         run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
@@ -285,12 +287,13 @@ jobs:
             --output-dir "$RUNNER_TEMP/update-artifact"
           rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
           (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast*.xml > SHA256SUMS)
-          # R1393-5: the digests the owner approves come from this run's summary, not from the draft release (whose files
-          # and SHA256SUMS anyone with write access could replace together). check-upload takes them as --approve.
+          # R1393-5 / #1393 P1-2: the approval is this run. check-upload --run-id compares the draft with this run's
+          # modelplan-macos-update-signed artifact, which nobody can replace after the run; anyone with write access could
+          # replace the draft files, SHA256SUMS and the release body together.
           {
-            echo "### Update draft digests (record these in the approval; check-upload compares the draft with them)"
+            echo "### Update files (check-upload --run-id $GITHUB_RUN_ID compares the draft with this run's artifact)"
             echo '```'
-            awk '{print "--approve " $2 "=" $1}' "$RUNNER_TEMP/update-artifact/SHA256SUMS"
+            cat "$RUNNER_TEMP/update-artifact/SHA256SUMS"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

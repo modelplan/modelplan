@@ -33,12 +33,16 @@ case "$updater" in
         update_key_file="$native_root/update/sparkle-public-key.txt"
         if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
         update_key=$(tr -d '[:space:]' < "$update_key_file")
+        # #1393 P1-1: the channel a copy reads until its user picks one; a beta build keeps beta testers on the beta feed.
+        update_channel=${MODELPLAN_UPDATE_CHANNEL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_CHANNEL (beta or stable)}
+        case "$update_channel" in beta|stable) ;; *) echo 'MODELPLAN_UPDATE_CHANNEL must be beta or stable' >&2; exit 1 ;; esac
         if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
         # Offer, never install silently; no system profile. Scheduled checks need no Sparkle prompt: the
         # General > "Check for updates automatically" toggle is the user's choice (Pulse/CodexBar pattern).
         update_plist="<key>SUFeedURL</key><string>$update_feed</string>
 <key>SUPublicEDKey</key><string>$update_key</string>
 <key>SUEnableAutomaticChecks</key><true/>
+<key>ModelPlanUpdateChannel</key><string>$update_channel</string>
 "
         ;;
     *) echo 'MODELPLAN_SPARKLE must be 0 (default) or 1' >&2; exit 1 ;;
