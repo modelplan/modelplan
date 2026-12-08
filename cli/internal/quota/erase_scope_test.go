@@ -15,6 +15,45 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
+func TestForgetCompletesWithOldCleanupMarkers(t *testing.T) {
+	for _, name := range []string{"native.lock", "codexbar.lock", "codex-account.lock", "cycles.lock", "pace.lock"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", os.Getenv("HOME"))
+			cache := t.TempDir()
+			dir := filepath.Join(cache, "observed")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(dir, name)
+			if err := os.WriteFile(marker, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-24 * time.Hour)
+			if err := os.Chtimes(marker, old, old); err != nil {
+				t.Fatal(err)
+			}
+			capture := filepath.Join(dir, "codex-account.json")
+			if err := os.WriteFile(capture, []byte(`{"schemaVersion":1}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p := Paths{Cache: cache}
+			var err error
+			if name == "codex-account.lock" {
+				err = EraseScope(p, consent.ScopeCodexRuntimeUsage, true)
+			} else {
+				err = ForgetTool(p, "codex")
+			}
+			if err != nil {
+				t.Fatal("orphan marker blocked Forget", err)
+			}
+			if _, err := os.Stat(capture); !os.IsNotExist(err) {
+				t.Fatal("Forgotten capture was left on disk", err)
+			}
+		})
+	}
+}
+
 func TestAccountScopeCleanupKeepsIndependentKeyValuesAndBudget(t *testing.T) {
 	for _, forget := range []bool{false, true} {
 		t.Run(map[bool]string{false: "deny", true: "forget"}[forget], func(t *testing.T) {

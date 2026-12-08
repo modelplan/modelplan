@@ -11,11 +11,14 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -72,16 +75,39 @@ func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
 // Load never fails: a missing or unreadable ledger is empty.
 func Load(cache string) Ledger {
-	l := Ledger{SchemaVersion: 1}
-	b, err := os.ReadFile(Path(cache))
-	if err != nil || len(b) > 1<<20 {
-		return l
-	}
-	var on Ledger
-	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
-		l.Cycles = on.Cycles
+	l, err := loadCycles(cache)
+	if err != nil {
+		return Ledger{SchemaVersion: 1}
 	}
 	return l
+}
+
+// Only a missing file is an empty ledger for writers.
+func loadCycles(cache string) (Ledger, error) {
+	const maxFile = 1 << 20
+	f, err := os.Open(Path(cache))
+	if errors.Is(err, os.ErrNotExist) {
+		return Ledger{SchemaVersion: 1}, nil
+	}
+	if err != nil {
+		return Ledger{}, fmt.Errorf("open cycles.json: %w", err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return Ledger{}, fmt.Errorf("read cycles.json: %w", err)
+	}
+	if len(b) > maxFile {
+		return Ledger{}, errors.New("cycles.json exceeds the ledger size limit")
+	}
+	var l Ledger
+	if err := json.Unmarshal(b, &l); err != nil {
+		return Ledger{}, fmt.Errorf("decode cycles.json: %w", err)
+	}
+	if l.SchemaVersion != 1 {
+		return Ledger{}, fmt.Errorf("unsupported cycles.json schema version %d", l.SchemaVersion)
+	}
+	return l, nil
 }
 
 // Observe adds the harness windows of a report to the ledger, and to the pace ledger beside it. A
@@ -96,12 +122,18 @@ func Observe(cache string, r quota.Report, now time.Time) error {
 }
 
 func observe(cache string, r quota.Report, now time.Time) error {
-	unlock, ok := lockNamed(cache, "cycles.lock")
-	if !ok {
+	unlock, err := consent.TryReaderCacheLock(cache, "cycles")
+	if errors.Is(err, consent.ErrBusy) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
 	defer unlock()
-	l := Load(cache)
+	l, err := loadCycles(cache)
+	if err != nil {
+		return err
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]

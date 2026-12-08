@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -97,9 +98,12 @@ func LoadPace(cache string) (l PaceLedger, ok bool) {
 }
 
 func observePace(cache string, r quota.Report, now time.Time) error {
-	unlock, ok := lockNamed(cache, "pace.lock")
-	if !ok {
+	unlock, err := consent.TryReaderCacheLock(cache, "pace")
+	if errors.Is(err, consent.ErrBusy) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	defer unlock()
 	l, ok := LoadPace(cache)

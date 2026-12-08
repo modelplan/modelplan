@@ -12,17 +12,88 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestForgetClaudeLocalHistoryRemovesQuotaCyclesAndPace(t *testing.T) {
+	consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(input string) {
+		t.Helper()
+		code, out, stderr := consentRun([]string{"consent", "grant", "--json", "--offline"}, input)
+		var receipt consent.GrantReceipt
+		if err := json.Unmarshal([]byte(out), &receipt); code != 0 || err != nil || !receipt.Committed || receipt.Code != "ok" {
+			t.Fatalf("consent grant exit %d: %s %s (%v)", code, out, stderr, err)
+		}
+	}
+	grant(apiRequest(t, 1, state.Generation, []string{consent.ScopeClaudeLocalHistory, consent.ScopeCodexLocalHistory}, nil, nil))
+	now := time.Now().UTC().Truncate(time.Second)
+	reset, used := now.Add(time.Hour), 20.0
+	window := quota.Window{Kind: "five_hour", UsedPercent: &used, ObservedAt: now, ResetsAt: &reset}
+	report := quota.Report{Accounts: []quota.Account{
+		{Source: "claude-code", Windows: []quota.Window{window}},
+		{Source: "codex", Windows: []quota.Window{window}},
+	}}
+	if err := history.Observe(st.Dir, report, now); err != nil {
+		t.Fatal(err)
+	}
+	cliCycles := func() []history.Cycle {
+		t.Helper()
+		code, out, stderr := consentRun([]string{"history", "--json", "--offline"}, "")
+		var result history.Ledger
+		if err := json.Unmarshal([]byte(out), &result); code != 0 || err != nil {
+			t.Fatalf("history exit %d: %s %s (%v)", code, out, stderr, err)
+		}
+		return result.Cycles
+	}
+	beforeCycles := cliCycles()
+	beforePace, ok := history.LoadPace(st.Dir)
+	if len(beforeCycles) != 2 || !ok || len(beforePace.Cycles) != 2 {
+		t.Fatalf("expected both sources before Forget: cycles=%+v pace=%+v", beforeCycles, beforePace)
+	}
+	state = consent.Capture().State()
+	text := consent.TextVersion
+	request, err := json.Marshal(consentRequest{
+		RequestID: "00000000-0000-4000-8000-000000000002", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: &state.Generation, ConsentTextVersion: &text, Allow: []string{}, Deny: []string{},
+		Forget: []string{consent.ScopeClaudeLocalHistory},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant(string(request))
+	for _, path := range []string{history.Path(st.Dir), history.PacePath(st.Dir)} {
+		data, err := os.ReadFile(path)
+		if err != nil || bytes.Contains(data, []byte(`"claude-code"`)) || !bytes.Contains(data, []byte(`"codex"`)) {
+			t.Errorf("Forget left unexpected ledger contents in %s: %s (%v)", filepath.Base(path), data, err)
+		}
+	}
+	if after := cliCycles(); len(after) != 1 || after[0].Source != "codex" || !reflect.DeepEqual(after[0], beforeCycles[1]) {
+		t.Fatalf("history --json returned unexpected cycles after Forget: %+v", after)
+	}
+	if after, ok := history.LoadPace(st.Dir); !ok || len(after.Cycles) != 1 || !reflect.DeepEqual(after.Cycles[0], beforePace.Cycles[1]) || !after.Since.Equal(beforePace.Since) {
+		t.Fatalf("unexpected pace ledger after Forget: %+v", after)
+	}
+}
 
 func TestHistoryRevokeAndForgetEraseAllLedgersAndDesktop(t *testing.T) {
 	for _, forget := range []bool{false, true} {
@@ -275,32 +346,8 @@ func TestKilledWriterReleasesLedgerLockForCleanup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			exe, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
 			path := filepath.Join(dir, name)
-			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestHistoryLedgerLockChildProcess$")
-			cmd.Env = append(os.Environ(), "MODELPLAN_TEST_LEDGER_LOCK_CHILD="+path)
-			out, err := cmd.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				if cmd.ProcessState == nil {
-					_ = cmd.Process.Kill()
-					_ = cmd.Wait()
-				}
-			}()
-			scanner := bufio.NewScanner(out)
-			if !scanner.Scan() || scanner.Text() != "locked" {
-				t.Fatal("child did not acquire ledger lock")
-			}
+			cmd := startHistoryLedgerLockChild(t, path)
 			inode, err := os.Stat(path)
 			if err != nil {
 				t.Fatal(err)
@@ -324,6 +371,94 @@ func TestKilledWriterReleasesLedgerLockForCleanup(t *testing.T) {
 				if err != nil || strings.Contains(string(b), `"source":"codex"`) || !strings.Contains(string(b), `"source":"claude-code"`) {
 					t.Fatalf("bad cleanup %s: %s, %v", file, b, err)
 				}
+			}
+		})
+	}
+}
+
+func startHistoryLedgerLockChild(t *testing.T, path string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestHistoryLedgerLockChildProcess$")
+	cmd.Env = append(os.Environ(), "MODELPLAN_TEST_LEDGER_LOCK_CHILD="+path)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	scanner := bufio.NewScanner(out)
+	if !scanner.Scan() || scanner.Text() != "locked" {
+		t.Fatal("child did not acquire ledger lock")
+	}
+	return cmd
+}
+
+func TestQuotaForgetWaitsForLiveOwnerAndRecoversAfterDeath(t *testing.T) {
+	for _, name := range []string{"native", "codexbar", "codex-account", "cycles", "pace"} {
+		t.Run(name, func(t *testing.T) {
+			consentFixtureHome(t)
+			cache := t.TempDir()
+			dir := filepath.Join(cache, "observed")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			local := name == "cycles" || name == "pace"
+			capture := filepath.Join(dir, "codex-account.json")
+			if local {
+				capture = filepath.Join(dir, "claude-code.json")
+			}
+			original := []byte(`{"schemaVersion":1}`)
+			if err := os.WriteFile(capture, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			erase := func() error {
+				p := quota.Paths{Cache: cache}
+				if local {
+					return quota.EraseScope(p, consent.ScopeClaudeLocalHistory, true)
+				}
+				return quota.ForgetTool(p, "codex")
+			}
+			path := filepath.Join(dir, name+".flock")
+			cmd := startHistoryLedgerLockChild(t, path)
+			old := time.Now().Add(-24 * time.Hour)
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+			inode, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := erase(); err == nil {
+				t.Error("Forget ignored the live owner of an old lock")
+			}
+			if data, err := os.ReadFile(capture); err != nil || !bytes.Equal(data, original) {
+				t.Errorf("Forget touched the capture while the owner was live: %s (%v)", data, err)
+			}
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			_ = cmd.Wait()
+			if err := erase(); err != nil {
+				t.Fatal("Forget stayed blocked after the owner died", err)
+			}
+			if after, err := os.Stat(path); err != nil || !os.SameFile(inode, after) {
+				t.Fatal("Forget replaced the advisory lock inode", err)
+			}
+			if _, err := os.Stat(capture); !os.IsNotExist(err) {
+				t.Fatal("Forgotten capture was left on disk", err)
 			}
 		})
 	}
