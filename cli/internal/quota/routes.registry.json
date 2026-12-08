@@ -1784,13 +1784,17 @@
         "invalid_response"
       ],
       "ours": {
-        "path": "cli/internal/quota/opencodego.go",
-        "symbol": "fetchOpenCodeGo",
-        "covers": "the key entered in Settings, else OPENCODE_API_KEY or the selected variable; one GET"
+        "path": "cli/internal/quota/opencodego_store.go",
+        "symbol": "openCodeGoSource",
+        "covers": "the one source a read may send: the key entered in Settings, else the configured key variable (OPENCODE_API_KEY by default) under the key scope, else, with the separately granted store scope, the key OpenCode saved in its own store (D529); one GET (fetchOpenCodeGo)"
       },
       "guards": [
         "TestOpenCodeGoSourceOrder",
-        "TestNativeOpenCodeGoWithoutKeySettlesAsNoKey"
+        "TestNativeOpenCodeGoWithoutKeySettlesAsNoKey",
+        "TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast",
+        "TestD529ConfiguredKeyEnvComesBeforeTheStoredKey",
+        "TestD529StoredKeySources",
+        "TestD507OpenCodeGoRegistryMatchesTheProductionSelection"
       ],
       "authority": {
         "app": "CodexBar",
@@ -1824,8 +1828,8 @@
       ],
       "deviations": [
         {
-          "behaviour": "does not read the key from OpenCode's own auth.json (Pulse, Token Monitor)",
-          "reason": "OpenCode's key store is checked for existence only",
+          "behaviour": "with no store consent, does not read the key from OpenCode's own auth.json (Pulse, Token Monitor)",
+          "reason": "without the store scope OpenCode's key store is checked for existence only; with that scope granted separately the saved key is read, in memory, for the one request (D529)",
           "decision": "D230"
         },
         {
