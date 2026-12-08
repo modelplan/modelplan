@@ -474,10 +474,12 @@ struct StatusNoticePresentation {
         guard let status, status.isVisible, status.button != nil else { return nil }
         return cockpitPlacement?.anchor
     }
-    /// The status item's display even when the item is squeezed out: the clicked copy's display while that click is
-    /// current, else the display `placement` picks, else the button window's.
+    /// D627 (owner 12-08): the display the attached cockpit uses: the clicked copy's display while that click is
+    /// current, else the display of the trigger (`cockpitActedDisplayPoint`: the widget's for every open that is not a
+    /// click on the icon). Never the status item window's own display, which follows the last active menu bar.
     var cockpitStatusScreen: CGRect? {
-        cockpitPlacement?.display?.frame ?? status?.button?.window?.screen?.frame
+        if let display = cockpitPlacement?.display { return display.frame }
+        return cockpitActedDisplayPoint().flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays()) }?.frame
     }
     private var cockpitPlacement: StatusItemAnchor.Placement? {
         guard let button = status?.button else { return nil }
@@ -493,8 +495,6 @@ struct StatusNoticePresentation {
     }
     /// D518: where the icon was last seen fully shown, per display (`StatusItemAnchor.Sightings`).
     private(set) var statusSightings = StatusItemAnchor.Sightings()
-    /// D518: the display (`Sightings.key`) the cockpit was last attached to.
-    private(set) var lastAttachedDisplay: String?
     private var lastStatusDiagnostic = ""
     /// D518: every reported copy updates the sightings; a change is logged for the diagnostics export (build 8 proves
     /// whether the one status window moves between menu bars: frame, screen number, drawn, occlusion, the table).
@@ -513,23 +513,14 @@ struct StatusNoticePresentation {
         lastStatusDiagnostic = line
         DiagnosticsLog.shared.info("cockpit", line)
     }
-    /// D518: the target of an open from its raw acted-on point. A current click on the icon keeps its display; any
-    /// other open picks the display that shows the icon (`StatusItemAnchor.choose`).
+    /// D627 (owner 12-08, supersedes D518's "a display that shows the icon"): the target of an open is its own acted-on
+    /// display, never another display that shows the icon, the display last attached to or the active menu bar's. A
+    /// click on the icon is remembered as a sighting on its display (the icon there, `placement`).
     private func chooseTarget(_ raw: StatusItemAnchor.Acted) -> StatusItemAnchor.Acted {
-        let displays = statusDisplays(), menuHeight = NSStatusBar.system.thickness
         if let click = statusClickAnchor {
-            statusSightings.observe(click: click, displays: displays, menuHeight: menuHeight)
-            return raw
+            statusSightings.observe(click: click, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
         }
-        let (current, _, hosted) = statusCopiesNow()
-        let point = StatusItemAnchor.actedPoint(raw, displays: displays, pointer: statusPointerLocation())
-        let acted = StatusItemAnchor.display(at: point, in: displays)
-        let active = current.flatMap { $0.drawn ? StatusItemAnchor.menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) : nil }
-        let sightings = statusItemHidden ? liveSightings(hosted) : statusSightings
-        guard let chosen = StatusItemAnchor.choose(acted: acted, lastAttached: lastAttachedDisplay, activeMenuBar: active,
-                                                   sightings: sightings, displays: displays, menuHeight: menuHeight),
-              chosen != acted else { return raw }
-        return StatusItemAnchor.Acted(display: chosen.id, point: CGPoint(x: chosen.frame.midX, y: chosen.frame.midY))
+        return raw
     }
     /// macrev2-1362-4: while AppKit's own check says the item is hidden everywhere, the remembered table is not trusted,
     /// but the window server's live hosted copies are (they carry their own on-screen state).
@@ -585,22 +576,33 @@ struct StatusNoticePresentation {
     var statusPointerLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     private func cockpitActedDisplayPoint() -> CGPoint? {
         let displays = statusDisplays()
-        // D518 scenario 9: the display the cockpit is on was unplugged: choose again (from the pointer).
+        // D518 scenario 9: the display the cockpit is on was unplugged: placed again, on the widget's display (D627).
         if let acted = cockpitActed, !Self.connected(acted, displays) {
-            let again = chooseTarget(.at(statusPointerLocation(), displays: displays))
-            cockpitActed = again
-            if let display = StatusItemAnchor.display(at: StatusItemAnchor.actedPoint(again, displays: displays, pointer: statusPointerLocation()), in: displays) {
-                lastAttachedDisplay = StatusItemAnchor.Sightings.key(display)
-            }
+            cockpitActed = .at(widgetActedPoint(), displays: displays)
         }
-        return StatusItemAnchor.actedPoint(cockpitActed, displays: displays, pointer: statusPointerLocation())
+        // D627: no recorded open (a put back, a detached cockpit's home): the widget's display.
+        return StatusItemAnchor.actedPoint(cockpitActed, displays: displays, pointer: widgetActedPoint())
+    }
+    /// Test seam for the widget's frame on screen (production: the widget panel's, nil while it is hidden).
+    var statusWidgetFrame: (@MainActor () -> CGRect?)?
+    /// D627 (owner 12-08): where an open that is neither a click on the icon nor the widget's red button acts (shortcut,
+    /// menu item, auto open, reopen, put back): the widget's display, at the widget's centre. Only with no widget on any
+    /// display (turned off or hidden) the pointer's display. Never the key window's or the active menu bar's display.
+    private func widgetActedPoint() -> CGPoint {
+        let frame: CGRect?
+        if let seam = statusWidgetFrame { frame = seam() } else { frame = composition.dock.widgetScreenFrame }
+        if let frame, frame.width > 0, frame.height > 0 {
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            if StatusItemAnchor.display(at: centre, in: statusDisplays()) != nil { return centre }
+        }
+        return statusPointerLocation()
     }
     private static func connected(_ acted: StatusItemAnchor.Acted, _ displays: [StatusItemAnchor.Display]) -> Bool {
         if let id = acted.display { return displays.contains { $0.id == id } }
         return StatusItemAnchor.display(at: acted.point, in: displays) != nil
     }
     private func actedNow(openPoint: CGPoint?) -> StatusItemAnchor.Acted {
-        .at(openPoint ?? statusClickAnchor?.point ?? statusPointerLocation(), displays: statusDisplays())
+        .at(openPoint ?? statusClickAnchor?.point ?? widgetActedPoint(), displays: statusDisplays())
     }
     /// Test seam for the press point; production reads the window server (`StatusItemAnchor.eventScreenPoint`).
     var statusPressLocation: @MainActor (NSEvent) -> CGPoint? = { StatusItemAnchor.eventScreenPoint($0) }
@@ -612,13 +614,13 @@ struct StatusNoticePresentation {
     var statusDisplays: @MainActor () -> [StatusItemAnchor.Display] = { StatusItemAnchor.Display.system() }
 
     /// Build 14c (G3-79): the screen point the latest open came from (the widget's ignition click). Nil for the menu
-    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (b8-owner-20) the cockpit
-    /// opens on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
-    /// moves to another display (build 6 moved it to the display that showed the icon).
+    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (D627) the cockpit opens
+    /// on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
+    /// moves to another display.
     var cockpitOpenPoint: CGPoint?
     /// D88: `fromStatusItem` is the menu bar icon's own click: the attached cockpit grows out of the icon.
     /// `openPoint` is the click that opened it elsewhere (the widget's ignition): a detached cockpit with no remembered
-    /// place opens on that display; an attached one still opens under the icon (G3-128).
+    /// place opens on that display, and so does an attached one (D627).
     public func showConsole(fromStatusItem: Bool = false, openPoint: CGPoint? = nil) {
         // Only the status item's own click knows which copy of the item was pressed.
         if !fromStatusItem { statusClickAnchor = nil }
@@ -638,16 +640,14 @@ struct StatusNoticePresentation {
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
         cockpitOpenPoint = openPoint
-        // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
-        if console?.isShowing != true || cockpitActed == nil {
-            // D518: the display that shows the icon (a click: the clicked one); remembered as the last attached one.
-            let target = chooseTarget(acted)
-            cockpitActed = target
-            let displays = statusDisplays()
-            if console?.isDetached != true,
-               let display = StatusItemAnchor.display(at: StatusItemAnchor.actedPoint(target, displays: displays, pointer: statusPointerLocation()), in: displays) {
-                lastAttachedDisplay = StatusItemAnchor.Sightings.key(display)
-            }
+        if console?.isDetached == true {
+            // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
+            // opened it.
+            cockpitActed = nil
+        } else if console?.isShowing != true || cockpitActed == nil {
+            // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
+            // D627: the trigger's display (a click: the clicked one; the red button: the widget's; else the widget's).
+            cockpitActed = chooseTarget(acted)
         }
         composition.dock.acknowledgeCockpitOpening()
         if console == nil {
@@ -666,6 +666,9 @@ struct StatusNoticePresentation {
         // The user closed a cockpit opened before the lifecycle started: the ready does not bring it back. A hide by
         // the launch pause itself runs while paused and keeps the open.
         if console?.isShowing != true, !lifecyclePaused { launchOpen = nil }
+        // D627: detached, the cockpit forgets the display and the click it was opened with; its put back goes to the
+        // widget's display.
+        if console?.isDetached == true { cockpitActed = nil; statusClickAnchor = nil }
         // A closed cockpit forgets the click; the next open reads the item again.
         if console?.isShowing != true, launchOpen == nil { statusClickAnchor = nil }
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
@@ -674,8 +677,8 @@ struct StatusNoticePresentation {
         // b8-owner-27: the attach item's checkmark follows a detach or put back made anywhere else.
         renderMenu()
     }
-    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (G3-128: it
-    /// opens under the status item, on the status item's display, whichever display the widget is on). Detached, it always brings the cockpit to the front like a Dock icon
+    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (D627: it
+    /// opens on the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings the cockpit to the front like a Dock icon
     /// (covered or on another Space: moved to the current Space; minimised: restored; closed: opened at its last
     /// position) and never closes it; the detached cockpit closes from its own title-strip close key.
     /// G3-94 was the attached case: the ignition's mouse-down closed the cockpit as an outside click, then its action
@@ -1446,7 +1449,7 @@ struct StatusNoticePresentation {
         self.status = nil
         if let statusClickMonitor { NSEvent.removeMonitor(statusClickMonitor) }
         statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActed = nil; launchActed = nil
-        statusSightings.expire(); lastAttachedDisplay = nil
+        statusSightings.expire()
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)

@@ -7,7 +7,8 @@ import XCTest
 
 /// Build 14c, G3-79: with two displays a detached open goes to the display the user clicked (the widget's ignition);
 /// a drag takes it to any display; a remembered detached origin is replayed only while it is still on a display.
-/// Build 15, G3-128: attached (open, rack, catch zone, put back) it always belongs to the status item's display.
+/// D627 (owner 12-08, supersedes build 15's G3-128): attached (open, rack, catch zone, put back) it goes to the app's
+/// target display (`statusScreen`: the clicked icon's, else the widget's); without a target, the icon's display.
 /// Uses a fixed two-display arrangement through the controller's `screens` seam.
 @MainActor final class CockpitScreenSelectionTests: XCTestCase {
   /// A: the built-in 1512 x 982 display with the menu bar (33 pt) and the status item. B: a 2560 x 1440 display to its right.
@@ -28,11 +29,12 @@ import XCTest
     return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
   }
   /// The production controller with the app's anchor and open-point closures, on the fixed arrangement.
-  private func page(session: CockpitShellSession? = nil, click: CGPoint?, reduceMotion: Bool = false) throws -> CockpitWindowController {
+  private func page(session: CockpitShellSession? = nil, click: CGPoint?, target: CGRect? = nil, reduceMotion: Bool = false) throws -> CockpitWindowController {
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
     let icon = self.icon
     let page = CockpitWindowController(bundle: try bundle(), context: context, appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion),
-                                       shellSession: session ?? CockpitShellSession(), anchor: { icon }, openPoint: { click })
+                                       shellSession: session ?? CockpitShellSession(), anchor: { icon },
+                                       statusScreen: { target }, openPoint: { click })
     let displays = [a, b]
     page.screens = { displays }
     return page
@@ -58,8 +60,8 @@ import XCTest
     XCTAssertEqual(CockpitScreenSelection.containing(CGPoint(x: 4072, y: 1440), in: [a, b]), b, "B's top-right corner is on B")
   }
 
-  /// G3-128 (a), owner build 15: the ignition on B opened the attached cockpit on B, under a computed icon on B's menu
-  /// bar, and the rack had no real icon there. Attached, it belongs to the status item's display (A), under the icon.
+  /// Without a target from the app (the controller alone), an attached open goes to the icon's display (A), under the
+  /// icon, whatever the click point. With the app, D627 decides the target (see the D627 tests below).
   func testAnAttachedOpenFromTheSecondDisplayGoesUnderTheStatusItem() throws {
     let page = try page(click: clickOnB)
     let (usable, anchor) = try XCTUnwrap(page.environment())
@@ -85,8 +87,8 @@ import XCTest
     XCTAssertTrue(CockpitWindowController.opensRackFirst(.fromIcon, reduceMotion: false, detached: false, icon: page.rackIcon()))
   }
 
-  /// G3-128 (b): a cockpit opened from B, detached and left on B, goes home to the status item's display. Before, the
-  /// put back target was computed with the open's click point and so stayed on B.
+  /// A cockpit opened from B, detached and left on B: without a target its home is the icon's display, never the open's
+  /// click point (the app's target replaces this under D627, see `testD627PutBackGoesHomeToTheTargetDisplay`).
   func testPutBackHomeIsOnTheStatusItemsDisplayAfterADetachToTheOtherDisplay() throws {
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
@@ -106,8 +108,8 @@ import XCTest
   }
 
   #if MODELPLAN_TEST_ONLY_SPI
-  /// G3-128 (a)+(b) through the real window: prewarmed from a press on B it sits on A; dragged onto B and put back with
-  /// the strip key it returns to A under the icon, attached. Window server: GUI leg.
+  /// Through the real window, without a target: prewarmed from a press on B it sits on A; dragged onto B and put back
+  /// with the strip key it returns to A under the icon, attached. Window server: GUI leg.
   func testTheStripKeyPutBackReturnsToTheStatusItemsDisplay() throws {
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB, reduceMotion: true)
@@ -140,6 +142,36 @@ import XCTest
     assertInside(placed.frame, a.visibleFrame, "attached open from the icon")
     let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
     XCTAssertEqual(placed.frame, attached.frame, "the attached place under the icon (CKP-SHELL-33: its left shoulder, kept on screen)")
+  }
+
+  /// D627 (owner 12-08): the app's target wins over the icon's display. The widget's ignition on B with the icon on A:
+  /// the cockpit, its launch tower and home are on B, from B's menu bar right edge.
+  func testD627AnAttachedOpenGoesToTheTargetDisplay() throws {
+    let page = try page(click: clickOnB, target: b.frame)
+    let edge = CockpitShellLayout.menuBarEdgeAnchor(screen: b)
+    let (usable, anchor) = try XCTUnwrap(page.environment())
+    XCTAssertEqual(usable, b.visibleFrame); XCTAssertEqual(anchor, edge)
+    let placed = try XCTUnwrap(page.placement())
+    assertInside(placed.frame, b.visibleFrame, "attached open on the widget's display")
+    XCTAssertEqual(page.rackIcon(), edge, "the launch tower stands at B's menu bar edge")
+    XCTAssertEqual(page.attachedHome(), placed.frame)
+  }
+
+  /// D627 (3): a put back goes to the target display (the widget's), here A, after a detach to B; and with the widget on
+  /// B it goes home on B, never to the icon's A.
+  func testD627PutBackGoesHomeToTheTargetDisplay() throws {
+    for (target, expected, icon) in [(a, a, self.icon), (b, b, CockpitShellLayout.menuBarEdgeAnchor(screen: b))] {
+      let session = CockpitShellSession()
+      let page = try page(session: session, click: clickOnB, target: target.frame)
+      session.detached = true
+      session.remember(CGPoint(x: 2600, y: 300), arrangement: page.arrangement)
+      XCTAssertEqual(try XCTUnwrap(page.environment()).0, b.visibleFrame, "detached it stays where it was left, on B")
+      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: expected.frame.width))
+      XCTAssertEqual(page.attachedHome(), home.frame, "home on the target display")
+      XCTAssertEqual(page.rackIcon(), icon)
+      XCTAssertTrue(page.inCatchZone(home.frame))
+      XCTAssertTrue(session.detached, "asking for home does not change the session")
+    }
   }
 
   func testADragOntoTheOtherDisplayEndsInsideIt() throws {

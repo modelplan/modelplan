@@ -6,7 +6,8 @@ import ModelPlanCockpitWeb
 
 /// Build 6 (owner 11-27, fourth report after #1038, #1196 and #1251). Invariant: the cockpit opens on the display the
 /// user acted on; a status-item copy behind the notch is never visible and never anchors it. b8-owner-20 (11-30): the
-/// display acted on is kept even when it hides the item; the cockpit never jumps to a display that shows it. Pure geometry with a
+/// display acted on is kept even when it hides the item; the cockpit never jumps to a display that shows it (D627, 12-08:
+/// the acted display is the clicked icon's, else the widget's). Pure geometry with a
 /// synthetic notch display (the housing between the auxiliary top areas) and an external display, one test per open
 /// entry. Before build 6 the click-free anchor was `resolve(window:click: nil)`, which returns the notch-covered copy, so each
 /// red-button / shortcut / restore case below opened just left of the notch on the built-in display.
@@ -71,12 +72,13 @@ final class NotchStatusItemPlacementTests: XCTestCase {
     }
 
     /// ENTRY shortcut, status menu item, reopen and auto-show: the caller passes the pointer at the open as `actedAt`.
-    /// Without any point on a display: the button window's display, else the first display; never a guess elsewhere.
+    /// Without any point on a display: the first display, never the button window's (D627: that window follows the last
+    /// active menu bar); never a guess elsewhere. (D627: the app passes the widget's centre, see StatusItemLaunchTests.)
     func testOpensWithoutAClickUseThePointersDisplay() {
         XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: laptopCopy))
         XCTAssertEqual(place(window: hiddenCopy, copies: [externalCopy], at: onLaptop), .init(display: laptop, anchor: nil))
         XCTAssertEqual(place(window: laptopCopy, copies: [externalCopy], at: onExternal), .init(display: external, anchor: externalCopy))
-        XCTAssertEqual(place(window: externalCopy, at: CGPoint(x: -5000, y: 0)), .init(display: external, anchor: externalCopy), "pointer on no display")
+        XCTAssertEqual(place(window: externalCopy, at: CGPoint(x: -5000, y: 0)), .init(display: laptop, anchor: nil), "point on no display: not the window's")
         XCTAssertEqual(place(window: nil, at: nil), .init(display: laptop, anchor: nil), "nothing known: the first display")
     }
 
@@ -227,7 +229,7 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertNil(CockpitScreenSelection.replayFrame(origin: CGPoint(x: -1500, y: 200), size: CGSize(width: 600, height: 800), screens: screens),
                      "saved on the crowded display, now unplugged")
         let placed = place(window: externalCopy, copies: [hiddenCopy], at: onLaptop)
-        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: placed.anchor, statusScreen: placed.display?.frame, screens: screens)?.frame, laptop.frame)
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: placed.display?.frame, anchor: placed.anchor, screens: screens)?.frame, laptop.frame)
     }
 
     // MARK: owner 11-30 correction: D378 per display. Visible icon > notch edge > left of the leftmost status item.
@@ -261,7 +263,7 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(edge.minX, 856); XCTAssertEqual(edge.minY, 945); XCTAssertEqual(edge.height, 37)
         XCTAssertTrue(laptop.frame.contains(CGPoint(x: edge.midX, y: edge.midY)))
         let other = CockpitScreen(frame: external.frame, visibleFrame: external.visibleFrame)
-        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: nil, statusScreen: laptop.frame, screens: [other, screen]), screen)
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: laptop.frame, anchor: nil, screens: [other, screen]), screen)
     }
 
     // MARK: review round 1 (macrev2-1362-1/-3)
@@ -317,73 +319,20 @@ final class NotchStatusItemPlacementTests: XCTestCase {
                        CGPoint(x: 3000, y: 700))
     }
 
-    // MARK: D518 (owner 11-30, b8-owner-24): a display that shows the icon fully, remembered by sightings.
+    // MARK: D518 (owner 11-30, b8-owner-24) sightings: the icon remembered on a display (D627: only on the trigger's display).
 
     private func seen(_ copies: [StatusItemAnchor.Known], on arrangement: [Display]? = nil) -> StatusItemAnchor.Sightings {
         var sightings = StatusItemAnchor.Sightings()
         for copy in copies { sightings.observe(copy, displays: arrangement ?? three, menuHeight: menuHeight) }
         return sightings
     }
-    private func choose(_ acted: Display?, last: Display? = nil, active: Display? = nil, _ sightings: StatusItemAnchor.Sightings,
-                        on arrangement: [Display]? = nil) -> Display? {
-        StatusItemAnchor.choose(acted: acted, lastAttached: last.map(StatusItemAnchor.Sightings.key), activeMenuBar: active,
-                                sightings: sightings, displays: arrangement ?? three, menuHeight: menuHeight)
-    }
-
-    /// Scenario 2: the red button on the MacBook (icon behind the notch) while the big external display shows it: the
-    /// big display, under its icon. Scenario 4: an acted display that shows it keeps the cockpit.
-    func testD518WidgetOnTheMacBookFliesToTheDisplayThatShowsTheIcon() {
-        let sightings = seen([.init(hiddenCopy), .init(bigCopy)])
-        XCTAssertEqual(choose(laptop, sightings), big)
-        XCTAssertEqual(choose(big, sightings), big)
-        let target = choose(laptop, sightings)!
-        XCTAssertEqual(place(window: hiddenCopy, at: CGPoint(x: target.frame.midX, y: target.frame.midY), on: three).anchor, nil,
-                       "no copy reported there now and no sightings passed: D513")
-        XCTAssertEqual(StatusItemAnchor.placement(window: .init(hiddenCopy), click: nil, actedAt: CGPoint(x: big.frame.midX, y: big.frame.midY),
-            itemWidth: width, displays: three, menuHeight: menuHeight, sightings: sightings), .init(display: big, anchor: bigCopy), "under the remembered icon")
-    }
-
-    /// Scenario 3: two externals show it. Acted shows it -> acted; else the last attached one if it shows it; else the
-    /// nearest to the acted display; a tie goes to the active menu bar's display.
-    func testD518ChoiceOrderAmongDisplaysThatShowTheIcon() {
-        let crowdedCopy = CGRect(x: -300, y: 1055, width: width, height: 25)
-        let both = seen([.init(bigCopy), .init(crowdedCopy)])
-        XCTAssertEqual(choose(crowded, both), crowded, "acted shows it")
-        XCTAssertEqual(choose(laptop, last: crowded, both), crowded, "last attached still shows it")
-        // Last attached does not show it: nearest. Both touch the laptop (gap 0): the active menu bar decides.
-        XCTAssertEqual(choose(laptop, last: laptop, active: crowded, both), crowded)
-        XCTAssertEqual(choose(laptop, last: laptop, active: big, both), big)
-        // Not a tie: a display far away loses to one that touches.
-        let far = Display(frame: CGRect(x: 6000, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 6000, y: 0, width: 1920, height: 1055))
-        let nearAndFar = seen([.init(crowdedCopy), .init(CGRect(x: 7000, y: 1055, width: width, height: 25))], on: [laptop, far, crowded])
-        XCTAssertEqual(choose(laptop, active: far, nearAndFar, on: [laptop, far, crowded]), crowded)
-        // A laptop centred under both: equal gaps, the active menu bar decides.
-        let under = Display(frame: CGRect(x: 0, y: -900, width: 1512, height: 900), visibleFrame: CGRect(x: 0, y: -900, width: 1512, height: 875))
-        let left = Display(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
-        let right = Display(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055))
-        let tied = seen([.init(CGRect(x: -300, y: 1055, width: width, height: 25)), .init(CGRect(x: 3000, y: 1055, width: width, height: 25))], on: [under, left, right])
-        XCTAssertEqual(choose(under, active: right, tied, on: [under, left, right]), right)
-        XCTAssertEqual(choose(under, active: left, tied, on: [under, left, right]), left)
-    }
-
-    /// Scenario 5 and the notch rule: no display shows it fully -> the acted display (D513 there). The built-in notch
-    /// display never counts without a sighting right of the notch.
-    func testD518NoDisplayShowsItKeepsTheActedDisplayAndNotchNeedsASighting() {
-        let notchOnly = seen([.init(hiddenCopy)])
-        XCTAssertTrue(notchOnly.rects.isEmpty, "a copy behind the notch is no sighting")
-        XCTAssertEqual(choose(crowded, notchOnly), crowded)
-        XCTAssertEqual(choose(laptop, notchOnly), laptop)
-        XCTAssertEqual(choose(crowded, seen([.init(laptopCopy)])), laptop, "right of the notch: a sighting")
-    }
-
     /// Scenarios 6 and 7: a full-screen app (no menu bar there) or an auto-hidden menu bar reports the copy undrawn:
     /// that display does not show it, and an earlier sighting there is removed. Drawn again -> shown again.
     func testD518UndrawnReportRemovesTheSighting() {
         var sightings = seen([.init(bigCopy)])
-        XCTAssertEqual(choose(laptop, sightings), big)
+        XCTAssertEqual(sightings.rect(on: big, menuHeight: menuHeight), bigCopy)
         sightings.observe(.init(bigCopy, drawn: false), displays: three, menuHeight: menuHeight)
         XCTAssertNil(sightings.rect(on: big, menuHeight: menuHeight))
-        XCTAssertEqual(choose(laptop, sightings), laptop)
         sightings.observe(.init(bigCopy), displays: three, menuHeight: menuHeight)
         XCTAssertEqual(sightings.rect(on: big, menuHeight: menuHeight), bigCopy)
     }
@@ -398,8 +347,6 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         var sightings = StatusItemAnchor.Sightings()
         sightings.observe(.init(copy), displays: [builtIn, portrait], menuHeight: 24)
         XCTAssertEqual(sightings.rect(on: portrait, menuHeight: 24), copy)
-        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: nil, sightings: sightings,
-                                               displays: [builtIn, portrait], menuHeight: 24), portrait)
     }
 
     /// Sightings expire on a display change; a sighting from another arrangement (the display's frame moved) never counts.
@@ -425,15 +372,15 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         let mirror = Display(frame: big.frame, visibleFrame: big.visibleFrame, id: 9)
         XCTAssertEqual(Display.unique([laptop, big, mirror, crowded]), [laptop, big, crowded])
         let screens = three.map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: $0.notchRightEdge) }
-        XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: bigCopy, statusScreen: big.frame, screens: screens)?.visibleFrame, big.visibleFrame,
+        XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: big.frame, anchor: bigCopy, screens: screens)?.visibleFrame, big.visibleFrame,
                        "the fit (D500 size) is computed for the display flown to")
     }
 
     /// Owner probe v2 (macOS 26.6, separate Spaces off, three displays; window-server bounds converted to AppKit's
     /// bottom-left space with the built-in's top at 956): Control Center hosts our item once per menu bar. Our copy is
     /// found on each display by its distance from that menu bar's right edge; the built-in's copy is listed off screen
-    /// (behind the notch). The two externals become live sightings, the built-in does not; the red button on the
-    /// built-in flies to the active menu bar's display (both externals touch it).
+    /// (behind the notch). The two externals become live sightings, the built-in does not; D627: the red button on the
+    /// built-in stays on the built-in (from the notch edge), never flies to an external that shows the icon.
     func testD518HostedCopiesFromProbeV2() {
         let builtIn = Display(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 56, width: 1470, height: 867),
                               notchRightEdge: 840, id: 1)
@@ -457,10 +404,11 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         for copy in copies { sightings.observe(copy, displays: arrangement, menuHeight: 24) }
         XCTAssertNil(sightings.rect(on: builtIn, menuHeight: 24))
         XCTAssertEqual(sightings.rect(on: portrait, menuHeight: 24), CGRect(x: 1912, y: 2688, width: 34, height: 30))
-        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: mate, sightings: sightings,
-                                               displays: arrangement, menuHeight: 24), mate)
-        XCTAssertEqual(StatusItemAnchor.choose(acted: portrait, lastAttached: nil, activeMenuBar: mate, sightings: sightings,
-                                               displays: arrangement, menuHeight: 24), portrait)
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(own), copies: copies, click: nil, actedAt: CGPoint(x: 400, y: 500), itemWidth: 34,
+                                                  displays: arrangement, menuHeight: 24, sightings: sightings), .init(display: builtIn, anchor: nil))
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(own), copies: copies, click: nil, actedAt: CGPoint(x: 2000, y: 1000), itemWidth: 34,
+                                                  displays: arrangement, menuHeight: 24, sightings: sightings),
+                       .init(display: portrait, anchor: CGRect(x: 1912, y: 2688, width: 34, height: 30)))
         XCTAssertTrue(StatusItemAnchor.hostedCopies(of: CGRect(x: 0, y: -50, width: 34, height: 30), items: items, displays: arrangement, menuHeight: 24).isEmpty,
                       "an own rect outside every menu bar identifies nothing")
     }
@@ -483,8 +431,8 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         var sightings = StatusItemAnchor.Sightings()
         for copy in copies { sightings.observe(copy, displays: arrangement, menuHeight: 24) }
         XCTAssertTrue(sightings.rects.isEmpty)
-        XCTAssertEqual(StatusItemAnchor.choose(acted: builtIn, lastAttached: nil, activeMenuBar: nil, sightings: sightings,
-                                               displays: arrangement, menuHeight: 24), builtIn, "D513 on the acted display")
+        XCTAssertEqual(StatusItemAnchor.placement(window: .init(own, drawn: false), click: nil, actedAt: CGPoint(x: 400, y: 500), itemWidth: 34,
+                                                  displays: arrangement, menuHeight: 24, sightings: sightings).display, builtIn, "D513 on the acted display")
     }
 
     /// macrev2-1362-4 (pure part): an undrawn but placed AppKit reference still identifies the hosted copies, and a
@@ -500,5 +448,56 @@ final class NotchStatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(copies, [.init(own, drawn: false), .init(mateCopy)])
         XCTAssertEqual(StatusItemAnchor.placement(window: .init(mateCopy, drawn: false), copies: [.init(mateCopy)], click: nil,
             actedAt: CGPoint(x: 0, y: 1500), itemWidth: 34, displays: [builtIn, mate], menuHeight: 24), .init(display: mate, anchor: mateCopy))
+    }
+
+    // MARK: D627 (owner 12-08, supersedes G3-128 and D518's choice): the display depends only on the trigger.
+
+    /// D627 matrix (pure part): two displays x the MacBook's icon visible / behind the notch x the last active display
+    /// (AppKit's one button window on the MacBook or the external, and a sighting it left there) x the trigger: the
+    /// widget's red button or any other open (shortcut, auto open, reopen, put back: the app passes the widget's display
+    /// as `actedAt`) with the widget on either display, and a click on the icon on either display. The display is always
+    /// the trigger's; the anchor is that display's own copy, else the notch edge (nil). The last active display never
+    /// changes the result.
+    func testD627PlacementDependsOnlyOnTheTrigger() throws {
+        for iconOnLaptop in [true, false] {
+            let laptopReport = iconOnLaptop ? laptopCopy : hiddenCopy
+            for lastActiveExternal in [false, true] {
+                let window = lastActiveExternal ? externalCopy : laptopReport
+                let others = [lastActiveExternal ? laptopReport : externalCopy]
+                var sightings = StatusItemAnchor.Sightings()
+                sightings.observe(.init(window), displays: displays, menuHeight: menuHeight)
+                let context = "MacBook icon \(iconOnLaptop ? "visible" : "behind the notch"), last active \(lastActiveExternal ? "external" : "MacBook")"
+                func placed(click: StatusItemAnchor?, at point: CGPoint) -> StatusItemAnchor.Placement {
+                    StatusItemAnchor.placement(window: .init(window), copies: others.map { StatusItemAnchor.Known($0) }, click: click, actedAt: point,
+                                               itemWidth: width, displays: displays, menuHeight: menuHeight, sightings: sightings)
+                }
+                XCTAssertEqual(placed(click: nil, at: onLaptop), .init(display: laptop, anchor: iconOnLaptop ? laptopCopy : nil),
+                               "widget on the MacBook: \(context)")
+                XCTAssertEqual(placed(click: nil, at: onExternal), .init(display: external, anchor: externalCopy), "widget on the external: \(context)")
+                let externalClick = try click(externalCopy)
+                let fromExternal = placed(click: externalClick, at: externalClick.point)
+                XCTAssertEqual(fromExternal.display, external, "click on the external icon: \(context)")
+                XCTAssertEqual(fromExternal.anchor?.midX ?? 0, externalCopy.midX, accuracy: 0.5, "under the clicked icon: \(context)")
+                guard iconOnLaptop else { continue } // a copy behind the notch cannot be clicked
+                let laptopClick = try click(laptopCopy)
+                let fromLaptop = placed(click: laptopClick, at: laptopClick.point)
+                XCTAssertEqual(fromLaptop.display, laptop, "click on the MacBook icon: \(context)")
+                XCTAssertEqual(fromLaptop.anchor?.midX ?? 0, laptopCopy.midX, accuracy: 0.5, "under the clicked icon: \(context)")
+            }
+        }
+    }
+
+    /// D627: the controller follows the app's target, never an icon on another display, the main (key) display or the
+    /// display at the global origin. Without a target (no app) the icon's display; with neither, the first listed.
+    func testD627AttachedScreenIsTheTarget() {
+        let screens = displays.map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: $0.notchRightEdge) }
+        for order in [screens, Array(screens.reversed())] {
+            XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: laptop.frame, anchor: externalCopy, screens: order)?.frame, laptop.frame,
+                           "the widget's MacBook, though the icon was last laid out on the external")
+            XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: external.frame, anchor: laptopCopy, screens: order)?.frame, external.frame)
+            XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: external.frame, anchor: nil, screens: order)?.frame, external.frame,
+                           "hidden icon: still the target, not the origin's display")
+            XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: nil, anchor: externalCopy, screens: order)?.frame, external.frame)
+        }
     }
 }
