@@ -23,7 +23,6 @@ import (
 // or below the fork boundary) are not counted again; output is output + reasoning + whatever
 // part of a reported total the other buckets leave unexplained.
 
-//
 // opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
 // counted as generated output (#1433). Usage saved as /1 is replaced from the database's own rows where
 // the database is the one that was read and still holds them (reconcile.go), and keeps /1 where not.
