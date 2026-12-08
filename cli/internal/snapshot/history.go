@@ -23,14 +23,13 @@ const BindingSourceWideCurrent = "source-wide-current-binding"
 var subscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 // LedgerSource maps a quota account's source name to the name the local ledgers record its
-// traffic under. Most names agree (codex, claude-code); ZCode's account is native:zai and
-// OpenCode Go's is native:opencodego, while their ledger rows use zcode and opencode.
+// traffic under. Most names agree (codex, claude-code); ZCode's account is native:zai while its
+// ledger rows use zcode. OpenCode Go is deliberately not mapped: the generic opencode ledger also
+// holds requests OpenCode sent to other providers (Anthropic, ...), so it cannot be shown as the
+// Go subscription's usage until rows record their provider.
 func LedgerSource(accountSource string) string {
-	switch accountSource {
-	case "native:zai":
+	if accountSource == "native:zai" {
 		return "zcode"
-	case "native:opencodego":
-		return "opencode"
 	}
 	return accountSource
 }

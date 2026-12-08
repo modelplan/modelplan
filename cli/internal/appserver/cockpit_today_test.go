@@ -47,7 +47,7 @@ func TestCockpitTodayTotalsRequiresUniqueCurrentBinding(t *testing.T) {
 	}
 }
 
-func TestCockpitTodayAttributesZCodeAndOpenCodeLedgerSources(t *testing.T) {
+func TestCockpitTodayAttributesZCodeButNeverGenericOpenCodeToGo(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.Local)
 	day := now.Format("2006-01-02")
 	zai := quota.Account{Source: "native:zai", Subscription: &quota.Binding{Ref: "0123456789abcdef", Status: "verified", ObservedAt: now}}
@@ -61,8 +61,8 @@ func TestCockpitTodayAttributesZCodeAndOpenCodeLedgerSources(t *testing.T) {
 	for _, g := range got {
 		refs[g.Source] = g.SubscriptionRef
 	}
-	if len(got) != 2 || refs["zcode"] != "0123456789abcdef" || refs["opencode"] != "fedcba9876543210" {
-		t.Fatalf("zcode/opencode not attributed: %#v", got)
+	if len(got) != 1 || refs["zcode"] != "0123456789abcdef" || refs["opencode"] != "" {
+		t.Fatalf("zcode must be attributed and generic opencode rows must stay off the Go subscription: %#v", got)
 	}
 }
 
