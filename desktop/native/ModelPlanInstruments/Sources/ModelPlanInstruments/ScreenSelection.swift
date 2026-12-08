@@ -80,7 +80,7 @@ public struct EffortPagePresentation: Sendable {
         self.publication = publication
         publicDefaultFallback = selection?.publicDefaultFallback ?? false
         selectionNotice = selection?.selectionNotice
-        let emptyNotice = language == .chinese ? "暂无可显示的公开模型数据" : "No public model data is available to display."
+        let emptyNotice = language == .chinese ? "还没有可显示的公开模型数据" : "No public model data is available to display."
         guard publicationUsable || publicDefaultFallback, let selection, selection.matches(publication, scope: scope) else {
             self.models = []; orderedModelIDs = []; missingModelIDs = []; selectedModelID = nil
             recentUseAtByModel = [:]

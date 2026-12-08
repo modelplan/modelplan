@@ -38,7 +38,7 @@ const rows=page=>page.locator('.ws-list .ws').evaluateAll(list=>list.map(e=>e.da
 test('D63 the 7-day view lists last week’s recorded sessions after the live one, once each',async({page})=>{
  await open(page,fixture());await timeView(page,'7d');
  expect(await rows(page)).toEqual(['00000000000000a1','00000000000000b2','00000000000000c3']);
- await expect(page.locator('.ws-list .ws-h').nth(1)).toContainText('Last seen 2');
+ await expect(page.locator('.ws-list .ws-h').nth(1)).toContainText('Last session 2');
  await expect(page.locator('.ws[data-mfd="session:00000000000000b2"] .ws-p')).toHaveText('older-project');
  // A last sighting, never an end time or a token count.
  await expect(page.locator('.ws[data-mfd="session:00000000000000b2"] .ws-at')).toHaveText('11/6 10:00');

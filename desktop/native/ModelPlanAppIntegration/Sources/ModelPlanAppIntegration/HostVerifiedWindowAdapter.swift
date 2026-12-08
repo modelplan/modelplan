@@ -170,7 +170,8 @@ enum HostVerifiedWindowError: Error, Equatable {
                 },
                 cardReadingState: unproved ? .error : (admitted || row.cardReadingState == .loading ? row.cardReadingState : .error),
                 // A forecast is about a current reading only.
-                runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) })
+                runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
+                fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             rows[input.id]?.actionLabel = row.actionLabel
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets

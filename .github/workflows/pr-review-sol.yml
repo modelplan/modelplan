@@ -34,6 +34,18 @@
 # - The model credentials (secrets OPENAI_API_KEY, GLM_API_KEY, GLM_BASE_URL, environment pr-review) are referenced
 #   only by the review step; the comment token (PR_REVIEW_COMMENT_TOKEN, same environment) only by the post step. The
 #   answer stays in the runner temp, never in the public log; nothing is uploaded.
+# - Reviewer App (WP4, D552): while vars.REVIEWER_APP_PRS selects the PR ("all" or a list of PR numbers; unset = off),
+#   the verdict the post step posted is also submitted as a native review by modelplan-reviewer[bot], bound to the
+#   reviewed commit. The App key and App ID (environment pr-review, main only) are read only by the SHA-pinned mint
+#   step "Mint the reviewer App token", which runs after the model call; the installation token it
+#   mints (this repository, pull_requests: write, revoked at job end, masked) is read only by app-review.mjs. The review
+#   body is fixed text plus links, never model output. The VERDICT comment stays the gate's input; modelplan-gates also
+#   reads the App review as the same lane's VERDICT (rules.mjs appReviewVerdict). scripts/workflow-policy.mjs enforces
+#   all of this.
+#   Rollout (owner D558, minimal shadow): the App becomes the default review path as soon as its one-PR acceptance canary
+#   passes, with no multi-day shadow: set the repository variable REVIEWER_APP_PRS to "all"
+#   (gh variable set REVIEWER_APP_PRS -R modelplan/modelplan --body all). Rollback: delete the variable (or set "off").
+#   The VERDICT comment path stays as the fallback either way: it is still posted for every review and still counts.
 # - resolve drops a delivery for a head that is no longer current before the review job joins the PR's concurrency
 #   group, so a stale delivery never displaces the current head's queued job. One review job per PR at a time; before
 #   spending tokens it skips a head that already has this lane's verdict (and, counting, any counting verdict or another
@@ -162,6 +174,7 @@ jobs:
         run: node scripts/pr-review/sol-call.mjs
 
       - name: Post the verdict (comment token only here)
+        id: post
         if: steps.prep.outputs.review == 'true' || steps.prep.outputs.oversize == 'true'
         env:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
@@ -173,7 +186,27 @@ jobs:
           GPT_REQUESTED: ${{ steps.prep.outputs.gpt }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}
         run: node scripts/pr-review/sol-post.mjs
+
+      - name: Mint the reviewer App token (App key only here)
+        id: reviewer-app
+        if: steps.post.outputs.app_review == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          owner: modelplan
+          repositories: modelplan
+          permission-pull-requests: write
+
+      - name: Submit the native review as modelplan-reviewer (App token only here)
+        if: steps.post.outputs.app_review == 'true'
+        env:
+          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}
+          HEAD_SHA: ${{ steps.prep.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pr-review/app-review.mjs
 
       - name: Clean up the review directory
         if: always()

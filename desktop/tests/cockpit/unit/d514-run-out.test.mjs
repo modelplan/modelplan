@@ -39,7 +39,7 @@ test('D514 the clock form (接下来, the calendar): a time of day, zh and en',(
 test('D514 one colour: the tone is the red status ink, the same as the native critical tone; red text under 18 px is #ff5f5f (D519)',()=>{
  assert.equal(RUN_OUT_TONE,'crit');
  assert.equal(RUN_OUT_TEXT_COLOUR,fixture.textColour);assert.equal(RUN_OUT_TEXT_COLOUR,'#ff5f5f');
- const css=readFileSync(new URL('../../../cockpit/prototype/prototype-theme.css',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../../../cockpit/prototype/prototype-tokens.css',import.meta.url),'utf8');
  assert.match(css,/--st-crit-text:#ff5f5f/);assert.match(css,/--st-low:#ef4444/,'bars, rings and the lamp keep #ef4444');
  assert.equal(fixture.tone,'critical');
 });

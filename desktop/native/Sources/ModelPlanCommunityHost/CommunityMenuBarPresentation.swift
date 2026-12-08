@@ -10,7 +10,7 @@ public struct CommunityMenuBarPresentation: Equatable, Sendable {
     public static let empty = emptyReading(chinese: false)
     /// One language only (SET-9-38): the caller passes the chosen language.
     public static func emptyReading(chinese: Bool) -> Self {
-        Self(title: "", detail: chinese ? "暂无可显示的当前读数，请打开设置" : "No current reading to show — open Settings")
+        Self(title: "", detail: chinese ? "还没有可显示的当前读数，请打开设置" : "No current reading to show — open Settings")
     }
 }
 @MainActor public protocol CommunityMenuBarProviding {

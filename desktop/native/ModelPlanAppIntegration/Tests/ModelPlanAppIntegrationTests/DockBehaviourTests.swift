@@ -541,7 +541,8 @@ import ModelPlanSettings
         XCTAssertEqual(f.rows().first?.accessibilityValue() as? String, "63%")
         try await editor.commit(.percentagePin("synthetic-local", .week))
         XCTAssertEqual(f.rows().first?.accessibilityValue() as? String, "28%")
-        try await editor.commit(.redBelow(10))
+        try await editor.commit(.redBelow(10)); try await editor.commit(.yellowBelow(60))
+        XCTAssertEqual(f.inputs.suppliedPreferences?.yellowBelow, 60)
         XCTAssertEqual(f.inputs.suppliedRows.first?.status, .normal)
         // Supplier-owned choices must reach the appearance transaction; visual effects remain item 7.
         try await editor.commit(.magnification(.strong)); try await editor.commit(.sliverAlert(false))
@@ -567,7 +568,7 @@ import ModelPlanSettings
         // The catalogue explicitly makes capture hiding unavailable; there is no editable setting to apply.
         XCTAssertThrowsError(try SettingsB21Edit(key: .captureHiding, value: "true"))
         let covered: Set<SettingKey> = [.showDock, .autoHide, .reveal, .magnification, .size, .showPercentages,
-            .percentageMode, .percentagePin, .redBelow, .sliverAlert, .dockDisplay, .dockEdge, .dockPosition,
+            .percentageMode, .percentagePin, .redBelow, .yellowBelow, .sliverAlert, .dockDisplay, .dockEdge, .dockPosition,
             .fullscreen, .captureHiding, .activeDisplay]
         XCTAssertEqual(Set(Settings65Homes.dock.flatMap(\.keys)), covered)
         // G3-68 / D87 (1): subscription order lives in Settings > Subscriptions, not in the Quota Widget pane.

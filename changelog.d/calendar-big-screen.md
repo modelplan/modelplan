@@ -1,1 +1,0 @@
-The cockpit's Calendar page is now an Apple-style day, week and month view that fills the whole screen. Today shows the day with the next 24 hours listed beside it, 7 days is the week view, and 30 days is the month view. Pointing at a mark opens a popover with its details, a click on a day opens that day's list, and the legend sits in the header.

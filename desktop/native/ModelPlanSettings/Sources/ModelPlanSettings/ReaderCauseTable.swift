@@ -79,6 +79,37 @@ public enum ReaderCauseTable {
         case "closed":
             return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
+        case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
+            // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own: sign in where it runs.
+            return .init(reason: .init("Not signed in", "未登录"),
+                         action: .init(name.map { "Sign in to \($0) in your editor or terminal" } ?? "Sign in where the tool runs",
+                                       name.map { "在编辑器或终端中登录 \($0)" } ?? "在工具运行的地方登录"), target: .guidance)
+        case "unsupported_login" where (tool ?? "").lowercased() == "cursor":
+            // G8: Cursor reports a signed-out tool as unsupported_login; it reads as signed out everywhere.
+            return entry(code: "not_signed_in", tool: tool, toolName: toolName)
+        case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
+            // G8 (owner 50): the running app's local service (its descriptor or listener) could not be verified. Not a sign-in.
+            return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
+                         action: .init("Quit and reopen Antigravity, then refresh", "退出并重新打开 Antigravity 后刷新"), target: .guidance)
+        case "unsupported_login":
+            // G8 (owner 50): a sign-in the reader cannot use (an API key, another endpoint), not a signed-out tool.
+            return .init(reason: .init("This sign-in type is not supported for reading", "暂不支持读取此登录类型"),
+                         action: .init("Use a supported sign-in, then refresh", "改用受支持的登录方式后刷新"), target: .guidance)
+        case "unsupported_client" where (tool ?? "").lowercased() == "gemini":
+            // G8 (owner 50): Google's June 2026 consumer-tier Gemini CLI shutdown (CodexBar GeminiConsumerTierMigration).
+            return .init(reason: geminiRetired,
+                         action: .init("Use Antigravity instead; it is read on its own row", "请改用 Antigravity，它会在自己的一行里读取"), target: .guidance)
+        case "unsupported_client":
+            return .init(reason: .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
+                         action: .init("Use the provider's replacement tool", "改用服务商的替代工具"), target: .guidance)
+        case "option_rejected" where (tool ?? "").lowercased() == "kiro":
+            // A24: this kiro-cli rejected the --agent-engine option; repeating the same call cannot help.
+            return .init(reason: .init("This kiro-cli does not accept an option ModelPlan uses", "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"),
+                         action: .init("Update kiro-cli, then refresh", "更新 Kiro 命令行工具后刷新"), target: .guidance)
+        case "option_rejected":
+            return .init(reason: .init(name.map { "This \($0) does not accept an option ModelPlan uses" } ?? "The installed tool does not accept an option ModelPlan uses",
+                                       name.map { "这个版本的 \($0) 不接受 ModelPlan 使用的选项" } ?? "已安装的工具不接受 ModelPlan 使用的选项"),
+                         action: .init("Update the tool, then refresh", "更新该工具后刷新"), target: .guidance)
         case "not_signed_in":
             return .init(reason: .init("Not signed in", "未登录"),
                          action: .init(name.map { "Open \($0) and sign in" } ?? "Open the tool and sign in", name.map { "打开 \($0) 并登录" } ?? "打开工具并登录"), target: .guidance)
@@ -158,6 +189,11 @@ public enum ReaderCauseTable {
         default: return nil
         }
     }
+
+    /// G8 (owner 50): Google's consumer-tier Gemini CLI shutdown, one sentence for the card and the Settings row (D516: the
+    /// Chinese names the account kinds in Chinese, LBL-2.2-07).
+    public static let geminiRetired = SettingsText("Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
+                                                   "谷歌已停止个人账户和个人付费订阅使用 Gemini CLI")
 
     /// Owner bad case 2026-11-28: the Codex CLI that ran could not decode the plan's usage, and no newer one is installed.
     public static let codexOutdated = ReaderCauseEntry(

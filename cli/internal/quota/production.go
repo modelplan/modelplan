@@ -186,7 +186,27 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 // other chosen source takes precedence. Saved-login consent is off by default.
 // Discovery inspects only file metadata.
 func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, configured bool) {
-	if configured || home == "" || mode != consent.Automatic || !ZCodeLoginPresent(home) {
+	switch {
+	case configured:
+		p.ZCodeLoginRoute = "configured_source"
+		return
+	case home == "":
+		p.ZCodeLoginRoute = "no_home"
+		return
+	case mode != consent.Automatic:
+		p.ZCodeLoginRoute = "not_automatic"
+		return
+	case !ZCodeLoginPresent(home):
+		// b8-owner-61 (3): ZCode's sign-in folder is there but one of its three files is not (ZCode
+		// rewriting it, or signed out). Name the missing file; an established subscription reports it.
+		p.ZCodeLoginRoute = zcodeLoginFilesMissing(home)
+		if p.ZCodeLoginRoute != "" {
+			if _, granted := p.ReaderAccess.Grants["zai"]; !granted {
+				p.ZCodeLoginSkipped = "file_missing"
+			}
+		} else {
+			p.ZCodeLoginRoute = "no_login"
+		}
 		return
 	}
 	// ZCode's provider-file key route comes first, unless that file (read under the key route's
@@ -198,21 +218,27 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
 			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) {
+				p.ZCodeLoginRoute = "provider_key_route"
 				return
 			}
 			staleProviderFile = true
 		}
 	}
 	if g, granted := p.ReaderAccess.Grants["zai"]; keyAllowed && granted && g.ConfigSource != nil && !staleProviderFile {
+		p.ZCodeLoginRoute = "configured_key_route"
 		return
 	}
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, p.Cache))) {
+		p.ZCodeLoginRoute = "glm_decision"
 		return
 	}
 	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(p.Cache, "zai")) {
+		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
 	if !detect.LocalRoot(ZCodeLoginDir(home)) {
+		// b8-owner-61 (3): the sign-in folder is not a plain local folder (a link or another volume).
+		p.ZCodeLoginRoute, p.ZCodeLoginSkipped = "login_dir_not_local", "file_unreadable"
 		return
 	}
 	scope := consent.ScopeZaiAccountUsageSavedLogin
@@ -223,8 +249,10 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		// Offer consent only for an undecided scope; a refusal stays refused (#1182 sampling).
 		if state.ScopeDenied(scope) {
 			p.ZCodeLoginDenied = true
+			p.ZCodeLoginRoute = "consent_denied"
 		} else {
 			p.ZCodeLoginConsent = true
+			p.ZCodeLoginRoute = "consent_undecided"
 		}
 		return
 	}
@@ -237,16 +265,38 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	keychain := &ZCodeKeychain{Consent: state.ScopeKeychainStatus(scope, mode)}
 	if keychain.Consent != "allowed" {
 		p.ZCodeKeychainPending = keychain.Consent
+		p.ZCodeLoginRoute = "keychain_" + keychain.Consent
 		return
 	}
 	fence := state.Fence()
 	dir := ZCodeLoginDir(home)
 	cache := p.Cache
-	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir)
+	// PRIV-07: state was captured before this projection; another process may withdraw the grant
+	// (or its Keychain choice) at any moment. Every open of ZCode's sign-in files for the stamp and
+	// every derived stamp write asks the store as it is now: same store, no revoke of this scope
+	// since the capture, the scope and its Keychain choice still allowed in Automatic mode.
+	revokedAt := state.Revoked[scope]
+	admit := func() bool {
+		current, effective := consent.Current()
+		return effective == consent.Automatic && !nativeOff() && current.StoreEpoch == fence.StoreEpoch &&
+			current.Revoked[scope] == revokedAt && current.AllowsScope(scope, effective) &&
+			current.ScopeKeychainStatus(scope, effective) == "allowed"
+	}
+	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir, admit)
+	if loginSeal == zcodeStampWithdrawn {
+		p.ZCodeLoginRoute = "consent_withdrawn"
+		return
+	}
 	if loginStamp == "" {
 		// No installation key yet (or nothing to keep while ZCode writes its files): skip the route
 		// for this projection rather than emit a generation that is not installation-keyed.
+		// b8-owner-61 (3): never silently; an established subscription reports a fixed cause.
+		p.ZCodeLoginRoute, p.ZCodeLoginSkipped = "login_stamp_unkeyed", "other"
 		return
+	}
+	p.ZCodeLoginRoute = "selected"
+	if strings.HasPrefix(loginStamp, zcodeUnresolved) {
+		p.ZCodeLoginRoute = "selected_unresolved"
 	}
 	prefix := fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":zcode-login:"
 	// Retained readings follow this scope's revocation watermark. Publishing still uses the
@@ -262,7 +312,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			}
 			// The sealed values are those the generation was built from. A file caught mid-write
 			// keeps it: the completed write is judged by the next projection.
-			_, seal := zcodeLoginStampSeal(cache, dir)
+			_, seal := zcodeLoginStampSeal(cache, dir, admit)
 			return seal == loginSeal || seal == "transient"
 		},
 		ConfigSource: &ZaiConfigSource{Tool: zcodeLoginTool, SettingsPath: dir, Keychain: keychain,
@@ -270,13 +320,32 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			// generation, and only when that is the account this grant was built for (or, for a
 			// Keychain-bound store the projection could not open, exactly the sealed values it saw).
 			Resolved: func(login zcodeLogin) (string, bool) {
-				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material)
+				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material, admit)
 				if stamp == "" {
 					return "", false
 				}
 				same := stamp == loginStamp || (loginStamp == zcodeUnresolved+loginSeal && seal == loginSeal)
 				return readerGenerationID(prefix + stamp), same
 			}}}
+}
+
+// zcodeLoginFilesMissing names the first of ZCode's three sign-in files that is missing when the
+// sign-in folder itself exists ("login_file_missing:<name>"), or "" when there is no sign-in folder.
+// Presence metadata only.
+func zcodeLoginFilesMissing(home string) string {
+	if home == "" {
+		return ""
+	}
+	dir := ZCodeLoginDir(home)
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	for _, name := range []string{"setting.json", "config.json", "credentials.json"} {
+		if fi, err := os.Lstat(filepath.Join(dir, name)); err != nil || !fi.Mode().IsRegular() {
+			return "login_file_missing:" + name
+		}
+	}
+	return ""
 }
 
 // zcodeRoots are ZCode's data folders, the same path signals detection lists for it
@@ -403,7 +472,8 @@ func productionReaderContext(ctx context.Context, p Paths, provider string) cont
 	case "antigravity":
 		return WithAntigravityAccess(ctx, AntigravityAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
 	case "zai":
-		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
+		zcodeRoute := g.ConfigSource != nil && (g.ConfigSource.Tool == "zcode" || g.ConfigSource.Tool == zcodeLoginTool)
+		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish, RereadOnMove: zcodeRoute})
 		if g.ConfigSource != nil {
 			ctx = context.WithValue(ctx, zaiConfigSourceKey{}, *g.ConfigSource)
 		}

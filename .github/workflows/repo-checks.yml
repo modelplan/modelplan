@@ -6,6 +6,8 @@
 # head, and the run that replaces it must still check that head, or a skipped run would count as green.
 name: repo checks
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -127,12 +129,18 @@ jobs:
       - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/ci-ok.test.mjs
+      - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/queue-mac.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: main train evidence and green ref (D587 WP2)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
@@ -197,7 +205,7 @@ jobs:
   # queue); an earlier one waits for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it).
   # Keep the job id "mac-tail".
   mac-tail:
-    if: ${{ github.event_name == 'merge_group' }}
+    if: ${{ github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
     permissions:
       contents: read
       actions: read
