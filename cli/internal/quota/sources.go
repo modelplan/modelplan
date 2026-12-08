@@ -155,7 +155,9 @@ func (in StatuslineInput) Account(now time.Time) Account {
 		if x.kind == "five_hour" && finite(x.w.UsedPercentage, 0, 1000) == nil {
 			continue
 		}
-		w := Window{Kind: x.kind, UsedPercent: finite(x.w.UsedPercentage, 0, 1000), ResetsAt: unixTime(x.w.ResetsAt), ResetMode: "fixed", ObservedAt: a.ObservedAt}
+		// Origin (PRIV-09): the status line is Claude's local history, so Forget of that scope finds what
+		// its readings left in the derived quota-history ledgers.
+		w := Window{Kind: x.kind, UsedPercent: finite(x.w.UsedPercentage, 0, 1000), ResetsAt: unixTime(x.w.ResetsAt), ResetMode: "fixed", ObservedAt: a.ObservedAt, Origin: "local_history"}
 		if x.kind == "five_hour" {
 			w.WindowMinutes = 300
 		} else if x.kind == "weekly" {
@@ -286,6 +288,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 	}
 	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness, Windows: s.Windows}
 	for i := range a.Windows {
+		a.Windows[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
 		for _, x := range s.Recent[a.Windows[i].Kind] {
 			a.Windows[i].addSample(x)
 		}

@@ -129,7 +129,7 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
-	closedError := func() error {
+	rejectedError := func() error {
 		select {
 		case <-stderrDone:
 		case <-time.After(500 * time.Millisecond):
@@ -137,6 +137,12 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		if stderr.rejectedEngineFlag() {
 			// A24: its own code, so the cause survives the common refresh (which keeps only the code).
 			return codeError("option_rejected", kiroEngineRejected)
+		}
+		return nil
+	}
+	closedError := func() error {
+		if err := rejectedError(); err != nil {
+			return err
 		}
 		return codeError("closed", "kiro-cli closed")
 	}
@@ -181,6 +187,11 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 			return nil, codeError("timeout", "timed out")
 		}
 		if malformed {
+			// A08: a startup or usage line on stdout does not hide an explicit option rejection on stderr;
+			// the bare retry must still run. Unrecognized stderr stays a parse error.
+			if err := rejectedError(); err != nil {
+				return nil, err
+			}
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
 		return nil, closedError()

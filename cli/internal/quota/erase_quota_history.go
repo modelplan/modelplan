@@ -70,49 +70,14 @@ func lockHistoryLedger(path string) (func(), error) {
 	}
 }
 
-// readHistoryLedger reads a ledger for filterSavedLoginHistory; a test replaces it to make a read
+// readHistoryLedger reads a ledger for filterQuotaHistoryRows; a test replaces it to make a read
 // fail.
 var readHistoryLedger = readBounded
 
+// filterSavedLoginHistory drops the saved-sign-in rows; the read, unreadable and malformed rules are
+// filterQuotaHistoryRows' (erase_claude_quota_history.go).
 func filterSavedLoginHistory(path, lastKey string) error {
-	b, status := readHistoryLedger(path, 4<<20)
-	if status == "missing" {
-		return nil
-	}
-	if status == "unreadable" {
-		// macrevb-1569-1: a read that failed (permission, I/O) says nothing about the contents; the
-		// ledger may be a valid one holding other tools' history. It stays byte for byte and the
-		// cleanup obligation stays owed, so a retry filters it once it reads again.
-		return errors.New("quota history unreadable; retry cleanup")
-	}
-	var doc map[string]json.RawMessage
-	var version int
-	var rows []map[string]json.RawMessage
-	if status != "" || json.Unmarshal(b, &doc) != nil || json.Unmarshal(doc["schemaVersion"], &version) != nil || version != 1 ||
-		(doc["cycles"] != nil && string(doc["cycles"]) != "null" && json.Unmarshal(doc["cycles"], &rows) != nil) {
-		// The bytes were read (or the entry is not a regular file, or is over every reader's
-		// limit) and no build can use them (history.Load and LoadPace ignore it), and it may hold
-		// a saved-sign-in reading that cannot be told apart: it goes.
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	kept := make([]map[string]json.RawMessage, 0, len(rows))
-	for _, row := range rows {
-		if !savedLoginHistoryRow(row, lastKey) {
-			kept = append(kept, row)
-		}
-	}
-	if len(kept) == len(rows) {
-		return nil
-	}
-	doc["cycles"], _ = json.Marshal(kept)
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(path, append(out, '\n'))
+	return filterQuotaHistoryRows(path, func(row map[string]json.RawMessage) bool { return savedLoginHistoryRow(row, lastKey) })
 }
 
 // savedLoginHistoryRow: a Codex row a saved-sign-in reading fed, or one that may have been (written
