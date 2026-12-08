@@ -29,7 +29,9 @@ import email.utils
 import importlib.util
 import plistlib
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
@@ -167,6 +169,55 @@ def withdraw(previous, *, feed, version):
     return ET.tostring(rss, encoding='utf-8', xml_declaration=True)
 
 
+def archive_url_for(download_base, display_version, version):
+    return f'{https_url(download_base).rstrip("/")}/ModelPlan-{display_version}-{version}-arm64.zip'
+
+
+def verify_retained(rss, download_base, verify):
+    """R1393-3: every build the new feed keeps must be one this pipeline published: its archive sits on the update host
+    under the name of its own version and build, and its EdDSA signature verifies against the app's public key over
+    the bytes served there (verify(url, length, signature) -> bool). Anything else stops the publication."""
+    for item in items(rss):
+        version = item.findtext(f'{{{NS}}}version')
+        display = item.findtext(f'{{{NS}}}shortVersionString')
+        enclosure = item.find('enclosure')
+        try:
+            short_version(display)
+        except ValueError:
+            raise ValueError(f'Published build {version} has no valid display version') from None
+        expected = archive_url_for(download_base, display, version)
+        if enclosure.get('url') != expected:
+            raise ValueError(f'Published build {version} points outside the update host or at another archive name')
+        if not verify(expected, int(enclosure.get('length')), enclosure.get(f'{{{NS}}}edSignature')):
+            raise ValueError(f'Published build {version} does not verify against the app public key; nothing published')
+
+
+VERIFIER = '''import CryptoKit
+import Foundation
+let args = CommandLine.arguments
+let key = try Curve25519.Signing.PublicKey(rawRepresentation: Data(base64Encoded: args[1])!)
+let signature = Data(base64Encoded: args[2])!
+let archive = try Data(contentsOf: URL(fileURLWithPath: args[3]), options: .mappedIfSafe)
+if !key.isValidSignature(signature, for: archive) { exit(1) }
+'''
+
+
+def served_verifier(public_key, workdir):
+    """Download each retained archive from the public host (bounded) and verify its EdDSA signature with CryptoKit."""
+    def verify(url, length, signature):
+        with tempfile.TemporaryDirectory(prefix='retained-', dir=workdir) as directory:
+            archive = Path(directory) / 'archive.zip'
+            fetched = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--proto', '=https',
+                                      '--max-filesize', str(length), '--output', str(archive), url], timeout=900)
+            if fetched.returncode or archive.stat().st_size != length:
+                return False
+            source = Path(directory) / 'verify.swift'; source.write_text(VERIFIER)
+            checked = subprocess.run(['swift', '-module-cache-path', str(Path(directory) / 'cache'), str(source),
+                                      public_key, signature, str(archive)], capture_output=True, timeout=600)
+            return checked.returncode == 0
+    return verify
+
+
 def load_release_module():
     spec = importlib.util.spec_from_file_location('modelplan_release', Path(__file__).with_name('release.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
@@ -178,8 +229,13 @@ def sign(args):
     info = plistlib.loads((args.app / 'Contents/Info.plist').read_bytes())
     if info.get('SUFeedURL') != args.feed:
         raise ValueError('The app was built for a different feed')
-    signature = release.sign_archive(info, args.archive, args.tool)
+    if args.archive_url != archive_url_for(args.download_base, info['CFBundleShortVersionString'], info['CFBundleVersion']):
+        raise ValueError('The archive URL is not the update host name for this version and build')
     previous = None if args.bootstrap else args.previous.read_bytes()
+    if previous is not None:
+        verify_retained(parse_feed(previous, args.feed), args.download_base,
+                        served_verifier(info['SUPublicEDKey'], args.output.parent))
+    signature = release.sign_archive(info, args.archive, args.tool)
     feed = add_item(previous, feed=args.feed, version=info['CFBundleVersion'],
                     display_version=info['CFBundleShortVersionString'], channel=args.channel,
                     archive_url=args.archive_url, length=args.archive.stat().st_size, signature=signature,
@@ -194,6 +250,7 @@ def main(argv=None):
     s.add_argument('--app', type=Path, required=True)
     s.add_argument('--archive', type=Path, required=True)
     s.add_argument('--archive-url', required=True)
+    s.add_argument('--download-base', required=True, help='the update host prefix every archive must sit under')
     s.add_argument('--tool', type=Path, required=True, help="Sparkle's sign_update from release.py fetch-sparkle")
     s.add_argument('--feed', required=True)
     s.add_argument('--channel', choices=CHANNELS, required=True)

@@ -101,6 +101,28 @@ class UpdateFeedTests(unittest.TestCase):
                 add(None, '1', display_version=bad)
 
 
+class RetainedProvenanceTests(unittest.TestCase):
+    """R1393-3: a new publication keeps only builds this pipeline published and that verify against the app key."""
+    BASE = 'https://updates.example.invalid/macos'
+
+    def feed(self, url=None, display='1.0.0'):
+        data = add(None, '10', display_version=display, archive_url=url or f'{self.BASE}/ModelPlan-{display}-10-arm64.zip')
+        return feed_module.parse_feed(data, FEED)
+
+    def test_a_verified_build_on_the_host_is_kept(self):
+        calls = []
+        feed_module.verify_retained(self.feed(), self.BASE, lambda *a: calls.append(a) or True)
+        self.assertEqual(calls, [(f'{self.BASE}/ModelPlan-1.0.0-10-arm64.zip', 10, SIG)])
+
+    def test_foreign_host_other_name_or_failed_signature_stops_publication(self):
+        for url in ('https://evil.example/macos/ModelPlan-1.0.0-10-arm64.zip', f'{self.BASE}/ModelPlan-1.0.0-11-arm64.zip',
+                    f'{self.BASE}/other/ModelPlan-1.0.0-10-arm64.zip', f'{self.BASE}/ModelPlan-9.9.9-10-arm64.zip'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                feed_module.verify_retained(self.feed(url=url), self.BASE, lambda *a: True)
+        with self.assertRaisesRegex(ValueError, 'does not verify'):
+            feed_module.verify_retained(self.feed(), self.BASE, lambda *a: False)
+
+
 class UpdateWorkflowShapeTests(unittest.TestCase):
     """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
     def setUp(self):
