@@ -415,8 +415,8 @@
         "Pulse",
         "CodexBar"
       ],
-      "note": "D563 (owner 2026-12-04): standalone agy usage --json, 1.5.22+ only, on a refresh the user asked for when no language server produced figures; replay pending a real agy 1.5.22 capture",
-      "summary": "agy usage --json with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
+      "note": "D563 (owner 2026-12-04), widened by D628 and D634 (2026-12-08): standalone agy on any refresh (attempt floor and backoff apply) when no language server produced figures; agy 1.1.11+ (usage --json from 1.5.22, print-mode /usage with the log at the null device before); Gemini.app's bundled agy found last; consent re-admitted before every launch; replay pending a real agy capture",
+      "summary": "agy usage --json (or legacy print-mode /usage) with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
       "authority": {
         "app": "Token Monitor",
         "repo": "Javis603/token-monitor",

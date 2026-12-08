@@ -67,15 +67,31 @@ var (
 // interface list that cannot be read counts as online.
 var antigravityOffline = func() bool {
 	ifaces, err := net.Interfaces()
+	list := make([]antigravityIface, 0, len(ifaces))
+	for _, ifc := range ifaces {
+		addrs, _ := ifc.Addrs()
+		list = append(list, antigravityIface{flags: ifc.Flags, addrs: addrs})
+	}
+	return antigravityOfflineFrom(list, err)
+}
+
+// antigravityIface is the part of one network interface the offline decision reads.
+type antigravityIface struct {
+	flags net.Flags
+	addrs []net.Addr
+}
+
+// antigravityOfflineFrom is the offline decision: offline unless an up, non-loopback interface holds an address
+// that is neither loopback nor link-local. A failed interface list counts as online.
+func antigravityOfflineFrom(ifaces []antigravityIface, err error) bool {
 	if err != nil {
 		return false
 	}
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if ifc.flags&net.FlagUp == 0 || ifc.flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
+		for _, a := range ifc.addrs {
 			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
 				return false
 			}
@@ -86,8 +102,8 @@ var antigravityOffline = func() bool {
 
 const antigravityAgyMaxOutput = 256 << 10
 
-// antigravityAgyLookup finds the standalone `agy`: PATH, then the usual install folders and
-// ~/.gemini/bin. Never `antigravity` (the editor's own command), never a copy inside an app bundle.
+// antigravityAgyLookup finds the standalone `agy`: PATH, then the usual install folders, ~/.gemini/bin, and last
+// the copy inside Gemini.app (D634). Never `antigravity` (the editor's own command), and no other app bundle copy.
 var antigravityAgyLookup = antigravityAgyDefaultLookup
 
 func antigravityAgyDefaultLookup() string {
@@ -205,9 +221,18 @@ func antigravityAgyStubs() (string, error) {
 	return dir, nil
 }
 
-var errAntigravityAgyOutput = errors.New("agy output too large")
+var (
+	errAntigravityAgyOutput  = errors.New("agy output too large")
+	errAntigravityAgyRevoked = errors.New("agy consent no longer admitted")
+)
 
+// runAntigravityAgy starts one agy process. Consent admission is re-checked immediately before every launch: a
+// Deny, revoke or privacy downgrade committed by another process after the refresh was admitted (the reader lock
+// does not hold the consent lock) launches nothing.
 func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeout time.Duration, args ...string) ([]byte, error) {
+	if _, blocked := antigravityAdmission(ctx); blocked != "" {
+		return nil, errAntigravityAgyRevoked
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd, err := toolcli.Command(ctx, bin, args...)
@@ -238,6 +263,10 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	fail := func(code string) codexbarEntry {
 		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext("not_detected")}
 	}
+	revoked := codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
+	if _, blocked := antigravityAdmission(ctx); blocked != "" {
+		return revoked
+	}
 	bin := antigravityAgyLookup()
 	if bin == "" {
 		return fail("runtime_missing")
@@ -264,6 +293,9 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	env := antigravityAgyEnv(dir)
 	if !known {
 		out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyVersionTimeout, "--version")
+		if errors.Is(err, errAntigravityAgyRevoked) {
+			return revoked
+		}
 		if err != nil {
 			return fail("runtime_missing")
 		}
@@ -282,6 +314,9 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 		args = antigravityAgyArgs
 	}
 	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, args...)
+	if errors.Is(err, errAntigravityAgyRevoked) {
+		return revoked
+	}
 	if err != nil {
 		code := "rpc_error"
 		if errors.Is(err, context.DeadlineExceeded) {

@@ -2,6 +2,8 @@ package quota
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -275,5 +277,90 @@ func TestAgyLookupFindsTheGeminiAppHelperAfterTheGeminiBinCopy(t *testing.T) {
 	}
 	if got := antigravityAgyDefaultLookup(); got != bin {
 		t.Fatalf("with ~/.gemini/bin/agy: %q want %q", got, bin)
+	}
+}
+
+// ghglm-1502-1: a revoke committed while the language-server read runs (another process's ApplyGrant does not wait
+// for the reader lock) must launch no agy at all, and publish no reading.
+func TestCollectDoesNotRunAgyAfterRevokeDuringServerRead(t *testing.T) {
+	isolateHome(t)
+	oldCmd := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = oldCmd })
+	valid := true
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) {
+		valid = false // the revoke commits during discovery; no language server is found
+		return nil, nil
+	}
+	_, log := fakeAgy(t, "1.5.22", catUsage(agyUsageOK))
+	ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true, StillValid: func() bool { return valid }})
+	cache := t.TempDir()
+	got := collectAntigravity(ctx, nil, cache, now)
+	if got.Status == "ok" || len(agyCalls(t, log)) != 0 {
+		t.Fatalf("%+v calls=%q", got, agyCalls(t, log))
+	}
+	if s := loadAntigravityState(cache); s.Good != nil {
+		t.Fatalf("reading published after revoke: %+v", s.Good)
+	}
+}
+
+// ghglm-1502-1, second case: a revoke committed during the 3 s version probe stops the usage command.
+func TestCollectDoesNotRunAgyUsageAfterRevokeDuringVersionProbe(t *testing.T) {
+	isolateHome(t)
+	oldCmd := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = oldCmd })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	_, log := fakeAgy(t, "1.5.22", catUsage(agyUsageOK))
+	// Valid until the first agy process has run (the version probe logs itself): the revoke lands during it.
+	ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true, StillValid: func() bool { return len(agyCalls(t, log)) == 0 }})
+	cache := t.TempDir()
+	got := collectAntigravity(ctx, nil, cache, now)
+	calls := agyCalls(t, log)
+	if got.Status == "ok" || len(calls) != 1 || !strings.HasPrefix(calls[0], "ARGS --version |") {
+		t.Fatalf("%+v calls=%q", got, calls)
+	}
+	if s := loadAntigravityState(cache); s.Good != nil {
+		t.Fatalf("reading published after revoke: %+v", s.Good)
+	}
+}
+
+// A refusal already in force when the fallback is reached launches nothing, not even the version probe.
+func TestAgyIsNotLaunchedWithoutAdmission(t *testing.T) {
+	for _, a := range []AntigravityAccess{{Allowed: false}, {Allowed: true, Denied: true}, {Allowed: true, Privacy: "passive"}, {Allowed: true, StillValid: func() bool { return false }}} {
+		_, log := fakeAgy(t, "1.5.22", catUsage(agyUsageOK))
+		got := fetchAntigravityAgy(WithAntigravityAccess(context.Background(), a), now)
+		if got.Status == "ok" || len(agyCalls(t, log)) != 0 {
+			t.Fatalf("%+v: %+v calls=%q", a, got, agyCalls(t, log))
+		}
+	}
+}
+
+// ghglm-1502-3: the real offline decision, not a stub.
+func TestAgyOfflineDecision(t *testing.T) {
+	ipn := func(s string) net.Addr {
+		ip, n, err := net.ParseCIDR(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.IP = ip
+		return n
+	}
+	up := net.FlagUp
+	for _, c := range []struct {
+		name    string
+		ifaces  []antigravityIface
+		err     error
+		offline bool
+	}{
+		{"loopback only", []antigravityIface{{flags: up | net.FlagLoopback, addrs: []net.Addr{ipn("127.0.0.1/8"), ipn("::1/128")}}}, nil, true},
+		{"link-local only", []antigravityIface{{flags: up, addrs: []net.Addr{ipn("169.254.10.2/16"), ipn("fe80::1/64")}}}, nil, true},
+		{"global address on a down interface", []antigravityIface{{flags: 0, addrs: []net.Addr{ipn("192.168.1.5/24")}}}, nil, true},
+		{"no interfaces", nil, nil, true},
+		{"one global address", []antigravityIface{{flags: up | net.FlagLoopback, addrs: []net.Addr{ipn("127.0.0.1/8")}}, {flags: up, addrs: []net.Addr{ipn("fe80::1/64"), ipn("192.168.1.5/24")}}}, nil, false},
+		{"global IPv6", []antigravityIface{{flags: up, addrs: []net.Addr{ipn("2001:db8::5/64")}}}, nil, false},
+		{"interface list error", nil, errors.New("boom"), false},
+	} {
+		if got := antigravityOfflineFrom(c.ifaces, c.err); got != c.offline {
+			t.Errorf("%s: offline=%v want %v", c.name, got, c.offline)
+		}
 	}
 }
