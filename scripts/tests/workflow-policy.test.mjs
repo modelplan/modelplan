@@ -7,6 +7,7 @@ import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems } from "../workflow-policy.mjs";
+import { trainOkProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1522,4 +1523,17 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
   assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n"), MACOS_RELEASE_PATH), []);
   for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
     assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
+});
+
+test("D648: in train-ok.yml only red and requeue hold actions: write; requeue holds no secret, runs only requeue.mjs, behind TRAIN_REQUEUE", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  assert.deepEqual(trainOkProblems(text), []);
+  const bad = [
+    ["publish gains actions: write", text.replace("      checks: write\n      actions: read\n", "      checks: write\n      actions: write\n")],
+    ["requeue names a secret", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/train/requeue.mjs", "          GITHUB_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}\n        run: node scripts/train/requeue.mjs")],
+    ["requeue runs something else", text.replace("run: node scripts/train/requeue.mjs", "run: node scripts/train/requeue.mjs --anything")],
+    ["requeue without its switch", text.replace(" && vars.TRAIN_REQUEUE != 'off'", "")],
+    ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
+  ];
+  for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(trainOkProblems(b).length > 0, why); }
 });

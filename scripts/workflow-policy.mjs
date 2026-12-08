@@ -156,6 +156,7 @@ export function autoMergeProblems(text) {
 // in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
 export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
 export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export const TRAIN_REQUEUE_RUN = "run: node scripts/train/requeue.mjs";
 export function trainOkProblems(text) {
   const problems = [];
   const keys = onKeys(text);
@@ -173,6 +174,17 @@ export function trainOkProblems(text) {
     problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
   else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
     problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  // D648: the workflow token may rerun train jobs (actions: write) only in red (WP3, behind TRAIN_RED_INCIDENT) and requeue
+  // (never-acquired hosted legs, scripts/train/requeue.mjs); requeue holds no secret and no environment.
+  const writers = jobs.filter((j) => j.lines.some((l) => /^\s+actions: write\s*$/.test(l))).map((j) => j.name);
+  if (writers.some((n) => !["red", "requeue"].includes(n))) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write");
+  const requeue = jobs.find((j) => j.name === "requeue");
+  if (requeue) {
+    const body = requeue.lines.join("\n");
+    if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
+    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
+    if (!requeue.lines.some((l) => l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  }
   return problems;
 }
 

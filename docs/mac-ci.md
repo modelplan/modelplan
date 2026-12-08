@@ -226,6 +226,15 @@ classes and failing step names only, never runner names or groups. With `TRAIN_R
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
+A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
+own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
+GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
+not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
+train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
+newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
+attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt, which is judged as usual. A product
+failure, a job that ran, or a cancel without that annotation is never requeued. Switch: `TRAIN_REQUEUE=off` stops it.
+
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
 
