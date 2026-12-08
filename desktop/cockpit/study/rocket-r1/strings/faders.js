@@ -10,6 +10,11 @@ register('fad', {
   // Model card lines (V1-FINAL §7, CKP-FAD-50…52): each line is at most 9 characters in both languages.
   cardUnused: ['lcd', '未使用', 'Unused'],
   cardUnlisted: ['lcd', '未收录', 'Unlisted'],
+  // D541/D637 (2026-12-08): no ★ effort published / no ModelPlan score. The card line stays within 9 characters.
+  cardNoStar: ['lcd', '无推荐档位', 'No rec.'],
+  cardUnscored: ['lcd', '未评分', 'No score'],
+  cardNoStarAria: ['aria', '无推荐档位', 'No recommended effort'],
+  cardUnscoredAria: ['aria', '未评分，还没有 ModelPlan 能力分', 'Not scored: no ModelPlan score yet'],
   cardNoRecord: ['lcd', '还没有用量', 'No usage'],
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],

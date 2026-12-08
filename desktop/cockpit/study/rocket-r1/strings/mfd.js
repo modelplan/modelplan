@@ -229,6 +229,10 @@ register('mfd', {
   mdTitleUsed: ['line', '{r} · 用到 {n} 个', {one: '{r} · {n} in use', other: '{r} · {n} in use'}],
   mdTipNow: ['aria', '现在 {e}', 'now {e}'],
   mdTipAbility: ['aria', '能力 {a}', 'ability {a}'],
+  // D541/D637 (2026-12-08): rows for a model without a ModelPlan score or without a ★ effort.
+  mdUnscored: ['lcd', '未评分', 'Not scored'],
+  mdTipUnscored: ['aria', '未评分 · 还没有 ModelPlan 能力分', 'Not scored · no ModelPlan score yet'],
+  mdTipNoStar: ['aria', '无推荐档位 · 按 {e} 显示', 'no recommended effort · shown at {e}'],
   mdTipCost: ['aria', '{c}/任务', '{c}/task'],
   mdTipUse: ['aria', '{r} {n} token', '{r} {n} tokens'],
   mdTipLog: ['aria', '成本条为对数刻度', 'cost bar is log scale'],

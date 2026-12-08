@@ -95,7 +95,7 @@ function channel(f, ui, colour) {
   const others = Object.entries(f.others).filter(([e]) => row(e)).sort((a, b) => b[1] - a[1] || LADDER.indexOf(b[0]) - LADDER.indexOf(a[0]));
   const from = v ? v.from : null; // the source of this model's comparison view, lit (spec 2.5)
   const name = f.name || f.short, segments = f.accounts.map(id => colour.get(id)).filter(Boolean);
-  const ch = {id: f.id, unlisted: !!f.unlisted, name, label: cardLabel(name), levels, current: f.current, cur, rec: f.rec, base, live: f.live, pinned: f.pinned, used: f.sessions.length > 0,
+  const ch = {id: f.id, unlisted: !!f.unlisted, noRec: !!f.noRec, noLever: !!f.unlisted || !!f.noRec, scored: f.e.some(r => r[1] != null), name, label: cardLabel(name), levels, current: f.current, cur, rec: f.rec, base, live: f.live, pinned: f.pinned, used: f.sessions.length > 0,
     currentFast: f.currentFast, tier, follows: !!cur && cur === f.rec && !f.currentFast,
     recX: cur ? costRatio(costOf(cur, f.currentFast), costOf(f.rec, false)) : null, // the current cost against ★ (fast included); aria only
     others, segments,
@@ -149,6 +149,14 @@ export function card(c, f = {}) {
   if (c.unlisted) {
     lines.state = 'unlisted';
     lines.big = t('fad.cardUnlisted');
+    lines.bigKind = 'note';
+    if (c.cur) lines.eff = {cur: c.cur, rec: ''};
+    return lines;
+  }
+  // D541/D637: a model without a ★ (or without a score) has no ★ and no lever; the card says why.
+  if (c.noRec) {
+    lines.state = 'unlisted';
+    lines.big = t(c.scored ? 'fad.cardNoStar' : 'fad.cardUnscored');
     lines.bigKind = 'note';
     if (c.cur) lines.eff = {cur: c.cur, rec: ''};
     return lines;
@@ -238,6 +246,10 @@ export function lcdView(c) {
 }
 
 export function stripAria(c) {
+  if (c.noRec) {
+    const label = `${c.name}: ${t(c.scored ? 'fad.cardNoStarAria' : 'fad.cardUnscoredAria')}`;
+    return c.cur ? `${label} · ${c.cur}` : label;
+  }
   if (c.unlisted) {
     const label = `${c.name}: ${t('fad.cardUnlisted')}`;
     return c.cur ? `${label} · ${c.cur}` : label;
@@ -268,7 +280,7 @@ export function indicatorView(c) {
 // The travel's fixed marks: a tick per level the model has, the ★ detent (round D1: this fader's own ★ level, a short
 // gold notch beside the cap's lane and a tiny gold ★, because the shared scale cannot show each model's ★), and white
 // dots for another effort with a notable share of the last 15 minutes (CKP-FAD-53).
-export const marksView = c => !c ? '' : `${c.ticks.map(k => `<i class="fd-tick" style="--k:${k}"></i>`).join('')}${c.unlisted ? '' : `<i class="fd-rec" data-l="${esc(c.rec)}" style="--k:${c.recK}">${STAR}</i>`}${c.dots.map(d => `<i class="fd-dot" data-l="${esc(d.e)}" style="--k:${d.k}"></i>`).join('')}`;
+export const marksView = c => !c ? '' : `${c.ticks.map(k => `<i class="fd-tick" style="--k:${k}"></i>`).join('')}${c.unlisted || !c.rec ? '' : `<i class="fd-rec" data-l="${esc(c.rec)}" style="--k:${c.recK}">${STAR}</i>`}${c.dots.map(d => `<i class="fd-dot" data-l="${esc(d.e)}" style="--k:${d.k}"></i>`).join('')}`;
 // Round D1: the ⚡ lit push button above the travel is gone (the owner could not tell what it was); fast mode is tried
 // with the comparison view's own ⚡ key; its state shares the indicator above the LCD.
 // D405 (owner 2026-11-24): the effort names are printed in the two gaps between the three levers, shown twice, like the

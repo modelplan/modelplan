@@ -343,6 +343,8 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .md-ab b,.md-cb b{display:block;height:100%;width:var(--p,0%);min-width:3px;border-radius:2px;background:color-mix(in srgb,var(--lcd-ink) 85%,transparent)}
 .md-cb b{background:var(--pc-cost)}
 .md-row.idle{opacity:1}
+.md-tag{font:500 10px/1 var(--f-lcd);color:var(--lcd-muted);font-style:normal}
+.md-row .md-an:is(:not(:has(+ .md-ab b))){color:var(--lcd-muted)}
 .md-row.idle .md-n,.md-row.idle .md-an,.md-row.idle .md-cn,.md-row.idle .md-s,.md-row.idle .md-e{color:var(--lcd-muted);opacity:1}
 .md-row.idle .md-ab b,.md-row.idle .md-cb b{opacity:.45}
 /* D470 去向 on history.usage (master spec §2.3, §6.1): tokens the big figure, ≈$ small, share as a 2 pt bar under the row.
