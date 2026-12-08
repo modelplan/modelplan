@@ -1521,3 +1521,18 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
   for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
     assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
 });
+
+test("D617: owner-test signing runs only through the main-only macos-release sign job; the release path is unchanged", () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  assert.match(real, /\n      owner_test:\n/);
+  assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
+  // Every job is gated to main; no job without the environment reads a key, whichever package it builds.
+  for (const line of real.split("\n").filter((l) => /^    if: /.test(l))) {
+    assert.ok(line.includes("github.ref == 'refs/heads/main'"), line);
+    assert.ok(!/refs\/tags|startsWith\(github\.ref/.test(line), line);
+  }
+  const ownerJob = "\n  owner-sign:\n    runs-on: macos-latest\n    steps:\n      - name: sign\n        env:\n          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}\n        run: python3 desktop/native/tools/distribution/developer_id.py sign --owner-test\n";
+  assert.ok(macosReleaseProblems(real.trimEnd() + "\n" + ownerJob, MACOS_RELEASE_PATH).length > 0);
+  assert.ok(macosReleaseProblems(real.trimEnd() + "\n" + ownerJob.replace("    steps:", "    environment: macos-release\n    steps:"), MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML);
+  assert.ok(workflowProblems("on: workflow_dispatch\njobs:\n  owner:\n    environment: macos-release\n    runs-on: macos-latest\n", ".github/workflows/owner-test-sign.yml").length > 0);
+});

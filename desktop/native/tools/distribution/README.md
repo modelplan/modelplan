@@ -51,6 +51,20 @@ change). The workflow's job gates and `developer_id.authorize` refuse every othe
 (tests: `test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag`,
 `test_actions_are_pinned_and_no_tag_reaches_a_job`).
 
+### Owner test package (D617)
+
+With the `owner_test` input, the same dispatch, run from `main` only, builds the owner test
+flavour (`package-neutral.sh --owner-test`: cockpit open, unverified consent identity,
+the same flavour as `desktop.yml`'s owner test build). The same `sign` job, `macos-release`
+environment and guards sign and notarize it. `developer_id.py --owner-test` accepts only a
+package with `ModelPlanOwnerTestBuild` and the cockpit entry set. Without the flag it
+refuses an owner test package, as before (D39/D-E). The signing record and receipt carry
+`ownerTestBuild`, and the notarize stage refuses a record of the other kind. The archive
+is `ModelPlan-owner-test-arm64.zip` in the separate CI artifact
+`modelplan-macos-developer-id-owner-test`, and the receipt keeps `updateCandidate: false`,
+so no feed or update host takes it. It is for the owner's own testing and is never
+published.
+
 1. `keychain`: imports the Developer ID Application identity from
    `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned
    Developer ID G2 intermediate into a temporary keychain, and requires exactly one

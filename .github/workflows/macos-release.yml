@@ -7,8 +7,18 @@ name: macOS release signing
 # (macos-distribution.yml) is unchanged. Ported from CodexBar's release.yml (validate/build, then sign with an ephemeral
 # keychain removed in an always() step) and Sparkle's code-signing notes (inside-out, never --deep). Actions are pinned by
 # commit SHA because the sign job's runner later holds the Developer ID key.
+#
+# D617: with owner_test the build job packages the owner test flavour (--owner-test: cockpit open, unverified consent
+# identity, the same flavour as desktop.yml's owner test build) and the same sign job, environment and guards sign and
+# notarize it. Its archive is ModelPlan-owner-test-arm64.zip in a separate CI artifact; its receipt says
+# ownerTestBuild: true and updateCandidate: false, so no feed or update host ever takes it.
 on:
   workflow_dispatch:
+    inputs:
+      owner_test:
+        description: "D617: sign and notarize the owner test package (cockpit open) for the owner only; never published"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -31,6 +41,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ inputs.owner_test }}
+        with:
+          node-version: "24"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -70,11 +84,22 @@ jobs:
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
-        run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          mode=(); [ "$OWNER_TEST" = true ] && mode=(--owner-test)
+          bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" "${mode[@]}"
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
       - name: Require the bundled helper to be the pinned CLI release
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+        env:
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          # The owner test flavour carries the unverified consent identity (package-neutral.sh --owner-test, as in
+          # desktop.yml); the release package must carry the release identity.
+          identity=(--require-release-identity); [ "$OWNER_TEST" = true ] && identity=()
+          python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json "${identity[@]}"
       - name: Reject known private SPI in the built release binary
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"
@@ -152,17 +177,26 @@ jobs:
       - name: Sign nested code and the app with Developer ID
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app"
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          kind=(); [ "$OWNER_TEST" = true ] && kind=(--owner-test)
+          python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app" "${kind[@]}"
       - name: Notarize, staple and verify
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact"
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          kind=(); [ "$OWNER_TEST" = true ] && kind=(--owner-test)
+          python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" "${kind[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: modelplan-macos-developer-id
+          # D617: the owner test package goes to its own artifact; nothing here publishes either one.
+          name: modelplan-macos-developer-id${{ inputs.owner_test && '-owner-test' || '' }}
           path: ${{ runner.temp }}/signed-artifact/
           if-no-files-found: error
           retention-days: 14

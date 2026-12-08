@@ -506,6 +506,69 @@ class Notarization(unittest.TestCase):
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
+class OwnerTestPackage(unittest.TestCase):
+    """D617: the owner test package (cockpit open) is also Developer ID signed and notarized, through the same sign job
+    and guards; it is marked as an owner test build, never an update candidate, and gets its own archive name."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        info.update(ModelPlanOwnerTestBuild=True, ModelPlanCockpitEntryEnabled=True)
+        info_path.write_bytes(plistlib.dumps(info))
+        self.output = self.root / 'signed-artifact'
+
+    def sign(self, mac, owner_test):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        return devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=owner_test)
+
+    def test_owner_test_package_is_signed_notarized_and_marked(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac, True)
+        self.assertIs(record['ownerTestBuild'], True)
+        self.assertEqual(mac.signed[-1], self.app)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=True)
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertIs(receipt['ownerTestBuild'], True)
+        self.assertIs(receipt['updateCandidate'], False)
+        self.assertIs(receipt['notarized'], True)
+        self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
+        self.assertTrue((self.output / 'ModelPlan-owner-test-arm64.zip').is_file())
+        self.assertFalse((self.output / 'ModelPlan-arm64.zip').exists())
+
+    def test_owner_test_package_without_the_owner_test_flag_is_refused(self):
+        mac = FakeMac(self.app)
+        with self.assertRaisesRegex(devid.StageError, 'owner test'):
+            self.sign(mac, False)
+        self.assertEqual(mac.signed, [])
+
+    def test_release_package_with_the_owner_test_flag_is_refused(self):
+        for change in ({'ModelPlanOwnerTestBuild': None}, {'ModelPlanCockpitEntryEnabled': False}, {'ModelPlanOwnerTestBuild': 'yes'}):
+            with self.subTest(change=change):
+                info_path = self.app / 'Contents/Info.plist'
+                original = info_path.read_bytes()
+                info = plistlib.loads(original)
+                for key, value in change.items():
+                    if value is None:
+                        info.pop(key)
+                    else:
+                        info[key] = value
+                info_path.write_bytes(plistlib.dumps(info))
+                mac = FakeMac(self.app)
+                with self.assertRaises(devid.StageError):
+                    self.sign(mac, True)
+                self.assertEqual(mac.signed, [])
+                info_path.write_bytes(original)
+
+    def test_notarizing_with_another_package_kind_than_signed_is_refused(self):
+        mac = FakeMac(self.app); self.sign(mac, True)
+        with self.assertRaises(devid.StageError):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=False)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
+
+
 class WorkflowShape(unittest.TestCase):
     """Text checks of the release workflow (no YAML parser on the macOS runner)."""
     @classmethod
@@ -568,6 +631,21 @@ class WorkflowShape(unittest.TestCase):
             condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
             self.assertNotIn('refs/tags', condition, name)
             self.assertNotIn('startsWith(github.ref', condition, name)
+
+    def test_owner_test_signing_uses_the_same_protected_job_and_stays_private(self):
+        """D617: one owner_test input on the same main-only dispatch; signing still only in the macos-release job; the
+        owner test archive gets its own artifact name and is never published."""
+        on = re.search(r'^on:\n((?:  .*\n|\n)*)', self.workflow, re.M).group(1)
+        self.assertIn('      owner_test:\n', on)
+        self.assertIn('        type: boolean\n', on[on.index('owner_test:'):])
+        self.assertIn('        default: false\n', on[on.index('owner_test:'):])
+        jobs = self.jobs()
+        self.assertEqual(set(jobs), {'build', 'sign'})
+        self.assertIn('--owner-test', jobs['build'])
+        self.assertIn('--owner-test', jobs['sign'])
+        self.assertIn("modelplan-macos-developer-id${{ inputs.owner_test && '-owner-test' || '' }}", jobs['sign'])
+        for publisher in ('gh release', 'appcast', 'wrangler', 'aws s3', 'R2_'):
+            self.assertNotIn(publisher, self.workflow)
 
     def test_ad_hoc_ci_path_stays_secret_free(self):
         text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
