@@ -18,8 +18,8 @@ export function usageRows(d, ui) {
   const range = pageRange(ui);
   // b8-owner-21: the ranking is the lever cards' own usage (model-card.ts cardUsage, one model id each); inside a subscription
   // scope it is that subscription's own sources' rows, so a scope narrows the usage, never blanks it.
-  const key = range === '30d' ? 'recent30d' : range === '7d' ? 'recent7d' : null;
-  const ranking = key ? (ui.scope ? d.modelUseBySub?.[ui.scope]?.[key] : d.modelRanking?.[key]) : null;
+  const key = range === '30d' ? 'recent30d' : range === '7d' ? 'recent7d' : 'today';
+  const ranking = ui.scope ? d.modelUseBySub?.[ui.scope]?.[key] : d.modelRanking?.[key];
   const used = new Map((ranking?.top ?? []).map(r => [r.name, r]));
   const candidates = d.listModels ?? chartModels(d, ui);
   const active = candidates.filter(m => m.latestEffort !== undefined);
@@ -38,8 +38,8 @@ export function usageRows(d, ui) {
   const listed = rows.reduce((sum, r) => sum + (r.tokens ?? 0), 0), total = Math.max(listed, ranking?.tokens ?? 0);
   return {rows, total, hasUsage: rows.some(r => r.tokens != null)};
 }
-// The price data has 7- and 30-day model rows; Today has none on this page yet, so it shows no ≈$ rather than another range's.
-const costKey = ui => ({'7d': 'recent7d', '30d': 'recent30d'})[pageRange(ui)];
+// The price data has Today, 7- and 30-day model rows; each range shows its own ≈$ (b8-owner-77: Today reads them like the others).
+const costKey = ui => ({today: 'today', '7d': 'recent7d', '30d': 'recent30d'})[pageRange(ui)];
 // A subscription scope reads that subscription's own rows (modelUseBySub), never the whole history's.
 const costOf = (d, ui) => ui.scope ? d.modelUseBySub?.[ui.scope]?.[costKey(ui)]?.cost : d.modelCost?.[costKey(ui)];
 // A known estimate of exactly zero reads "≈$0"; a model without a price has no entry at all, so its cell stays empty.
@@ -75,14 +75,14 @@ function list(d, ui) {
   const head = `<div class="md-hd" data-lang="${esc(ui.lang)}" aria-hidden="true"><i></i><span class="md-hn">${esc(t('mfd.mdHModel'))}</span><span class="md-hn">${esc(t('mfd.mdHEffort'))}</span><span class="md-hn md-h2">${esc(t('mfd.ability'))}</span><span class="md-hn md-h2">${esc(t('mfd.mdHCost'))}</span><span class="md-hn md-hr">${esc(t('mfd.mdHUse'))}</span></div>`;
   const body = rows.map(({m, tokens}, i) => {
     const cur = currentLabel(d, ui, m), colour = m.accent || accounts.find(a => a.id === (m.accounts ?? [])[0])?.colour || 'var(--lcd-muted)';
-    const idle = hasUsage && tokens == null, cost = costOf(d, ui)?.[m.id], s = stars[i], share = today ? '—' : shareText(tokens, total);
+    const idle = hasUsage && tokens == null, cost = costOf(d, ui)?.[m.id], s = stars[i], share = shareText(tokens, total);
     const aPct = s.ability != null && maxA > 0 ? Math.max(3, Math.round(s.ability / maxA * 100)) : 0, cPct = costFill(s.cost > 0 ? s.cost : null, lo, hi);
     const tip = [m.name, cur && t('mfd.mdTipNow', {e: cur}), m.rec && '★' + m.rec, s.ability != null && t('mfd.mdTipAbility', {a: s.ability.toFixed(1)}), s.cost != null && t('mfd.mdTipCost', {c: taskCost(s.cost)}),
       tokens != null && [t('mfd.mdTipUse', {r: rangeWord(ui), n: tokShort(tokens)}), cost != null && costText(cost)].filter(Boolean).join(' '), share !== '—' && tokens != null && share, s.cost != null && t('mfd.mdTipLog')].filter(Boolean).join(' · ');
     const bar = (cls, p) => `<i class="${cls}" aria-hidden="true">${p > 0 ? `<b data-p="${p}"></b>` : ''}</i>`;
     return `<button type="button" class="md-row ${idle ? 'idle' : ''} ${ui.selModel === m.id ? 'sel' : ''}" data-mfd="model:${esc(m.id)}" data-model="${esc(m.id)}" aria-label="${esc(t('mfd.mdRowAria', {m: m.name}))}" title="${esc(tip)}"><i class="chip" data-v="${esc(colour)}"></i><span class="md-n"><b>${esc(m.short || m.name)}</b>${m.running ? `<i class="md-live" title="${esc(t('mfd.mdLive'))}"></i>` : ''}</span><span class="md-e">${m.rec ? `<i class="md-star">★${esc(m.rec)}</i>` : '—'}</span><b class="md-an">${s.ability == null ? '—' : s.ability.toFixed(1)}</b>${s.ability == null ? '<i class="md-ab"></i>' : bar('md-ab', aPct)}<b class="md-cn">${s.cost == null ? '—' : taskCost(s.cost)}</b>${s.cost == null ? '<i class="md-cb"></i>' : bar('md-cb', cPct)}<span class="md-s">${esc(share)}</span></button>`;
   }).join('');
-  const title = today ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: inUse})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: rows.length})) + totalCost(d, ui);
+  const title = today && !hasUsage ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: inUse})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: rows.length})) + totalCost(d, ui);
   return `${titleLine(title, 'list')}<div class="md-list" data-usage="${hasUsage}">${head}${body}</div>${footer(ui, rows[0].m.id)}`;
 }
 
@@ -95,7 +95,7 @@ function chart(d, ui) {
   const ms = [...field, ...extra].map(m => withOlderLabel(m, t('mfd.olderBadge')));
   if (!ms.length) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
   const {w, h} = fill(ui, 'fc', {w: 260, h: 180}), {rows, hasUsage} = usageRows(d, ui), today = pageRange(ui) === 'today';
-  const title = today ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: rows.filter(r => r.tokens != null).length})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: ms.length})) + totalCost(d, ui);
+  const title = today && !hasUsage ? esc(t('mfd.mdTodayNone')) : hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: rows.filter(r => r.tokens != null).length})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: ms.length})) + totalCost(d, ui);
   // b8-owner-22: no unlabelled white "seen" dot on this chart; the current effort is in the list and on the lever cards.
   return `${titleLine(title, 'chart')}<div class="mfd-fill" data-fill="fc" data-models="${ms.map(m => m.id).join(' ')}">${frontierSvg(ms, {w, h, trial: ui.trials, selected: ui.selModel,
     axis: {ability: t('mfd.ability'), cost: t('mfd.cost')}, aria: t('mfd.frontierAria')})}</div>${footer(ui, ms.find(m => m.id === ui.selModel)?.id || ms[0].id)}`;

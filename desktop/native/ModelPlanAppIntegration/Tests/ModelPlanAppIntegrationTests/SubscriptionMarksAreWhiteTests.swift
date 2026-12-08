@@ -37,6 +37,28 @@ import ModelPlanOfficialDock
         }
     }
 
+    /// b9-59 (owner 2026-12-03): ZCode's mark (the Zhipu app-icon tile) and Kiro's tile come out as their white drawing,
+    /// not as a solid white square: the drawing covers well under half of its own bounding box and the box has clear parts.
+    func testTileMarksDrawTheirGlyphNotAWhiteBox() throws {
+        let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: false))
+        let store = try DockArtworkStore(root: DockThirdPartyResources.rootURL(), manifest: manifest)
+        for id in ["logo-zhipu", "logo-kiro"] {
+            let white = try XCTUnwrap(DockWhiteMark.whitened(try store.fittedGlyph(id, targetPixelSize: 96)), id)
+            let px = try pixels(white)
+            var solid = 0
+            for at in stride(from: 0, to: px.count, by: 4) where px[at + 3] > 200 { solid += 1 }
+            let area = white.width * white.height
+            XCTAssertGreaterThan(solid, 0, "\(id) draws nothing")
+            XCTAssertLessThan(Double(solid) / Double(area), 0.85, "\(id) is a white box, not its drawing")
+        }
+        // A silhouette without a light drawing keeps the plain alpha rule: Xiaomi's squircle stays a filled shape.
+        let xiaomi = try XCTUnwrap(DockWhiteMark.whitened(try store.fittedGlyph("logo-xiaomi", targetPixelSize: 96)))
+        let xpx = try pixels(xiaomi)
+        var covered = 0
+        for at in stride(from: 0, to: xpx.count, by: 4) where xpx[at + 3] > 200 { covered += 1 }
+        XCTAssertGreaterThan(Double(covered) / Double(xiaomi.width * xiaomi.height), 0.6, "a silhouette is still drawn from its alpha")
+    }
+
     /// The ring: whatever the renderer adds for the mark (or the monogram) over the bare station is achromatic.
     func testEverySubscriptionRingShowsTheVendorsWhiteMarkOrAWhiteMonogram() throws {
         let now = Date(timeIntervalSince1970: 1_792_506_300)

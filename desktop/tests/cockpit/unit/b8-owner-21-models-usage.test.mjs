@@ -105,3 +105,26 @@ test('macrevb-1364-3 the share\'s whole is the subscribed source\'s complete day
  assert.match(html,/data-model="gpt-6.2-sol"[^>]*>(?:(?!<\/button>).)*<span class="md-s">50%</);
  assert.equal(h2.modelRanking.recent30d.tokens,1100);
 });
+
+// b8-owner-77/78 (owner 2026-12-03): Today showed shares on the lever cards but "no per-model use yet" and dashes on the Models page.
+// Every range, Today included, reads one definition: the card's tokens and the page's tokens come from the same cardUsage, the share's whole is the range's whole.
+test('b8-owner-77 Today: the Models page lists the lever cards\' tokens and shares, in all scope and in a subscription scope',()=>{
+ const w=wire();
+ w.cost.models.today=[row('gpt-6.2-astra',348,3),row('gpt-6.2-sol',1130,9),{...row('gpt-6.1-sol',500,5),source:'zcode'}];
+ w.cost.daily=[{at:'2026-11-30',source:'codex',estimatedUsd:12,approximate:false,pricedTokens:1478,unpricedTokens:0},{at:'2026-11-30',source:'zcode',estimatedUsd:5,approximate:false,pricedTokens:500,unpricedTokens:0}];
+ const data={subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:w};
+ const h2=historyView(data,ids,now,'zh-CN');
+ const cards=cardUsage(w,'today');
+ for(const name of ['gpt-6.2-astra','gpt-6.2-sol'])assert.equal(h2.modelRanking.today.top.find(t=>t.name===name)?.tokens,cards.get(name).tokens,name);
+ for(const scope of [null,'acc']){
+  const page2=page.render({...view(),...h2,models,listModels:models},{range:'today',lang:'zh-CN',now,tab:'list',scope});
+  assert.doesNotMatch(page2,/暂无按模型的用量/,'Today is a usage list, not the empty note');
+  const c=cells(page2),by=Object.fromEntries(c.map(r=>[r.id,r]));
+  assert.match(by['gpt-6.2-sol'].share,/^\d+%$/,'Sol share (scope '+scope+')');
+  assert.match(by['gpt-6.2-astra'].share,/^\d+%$/,'Astra share (scope '+scope+')');
+ }
+ // One definition: inside the subscription scope the share is the card-style share of that subscription's own tokens.
+ const scoped=usageRows({...view(),...h2,models,listModels:models},{range:'today',scope:'acc'});
+ assert.equal(Math.round(100*scoped.rows.find(r=>r.m.id==='gpt-6.2-sol').tokens/scoped.total),Math.round(100*1130/1478));
+ assert.match(page.render({...view(),...h2,models,listModels:models},{range:'today',lang:'zh-CN',now,tab:'list',scope:null}),/≈\$/,'Today shows ≈cost too');
+});
