@@ -1,1 +1,0 @@
-Time progress is shown only with dots: the cockpit quota bar and the widget ring mark the current time position with a slightly larger, brighter dot, the bar tooltip says time elapsed, used and pace, and the help map explains "Dots = time" (D535).

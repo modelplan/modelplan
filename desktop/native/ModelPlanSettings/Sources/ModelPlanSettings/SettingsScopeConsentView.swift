@@ -409,7 +409,7 @@ import ModelPlanWire
         case .waitingForEngine: line(FirstRunCopy.waitingForReader, id: prefix + "reads." + id)
         case .reading: line(FirstRunCopy.reading, id: prefix + "reads." + id)
         case .slowReading(let seconds): line(FirstRunCopy.readingSlow(seconds), id: prefix + "reads." + id)
-        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: .systemOrange)
+        case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: UIToken.hintNormal)
         case .notRead: line(FirstRunCopy.notRead, id: prefix + "reads." + id)
         case .read, .readAfterDone, .signInNeeded, .unsupportedLogin, .notReadable:
             // An unsupported login is not read at all, so its card says only why (D52). A supported tool
@@ -418,7 +418,7 @@ import ModelPlanWire
                 line(tool.promptsKeychain ? FirstRunCopy.keychainLine : FirstRunCopy.detected, id: prefix + "reads." + id)
             }
             if let block = tool.block {
-                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+                line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.hintNormal)
             } else if tool.detected, !tool.canRead {
                 // Only browser-session or unrecognised paths: never describe a read that will not happen.
                 line(Self.unreadableLine, id: prefix + "status." + id)
@@ -434,7 +434,7 @@ import ModelPlanWire
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
             if !(saidKeychain && !pre.needsAttention && pre.text.english == SubscriptionRowModel.keychainPromptLine.english) {
-                line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+                line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.hintNotice : .secondaryLabelColor)
             }
         }
         // G3-155: ZCode's QR-code sign-in is its own choice, off until ticked; the tool's box never allows it.
@@ -530,7 +530,7 @@ import ModelPlanWire
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
         if !tool.detected {
             line(SettingsText("Not installed. ModelPlan reads it once it is installed on this Mac and you turn it on here.",
-                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: .systemOrange)
+                              "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: UIToken.hintNormal)
         }
         // D90: in Settings a detected key-only tool carries the optional key entry on its own row.
         let keyEntry: ReaderKeyEntryView? = {
@@ -539,9 +539,9 @@ import ModelPlanWire
         }()
         var keyMissingShown = false
         if let block = tool.block {
-            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: .systemOrange)
+            line(Self.blockLine(block, tool: id), id: prefix + "status." + id, color: UIToken.hintNormal)
         } else if tool.detected, tool.keyMissing, let missing = Self.keyMissingLine(tool, keyEntry: keyEntry != nil) {
-            line(missing, id: prefix + "status." + id, color: .systemOrange); keyMissingShown = true
+            line(missing, id: prefix + "status." + id, color: UIToken.hintNormal); keyMissingShown = true
         } else if tool.detected, !tool.canRead {
             // Only browser-session or unrecognised paths: never describe a read that will not happen.
             line(Self.unreadableLine, id: prefix + "status." + id)
@@ -553,9 +553,9 @@ import ModelPlanWire
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
                 if !controller.isToolReading(id) {
                     if keyEntry.entry.status.present {
-                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: UIToken.hintNormal)
                     } else if !keyMissingShown {
-                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: .systemOrange)
+                        line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: UIToken.hintNormal)
                     }
                 }
                 column.addArrangedSubview(keyEntry)
@@ -565,7 +565,7 @@ import ModelPlanWire
         }
         // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
         if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
-            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: .systemOrange)
+            line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: UIToken.hintNotice)
             let allow = synchronousButton(Self.openCodeStoreOfferButton, id: prefix + "storedKey.allow." + id, enabled: controller.canMutate) { [weak self] in
                 self?.controller.requestOpenCodeStoredKey(forTool: id, allow: true)
             }
@@ -579,11 +579,11 @@ import ModelPlanWire
         if !settings, tool.detected, tool.block == nil {
             let pre = SubscriptionRowModel.prerequisite(tool: tool, name: Self.toolName(id).english,
                                                         facts: controller.toolRowFacts[id], keyEntryAvailable: readerKeys != nil)
-            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? .systemOrange : .secondaryLabelColor)
+            line(pre.text, id: prefix + "prereq." + id, color: pre.needsAttention ? UIToken.hintNotice : .secondaryLabelColor)
         }
         // b8-owner-30: a row that reads but never decided its local history says so and offers it right here.
         if settings, tool.detected, controller.undecidedHistoryScope(forTool: id) != nil {
-            line(Self.historyOfferLine, id: prefix + "history." + id, color: .systemOrange)
+            line(Self.historyOfferLine, id: prefix + "history." + id, color: UIToken.hintNotice)
             let offer = synchronousButton(Self.historyOfferButton, id: prefix + "history.allow." + id, enabled: controller.canMutate) { [weak self] in
                 self?.controller.requestAllowHistory(forTool: id)
             }

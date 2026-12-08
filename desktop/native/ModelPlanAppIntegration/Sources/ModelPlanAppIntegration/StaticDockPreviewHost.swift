@@ -2308,7 +2308,7 @@ struct DockHelpInteraction: Equatable {
         func ink(_ role:DockQuotaStatus) -> DockInk {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
-            switch role { case .warning: fallback = .systemYellow; case .critical: fallback = .systemRed; case .normal,.unknown: fallback = .secondaryLabelColor }
+            switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
             guard let rgb=fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }

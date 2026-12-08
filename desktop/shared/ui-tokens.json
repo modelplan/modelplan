@@ -1,0 +1,104 @@
+{
+ "$comment": "D516/D519 UI standard section 3: the one colour token table. Web CSS and native Swift are generated from this file (node desktop/scripts/gen-ui-tokens.mjs). Edit here only.",
+ "colours": {
+  "status.ok": {
+   "dark": "#5ad9ba",
+   "day": "#0e7a64",
+   "css": "--st-ok",
+   "swift": "ok"
+  },
+  "status.warn": {
+   "dark": "#eac17b",
+   "day": "#8a5a00",
+   "css": "--st-mid",
+   "swift": "warn"
+  },
+  "status.crit": {
+   "dark": "#ef4444",
+   "day": "#c0262d",
+   "css": "--st-low",
+   "swift": "crit"
+  },
+  "status.crit.text": {
+   "dark": "#ff5f5f",
+   "day": "#c0262d",
+   "css": "--st-crit-text",
+   "swift": "critText"
+  },
+  "info": {
+   "dark": "#9fd2ff",
+   "day": "#1f5fa8",
+   "css": "--trial",
+   "swift": "info"
+  },
+  "star": {
+   "dark": "#d4b994",
+   "day": "#7a5a2e",
+   "css": "--gold-lcd",
+   "swift": "star"
+  },
+  "ink.1": {
+   "dark": "#e9edf0",
+   "day": "#1d2126",
+   "css": "--lcd-ink",
+   "swift": "ink1"
+  },
+  "ink.2": {
+   "dark": "#c6ced7",
+   "day": "#3a4047",
+   "css": "--ink-2",
+   "swift": "ink2"
+  },
+  "ink.3": {
+   "dark": "#87939e",
+   "day": "#5b646d",
+   "css": "--lcd-muted",
+   "swift": "ink3"
+  },
+  "ink.key": {
+   "dark": "#a1aab3",
+   "day": "#3a4047",
+   "css": "--ink-key",
+   "swift": "inkKey"
+  },
+  "line.dim": {
+   "dark": "#586773",
+   "day": "#c9ced4",
+   "css": "--line-dim",
+   "swift": "lineDim"
+  },
+  "hud.ink": {
+   "dark": "#aab6bf",
+   "day": "#aab6bf",
+   "css": "--hud-ink",
+   "swift": "hudInk"
+  },
+  "mark.now": {
+   "dark": "#7ff0d6",
+   "day": "#0f9c80",
+   "css": "--cal-now",
+   "swift": "markNow"
+  }
+ },
+ "hints": {
+  "normal": {
+   "value": "ink.2",
+   "label": "ink.3"
+  },
+  "notice": {
+   "value": "info"
+  },
+  "alert": {
+   "text": "status.crit.text",
+   "mark": "status.crit"
+  }
+ },
+ "chartSeries": [
+  "#6aa8ff",
+  "#c08cff",
+  "#8594a4",
+  "#a6dcff",
+  "#da66c2",
+  "#b5d65a"
+ ]
+}

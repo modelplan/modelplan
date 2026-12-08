@@ -192,7 +192,8 @@ import AppKit
             plan.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             titleViews.append(plan)
         }
-        let title = NSStackView(views: titleViews); title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 8
+        // The plan sits under the name: beside it, the three reading-part columns left it too little width and it was truncated.
+        let title = NSStackView(views: titleViews); title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
         // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
@@ -201,7 +202,7 @@ import AppKit
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
         if let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
-            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention || capability?.hasProblem == true ? .labelColor : .secondaryLabelColor
+            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -231,7 +232,7 @@ import AppKit
         if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
-            field.font = .systemFont(ofSize: 11); field.textColor = .labelColor; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
+            field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -281,7 +282,7 @@ import AppKit
             switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
             if !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
-                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? .systemGreen : (cell.isProblem ? .labelColor : .secondaryLabelColor)
+                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
@@ -290,6 +291,7 @@ import AppKit
             stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
+            stack.toolTip = text(cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             return stack
         }
     }
