@@ -31,10 +31,13 @@ def inside(samples, lo, hi): return [s for s in samples if lo <= s['t'] <= hi]
 def verdict(ok): return 'n/a' if ok is None else ('PASS' if ok else 'FAIL')
 
 def frame_rate(frames, lo, hi):
+    # The app logs per-interval counts (frames since its previous line, the last frame's draw commands), not running
+    # totals: sum the intervals after the first line over the time they cover.
     f = [x for x in frames if lo * 1000 <= x['t'] <= hi * 1000]
     if len(f) < 2 or f[-1]['t'] == f[0]['t']: return None, None, None
-    n = f[-1]['frames'] - f[0]['frames']
-    dr = (f[-1].get('draws', 0) - f[0].get('draws', 0)) / n if n and 'draws' in f[-1] else None
+    n = sum(x.get('frames', 0) for x in f[1:])
+    draws = [x['draws'] for x in f[1:] if x.get('frames', 0) > 0 and 'draws' in x]
+    dr = max(draws) if draws else None
     return n / ((f[-1]['t'] - f[0]['t']) / 1000), n, dr
 
 def main():

@@ -878,7 +878,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .lv-leaders line{stroke:var(--c);stroke-opacity:.55;stroke-width:.6}
 .lv-chip{position:absolute;height:15px;display:flex;align-items:center;gap:3px;padding:0 6px 0 3px;border-radius:8px;background:rgba(25,26,28,.62);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent);color:white;font:600 10px/15px 'DM Sans',system-ui,sans-serif;white-space:nowrap;box-sizing:border-box;transition:opacity .15s}
 .lv-chip.compact{padding:0;justify-content:center}
-.lv-n{display:grid;place-items:center;width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.7);font:600 8px/1 'DM Sans',system-ui,sans-serif}
+.lv-n{display:grid;place-items:center;width:13px;height:13px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.7);font:600 10px/1 'DM Sans',system-ui,sans-serif}
 .lv-mark{width:9px;height:9px;background:white;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
 .ck-live:has(.ck-hot,.ck-sel) .lv-chip:not(.ck-hot,.ck-sel),.ck-live:has(.ck-hot,.ck-sel) .lv-leaders line:not(.ck-hot,.ck-sel){opacity:.22}
 .lv-more{position:absolute;right:64px;bottom:22px;z-index:3;height:15px;padding:0 6px;border:0;border-radius:8px;background:rgba(25,26,28,.62);box-shadow:inset 0 0 0 1px rgba(255,255,255,.35);color:white;font:600 10px/15px 'DM Sans',system-ui,sans-serif;pointer-events:auto}

@@ -47,7 +47,7 @@ final class PortholeLiveTests: XCTestCase {
     XCTAssertEqual(s.rockets[0].head.x, 1, accuracy: 1e-6)
     XCTAssertEqual(PortholeWire.parse(#"{"type":"stop"}"#), .stop)
     XCTAssertEqual(PortholeWire.parse(#"{"type":"loaded"}"#), .loaded)
-    let plate = #","backplate":{"path":"runtime/porthole-stills/assets/background-night-890-short-2x.png","frame":{"x":0,"y":0,"w":636,"h":244},"clip":{"x":0,"y":0,"w":636,"h":244},"dim":0.2}"#
+    let plate = #","backplate":{"path":"runtime/porthole-stills/assets/projected/4ff2bad27654-background.png","frame":{"x":0,"y":0,"w":636,"h":244},"clip":{"x":0,"y":0,"w":636,"h":244},"dim":0.2}"#
     guard case .scene(let withPlate)? = PortholeWire.parse(Self.sceneJSON(extra: plate)) else { return XCTFail("backplate refused") }
     XCTAssertEqual(withPlate.backplate?.dim, 0.2)
   }

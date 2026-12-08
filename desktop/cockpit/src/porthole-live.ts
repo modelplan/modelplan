@@ -63,7 +63,7 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
  function clearChips(){for(const e of layer.querySelectorAll('.lv-chip'))e.remove();leaders.replaceChildren();chips=0;}
  const canvas=document.createElement('canvas').getContext('2d');
  const textWidth=(text:string)=>{if(!canvas)return text.length*5.6;canvas.font='600 10px "DM Sans",system-ui,sans-serif';return canvas.measureText(text).width;};
- const chipWidth=(r:SceneRocket,name:string)=>4+(r.rank!=null?14:0)+(MARKS[r.dev]?12:0)+textWidth(name)+7;
+ const chipWidth=(r:SceneRocket,name:string)=>4+(r.rank!=null?16:0)+(MARKS[r.dev]?12:0)+textWidth(name)+7;
  function drawChips(anchors:Anchor[],planets:[number,number,number,number][]){
   if(!scene)return;
   const byId=new Map(scene.rockets.map(r=>[r.id,r])),rect=rectNow(),p=port.getBoundingClientRect();
@@ -107,10 +107,11 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
  const resize=new ResizeObserver(()=>{if(live&&running)send();});resize.observe(port);
  window.modelPlanPorthole=Object.freeze({
   live(raw:string){try{const v=JSON.parse(raw) as {available?:unknown};if(typeof v?.available!=='boolean')return false;
-   live=v.available;field.dataset.live=live?'on':'off';port.dataset.live=live?'on':'off';
+   // The stills stay until the host has drawn a scene (its first anchors), so a scene the host refuses never leaves an empty port.
+   live=v.available;if(!live){field.dataset.live='off';port.dataset.live='off';}
    if(live){field.append(layer);port.append(more);}else{layer.remove();more.remove();running=false;}
    rebuild();return true;}catch{return false;}},
-  anchors(raw:string){if(!live||!scene)return false;const a=parseAnchors(raw,new Set(scene.rockets.map(r=>r.id)));if(!a||a.seq!==seq)return false;drawChips(a.rockets,a.planets);return true;},
+  anchors(raw:string){if(!live||!scene)return false;const a=parseAnchors(raw,new Set(scene.rockets.map(r=>r.id)));if(!a||a.seq!==seq)return false;field.dataset.live='on';port.dataset.live='on';drawChips(a.rockets,a.planets);return true;},
   state():LiveState{return {live,running,seq,rockets:scene?.rockets.length??0,chips,chipWrites};},
  });
  post({type:'loaded'});

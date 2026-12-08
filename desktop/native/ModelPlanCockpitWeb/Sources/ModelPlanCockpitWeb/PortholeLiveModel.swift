@@ -40,7 +40,7 @@ public enum PortholePageMessage: Equatable, Sendable { case loaded, stop, scene(
 public enum PortholeWire {
   public static let maxRockets = 8
   static let bodies: Set<String> = ["moon", "mars", "jupiter", "saturn"]
-  static let backplatePath = try! NSRegularExpression(pattern: "^runtime/porthole-stills/assets/background-night-[0-9]{3}-(short|tall)-2x\\.png$")
+  static let backplatePath = try! NSRegularExpression(pattern: "^runtime/porthole-stills/assets/(projected/[0-9a-f]{12}-background|background-(night|day)-[0-9]{3}-(short|tall)-2x)\\.png$")
 
   public static func parse(_ raw: String) -> PortholePageMessage? {
     guard raw.utf8.count <= 16_384, let data = raw.data(using: .utf8),
@@ -201,7 +201,7 @@ public struct PortholeCamera: Sendable {
     }
     let cam = PortholeCamera(view: lookAt(eye(d), target), projection: proj, size: size)
     let ps = corners.map(cam.project), xs = ps.map(\.x), ys = ps.map(\.y)
-    // three.js setViewOffset: shift the window so the framed box sits centred in the rectangle.
+    // The Model Map's view offset: shift the window so the framed box sits centred in the rectangle.
     let ox = (xs.min()! + xs.max()!) / 2 - size.width / 2, oy = (ys.min()! + ys.max()!) / 2 - size.height / 2
     var shift = matrix_identity_float4x4
     shift.columns.3 = SIMD4(Float(-2 * ox / size.width), Float(2 * oy / size.height), 0, 1)
