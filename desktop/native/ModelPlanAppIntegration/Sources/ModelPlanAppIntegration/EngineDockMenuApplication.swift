@@ -696,6 +696,9 @@ struct StatusNoticePresentation {
     func toggleConsole() {
         // A second click during launch takes the kept open back, like closing an open cockpit.
         if launchOpen != nil, lifecyclePaused { launchOpen = nil; statusClickAnchor = nil; refreshStatusTooltip(); return }
+        // b9-owner-81: a detached cockpit that is open but not in front (covered, another app active) comes to the front
+        // like the widget's red ignition does; only a click on one already in front closes it.
+        if let console, console.isShowing, console.isDetached, !console.isInFront { showConsole(fromStatusItem: true); return }
         if let console, console.isShowing { console.requestClose(); refreshStatusTooltip() } else { showConsole(fromStatusItem: true) }
     }
     /// OS accessibility changes are presentation facts, never saved user choices.
