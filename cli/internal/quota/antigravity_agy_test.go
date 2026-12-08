@@ -96,8 +96,6 @@ func TestAgyUsageDeadlineIsThirtySeconds(t *testing.T) {
 	}
 }
 
-// The Gemini.app helper is not run (toolcli.ErrInsideAppBundle, owner build-6 #14); ~/.gemini/bin/agy, which the app's
-// updater installs (Pulse locateCLI), is found after the usual folders.
 func TestAgyLookupFindsTheGeminiBinCopy(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("PATH", "/usr/bin:/bin")
@@ -250,5 +248,32 @@ func TestCollectNeverAsksAgyWhenTheLanguageServerAnswers(t *testing.T) {
 	got := collectAntigravity(ctx, nil, t.TempDir(), now)
 	if got.Status != "ok" || got.Source == "cli" || len(agyCalls(t, log)) != 0 {
 		t.Fatalf("%+v calls=%q", got, agyCalls(t, log))
+	}
+}
+
+// D634: the agy inside Gemini.app is found after ~/.gemini/bin/agy, and runs from its bundle.
+func TestAgyLookupFindsTheGeminiAppHelperAfterTheGeminiBinCopy(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	home, _ := os.UserHomeDir()
+	helper := filepath.Join(home, "Applications", "Gemini.app", "Contents", "Helpers", "agy")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := antigravityAgyDefaultLookup(); got != helper {
+		t.Fatalf("bundled helper only: %q want %q", got, helper)
+	}
+	bin := filepath.Join(home, ".gemini", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := antigravityAgyDefaultLookup(); got != bin {
+		t.Fatalf("with ~/.gemini/bin/agy: %q want %q", got, bin)
 	}
 }

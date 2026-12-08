@@ -20,8 +20,8 @@
 //   - Pulse@e66568f AntigravityCLIUsage.swift: no launch without a network (#134), version minimum 1.1.11,
 //     ~/.gemini/bin/agy after the usual folders (locateCLI).
 //
-// Deviation: the Gemini.app bundled copy (Contents/Helpers/agy) is not run (ModelPlan never runs a program inside
-// another app, toolcli.ErrInsideAppBundle, owner build-6 #14); the app's updater installs ~/.gemini/bin/agy, which is.
+// Gemini.app: its bundled agy (Contents/Helpers/agy) is found after ~/.gemini/bin/agy and run from the bundle
+// (owner decision D634, 2026-12-08; toolcli.GeminiAppAgyPaths, CodexBar PathEnvironment.swift, Pulse locateCLI).
 
 package quota
 
@@ -98,6 +98,8 @@ func antigravityAgyDefaultLookup() string {
 	extra := []string{"/opt/homebrew/bin/agy", "/usr/local/bin/agy"}
 	if home != "" {
 		extra = append([]string{filepath.Join(home, ".local", "bin", "agy")}, append(extra, filepath.Join(home, ".gemini", "bin", "agy"))...)
+		// Last: the copy inside Gemini.app (D634), which is older than the one the app's updater installs above.
+		extra = append(extra, toolcli.GeminiAppAgyPaths(home)...)
 	}
 	p, _ := toolcli.Lookup(home, "agy", extra...)
 	return p
