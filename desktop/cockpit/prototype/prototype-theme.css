@@ -3,17 +3,15 @@
 :root{
 
   --time-dot-on:rgba(255,255,255,.8);--time-dot-off:rgba(255,255,255,.15);
-  --st-ok:#5ad9ba;--st-mid:#eac17b;--st-low:#ef4444;--st-crit-text:#ff5f5f;
-
-  --st-low-day:color-mix(in srgb,var(--st-low) 75%,#000);
-  --trial:#9fd2ff;--gold-lcd:#d4b994;--fire:#df604c;
+  /* status, info, star and ink tokens: prototype-tokens.css (generated from desktop/shared/ui-tokens.json) */
+  --fire:#df604c;
   --burn:#7ff0d6;--burn-hot:#e9fff8;
 
   --lamp-amber:radial-gradient(circle at 50% 40%,#f7dca6,#eac17b 45%,#b98a3f);--lamp-red:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--st-low) 45%,#fff),var(--st-low) 45%,color-mix(in srgb,var(--st-low) 68%,#000));
 
 
   --lcd-glass:radial-gradient(130% 120% at 25% 0%,#05080f,#03060a 72%);
-  --lcd-ink:#e9edf0;--lcd-muted:#87939e;--lcd-ink-2:#c6ced7;--ink-2:#c6ced7;--ink-key:#a1aab3;--lcd-ghost:#ffffff0c;--lcd-rule:#ffffff12;--lcd-glare:#ffffff0a;
+  --lcd-ink-2:#c6ced7;--lcd-ghost:#ffffff0c;--lcd-rule:#ffffff12;--lcd-glare:#ffffff0a;
   --port-bg:radial-gradient(ellipse at 50% 30%,#14202c,#070a0f 75%);
   --well-in:inset 0 2px 4px #000c,inset 0 0 0 1px #000;
   --slot-1:#090c10;--slot-2:#121820;--slot-deep:#03060a;--tog-well:#06090d;
@@ -99,3 +97,6 @@
 :root[data-theme="day"] .dk-fad .st-vend b[style*="#eef2f6" i],
 :root[data-theme="day"] .chip[style*="#eef2f6" i],
 :root[data-theme="day"] .mg:not(.orig)[style*="#eef2f6" i]{background:color-mix(in srgb,#6f7782 40%,#000)}
+
+/* The subscription card stays on dark LCD glass in both themes. */
+.sp-h .mg{filter:brightness(0) invert(1)}

@@ -230,7 +230,7 @@ export const overview = {
     const todays = accounts.map(a => a.todayTokens), todayKnown = todays.length > 0 && todays.every(Number.isFinite);
     const ghost = '<div class="ov-ghost" aria-hidden="true"></div>', box = inner => `<div class="mfd-fill ov-state">${inner}</div>`;
     // First read: nothing recorded, no reading yet. A placeholder block stands where the totals will be.
-    if (accounts.length && accounts.every(a => a.state === 'loading') && !list.length && !todayKnown)
+    if (accounts.length && accounts.every(a => a.state === 'loading' || a.state === 'none') && !list.length && !todayKnown)
       return `${alerts}<div class="ov-top ov-skel" aria-busy="true"><i></i></div>${box('')}`;
     // No usage record: the alert rows stay, and three lines say why the rest is empty (in the chart region only).
     // D390 (macrevb-1212-2): the lit Grid key says its own hourly empty state, never the Bars message about future daily bars.

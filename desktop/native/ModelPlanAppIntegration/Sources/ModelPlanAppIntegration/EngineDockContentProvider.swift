@@ -51,6 +51,32 @@ public struct EngineContentAndDeadline: Sendable {
     public var retainedWindows: [EngineRetainedWindow] = []
 }
 
+/// AUD-10: the producer's published peaks as the card's windows. A peak whose status is not "confirmed" (unverified plan
+/// applicability or extra conditions) is tentative, the cockpit calendar's rule, so the card never presents it as definite.
+enum EngineDockPeaks {
+    /// The tool a row or peak id names: the producer's `zai` row is ZCode / GLM, which other ids spell `zcode` or `glm` (the
+    /// engine's CanonicalTool), with or without a source prefix. Every other id is itself.
+    static func key(_ id: String) -> String {
+        var value = id
+        for prefix in ["native:", "codexbar:"] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)) }
+        return value == "zcode" || value == "glm" ? "zai" : value
+    }
+    /// One member's published peak windows and whether its plan has peak rules at all (a declared plan, or ZCode / GLM, whose
+    /// provider-wide windows apply to a subscription the tool read itself, D328): such a card says "Off-peak" / "In peak".
+    static func forMember(rowID: String, wire: [WireCockpitPeak]) -> (windows: [DockPeakWindow], hasRules: Bool) {
+        let mine = wire.filter { key($0.rowId) == key(rowID) }
+        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || key(rowID) == "zai")
+    }
+    static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
+        peaks.compactMap { peak in
+            guard let from = EngineResetTimestampContract.date(peak.startsAt) else { return nil }
+            let to = EngineResetTimestampContract.date(peak.endsAt)
+            if let to, to <= from { return nil }
+            return DockPeakWindow(from: from, to: to, tentative: peak.status != "confirmed")
+        }
+    }
+}
+
 /// The merged generated row decoder rejects malformed non-null reset timestamps
 /// as an invalid row. There is no runtime override for this decoder contract.
 enum EngineResetTimestampContract {
@@ -172,8 +198,9 @@ public enum EngineDeadlineFacts {
         return events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
             if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
-            let anchor = event.status == "confirmed" ? (event.confirmedAt ?? event.publishedAt) : event.publishedAt
-            return clock.isLive(DockNewsClock.key(eventID: event.id, status: event.status), anchor: anchor, at: now)
+            // b8-owner-65: an announcement in its due phase (its scheduled time within 24 h) has a fresh clock entry.
+            let identity = event.newsIdentity(at: now)
+            return clock.isLive(DockNewsClock.key(eventID: identity.id, status: event.status), anchor: identity.anchor, at: now)
         }.max { $0.publishedAt < $1.publishedAt }
     }
     /// The one question every surface asks (the cockpit's alert list and key dot ask it too): is this event still news?
@@ -238,12 +265,17 @@ public enum EngineDeadlineFacts {
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
-            let input = makeInput(member, now: context.now)
+            var input = makeInput(member, now: context.now)
+            input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
             let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow) { continue }
+            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
+            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
+                member.account.valueState != .current && member.account.valueState != .retained
+            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
             let account=member.account
@@ -273,7 +305,7 @@ public enum EngineDeadlineFacts {
             // macrev2-1289-4 (DOCK-3.7-03, C19): a confirmed direct reset whose window reading has restarted is no longer
             // news, on the dot and the card alike (the cockpit's news-clock.ts does the same); a banked reset never is.
             let preferred=Self.newsEvent(memberEvents, account: member.account, clock: newsClock, at: context.now)
-            if let event=preferred { passNewsKeys.append(DockNewsClock.key(eventID:event.id,status:event.status)) }
+            if let event=preferred { passNewsKeys.append(DockNewsClock.key(eventID:event.newsIdentity(at:context.now).id,status:event.status)) }
             if let event=preferred {
                 if event.status == "confirmed" {
                     let confirmedAt=event.confirmedAt ?? event.publishedAt
@@ -288,6 +320,7 @@ public enum EngineDeadlineFacts {
                 } else {
                     var reset=DockResetSignal(id:event.id,status:.announced,announcedAt:event.publishedAt,scheduledThrough:event.expiresAt,expiresAt:event.expiresAt)
                     reset.kind=event.isResetCredit ? .resetCredit : .directReset
+                    reset.newsID=event.newsIdentity(at:context.now).id
                     signal.reset=reset
                 }
             }
@@ -296,9 +329,9 @@ public enum EngineDeadlineFacts {
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: event.isResetCredit && event.status == "confirmed" ? wording.bankedConfirmedDetail(event, now: context.now)
-                                                                                : wording.detail(rose: signal.reset?.readingRetiresDot == true),
-                    pill: event.status == "confirmed" ? (english ? "Confirmed" : "已确认") : (english ? "Announced" : "已预告")))
+                    detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
+                    pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -414,15 +447,15 @@ public enum EngineDeadlineFacts {
                 sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
                 additionalRows: reserve, resetCountExpiry: resetCount?.expiry, links: linkList,
                 windowObservations: observations, cardReadingState: cardState,
-                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now))
-            let memberPeaks=wirePeaks.filter { $0.rowId == member.rowID }
-            presentation.peaks=memberPeaks.compactMap { peak in
-                guard let from=date(peak.startsAt) else { return nil }
-                let to=date(peak.endsAt)
-                if let to, to <= from { return nil }
-                return DockPeakWindow(from:from,to:to)
-            }
-            presentation.hasPeakRules = !memberPeaks.isEmpty || member.rowID.hasPrefix("declared:") || member.rowID == "zai"
+                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
+                fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
+            let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
+            presentation.peaks=memberPeaks.windows
+            // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
+            // carry a done reset and the next one; the done one never hides the next).
+            let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
+            presentation.officialResets = memberEvents.filter { !confirmedIDs.contains($0.id) }.compactMap(\.scheduledResetFact)
+            presentation.hasPeakRules = memberPeaks.hasRules
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
@@ -431,7 +464,7 @@ public enum EngineDeadlineFacts {
         let status: String
         switch value.status {
         case .loading: status = english ? "Loading readings…" : "正在读取…"
-        case .empty: status = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+        case .empty: status = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed: status = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
         case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
@@ -515,6 +548,16 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
+    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
+        var result = Set<String>()
+        for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
+            if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
+        }
+        return result
+    }
     /// WP-15: the producer's run-out forecast (WP-03) for a current window of this same verified subscription, when it
     /// falls before the window's reset; the card writes "约40m用完" in place of the reset time and the footer can alert.
     private func runOutTimes(_ member: EngineAccountMember, forecasts: [WireCockpitForecast], now: Date) -> [String: Date] {
@@ -557,8 +600,8 @@ public enum EngineDeadlineFacts {
     }
     private func resetEventLinks(_ event: EngineResetEvent) -> [DockCardLink] {
         let order = english
-            ? [("original", "Original"), ("aihot", "AIHot"), ("official", "Official source"), ("publication", "Source")]
-            : [("aihot", "AIHot"), ("official", "官方来源"), ("original", "原文"), ("publication", "来源")]
+            ? [("original", "Original ↗"), ("aihot", "AIHot ↗"), ("official", "Official source ↗"), ("publication", "Source ↗")]
+            : [("aihot", "AIHot ↗"), ("official", "官方来源 ↗"), ("original", "原文 ↗"), ("publication", "来源 ↗")]
         return order.flatMap { kind, label in
             event.sourceLinks.filter { $0.kind == kind }.map { DockCardLink(label: label, url: $0.url) }
         }
@@ -703,14 +746,24 @@ public enum EngineDeadlineFacts {
     /// Kiro's two monthly pools, Credit and Agent (D507).
     static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
+        if scoped, let other = otherModelShort(name) { return other }
         if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
+    }
+    /// G8: an unreviewed per-model quota ("Other model" / 其他模型, numbered when an account has two or more) in the card's
+    /// six-character column: "Other", "Other2"; the Chinese form already fits. The cockpit's `otherModelShort` and
+    /// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+    static func otherModelShort(_ name: String) -> String? {
+        if name == "其他模型" || name.hasPrefix("其他模型 ") { return name }
+        if name == "Other model" { return "Other" }
+        if name.hasPrefix("Other model "), let n = Int(name.dropFirst("Other model ".count)) { return "Other\(n)" }
+        return nil
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {
         case .session:return english ? "5h":"5小时"
         case .weekly:return english ? "Weekly":"每周"
-        case .daily,.monthly,.other,.unknown:return english ? "Other":"其他"
+        case .daily,.monthly,.other,.unknown:return english ? "Extra":"额外"
         }
     }
     private func makeInput(_ member:EngineAccountMember, now: Date) -> DockInstrumentInput {
@@ -726,7 +779,7 @@ public enum EngineDeadlineFacts {
         let account=member.account
             let accountCurrent = rowCurrent && account.valueState == .current && (date(account.freshUntil).map { now < $0 } ?? true)
             var currentReading = false, keptReading = false
-            // Decision 2 (D474): the admitted run-out of a current window (before its reset) is what turns a ring amber.
+            // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
             for window in account.windows {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)

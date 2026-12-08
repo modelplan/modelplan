@@ -1,19 +1,7 @@
 name: U14 harness
 on:
+  # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
-    paths:
-      - tools/u14/**
-      - cli/internal/u14fixture/**
-      - cli/internal/readers/**
-      - cli/internal/consent/**
-      - cli/internal/quota/**
-      - cli/internal/appserver/**
-      - cli/internal/rows/**
-      - cli/cmd/modelplan/**
-      - cli/go.mod
-      - cli/go.sum
-      - schema/app-cli/app-server.json
-      - .github/workflows/u14-harness.yml
   push:
     branches: [main]
     paths:
@@ -38,15 +26,19 @@ concurrency:
   group: u14-harness-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Merge queue only (D112): run the checks below on the group commit ("PR + latest main") when the group
-  # changes a path from the pull_request list, unless the group commit's tree is the PR head's tree (the head
-  # contains the base and its own run tested exactly this). Linux only; no Mac time in the queue.
+  # D112 / WP3.1: the scope of every run, decided here and never by a paths: filter. pull_request: the PR's change against its
+  # base. merge_group: the group commit ("PR + latest main") against the queue base, unless the group commit's tree is the PR
+  # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
+  # head's result). push (path-filtered by its trigger): always. Linux only; no Mac time.
   queue-scope:
-    if: ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      reuse: ${{ steps.scope.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,31 +47,82 @@ jobs:
           sparse-checkout: .github
       - id: scope
         env:
+          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_PATH: .github/workflows/u14-harness.yml
           QUEUE_PATHS: ^(tools/u14/|cli/internal/u14fixture/|cli/internal/readers/|cli/internal/consent/|cli/internal/quota/|cli/internal/appserver/|cli/internal/rows/|cli/cmd/modelplan/|cli/go\.mod$|cli/go\.sum$|schema/app-cli/app-server\.json$|\.github/workflows/u14-harness\.yml$)
         run: |
           set -eu
-          # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
-          # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
+          # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
+          # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
-            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            git diff --no-renames --name-only -z "$1" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare with $2"; exit 2; }
             rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
-          if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
-            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-          elif queue_paths_changed; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
-          fi
+          # WP3.1 (Astra r1 finding 4): reuse only with usable evidence. The tree-equal shortcut is taken only when this workflow's
+          # newest same-repository pull_request run at the PR head (a PR into main) has a green result job, the evidence linux-ok
+          # requires (scripts/ci-ok/run.mjs reuseRead). A head without one (a data-sync PR whose CI was dispatched, a run still
+          # going, an unreadable answer) is not reused: the applicable jobs run on the group commit instead.
+          head_result_green() {
+            local id concl
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$1&per_page=100" \
+              --jq "[.workflow_runs[] | select((.path | split(\"@\")[0]) == \"$WORKFLOW_PATH\" and .head_sha == \"$1\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\" and any(.pull_requests[]?; .base.ref == \"main\"))] | max_by(.id) | .id // empty") \
+              || { echo "PR head runs unreadable: no reuse"; return 1; }
+            [ -n "$id" ] || { echo "PR head $1 has no pull_request run of $WORKFLOW_PATH: no reuse"; return 1; }
+            concl=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name == "result")] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "none" end') \
+              || { echo "PR head jobs unreadable: no reuse"; return 1; }
+            [ "$concl" = success ] || { echo "PR head $1 run $id result: $concl: no reuse"; return 1; }
+          }
+          case "${EVENT:-}" in
+            pull_request)
+              # A pull_request checkout is the merge commit: its first parent is the base, so the diff is this PR's change.
+              if queue_paths_changed HEAD^1 "the PR base"; then
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "PR changes watched paths: running checks"
+              else
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR changes no watched path"
+              fi
+              ;;
+            merge_group)
+              read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
+              if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
+                && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ] && head_result_green "$p2"; then
+                # linux-ok verifies this claim itself (same tree, base contained) and requires the PR head's own result.
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "reuse=true" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
+              elif queue_paths_changed "$BASE" "the queue base"; then
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+              else
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
+              fi
+              ;;
+            push|workflow_dispatch)
+              # push is path-filtered by the trigger itself.
+              echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: running checks"
+              ;;
+            *)
+              echo "::error::unexpected event '${EVENT:-}'"; exit 2
+              ;;
+          esac
+      # linux-ok (scripts/ci-ok/judge.mjs REUSE_STEP) reads this step: it then verifies the reuse and the PR head's own result.
+      - name: "scope: PR head results reused"
+        if: ${{ steps.scope.outputs.reuse == 'true' }}
+        run: echo "the group commit's tree is the PR head's tree; linux-ok requires the PR head's result"
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
   engine:
     needs: queue-scope
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -126,3 +169,25 @@ jobs:
       - name: Remove completed scratch
         if: always()
         run: rm -rf .tmp
+
+  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
+  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
+  # needs every other job of this workflow (scripts/tests/ci-ok.test.mjs checks that none is left out).
+  result:
+    needs: [queue-scope, engine]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        if: ${{ always() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"queue-scope": "success",
+            "engine": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs

@@ -65,21 +65,21 @@ List only plans the report shows; never suggest buying a plan. Nothing switches 
    - Ability is a frozen scale (50 = the September 2026 frontier average). A negative or above-100 value is valid data, not a bug.
 3. Show the ladder as **multipliers**, the step-by-step view the user cares about: for each step up, ability `+N points` and cost `×R` against the step below; time `×T` only when both efforts share a time basis. Give USD per reference task only if asked.
 4. Call out steps that are not worth it: no ability gain or a loss for more cost (for example a Max that scores below XHigh).
-5. Prefer the cheapest configuration that clearly fits the task. If you cannot tell whether it is sufficient, say so instead of underpowering it.
+5. Match the configuration to the task, then to the pace. With `headroom` `spend` or `normal`, lean to the stronger configuration (the ★ effort, a step up, the stronger model) whenever the task could use it; never go below ★ to save quota. Cheapest-first is for `conserve` only (usage running ahead of time). If you cannot tell whether a configuration is sufficient, say so instead of underpowering it.
 
 ## 3. Fit it to the quota
 
 | `headroom` | What it means | What to suggest |
 | --- | --- | --- |
-| `spend` | A window resets soon with ≥30% unused, or is far below pace, and no window is near its limit | Unused allowance is lost at the reset. A step up or the stronger model is reasonable for real work before `resetsInMinutes`; on Codex, Fast too (it draws included usage) |
-| `normal` | On pace | Stay at ★ |
-| `conserve` | The `deciding` window is on pace to run out before it resets | Stay at ★ or one step lower, use the cheaper sibling for routine work, keep the strong model for the hard parts |
+| `spend` | Usage runs slower than time: the `deciding` window has at least 5 points more allowance left than time left (and at least 5% left) | Room to spare: at this pace it resets unused. Step up or use the stronger model until usage catches up; do not advise saving. On Codex, Fast too (it draws included usage) |
+| `normal` | On pace | Use the ★ effort; nothing pushes below it, and there is no need to save |
+| `conserve` | The `deciding` window runs ahead of time: less allowance left than time left, or a recent burst runs it out within three hours | Stay at ★ or one step lower, use the cheaper sibling for routine work, keep the strong model for the hard parts |
 | `exhausted` | A window is used up | Wait for its reset, or use another plan or the API |
 | `unknown` | No usable reading | Give public advice and say how to enable readings (see reference) |
 
 - With the CLI, start from `modelplan advise --json`: it already matched the harness's current model and effort, picked the next effort that scores higher, and remembers windows it advised on, with the configuration in use then, so after their reset it can point back to it. A tight window may also carry `alternative`: a cheaper published model that scores at least as high. Offer it beside stepping down; the user decides, and the current model may still be right for the task.
 - Within one model, quota burn per task scales roughly with the cost multiplier: a ×1.45 step burns about 1.45× as much quota per task. Say it is an estimate. Across different models, vendors weight usage their own way: a ×0.25 reference cost is a reason to consider the switch, never a promise that quota lasts four times as long.
-- The longer window decides: a five-hour surplus does not justify spending when the weekly window is `conserve`.
+- The longer window decides, in both directions: a five-hour surplus does not justify spending when the weekly window is `conserve`, and a five-hour window that is tight under a weekly surplus (or on pace) is a short wait for its refill, not a reason to save or cut work; a weekly surplus beside a calm five-hour window means spend. Compare allowance left with time left yourself before you call anything tight or low: 8% left with 6% of the week to go is on pace.
 - A reading older than an hour (`stale`) may have moved; say how old it is. `reset_passed` means the window has reset since the reading.
 - Speed tiers bill differently per harness. Read them from `/v1/client` `data.speedTiers` (client-v1.2; `modelplan effort --json` includes the model's `speedTiers`): each tier lists models (`modelId`, `speed.ratio` with `up-to`/`approximate`/`unstated`) and `billing[]` with what it draws on (`plan-quota`, `usage-credits`, `credits`, `api`). Speed is token generation, not task time: an `up-to ×8` tier means generation time ≥ ×0.13, never a promise. If the publication has no `speedTiers` yet, use these official figures (October 2026):
   - **Codex Fast** (Sol 6.1, Astra, Sol 6, Luna): about 2.5× included usage (2× credits), about 1.5× faster generation (the Codex app shows 1.5×; task time saves less, since tools and tests do not speed up). Reasonable with `spend` headroom or when time matters.
@@ -106,8 +106,8 @@ Reply in the user's language, short:
 ```text
 Recommend: Claude Opus 5.5 · High (★ Med)
 Ladder (vs one step lower): High +4.8 pts ×1.37 · XHigh +3.7 pts ×1.45 · Max +3.6 pts ×1.92
-Your quota (Claude Code, 2 min ago): 5h 39% used, resets in 42 min · week 41% → surplus
-Why: the five-hour window will reset with ~60% unused, so High for this refactor costs nothing extra; drop back to ★ Med after the reset.
+Your quota (Claude Code, 2 min ago): 5h 39% used, resets in 42 min · week 41% used with 45% of the week to go → surplus
+Why: usage runs slower than time, so the week will reset with allowance unused: High for this refactor costs nothing extra; go back to ★ Med when usage catches up.
 Data: modelplan.ai publication df01c4d4…, as of 2026-10-14. Unknown: time ratio for High.
 ```
 

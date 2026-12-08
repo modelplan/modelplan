@@ -6,6 +6,8 @@
 # head, and the run that replaces it must still check that head, or a skipped run would count as green.
 name: repo checks
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -127,12 +129,21 @@ jobs:
       - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/ci-ok.test.mjs
+      - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/queue-mac.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: main train evidence and green ref (D587 WP2)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train.test.mjs
+      - name: "source-policy: red train attribution and revert (D587 WP3)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train-red.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
@@ -190,14 +201,28 @@ jobs:
           if git show "$BASE_SHA:scripts/pr_open_gate_lint.py" > "$RUNNER_TEMP/pr_open_gate_lint.py" 2>/dev/null; then
             python3 "$RUNNER_TEMP/pr_open_gate_lint.py"
           else
-            echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and #470 staging manually.'
+            echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
           fi
+
+  # D547 (owner 2026-12-03): in a queue window only the last entry runs the macOS notices leg (it has no path scope in the
+  # queue); an earlier one waits for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it).
+  # Keep the job id "mac-tail".
+  mac-tail:
+    if: ${{ github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/repo-checks.yml
+      paths: '*'
 
   # The third-party notices macOS leg evaluates the Swift manifests. Ready PRs run it only when a manifest or
   # the notices inputs changed; main pushes and manual runs always do.
   notices-macos:
-    needs: checks
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
+    needs: [checks, mac-tail]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -218,3 +243,24 @@ jobs:
           mkdir -p .tmp/notices
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
           rm -rf .tmp/notices
+
+  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
+  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
+  # needs every job of this workflow except the macOS legs (mac-tail, notices-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
+  result:
+    needs: [checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        if: ${{ always() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"checks": "success"}
+        run: node scripts/ci-ok/final.mjs

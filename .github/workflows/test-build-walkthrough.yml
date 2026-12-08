@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: MIT
 name: Test build walkthrough
+# D587 WP2: the title names the subject, so scripts/train/train.mjs build-check binds a green walkthrough to exactly one
+# commit. Dispatch with ref=<full commit sha> for a test build.
+# TG-05 (D615b): a daily scheduled run walks main's head and binds both its title and the packaged object to the
+# github.sha it was triggered at (never to a ref read later), so a later commit cannot borrow its green. The manual
+# dispatch with a candidate sha stays as the fallback for a commit with no scheduled run of its own.
+run-name: "Test build walkthrough ${{ inputs.ref || github.sha }}"
 # Synthetic walkthrough of a packaged owner test app on a hosted Mac: desktop/native/verification/
 # walkthrough/WALKTHROUGH.md. Hosted on purpose: trusted-mac.yml is pinned, and this runner is free
 # for a public repository and is thrown away after the job.
 on:
+  schedule:
+    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       ref:
@@ -22,11 +30,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release') }}
 jobs:
   walkthrough:
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      SUBJECT_REF: ${{ inputs.ref }}
+      # A scheduled run has no inputs: its subject is the commit it was triggered at.
+      SUBJECT_REF: ${{ inputs.ref || github.sha }}
       SUBJECT_RUN: ${{ inputs.run_id }}
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +46,9 @@ jobs:
         id: find
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${SUBJECT_REF//\//%2F}" -q .sha)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "scheduled subject $sha is not the triggering commit $GITHUB_SHA" >&2; exit 1
+          fi
           name="native-app-test-$sha"
           run=$SUBJECT_RUN
           if [ -z "$run" ]; then

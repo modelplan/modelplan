@@ -16,7 +16,28 @@ import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // "workflow-file:job" -> why it may run on a push to main and not in the queue. Keep this list short.
+const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
+  "train.yml:plan": TRAIN_WHY,
+  "train.yml:native": TRAIN_WHY,
+  "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:perf": TRAIN_WHY,
+  "train.yml:transport": TRAIN_WHY,
+  "train.yml:sequences": TRAIN_WHY,
+  "train.yml:hosted-ci": TRAIN_WHY,
+  "train.yml:hosted-desktop": TRAIN_WHY,
+  "train.yml:hosted-dock-host-port": TRAIN_WHY,
+  "train.yml:hosted-macos-distribution": TRAIN_WHY,
+  "train.yml:hosted-official-dock": TRAIN_WHY,
+  "train.yml:hosted-repo-checks": TRAIN_WHY,
+  "train.yml:hosted-u10-candidate": TRAIN_WHY,
+  "train.yml:hosted-u11-native": TRAIN_WHY,
+  "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
+  "train.yml:hosted-u14-macos": TRAIN_WHY,
+  "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
+  "train.yml:hosted-u7-credential-agent": TRAIN_WHY,
+  "train.yml:hosted-u7-helper-producer": TRAIN_WHY,
+  "train.yml:hosted-verification-pointer-helper": TRAIN_WHY,
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
@@ -200,7 +221,7 @@ const official = readFileSync(join(dir, "official-dock.yml"), "utf8");
 
 test("a main-ref-only check or a push path missing from the queue scope fails the guard", () => {
   assert.deepEqual(parityProblems("official-dock.yml", official), [], "control: the real workflow is green");
-  const refOnly = official.replace("    if: ${{ !cancelled() && !failure() &&", "    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && !failure() &&");
+  const refOnly = official.replace("    needs: [queue-scope, mac-tail]\n    if: ${{ !cancelled() && !failure() &&", "    needs: [queue-scope, mac-tail]\n    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && !failure() &&");
   assert.notEqual(refOnly, official, "mutation applied");
   assert.match(parityProblems("official-dock.yml", refOnly).join("\n"), /never in merge_group/);
   assert.equal(evalIf("${{ github.ref == 'refs/heads/main' }}", "merge_group"), false);
@@ -235,8 +256,10 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     writeFileSync(join(repo, "base.txt"), "a");
     sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "base");
     const base = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
-    const run = (b) => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    // WP3.1: the Linux scope jobs read EVENT (merge_group here; the pull_request cases follow below). Other scope steps ignore it.
+    const run = (b, event = "merge_group") => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
     commit("docs/unwatched-note.txt");
     const unwatched = run(base);
@@ -250,7 +273,61 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const bad = run("deadbeef".repeat(5));
     assert.notEqual(bad.status, 0, `${f}: an unreadable base fails the step`);
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
+    if (!/case "\$\{EVENT:-\}" in/.test(script)) continue;
+    // WP3.1: the same scope on a pull request (the checkout is the merge commit; its first parent is the base). A PR that touches
+    // only a shared script the workflow imports runs it; an unrelated PR skips it; an unknown event fails closed.
+    const pr = (file) => {
+      sh(repo, "git", "checkout", "-q", "-B", "base", base); sh(repo, "git", "checkout", "-q", "-B", "head", base);
+      commit(file);
+      sh(repo, "git", "checkout", "-q", "base");
+      sh(repo, "git", "merge", "-q", "--no-ff", "-m", "merge", "head");
+      return run("", "pull_request");
+    };
+    const prOut = pr("docs/another-unwatched-note.txt");
+    assert.equal(prOut.status, 0, `${f}: unwatched PR succeeds`);
+    assert.match(prOut.out, /run=false/, `${f}: unwatched PR skips`);
+    assert.doesNotMatch(prOut.out, /run=true|reuse=/, `${f}: unwatched PR neither runs nor claims reuse`);
+    const prIn = pr(sample(paths[0]));
+    assert.equal(prIn.status, 0);
+    assert.match(prIn.out, /run=true/, `${f}: watched PR runs`);
+    if (["u11-cockpit.yml", "official-visuals.yml", "transport-fuzz.yml"].includes(f)) {
+      const shared = pr("scripts/workflow-policy.mjs");
+      assert.match(shared.out, /run=true/, `${f}: a scripts-only change to scripts/workflow-policy.mjs (imported by check-source-policy.mjs) runs it`);
+    }
+    assert.notEqual(run(base, "").status, 0, `${f}: no event fails the step`);
+    assert.notEqual(run(base, "schedule").status, 0, `${f}: an unexpected event fails the step`);
+    assert.match(run(base, "push").out, /run=true/, `${f}: push (path-filtered by its trigger) runs`);
   }
+});
+
+test("WP3.1: a group whose tree is the PR head's claims reuse (which linux-ok verifies); any other group does not", () => {
+  const text = readFileSync(join(dir, "u14-harness.yml"), "utf8");
+  const stub = ghStub();
+  const script = scopeScript(text), qp = queuePaths(text);
+  const repo = mkdtempSync(join(tmpdir(), "reuse-"));
+  sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
+  writeFileSync(join(repo, "a.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "main");
+  const main = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  sh(repo, "git", "checkout", "-q", "-b", "pr");
+  mkdirSync(join(repo, "tools/u14"), { recursive: true }); writeFileSync(join(repo, "tools/u14/x.py"), "x"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "pr");
+  const head = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  // the queue's group commit: main + the PR head, same tree as the head
+  const group = sh(repo, "git", "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", "group").stdout.trim();
+  sh(repo, "git", "checkout", "-q", group);
+  const out = join(repo, "out.txt");
+  stub.evidence(".github/workflows/u14-harness.yml", head, "pull_request", "success");
+  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, ...stub.env, WORKFLOW_PATH: ".github/workflows/u14-harness.yml", BASE: main, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+  const r = go();
+  assert.equal(r.status, 0);
+  assert.match(r.out, /run=false/);
+  assert.match(r.out, /reuse=true/);
+  // a group whose tree differs from the head (main moved): runs, no reuse claim
+  sh(repo, "git", "checkout", "-q", "pr"); writeFileSync(join(repo, "b.txt"), "main moved"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "moved");
+  const other = sh(repo, "git", "commit-tree", "HEAD^{tree}", "-p", main, "-p", head, "-m", "group2").stdout.trim();
+  sh(repo, "git", "checkout", "-q", other);
+  const r2 = go();
+  assert.match(r2.out, /run=true/);
+  assert.doesNotMatch(r2.out, /reuse=/);
 });
 
 test("gate replay: a failed scope job fails the run, so the queue gate cannot pass it", () => {
@@ -266,7 +343,7 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
   assert.ok(all.has("claude-code-macos") && D523["ci.yml:claude-code-macos"]);
   const cond = all.get("claude-code-macos").ifExpr;
   assert.ok(all.get("claude-code-macos").needs.includes("queue-reuse"));
-  const withMac = (v, ev) => evalIf(cond.replaceAll("needs.queue-reuse.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
+  const withMac = (v, ev) => evalIf(cond.replaceAll("needs.mac-tail.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
   assert.notEqual(withMac(false, "push"), false, "push still runs it");
   assert.notEqual(withMac(true, "push"), false);
   assert.equal(withMac(false, "merge_group"), false, "a group without mac-scope paths skips it");
@@ -292,4 +369,100 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
   // The queue scope must match the list that gates the PR run.
   const prScope = /grep -qzE '(\^\(claude-code\/[^']*)'/.exec(ci)[1];
   assert.equal(scope.replace(/^\^/, "").replace(/\$\)$/, ")"), prScope.replace(/^\^/, "").replace(/\$\)$/, ")"));
+});
+
+
+// ---- Astra r1 finding 4: tree-equal reuse only with usable evidence ----
+// A stand-in for gh on PATH: "gh api <url> --jq <expr>" answers from fixture files with the real jq, filtering the runs list by the
+// URL's event and head_sha as the REST API does. GH_STUB_FAIL makes every call fail (an unreadable answer).
+function ghStub() {
+  const d = mkdtempSync(join(tmpdir(), "gh-stub-"));
+  const runs = join(d, "runs.json"), jobsFile = join(d, "jobs.json"), log = join(d, "calls.log");
+  writeFileSync(join(d, "gh"), [
+    "#!/usr/bin/env bash", "set -eu", '[ -z "${GH_STUB_FAIL:-}" ] || exit 1', '[ "$1" = api ] || exit 3', "shift", 'url=""; jqx="."',
+    'while [ $# -gt 0 ]; do case "$1" in --jq) jqx="$2"; shift 2;; *) url="$1"; shift;; esac; done',
+    'echo "$url" >> "$GH_STUB_LOG"',
+    'case "$url" in',
+    '  */actions/runs/*/jobs*) json=$(cat "$GH_STUB_JOBS") ;;',
+    '  */actions/runs\\?*) q="${url#*\\?}"; ev=""; hs=""',
+    '    for kv in ${q//&/ }; do case "$kv" in event=*) ev="${kv#event=}";; head_sha=*) hs="${kv#head_sha=}";; esac; done',
+    '    json=$(jq --arg ev "$ev" --arg hs "$hs" \'{workflow_runs: [.workflow_runs[] | select(($ev == "" or .event == $ev) and ($hs == "" or .head_sha == $hs))]}\' "$GH_STUB_RUNS") ;;',
+    '  *) exit 4 ;;', "esac", 'jq -r "$jqx" <<<"$json"', ""].join("\n"), { mode: 0o755 });
+  writeFileSync(runs, JSON.stringify({ workflow_runs: [] })); writeFileSync(jobsFile, JSON.stringify({ jobs: [] })); writeFileSync(log, "");
+  return {
+    env: { PATH: d + ":" + process.env.PATH, GH_STUB_RUNS: runs, GH_STUB_JOBS: jobsFile, GH_STUB_LOG: log, GITHUB_REPOSITORY: "modelplan/modelplan", GH_TOKEN: "x" },
+    calls: () => readFileSync(log, "utf8"),
+    // One run of path at sha for event, with a result job of the given conclusion (status "in_progress" when conclusion is null).
+    evidence(path, sha, event, conclusion, { repo = "modelplan/modelplan", base = "main" } = {}) {
+      writeFileSync(runs, JSON.stringify({ workflow_runs: [{ id: 5, path, event, head_sha: sha, head_repository: { full_name: repo }, pull_requests: event === "pull_request" ? [{ number: 7, base: { ref: base } }] : [] }] }));
+      writeFileSync(jobsFile, JSON.stringify({ jobs: [{ id: 6, name: "result", status: conclusion ? "completed" : "in_progress", conclusion }] }));
+    },
+  };
+}
+// The run block and the literal env of the step that decides reuse: ci.yml's "reuse" step, every other workflow's "scope" step.
+function reuseStep(text) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l, i) => /^ {6}- id: (reuse|scope)$/.test(l) && /reuse=true/.test(lines.slice(i + 1).join("\n").split(/\n {6}- /)[0]));
+  const r = lines.findIndex((l, i) => i > at && /^ {8}run: \|$/.test(l));
+  const env = {};
+  for (const l of lines.slice(at + 1, r)) { const m = /^ {10}([A-Z_]+): (.+)$/.exec(l); if (m && !m[2].includes("$" + "{{")) env[m[1]] = m[2]; }
+  const body = [];
+  for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  return { script: body.join("\n"), env };
+}
+const REUSE_FILES = ["ci.yml", "u11-cockpit.yml", "official-visuals.yml", "u11a-aggregate.yml", "u14-harness.yml", "transport-fuzz.yml"];
+
+test("Astra r1 finding 4: a tree-equal group reuses only a green pull_request result; a dispatch-only head runs its jobs on the group commit", () => {
+  for (const f of REUSE_FILES) {
+    const text = readFileSync(join(dir, f), "utf8"), path = ".github/workflows/" + f;
+    const { script, env } = reuseStep(text);
+    assert.equal(env.WORKFLOW_PATH, path, f + ": the step names its own workflow");
+    assert.match(text, /^ {4}permissions:\n {6}contents: read\n {6}actions: read\n/m, f + ": the scope job may read Actions runs");
+    // main; a PR head that changes a watched path and contains main; the group commit = main + head with the head's tree
+    const repo = mkdtempSync(join(tmpdir(), "reuse4-"));
+    sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
+    writeFileSync(join(repo, "a.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "main");
+    const main = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    sh(repo, "git", "checkout", "-q", "-b", "pr");
+    const watched = pushPaths(text)[0] ? sample(pushPaths(text)[0]) : "claude-code/x.mjs";
+    mkdirSync(join(repo, watched, ".."), { recursive: true }); writeFileSync(join(repo, watched), "x"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "pr");
+    const head = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+    const group = sh(repo, "git", "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", "group").stdout.trim();
+    sh(repo, "git", "checkout", "-q", group);
+    const go = (stub, extra = {}) => {
+      const out = join(repo, "out.txt"); writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, ...stub.env, ...env, BASE: main, EVENT: "merge_group", GITHUB_OUTPUT: out, RUNNER_TEMP: repo, ...extra } });
+      return { status: r.status, out: readFileSync(out, "utf8"), log: r.stdout + r.stderr };
+    };
+    // control: a green result of this workflow's pull_request run at the head is usable evidence: reuse
+    const green = ghStub(); green.evidence(path, head, "pull_request", "success");
+    const ok = go(green);
+    assert.equal(ok.status, 0, f + ": " + ok.log);
+    assert.match(ok.out, /reuse=true/, f + ": green PR evidence is reused " + ok.log);
+    assert.match(ok.out, /run=false/);
+    assert.match(green.calls(), new RegExp("actions/runs\\?event=pull_request&head_sha=" + head), f + ": it asked for this head's pull_request runs");
+    // canary: a dispatch-only head (a data-sync PR: its CI ran by workflow_dispatch, no pull_request run) cannot be reused
+    const cases = {
+      "dispatch-only head": (s) => s.evidence(path, head, "workflow_dispatch", "success"),
+      "red PR result": (s) => s.evidence(path, head, "pull_request", "failure"),
+      "PR result still running": (s) => s.evidence(path, head, "pull_request", null),
+      "another workflow's run": (s) => s.evidence(".github/workflows/other.yml", head, "pull_request", "success"),
+      "a fork's run": (s) => s.evidence(path, head, "pull_request", "success", { repo: "someone/fork" }),
+      "a PR into another branch": (s) => s.evidence(path, head, "pull_request", "success", { base: "release" }),
+      "no runs at all": () => {},
+    };
+    for (const [why, arrange] of Object.entries(cases)) {
+      const s = ghStub(); arrange(s);
+      const r = go(s);
+      assert.equal(r.status, 0, f + " " + why + ": " + r.log);
+      assert.doesNotMatch(r.out, /reuse=/, f + " " + why + ": no reuse claim");
+      assert.match(r.out, /run=true/, f + " " + why + ": the jobs run on the group commit");
+    }
+    // an unreadable answer is not evidence either: run, never claim and never fail the step
+    const down = ghStub(); down.evidence(path, head, "pull_request", "success");
+    const r = go(down, { GH_STUB_FAIL: "1" });
+    assert.equal(r.status, 0, f + " unreadable: " + r.log);
+    assert.doesNotMatch(r.out, /reuse=/);
+    assert.match(r.out, /run=true/);
+  }
 });

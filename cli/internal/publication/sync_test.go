@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -345,7 +347,7 @@ func TestSyncLegacyCacheAndCanceledDelay(t *testing.T) {
 		t.Fatalf("canceled delay: %v", err)
 	}
 	after, err := c.Store.State()
-	if err != nil || after != state || f.hits["/publications/current.json"] != 1 {
+	if err != nil || !reflect.DeepEqual(after, state) || f.hits["/publications/current.json"] != 1 {
 		t.Fatalf("canceled delay changed state or used network: %+v %v %v", after, err, f.hits)
 	}
 }
@@ -450,6 +452,8 @@ func TestThinClientAcceptsCompactComponentsAndLazyExtras(t *testing.T) {
 			m.Components[name] = r
 		}
 	}
+	// The supported calendar cache starts at rules, even when the optional object is missing.
+	rules := m.Components["rules"]
 	m.Components["display"] = component{2, strings.Repeat("b", 64), 100000}
 	m.Components["plan-value"] = component{2, strings.Repeat("c", 64), 1000000}
 	// A kind this CLI does not read is accepted and never fetched.
@@ -487,8 +491,14 @@ func TestThinClientAcceptsCompactComponentsAndLazyExtras(t *testing.T) {
 	if result.PublicationID != id {
 		t.Fatalf("wrong publication: %+v", result)
 	}
-	if len(f.hits) != 3 {
-		t.Fatalf("thin client fetched non-client components: %+v", f.hits)
+	want := map[string]int{
+		"/publications/current.json":                                     1,
+		"/publications/releases/" + id + "/manifest.json":                1,
+		"/publications/objects/" + m.Components["client"].Hash + ".json": 1,
+		"/publications/objects/" + rules.Hash + ".json":                  1,
+	}
+	if !maps.Equal(f.hits, want) {
+		t.Fatalf("thin client should only fetch the client and attempt the optional rules: %+v", f.hits)
 	}
 }
 
@@ -520,6 +530,57 @@ func TestFailedSyncFromAnotherBaseKeepsVerifiedPublication(t *testing.T) {
 	d, state, err := Load(st)
 	if err != nil || d.PublicationID != first || state.Base != c.Base || state.LastError == "" || state.LastAttemptAt.IsZero() {
 		t.Fatalf("cache after the failure: %+v %v", state, err)
+	}
+}
+
+// macrev2-1471-1: a failing source B keeps its own attempt and backoff beside A's verified publication, A's
+// schedule is untouched, and B's retry deadline holds on every later look (what a state-change wake does).
+func TestFailedSyncFromAnotherBaseKeepsOwnScheduleApart(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publish(f, "first", 50, false)
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	a, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Now = func() time.Time { return clock }
+	a.Jitter = func() time.Duration { return 0 }
+	if _, err := a.Sync(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.State()
+	clock = clock.Add(time.Minute)
+	b, err := New("http://127.0.0.1:1", st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Now = func() time.Time { return clock }
+	b.Jitter = func() time.Duration { return 0 }
+	if _, err := b.Sync(context.Background(), false); err == nil {
+		t.Fatal("unreachable base synced")
+	}
+	after, _ := st.State()
+	if !after.LastAttemptAt.Equal(before.LastAttemptAt) || !after.NextCheckAt.Equal(before.NextCheckAt) || after.Failures != before.Failures || after.Base != a.Base {
+		t.Fatalf("B's failure changed A's schedule: before %+v after %+v", before, after)
+	}
+	own := StateFor(after, b.Base)
+	if own.Failures != 1 || !own.LastAttemptAt.Equal(clock) || !own.NextCheckAt.After(clock) {
+		t.Fatalf("B's own attempt and backoff were not kept: %+v", own)
+	}
+	if got := StateFor(after, a.Base); !got.NextCheckAt.Equal(before.NextCheckAt) {
+		t.Fatalf("A lost its deadline: %+v", got)
+	}
+	// A second look before B's deadline makes no attempt.
+	res, err := b.Sync(context.Background(), false)
+	if err != nil || !res.Skipped {
+		t.Fatalf("B retried before its backoff: skipped=%v err=%v", res.Skipped, err)
 	}
 }
 
@@ -743,5 +804,268 @@ func TestPendingResetNeverShortensFailureBackoff(t *testing.T) {
 	}
 	if got := state.NextCheckAt.Sub(*clock); got < 16*time.Minute {
 		t.Fatalf("backoff did not keep growing under a pending reset: %v", got)
+	}
+}
+
+// AUD-01 (auto-audit 2026-12-05): two healthy sources sharing one cache (the app on A, a hook on B) each keep their
+// own verified publication, deadline and ETag. A successful check of one never resets the other's schedule, and an
+// unchanged pointer does not take the displayed publication over.
+func TestTwoSuccessfulSourcesKeepOwnScheduleAndETag(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	idA := publish(fa, "source-a", 50, false)
+	idB := publish(fb, "source-b", 60, false)
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	if res, err := a.Sync(context.Background(), false); err != nil || res.PublicationID != idA {
+		t.Fatalf("A: %+v %v", res, err)
+	}
+	clock = clock.Add(time.Minute)
+	if res, err := b.Sync(context.Background(), false); err != nil || res.PublicationID != idB {
+		t.Fatalf("B: %+v %v", res, err)
+	}
+	afterB, _ := st.State()
+	ownA, ownB := StateFor(afterB, a.Base), StateFor(afterB, b.Base)
+	if ownA.PublicationID != idA || ownA.ETag != fa.etag || !ownA.NextCheckAt.Equal(clock.Add(-time.Minute).Add(MinCheckInterval)) {
+		t.Fatalf("B's success reset A's state: %+v", ownA)
+	}
+	if ownB.PublicationID != idB || ownB.ETag != fb.etag || !ownB.NextCheckAt.Equal(clock.Add(MinCheckInterval)) {
+		t.Fatalf("B's own state: %+v", ownB)
+	}
+
+	// Alternate looks inside both deadlines: neither source is asked again.
+	pointerA, pointerB := fa.hits["/publications/current.json"], fb.hits["/publications/current.json"]
+	for i := 0; i < 3; i++ {
+		clock = clock.Add(time.Minute)
+		for _, c := range []*Client{a, b} {
+			res, err := c.Sync(context.Background(), false)
+			if err != nil || !res.Skipped {
+				t.Fatalf("%s checked again inside its own interval: %+v %v", c.Base, res, err)
+			}
+		}
+	}
+	if fa.hits["/publications/current.json"] != pointerA || fb.hits["/publications/current.json"] != pointerB {
+		t.Fatalf("pointer requests inside the interval: A %d->%d, B %d->%d", pointerA, fa.hits["/publications/current.json"], pointerB, fb.hits["/publications/current.json"])
+	}
+	before, _ := st.State()
+
+	// Past A's deadline A sends its own ETag (304), keeps B's state and does not take the display over.
+	clock = ownA.NextCheckAt.Add(time.Second)
+	manifestsA := fa.hits["/publications/releases/"+idA+"/manifest.json"]
+	res, err := a.Sync(context.Background(), false)
+	if err != nil || !res.NotModified || res.PublicationID != idA {
+		t.Fatalf("A after its deadline: %+v %v (want a 304 on A's own ETag)", res, err)
+	}
+	if fa.hits["/publications/releases/"+idA+"/manifest.json"] != manifestsA {
+		t.Fatal("A fetched its manifest again instead of a conditional request")
+	}
+	after, _ := st.State()
+	if got := StateFor(after, b.Base); !reflect.DeepEqual(got, StateFor(before, b.Base)) {
+		t.Fatalf("A's check changed B's state:\nbefore %+v\nafter  %+v", StateFor(before, b.Base), got)
+	}
+	if after.Base != before.Base || after.PublicationID != before.PublicationID {
+		t.Fatalf("an unchanged pointer switched the displayed publication: %s/%s -> %s/%s", before.Base, before.PublicationID, after.Base, after.PublicationID)
+	}
+	if got := StateFor(after, a.Base); !got.CheckedAt.Equal(clock) || !got.NextCheckAt.Equal(clock.Add(MinCheckInterval)) || got.ETag != fa.etag {
+		t.Fatalf("A's own check was not recorded: %+v", got)
+	}
+	if d, _, err := Load(st); err != nil || d.PublicationID != before.PublicationID {
+		t.Fatalf("displayed publication no longer loads: %v", err)
+	}
+}
+
+// macrevb-1515-2: two healthy sources publish the same content ID with different manifest bytes (here a
+// different publishedAt). Each source keeps its own verified manifest, so a due check of either is a 304 on its
+// own ETag that neither downloads again nor takes the display over, and the displayed manifest stays readable.
+func TestSameIDDifferentManifestsStayPerSource(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	id := publish(fa, "shared", 50, false)
+	if publish(fb, "shared", 50, false) != id {
+		t.Fatal("fixtures do not share an ID")
+	}
+	fb.manifest = bytes.Replace(fb.manifest, []byte("2026-10-11T00:00:00Z"), []byte("2026-10-12T00:00:00Z"), 1)
+	fb.pointer = canonical(map[string]any{"schemaVersion": 1, "publicationId": id, "manifestHash": hashOf(fb.manifest)})
+	fb.etag = `W/"` + hashOf(fb.pointer) + `"`
+	if hashOf(fa.manifest) == hashOf(fb.manifest) {
+		t.Fatal("fixtures share a manifest")
+	}
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	if _, err := a.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	if res, err := b.Sync(context.Background(), false); err != nil || !res.Switched {
+		t.Fatalf("B: %+v %v", res, err)
+	}
+	displayed := func() store.State {
+		t.Helper()
+		d, s, err := Load(st)
+		if err != nil || d.PublicationID != id {
+			t.Fatalf("displayed publication does not load: %v", err)
+		}
+		if mb, err := os.ReadFile(st.ManifestPath(id)); err != nil || hashOf(mb) != s.ManifestHash {
+			t.Fatal("manifest.json does not hold the displayed source's manifest")
+		}
+		return s
+	}
+	if s := displayed(); s.Base != b.Base {
+		t.Fatalf("B's new publication is not displayed: %s", s.Base)
+	}
+	manifestPath := "/publications/releases/" + id + "/manifest.json"
+	for round := 0; round < 2; round++ {
+		for _, c := range []struct {
+			cl *Client
+			f  *fakeServer
+		}{{a, fa}, {b, fb}} {
+			clock = StateFor(func() store.State { s, _ := st.State(); return s }(), c.cl.Base).NextCheckAt.Add(time.Second)
+			before := c.f.hits[manifestPath]
+			res, err := c.cl.Sync(context.Background(), false)
+			if err != nil || !res.NotModified || res.Switched {
+				t.Fatalf("round %d %s: %+v %v (want a 304 on its own ETag)", round, c.cl.Base, res, err)
+			}
+			if c.f.hits[manifestPath] != before {
+				t.Fatalf("round %d %s fetched its manifest again", round, c.cl.Base)
+			}
+			if s := displayed(); s.Base != b.Base || s.ManifestHash != hashOf(fb.manifest) {
+				t.Fatalf("round %d: an unchanged pointer moved the display to %s", round, s.Base)
+			}
+		}
+	}
+	s, _ := st.State()
+	if own := StateFor(s, a.Base); own.ManifestHash != hashOf(fa.manifest) || own.ETag != fa.etag {
+		t.Fatalf("A lost its own verified copy: %+v", own)
+	} else if _, err := loadOwn(st, own, false); err != nil {
+		t.Fatalf("A's own copy no longer verifies: %v", err)
+	}
+}
+
+// macrevb-1515-2 (legacy caches, macrev2 round 3): a cache written before the hash-addressed manifest copies holds
+// source A's verified manifest only in manifest.json. Source B then verifies the same publication ID with other
+// manifest bytes and takes manifest.json for the display; A's manifest is kept first, so A's next due check is
+// still a 304 on its own ETag that neither downloads again nor takes the display over.
+func TestLegacyManifestSurvivesSameIDFromAnotherSource(t *testing.T) {
+	fa := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	fb := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	id := publish(fa, "shared", 50, false)
+	publish(fb, "shared", 50, false)
+	fb.manifest = bytes.Replace(fb.manifest, []byte("2026-10-11T00:00:00Z"), []byte("2026-10-12T00:00:00Z"), 1)
+	fb.pointer = canonical(map[string]any{"schemaVersion": 1, "publicationId": id, "manifestHash": hashOf(fb.manifest)})
+	fb.etag = `W/"` + hashOf(fb.pointer) + `"`
+	sa, sb := httptest.NewServer(fa), httptest.NewServer(fb)
+	defer sa.Close()
+	defer sb.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	client := func(base string) *Client {
+		c, err := New(base, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now = func() time.Time { return clock }
+		c.Jitter = func() time.Duration { return 0 }
+		c.NoCheckDelay = true
+		return c
+	}
+	a, b := client(sa.URL), client(sb.URL)
+	for _, tc := range []struct {
+		name   string
+		legacy func(store.State) // how the pre-upgrade cache recorded A
+	}{
+		{"A displayed", func(store.State) {}},
+		{"A kept beside another display", func(s store.State) {
+			// A third source C displayed with an unrelated publication, A's state only in Sources.
+			s.Sources = map[string]store.State{a.Base: ownOnly(s)}
+			s.Base, s.PublicationID, s.ManifestHash, s.ComponentHash, s.ETag = "https://c.example", "", "", "", ""
+			if err := st.SaveState(s); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.RemoveAll(st.Dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Open(); err != nil {
+				t.Fatal(err)
+			}
+			clock = clock.Add(time.Hour)
+			if _, err := a.Sync(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			// The pre-upgrade layout: no hash-addressed copy, A's manifest only in manifest.json.
+			if err := os.Remove(st.ManifestCopyPath(id, hashOf(fa.manifest))); err != nil {
+				t.Fatal(err)
+			}
+			legacy, _ := st.State()
+			tc.legacy(legacy)
+			clock = clock.Add(time.Minute)
+			if res, err := b.Sync(context.Background(), false); err != nil || !res.Switched {
+				t.Fatalf("B: %+v %v", res, err)
+			}
+			s, _ := st.State()
+			if s.Base != b.Base {
+				t.Fatalf("B's new publication is not displayed: %s", s.Base)
+			}
+			own := StateFor(s, a.Base)
+			if _, err := loadOwn(st, own, false); err != nil {
+				t.Fatalf("B's sync cost A its verified manifest: %v", err)
+			}
+			clock = own.NextCheckAt.Add(time.Second)
+			manifestPath := "/publications/releases/" + id + "/manifest.json"
+			before := fa.hits[manifestPath]
+			res, err := a.Sync(context.Background(), false)
+			if err != nil || !res.NotModified || res.Switched {
+				t.Fatalf("A's unchanged check: %+v %v (want a 304 on its own ETag)", res, err)
+			}
+			if fa.hits[manifestPath] != before {
+				t.Fatal("A fetched its manifest again")
+			}
+			d, after, err := Load(st)
+			if err != nil || after.Base != b.Base || after.ManifestHash != hashOf(fb.manifest) || d.PublicationID != id {
+				t.Fatalf("an unchanged pointer moved the display: %s %v", after.Base, err)
+			}
+		})
 	}
 }

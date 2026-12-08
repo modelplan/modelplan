@@ -65,11 +65,11 @@ public struct HelpCatalog: Sendable {
             title = copy("已钉住", "Pinned")
             basis = copy("按 Esc 或点别处取消，卡片不会随指针移动而关闭。", "Press Esc or click elsewhere to release the card.")
         case .caution:
-            title = copy("注意灯", "Alert lamp")
+            title = copy("告警灯", "Alert lamp")
             basis = copy("按一下查看全部提醒并停止闪烁。", "Press to see all alerts and stop the flashing.")
         case .shutter:
-            title = copy("悬窗开关", "Window shutter")
-            basis = copy("拖到另一端或按一下，收起或展开悬窗。", "Drag to the other end or press to fold or expand the Window.")
+            title = copy("舷窗开关", "Window shutter")
+            basis = copy("拖到另一端或按一下，收起或展开舷窗。", "Drag to the other end or press to fold or expand the Window.")
         case .pin:
             title = copy("驾驶舱钉住", "Pin the Cockpit")
             basis = copy("钉住后，点别处也会保持驾驶舱打开。", "When pinned, the Cockpit stays open when you click elsewhere.")
@@ -80,8 +80,8 @@ public struct HelpCatalog: Sendable {
             title = copy("设置", "Settings")
             basis = copy("选项会保存在这台设备上。", "Choices are saved on this device.")
         case .cardToday:
-            title = copy("今日与速度", "Today and Speed")
-            basis = copy("今日是今天的输出，速度是来源当前报告的生成速度，未提供统计时段。", "Today is today's output; Speed is the latest reported generation rate and its averaging window is unavailable.")
+            title = copy("今天与速度", "Today and Speed")
+            basis = copy("今天是今天的输出，速度是来源当前报告的生成速度，未提供统计时段。", "Today is today's output; Speed is the latest reported generation rate and its averaging window is unavailable.")
         case .subscription:
             title = copy("订阅", "Subscription")
             basis = copy("这个标识区分订阅，卡片显示它最近读取的额度与储备。", "This identifies the subscription whose latest quota and Reserve appear in the card.")
@@ -93,7 +93,7 @@ public struct HelpCatalog: Sendable {
             basis = copy("数值是这个模型和档位的能力与参考成本。", "These values describe ability and reference cost for this model and effort.")
         case .reserve:
             title = copy("储备", "Reserve")
-            basis = copy("包含可用重置次数、最近到期时间和点数。", "This includes reset counts, their nearest expiry and credits.")
+            basis = copy("包含可用额外重置、最近到期时间和点数。", "This includes reset counts, their nearest expiry and credits.")
         case .quota:
             title = copy("额度 · 剩余", "Quota · left")
             basis = copy("条形表示剩余额度，圆点表示距离重置的时间。", "The bar shows quota left and dots show time until reset.")
@@ -117,7 +117,7 @@ public struct HelpCatalog: Sendable {
                 }
             }
         case .today:
-            title = copy("今日", "Today")
+            title = copy("今天", "Today")
             basis = InstrumentHelpDefinitions.todayAverage(language)
         case .credits:
             title = copy("点数", "Credits")
@@ -191,7 +191,7 @@ public struct HelpCatalog: Sendable {
             title = copy("读取来源与时间", "Where and when this was read")
             basis = copy("来源只说明这次读数从哪里取得。", "This identifies where this reading was obtained.")
         case .window:
-            title = copy("悬窗", "Window")
+            title = copy("舷窗", "Porthole")
             basis = copy("显示模型概况；按放大键查看完整画面。", "Shows the model overview; press Enlarge for the full view.")
         case .control:
             title = helpLine(context.fact) ?? copy("选项", "Option")

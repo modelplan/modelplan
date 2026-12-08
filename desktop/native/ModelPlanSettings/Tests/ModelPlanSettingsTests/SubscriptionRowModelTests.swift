@@ -163,7 +163,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertEqual(row.status, entry.reason)
         XCTAssertEqual(row.status.english, "ZCode sign-in found; reading it needs your permission")
         XCTAssertEqual(row.fix?.action, entry.action)
-        XCTAssertEqual(row.fix?.target, .openSettings)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: the button grants the sign-in, it does not just open Settings")
         XCTAssertTrue(row.needsAttention)
     }
 
@@ -173,7 +173,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
         XCTAssertNotEqual(row.status, SettingsText("Reading…", "正在读取…"))
         XCTAssertTrue(row.needsAttention)
-        XCTAssertEqual(row.fix?.target, .openSettings)
+        XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: allowing it again is one click")
     }
 
     func testDetectedNotAddedAndNotInstalledSections() {
@@ -282,7 +282,7 @@ final class RowFixTableTests: XCTestCase {
         let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
                      "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused",
-                     "codex_custom_provider", "team_unsupported", "no_plan", "other"]
+                     "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "other"]
 
         for code in codes {
             let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "codex", toolName: "Codex"), code)

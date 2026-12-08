@@ -17,6 +17,14 @@ import (
 // unit table and plausibility rule for a five-hour reset. Team scope, the BigModel balance and
 // the per-model usage charts are not ported.
 
+// zaiNoLimitsCode: the answer carried no usable limit. It is not in the reader vocabulary (ReaderErrorCode
+// shows it as "other"), and readingSurvivesFailure keeps the last good reading for it.
+const zaiNoLimitsCode = "no_limits"
+
+// zaiEmptyRetry: after an empty answer the next read comes at the normal cadence, not after the
+// 30-minute failure back-off, so a transient empty answer is corrected soon (b10-owner-146).
+const zaiEmptyRetry = NativeEvery
+
 var zaiHosts = map[string]string{
 	"global":      "https://api.z.ai",
 	"bigmodel-cn": "https://open.bigmodel.cn",
@@ -181,6 +189,13 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 	}
 	sort.SliceStable(tokens, func(i, j int) bool { return length(tokens[i]) < length(tokens[j]) })
 	e.Windows = append(tokens, times...)
+	if len(e.Windows) == 0 {
+		// HTTP 200 with no usable limit entry (an empty "limits" array, or only kinds this reader does not
+		// know) is not a reading: Pulse reports .noLimitsReported and its cache keeps the banked reading
+		// (ZaiUsageService.swift, UsageCache.swift; b10-owner-146). Never an ok entry with zero windows.
+		e.ErrorCode, e.Error = zaiNoLimitsCode, "no usable limits in the answer"
+		return e
+	}
 	for _, p := range []string{r.Data.PlanName, r.Data.Plan, r.Data.PlanType, r.Data.PackageName, r.Data.Level} {
 		if p = label(strings.TrimSpace(p)); p != "" {
 			e.Plan = p
