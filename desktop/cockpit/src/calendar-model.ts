@@ -72,6 +72,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const sub=members.findIndex(m=>m.key===f.subscriptionRef||m.account.subscriptionRef===f.subscriptionRef),at=ms(f.runsOutAt);
   if(sub<0||at===null||at<=now||at>=end)continue;
   const window=members[sub]!.account.windows.find(w=>w.id===f.windowId);if(!window||!currentWindow(members[sub]!.account,window,now))continue;
+  const reset=ms(window.resetsAt);if(reset!==null&&at>=reset)continue;// b10-owner-152: a run-out at or after the reset is no run-out
   if(!items.some(x=>x.sub===sub&&x.kind==='runout'&&x.at===at))items.push(item({sub,kind:'runout',at}));
  }
  // Announcements for the user's own plans (macrev2-1291-5). An official limit window sits on the day it STARTS (a

@@ -78,6 +78,7 @@ test('same-floor invalidation and a new session cannot revive old deliveries',()
 test('openWebsite carries a typed page and value, never a URL (CKP-MFD-24)',()=>{
   const f=fixture();
   for(const bad of [undefined,'plans','plans/','/openai','home/x','plans/a b','plans/a?b=1','https://evil.example/x','plans/'+'x'.repeat(65)])assert.equal(f.bridge.action('openWebsite',bad),false,String(bad));
+  assert.equal(f.bridge.action('openWebsite','plans/openai'),false,'the plans page is no longer a website link');
   assert.equal(f.bridge.action('openWebsite','methodology/effort-ladder'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openWebsite');assert.equal(last.page,'methodology');assert.equal(last.value,'effort-ladder');assert.equal(last.url,undefined);
 });
@@ -90,6 +91,14 @@ test('D63 openField may name the clicked rocket by its published display name, n
 test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-39)',()=>{
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsSubscriptions');assert.equal(last.key,undefined);assert.equal(last.tool,undefined);
+});
+test('D532 option B: the update lamp rides the shell and its gear action is fixed with no payload',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.action('openSettingsUpdate'),true);
+  const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
 });
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{
   const f=fixture();assert.equal(f.bridge.action('openURL'),false);assert.equal(f.bridge.action('chooseSetup','x'),false);

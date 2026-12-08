@@ -5,7 +5,7 @@ import ModelPlanEngineClient
 import ModelPlanWire
 @testable import ModelPlanSettings
 
-/// D371 (B5): the Subscriptions page is one column grid, and the Quota Widget page has one control column.
+/// D371 (B5): the Subscriptions page is one column grid, and the Quota Gauges page has one control column.
 /// SET-9-13 (order: buttons, grip, keyboard), SET-9-16 (display switch), SET-9-29 (unavailable settings are not listed),
 /// CKP-PLG-54 (Settings > Plugins), SET-9-51 (three sections). Each test fails on the layout before D371: the controls
 /// followed the name and the fix button, the alias was a separate block, the plugins sat under the read paths.
@@ -223,7 +223,7 @@ import ModelPlanWire
         XCTAssertEqual(aligned(add, in: view).maxX, view.bounds.maxX, accuracy: 2)
     }
 
-    /// Quota Widget page: every dropdown is 150 pt in the 230 pt control column; the percentage window is a list of
+    /// Quota Gauges page: every dropdown is 150 pt in the 230 pt control column; the percentage window is a list of
     /// indented per-subscription lines whose dropdowns end on that column's right edge; the little picture sits under the
     /// text, not in the control column.
     func testWidgetRowsUseOneControlColumnAndIndentedSubscriptionLines() async throws {

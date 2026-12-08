@@ -10,7 +10,7 @@ for(const locale of ['en','zh-CN'])test(`Option help follows the visible cockpit
  const map=page.locator('#help-map');await expect(map).toBeHidden();
  await page.keyboard.down('Alt');await expect(map).toBeVisible();
  await expect(map.locator('[data-target="[data-settings]"]')).toContainText(locale==='en'?'Settings:':'设置：');
- await expect(map.locator('[data-target=".dk-fad"]')).toContainText(locale==='en'?'Faders:':'推杆：');
+ await expect(map.locator('[data-target=".dk-fad"]')).toContainText(locale==='en'?'Effort sliders:':'档位推杆：');
  await page.keyboard.up('Alt');await expect(map).toBeHidden();
  await page.keyboard.down('Alt');await page.keyboard.press('Escape');await expect(map).toBeHidden();await page.keyboard.up('Alt');
  await page.keyboard.down('Alt');await expect(map).toBeVisible();await page.mouse.click(1,1);await expect(map).toBeHidden();await page.keyboard.up('Alt');

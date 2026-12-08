@@ -937,10 +937,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let context=EngineDeliveryContext(sessionID:"s-"+page.state.context.sessionID.uuidString.lowercased(),floor:.init(storeEpoch:"synthetic",generation:1),revision:1)
         await coordinator.consume(.context(context));surface.show()
         for _ in 0..<100 { if await client.cockpitPending { break };try await Task.sleep(for:.milliseconds(10)) }
-        for (name,value) in [("plans","openai"),("effort","gpt-6.1-sol"),("methodology","effort-ladder")] {
+        for (name,value) in [("effort","gpt-6.1-sol"),("methodology","effort-ladder")] {
             page.onIntent?(.openWebsite(try XCTUnwrap(CockpitWebsiteLink(page:name,value:value))))
         }
-        XCTAssertEqual(opened.map(\.absoluteString),["https://modelplan.ai/plans?seller=openai","https://modelplan.ai/effort?model=gpt-6.1-sol","https://modelplan.ai/methodology#effort-ladder"])
+        XCTAssertEqual(opened.map(\.absoluteString),["https://modelplan.ai/effort?model=gpt-6.1-sol","https://modelplan.ai/methodology#effort-ladder"])
         surface.hide();await coordinator.shutdown();await composition.stop()
     }
 
@@ -956,6 +956,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         var opened:[String]=[]
         owner.settings = { opened.append("settings") }
         owner.settingsSubscriptions = { opened.append("subscriptions") }
+        owner.settingsUpdate = { opened.append("about") }
         let page=ClearingPage(try .init(sessionID:UUID(),storeEpoch:"synthetic",generation:1),sink:ClearSink())
         let coordinator=EngineCockpitCoordinator { _ in page }
         coordinator.bind(client:client);owner.coordinator=coordinator
@@ -965,7 +966,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
         for _ in 0..<100 { if await client.cockpitPending { break };try await Task.sleep(for:.milliseconds(10)) }
         page.onIntent?(.openSettingsSubscriptions)
         page.onIntent?(.openSettings)
-        XCTAssertEqual(opened,["subscriptions","settings"])
+        page.onIntent?(.openSettingsUpdate)
+        XCTAssertEqual(opened,["subscriptions","settings","about"])
         surface.hide();await coordinator.shutdown();await composition.stop()
     }
 

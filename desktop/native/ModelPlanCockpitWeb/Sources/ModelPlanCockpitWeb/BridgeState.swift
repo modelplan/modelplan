@@ -112,14 +112,18 @@ public struct CockpitShellState: Equatable, Sendable {
   public let refreshing: Bool
   /// b8-owner-63: the engine is slow to answer the open page's read; the page's waiting line says so (no alert).
   public let busy: Bool
+  /// D532 option B: an app update is waiting; the page lights a small blue lamp on the gear. Sent only when true.
+  public let updateAvailable: Bool
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false) {
-    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false) {
+    self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
   var fields: [String: Any] {
-    ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
+    var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
+    if updateAvailable { out["updateAvailable"] = true }
+    return out
   }
 }
 public struct CockpitVisibility: Equatable, Sendable {
@@ -132,7 +136,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
-  case chooseSetup, openSettings, openSettingsSubscriptions, close, detach, putBack, shutterToggle, openField
+  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
   case openFieldAt(String)
@@ -175,7 +179,7 @@ public struct CockpitNewsLookEvent: Equatable, Sendable {
 }
 /// A typed public page, never a URL from the page: native builds the address from these fields.
 public struct CockpitWebsiteLink: Equatable, Sendable {
-  public enum Page: String, Sendable { case plans, effort, methodology }
+  public enum Page: String, Sendable { case effort, methodology }
   public let page: Page, value: String
   public init?(page: String?, value: String?) {
     guard let page = page.flatMap(Page.init(rawValue:)), let value, (1...64).contains(value.utf8.count),
@@ -186,7 +190,6 @@ public struct CockpitWebsiteLink: Equatable, Sendable {
   public var url: URL {
     var parts = URLComponents(); parts.scheme = "https"; parts.host = "modelplan.ai"; parts.path = "/" + page.rawValue
     switch page {
-    case .plans: parts.queryItems = [.init(name: "seller", value: value)]
     case .effort: parts.queryItems = [.init(name: "model", value: value)]
     case .methodology: parts.fragment = value
     }
@@ -830,6 +833,8 @@ public final class CockpitBridgeState {
       case "openSettings": intent = .openSettings
       // CKP-SHELL-39: the empty engine screen's one button; it opens the Subscriptions pane and carries nothing.
       case "openSettingsSubscriptions": intent = .openSettingsSubscriptions
+      // D532 option B: the gear with the update lamp opens Settings on About; it carries nothing.
+      case "openSettingsUpdate": intent = .openSettingsUpdate
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }

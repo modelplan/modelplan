@@ -126,7 +126,7 @@ private actor G1BEngine: EngineClient {
         // MENU-50 (WP-09): range selector, then the fixed items (the cockpit entry is off in this build).
         // Master spec S2 / C30 (D474, ALR-50) adds one short alert line under the total: this fixture's weekly window
         // sits at the red line (25 %), so the line is there, in the menu language, and keeps its reset time.
-        let expected = ["时间段", "合成 每周 25% · <reset> 后重置", "即将推出", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let expected = ["时间段", "合成 每周 25% · <reset> 后重置", "即将推出", "显示额度仪表", "找到额度仪表", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
         func titles(_ menu: NSMenu) -> [String] {
             menu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map { item in
                 // The reset countdown runs against a far-future fixture deadline, so only its shape is fixed.
@@ -144,7 +144,7 @@ private actor G1BEngine: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         let english = titles(try XCTUnwrap(app.liveStatusMenu))
         XCTAssertGreaterThan(english.count, 1)
-        XCTAssertEqual(english, ["Time range", "Synthetic Weekly 25% · resets in <reset>", "Coming soon", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Synthetic Weekly 25% · resets in <reset>", "Coming soon", "Show Quota Gauges", "Find Quota Gauges", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotEqual(english, expected, "The check must reject English app-owned actions")
     }
 

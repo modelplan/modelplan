@@ -23,6 +23,9 @@ import (
 type Ledger struct {
 	SchemaVersion int     `json:"schemaVersion"`
 	Cycles        []Cycle `json:"cycles"`
+
+	// Newer: the file on disk is of a newer schema than this build knows. It is read as empty and never written over.
+	Newer bool `json:"-"`
 }
 
 // Cycle is one window from one reset to the next, as observed here.
@@ -44,6 +47,9 @@ type Cycle struct {
 	HitLimit bool      `json:"hitLimit,omitempty"`
 	// Spent: the points of each rise, attributed to the configuration of the reading that saw it.
 	Spent []Share `json:"spent,omitempty"`
+	// Feeds: the provenance of the readings written into this cycle (quota.Window.Provenance), so a
+	// scoped Forget finds what that scope produced (AUD-01). Empty: written before it was kept.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 // Share is the points one configuration spent in a cycle.
@@ -70,7 +76,7 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 // Off: the user turned recording off.
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
-// Load never fails: a missing or unreadable ledger is empty.
+// Load never fails: a missing or unreadable ledger is empty; one of a newer schema is empty with Newer set.
 func Load(cache string) Ledger {
 	l := Ledger{SchemaVersion: 1}
 	b, err := os.ReadFile(Path(cache))
@@ -80,6 +86,8 @@ func Load(cache string) Ledger {
 	var on Ledger
 	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
 		l.Cycles = on.Cycles
+	} else if on.SchemaVersion > 1 {
+		l.Newer = true
 	}
 	return l
 }
@@ -102,6 +110,9 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	}
 	defer unlock()
 	l := Load(cache)
+	if l.Newer {
+		return nil // a newer build's ledger: not ours to overwrite
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]
@@ -128,13 +139,15 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, Cycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
-			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100})
+			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	// An older reading (another thread's) or a meter that did not move adds nothing.
 	if !w.ObservedAt.After(c.LastAt) || used <= c.LastUsed {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	c.spend(config(a), used-c.LastUsed)
 	c.LastAt, c.LastUsed = w.ObservedAt.UTC().Truncate(time.Second), used
 	c.HitLimit = c.HitLimit || used >= 100
@@ -151,6 +164,20 @@ func (l *Ledger) find(a *quota.Account, w quota.Window) *Cycle {
 		}
 	}
 	return nil
+}
+
+// addFeed records one more reading's provenance. A cycle begun before provenance was kept stays
+// marked unknown, since its earlier readings cannot be told apart.
+func addFeed(feeds []string, feed string) []string {
+	if len(feeds) == 0 {
+		feeds = []string{quota.ProvenanceUnknown}
+	}
+	for _, f := range feeds {
+		if f == feed {
+			return feeds
+		}
+	}
+	return append(feeds, feed)
 }
 
 func config(a *quota.Account) Share {

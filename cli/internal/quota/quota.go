@@ -57,11 +57,17 @@ func (w *Window) evalRequests(now time.Time) {
 
 type Window struct {
 	Origin string `json:"-"`
+	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
+	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	savedLogin bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
 	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
 	ScopeName string `json:"scopeName,omitempty"`
+	// OtherModel marks a per-model quota whose model has no reviewed name (G8): the row labels it "Other model",
+	// numbered when an account has two or more. No provider text is kept for it.
+	OtherModel bool `json:"otherModel,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
 	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
 	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
@@ -144,6 +150,10 @@ const (
 	recentMinRise = 2.0
 )
 
+// PaceMargin is how many points allowance left must lead or trail the share of time left before
+// a window is called surplus or tight.
+const PaceMargin = 5.0
+
 // RunsOutTight: a run-out at the recent rate within this many minutes, before the reset (or with
 // no reset known), makes a window tight.
 const RunsOutTight = 180
@@ -186,22 +196,28 @@ type Credits struct {
 // CreditsFresh: a balance read this recently is quoted without its age.
 const CreditsFresh = 15 * time.Minute
 
+var plainBalance = regexp.MustCompile(`^(?:\d+(?:\.\d+)?|\.\d+)$`)
+
 // creditsFrom: has, unlimited and balance as sent (a decimal string, a number or null). Nil
 // when the account has no credits.
 func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Credits {
-	if !has && !unlimited {
-		return nil
-	}
 	// Codex's usage credits are credits (owner bad case 2026-11-28): without the unit the card's
 	// reserve row repeated its own label ("储备 储备 1,865"). CodexBar a26ca57b5
 	// Sources/CodexBarCore/UsageFetcher.swift:1508-1512 shows the balance as credits.
 	c := &Credits{Unlimited: unlimited, Unit: "credits", ObservedAt: at.UTC()}
 	raw := strings.Trim(strings.TrimSpace(string(balance)), `"`)
-	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v < 1e12 {
-		c.Balance = &v
+	// Token Monitor@e154726c: only a plain non-negative decimal is a balance (no exponent, hex or sign).
+	if plainBalance.MatchString(raw) {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v < 1e12 {
+			c.Balance = &v
+		}
 	}
 	if c.Balance == nil && !unlimited {
 		return nil // credits with no figure tell the user nothing they can check
+	}
+	// An unflagged zero is no wallet; a positive balance is one even when the flag is missing.
+	if !has && !unlimited && *c.Balance <= 0 {
+		return nil
 	}
 	return c
 }
@@ -525,14 +541,18 @@ func evalWindow(w *Window, now time.Time) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
+	// One measure: allowance left against time left in the window (usage runs ahead of or behind
+	// time). Tight needs the window to be underway (a fifth of it gone or half used), or a recent
+	// burst that runs it out within three hours, before the reset, whatever the average. A burst
+	// that runs it out later never makes it surplus. A nearly full window is not tight while
+	// less of it remains to wait: 8% left with 6% of the week to go is on track.
+	rem, timeLeft := 100-used, left/length*100
 	switch {
-	// Early in a window the projection is noisy, so it alone decides only after a fifth of it; a
-	// window already half used that is on pace to run out is tight however early it is. A recent
-	// burst that runs it out within three hours, before the reset, is tight whatever the average.
-	case used >= 90 || (w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && (elapsed >= 0.2 || used >= 50)) ||
-		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight):
+	case (rem < timeLeft-PaceMargin && (elapsed >= 0.2 || used >= 50)) ||
+		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
+		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case 100-used >= 30 && (left <= length*0.25 || (w.ProjectedPercent != nil && *w.ProjectedPercent <= 60 && elapsed >= 0.5)):
+	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"
@@ -612,6 +632,25 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
+// Provenance names the reading behind a window for the derived quota-history ledgers, which keep
+// it per cycle so a scoped Forget can find what that scope produced (AUD-01).
+func (w Window) Provenance() string {
+	switch {
+	case w.savedLogin:
+		return ProvenanceSavedLogin
+	case w.Origin == "runtime" || w.Origin == "local_history":
+		return w.Origin
+	}
+	return ProvenanceOther
+}
+
+const (
+	ProvenanceSavedLogin = "saved_login"
+	ProvenanceOther      = "other"
+	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
+	ProvenanceUnknown = "unknown"
+)
+
 func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
 
 // mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a
@@ -720,38 +759,26 @@ func (w Window) sampleOf() (Sample, bool) {
 	return Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt}, true
 }
 
-// headroom: an exhausted or tight window decides (longest window first). Spending more is
-// suggested only when a window will end with allowance left and no window is near its limit.
+// headroom: an exhausted window decides; else the longest window with a known pace decides in
+// both directions (tight: conserve, surplus: spend, on pace: normal). A tight shorter window under
+// a relaxed longer one is a short wait, not a reason to save: it never makes the account conserve.
 func headroom(ws []Window) (string, string) {
 	sorted := append([]Window(nil), ws...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].WindowMinutes > sorted[j].WindowMinutes })
-	for _, p := range [][2]string{{"exhausted", "exhausted"}, {"tight", "conserve"}} {
-		for _, w := range sorted {
-			if w.Pace == p[0] {
-				return p[1], w.Kind
-			}
+	for _, w := range sorted {
+		if w.Pace == "exhausted" {
+			return "exhausted", w.Kind
 		}
 	}
-	spend, known := "", false
 	for _, w := range sorted {
 		switch w.Pace {
+		case "tight":
+			return "conserve", w.Kind
 		case "surplus":
-			known = true
-			if spend == "" {
-				spend = w.Kind
-			}
+			return "spend", w.Kind
 		case "on_track":
-			known = true
-			if w.ProjectedPercent == nil || *w.ProjectedPercent > 80 {
-				return "normal", w.Kind
-			}
+			return "normal", w.Kind
 		}
-	}
-	switch {
-	case spend != "":
-		return "spend", spend
-	case known:
-		return "normal", ""
 	}
 	return "unknown", ""
 }

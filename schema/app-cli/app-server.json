@@ -3102,6 +3102,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -4170,7 +4172,8 @@
       "properties": {
         "kind": {
           "enum": [
-            "publication"
+            "publication",
+            "aihot-fallback"
           ],
           "type": "string"
         },
@@ -4563,6 +4566,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -5953,6 +5958,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",

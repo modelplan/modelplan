@@ -355,6 +355,17 @@ test('D466 calendarModel: peaks, own resets (weekly projected), timed announceme
  assert.equal(filterModel(m,null),m);
  assert.ok(within(m.items,NOW,NOW+24*HOUR).some(x=>x.kind==='peak'&&x.sub===2));
 });
+// b10-owner-152: a forecast that falls at or after the window's own reset is not a run-out, so the calendar draws no red dash.
+test('D539 b10-owner-152 calendarModel draws a run-out only when it falls before the window reset',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const {data,ref}=display(),win=data.projection.rows[0].accounts[0].windows[0];
+ const forecast=at=>({source:'claude',subscriptionRef:ref,windowId:win.id,runsOutAt:new Date(at).toISOString(),pace:'tight',basis:'recent-rate',observedAt:new Date(NOW).toISOString()});
+ const runouts=at=>{data.details.forecasts=[forecast(at)];return calendarModel(data,NOW).items.filter(x=>x.kind==='runout');};
+ const reset=local(2026,11,11,12,30);// the session window's reset
+ assert.equal(runouts(reset-HOUR/2).length,1,'before the reset: drawn');
+ assert.equal(runouts(reset).length,0,'exactly at the reset: not drawn');
+ assert.equal(runouts(reset+HOUR/2).length,0,'after the reset: not drawn');
+});
 test('D501 the model keeps a peak that ended earlier today (the day view draws it); the plugin seam and yesterday\'s peaks do not',async()=>{
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  const {data}=display(),first=data.details.peaks[0],iso=at=>new Date(at).toISOString();

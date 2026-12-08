@@ -43,7 +43,7 @@ Two owner-reported issues (the Dock side and the red-key ring) returned after th
   |---|---|
   | Normal PR | Automated checks plus one independent main review |
   | Protocol, consent, storage migration, process supervision | The main review covers the specialty. An independent specialist is added only when the main reviewer lacks it |
-  | Credentials, privacy, release, signing | The coordinator is the main or specialist review, not an extra queue (owner rule) |
+  | Credentials, privacy, release, signing | The maintainer review is the main or specialist review, not an extra queue |
   | Public seam PRs and candidates | GLM-5.3 checks them in parallel (owner rule). It blocks only on a blocking finding |
   | Candidate | One integrated review that reuses the PR evidence for the same SHAs. A disagreement between reviewers is recorded as a risk |
 

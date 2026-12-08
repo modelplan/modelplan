@@ -214,14 +214,29 @@ publisher-only: creation, update, deletion and non_fast_forward rules, bypass fo
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
+A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
+on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
+then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
+request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
+outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
+infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
+passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
+classes and failing step names only, never runner names or groups. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
+revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
+train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
+
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
 
 ## Test build walkthrough
 
-`test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. It walks a packaged owner test app with synthetic
-data and uploads screenshots and a manifest. See
+`test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
+pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
+app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
+scheduled run of its own). Either way `build-check` accepts only a green main run titled with exactly the build's sha; a
+scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
+data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
 
 ## Cockpit perf measurement

@@ -865,3 +865,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .pk-seg .h{gap:2px;padding:0 1px;letter-spacing:.02em}
 #cockpit .pk-seg .sep{margin:0 2px}
 #cockpit .pk-seg .cur[data-short="false"]{padding:0 2px}
+
+/* D532 option B: the update lamp sits on the gear's top-right corner, a solid info-blue dot that never blinks. It is not an alert (red) and not a reset dot (D466). */
+.ck-head [data-settings]{position:relative}
+.ck-head [data-settings][data-update]::after{content:"";position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--trial);box-shadow:0 0 0 1.5px var(--ck-key-ring,#15181d),0 0 4px color-mix(in srgb,var(--trial) 60%,transparent);pointer-events:none}
