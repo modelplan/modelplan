@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +50,39 @@ func TestParseGrokCLIUsage(t *testing.T) {
 	}
 	if _, ok := parseGrokCLIUsage(append([]byte(`{"status":"ok","pad":"`), make([]byte, 70<<10)...), grokNow); ok {
 		t.Error("an oversized body must be refused")
+	}
+}
+
+// Review 1582-3: Tokei's reset reader takes RFC3339, epoch seconds or epoch milliseconds (number
+// or numeric string); the result must be the same future instant, and past or junk stays no reading.
+func TestParseGrokCLIUsageResetForms(t *testing.T) {
+	at := grokNow.Add(48 * time.Hour).UTC().Truncate(time.Second)
+	sec, ms := at.Unix(), at.UnixMilli()
+	for _, tc := range []struct {
+		name, reset string
+		ok          bool
+	}{
+		{"rfc3339", `"` + at.Format(time.RFC3339) + `"`, true},
+		{"epoch seconds", strconv.FormatInt(sec, 10), true},
+		{"epoch milliseconds", strconv.FormatInt(ms, 10), true},
+		{"quoted epoch seconds", `"` + strconv.FormatInt(sec, 10) + `"`, true},
+		{"quoted epoch milliseconds", `"` + strconv.FormatInt(ms, 10) + `"`, true},
+		{"past epoch seconds", strconv.FormatInt(grokNow.Add(-time.Hour).Unix(), 10), false},
+		{"past epoch milliseconds", strconv.FormatInt(grokNow.Add(-time.Hour).UnixMilli(), 10), false},
+		{"zero", `0`, false},
+		{"negative", `-5`, false},
+		{"words", `"soon"`, false},
+		{"bool", `true`, false},
+		{"null", `null`, false},
+		{"empty", `""`, false},
+	} {
+		a, ok := parseGrokCLIUsage([]byte(`{"status":"ok","usedPercent":5,"resetsAt":`+tc.reset+`,"period":"weekly"}`), grokNow)
+		if ok != tc.ok {
+			t.Errorf("%s: ok = %v, want %v", tc.name, ok, tc.ok)
+			continue
+		}
+		if ok && (a.Windows[0].ResetsAt == nil || !a.Windows[0].ResetsAt.Equal(at)) {
+			t.Errorf("%s: reset = %v, want %v", tc.name, a.Windows[0].ResetsAt, at)
+		}
 	}
 }

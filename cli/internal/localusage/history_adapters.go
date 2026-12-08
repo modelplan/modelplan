@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -340,21 +341,21 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			return nil, nil
 		}
 		type usage struct {
-			Input      *int64 `json:"inputTokens"`
-			Output     *int64 `json:"outputTokens"`
-			Read       *int64 `json:"cachedReadTokens"`
-			Write      *int64 `json:"cacheCreationTokens"`
-			Reasoning  *int64 `json:"reasoningTokens"`
-			Total      *int64 `json:"totalTokens"`
-			Ticks      *int64 `json:"costUsdTicks"`
-			Incomplete bool   `json:"usageIsIncomplete"`
+			Input      *int64    `json:"inputTokens"`
+			Output     *int64    `json:"outputTokens"`
+			Read       *int64    `json:"cachedReadTokens"`
+			Write      *int64    `json:"cacheCreationTokens"`
+			Reasoning  *int64    `json:"reasoningTokens"`
+			Total      *int64    `json:"totalTokens"`
+			Ticks      grokTicks `json:"costUsdTicks"`
+			Incomplete bool      `json:"usageIsIncomplete"`
 		}
 		var r struct {
 			Turns []struct {
 				Number  int              `json:"turnNumber"`
 				At      string           `json:"endedAt"`
 				Total   *int64           `json:"totalTokens"`
-				Ticks   *int64           `json:"costUsdTicks"`
+				Ticks   grokTicks        `json:"costUsdTicks"`
 				Primary string           `json:"primaryModelId"`
 				Models  map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
@@ -395,10 +396,10 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 					incomplete = incomplete || u.Incomplete
 				}
 				counts := HistoryCounts{Total: turn.Total}
-				ticks := turn.Ticks
+				ticks := turn.Ticks.value()
 				if only != nil {
 					if ticks == nil {
-						ticks = only.Ticks
+						ticks = only.Ticks.value()
 					}
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
@@ -409,24 +410,36 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				out = append(out, d)
 				continue
 			}
-			// Model costs are kept only when they add up to the turn cost (or the turn has none);
-			// a lone model with no cost of its own takes the turn cost.
+			// The turn's own recorded cost is authoritative (Tokei 915e33b _read_grok_saved_usage). A
+			// model's cost is kept only when the model costs add up to it, or when the turn has none.
+			// A lone model takes the turn cost; several models that disagree with it are folded into
+			// one row so the full turn cost survives with no model-level attribution.
+			turnTicks := turn.Ticks.value()
 			ticks := make(map[string]*int64, len(turn.Models))
 			var ticksSum int64
 			for id, u := range turn.Models {
-				ticks[id] = u.Ticks
-				if u.Ticks != nil && *u.Ticks >= 0 {
-					ticksSum += *u.Ticks
+				ticks[id] = u.Ticks.value()
+				if ticks[id] != nil && ticksSum <= 1<<62-*ticks[id] {
+					ticksSum += *ticks[id]
 				}
 			}
-			if turn.Ticks != nil && len(turn.Models) == 1 {
+			if turnTicks != nil && len(turn.Models) == 1 {
 				for id := range turn.Models {
-					if ticks[id] == nil {
-						ticks[id] = turn.Ticks
+					ticks[id] = turnTicks
+				}
+			} else if turnTicks != nil && ticksSum != *turnTicks {
+				d := historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)}
+				if matched {
+					total := sum
+					d.Counts.Total = &total
+				}
+				for _, u := range turn.Models {
+					if u.Incomplete {
+						d.Unallocated = "provider_reports_incomplete_usage"
 					}
 				}
-			} else if turn.Ticks != nil && ticksSum != *turn.Ticks {
-				ticks = map[string]*int64{}
+				out = append(out, d)
+				continue
 			}
 			for id, u := range turn.Models {
 				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
@@ -439,6 +452,37 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		return out, nil
 	}
 	return nil, fmt.Errorf("unsupported history")
+}
+
+// grokTicks is the optional costUsdTicks field. Tokei's integer reader takes a JSON integer or a
+// numeric string holding one; anything else is no recorded cost and never fails the file.
+type grokTicks struct{ v *int64 }
+
+func (g *grokTicks) UnmarshalJSON(b []byte) error {
+	g.v = nil
+	s := strings.TrimSpace(string(b))
+	if strings.HasPrefix(s, "\"") {
+		var str string
+		if json.Unmarshal(b, &str) != nil {
+			return nil
+		}
+		s = strings.TrimSpace(str)
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < 0 || f >= 1<<63 {
+		return nil
+	}
+	n := int64(f)
+	g.v = &n
+	return nil
+}
+
+// value is the recorded ticks, or nil when absent, invalid or negative.
+func (g grokTicks) value() *int64 {
+	if g.v == nil || *g.v < 0 {
+		return nil
+	}
+	return g.v
 }
 
 // grokTicksUSD converts Grok costUsdTicks (ten billion ticks to the dollar; Tokei 915e33b

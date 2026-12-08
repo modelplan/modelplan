@@ -3,6 +3,8 @@ package quota
 import (
 	"encoding/json"
 	"math"
+	"strconv"
+	"strings"
 	"time"
 	"unicode"
 )
@@ -21,11 +23,11 @@ func parseGrokCLIUsage(raw []byte, now time.Time) (*Account, bool) {
 		return nil, false
 	}
 	var r struct {
-		Status string   `json:"status"`
-		Used   *float64 `json:"usedPercent"`
-		Resets string   `json:"resetsAt"`
-		Period string   `json:"period"`
-		Plan   string   `json:"plan"`
+		Status string          `json:"status"`
+		Used   *float64        `json:"usedPercent"`
+		Resets json.RawMessage `json:"resetsAt"`
+		Period string          `json:"period"`
+		Plan   string          `json:"plan"`
 	}
 	if json.Unmarshal(raw, &r) != nil || r.Status != "ok" || r.Used == nil {
 		return nil, false
@@ -34,7 +36,7 @@ func parseGrokCLIUsage(raw []byte, now time.Time) (*Account, bool) {
 	if math.IsNaN(used) || used < 0 || used > 100 {
 		return nil, false
 	}
-	reset := stamp(r.Resets)
+	reset := grokResetTime(r.Resets)
 	if reset == nil || !reset.After(now) {
 		return nil, false
 	}
@@ -52,6 +54,41 @@ func parseGrokCLIUsage(raw []byte, now time.Time) (*Account, bool) {
 		plan = r.Plan
 	}
 	return &Account{Source: "native:grok", Via: "native", Plan: plan, ObservedAt: now.UTC(), Windows: []Window{{Kind: kind, Limit: "Included", UsedPercent: &used, ResetsAt: reset, WindowMinutes: minutes, ResetMode: "fixed", ObservedAt: now.UTC()}}}, true
+}
+
+// grokResetTime reads resetsAt like Tokei's _provider_epoch: a number or numeric string is epoch
+// seconds (epoch milliseconds above 1e11), anything else must be RFC3339. Zero, negative and
+// unparseable values are no reset.
+func grokResetTime(raw json.RawMessage) *time.Time {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	var num float64
+	switch x := v.(type) {
+	case float64:
+		num = x
+	case string:
+		s := strings.TrimSpace(x)
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return stamp(x)
+		}
+		num = f
+	default:
+		return nil
+	}
+	if math.IsNaN(num) || math.IsInf(num, 0) {
+		return nil
+	}
+	if num > 100_000_000_000 {
+		num /= 1000
+	}
+	if num < 1 || num > 1e12 {
+		return nil
+	}
+	t := time.Unix(int64(num), 0).UTC()
+	return &t
 }
 
 func grokPlanName(s string) bool {
