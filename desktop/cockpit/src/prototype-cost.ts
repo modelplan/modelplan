@@ -55,6 +55,11 @@ class Acc {
 }
 
 /** The ≈cost view for the cockpit, or null when there is none (no published prices, or the setting is off). */
+/** The range's complete tokens (day buckets, unattributed use included): the one denominator of a share on the lever cards and the Models page. */
+export function rangeWhole(data:WireCockpitData|null|undefined,range:'today'|'7d'|'30d',now:number):number{
+ return costView(data,now)?.total[range==='today'?'today':range==='7d'?'last7d':'last30d'].tokens??0;
+}
+
 export function costView(data:WireCockpitData|null|undefined,now:number):CostView|null {
  const h=data?.history,c=h?.cost;if(!h||h.coverage!=='local-history'||!usable(c))return null;
  const owner=new Map<string,string>();

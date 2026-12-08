@@ -107,7 +107,7 @@ export function historyView(data:WireCockpitData|null|undefined,ids:ReadonlyMap<
  // 64-row model cap never trims (the capped list can omit the unattributed rows).
  const wholeOf=(range:'today'|'7d'|'30d',ref:string|null)=>{const k=range==='today'?'today':range==='7d'?'last7d':'last30d';return ref===null?cv?.total[k].tokens??0:cv?.bySubscription.get(ref)?.[k].tokens??0;};
  // b8-owner-21: the Models page's tokens are the lever cards' (cardUsage: priced + unpriced tokens from the cost rows, else the ranking's output tokens).
- const models=(range:'today'|'7d'|'30d')=>({top:[...cardUsage(h as Parameters<typeof cardUsage>[0],range)].sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,u])=>({name,tokens:u.tokens})),tokens:Math.max(cardTotal(h as Parameters<typeof cardTotal>[0],range),wholeOf(range,null))});
+ const models=(range:'today'|'7d'|'30d')=>({top:[...cardUsage(h as Parameters<typeof cardUsage>[0],range,wholeOf(range,null))].sort((a,b)=>b[1].tokens-a[1].tokens).map(([name,u])=>({name,tokens:u.tokens})),tokens:Math.max(cardTotal(h as Parameters<typeof cardTotal>[0],range),wholeOf(range,null))});
  const costOf=(range:'today'|'last7d'|'last30d')=>Object.fromEntries((cv?.models[range]??[]).flatMap(r=>r.cost&&r.cost.usd>=0&&r.model!=='unknown'?[[r.model,r.cost.usd] as const]:[]));
 
  // Inside a subscription scope the cost rows (one per source and model) are narrowed to that subscription's own sources.

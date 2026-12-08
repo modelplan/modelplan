@@ -128,3 +128,21 @@ test('b8-owner-77 Today: the Models page lists the lever cards\' tokens and shar
  assert.equal(Math.round(100*scoped.rows.find(r=>r.m.id==='gpt-6.2-sol').tokens/scoped.total),Math.round(100*1130/1478));
  assert.match(page.render({...view(),...h2,models,listModels:models},{range:'today',lang:'zh-CN',now,tab:'list',scope:null}),/≈\$/,'Today shows ≈cost too');
 });
+
+// Coordinator 12-07 (b8-owner-78 leftover): the card and the Models page divide by one whole. A day whose capped model list omits
+// unattributed use reads the same percent on the lever card (cardUsage + rangeWhole) and on the page, in every range.
+test('b8-owner-78 a day with unattributed usage reads the same percent on the card and on the Models page',async()=>{
+ const {rangeWhole}=await import('../../../cockpit/.tmp/compiled/src/prototype-cost.js');
+ const w=wire();
+ w.cost.models.recent7d=[row('gpt-6.2-sol',100,1)];w.cost.models.recent30d=[row('gpt-6.2-sol',100,1)];w.cost.models.today=[row('gpt-6.2-sol',100,1)];
+ const day={at:'2026-11-30',source:'codex',estimatedUsd:1,approximate:false,pricedTokens:100,unpricedTokens:300};
+ w.cost.daily=[day];
+ const data={subscriptions:[{subscriptionRef:'ref1'},{subscriptionRef:'ref2'}],history:w};
+ const h2=historyView(data,ids,now,'zh-CN');
+ for(const [range,ui] of [['today','today'],['7d','7d'],['30d','30d']]){
+  const card=cardUsage(w,range,rangeWhole(data,range,now)).get('gpt-6.2-sol');
+  assert.equal(Math.round(card.share*100),25,range+' card');
+  const html=page.render({...view(),...h2,models,listModels:models},{range:ui,lang:'zh-CN',now,tab:'list',scope:null});
+  assert.equal(cells(html).find(r=>r.id==='gpt-6.2-sol').share,Math.round(card.share*100)+'%',range+' page');
+ }
+});

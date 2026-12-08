@@ -35,7 +35,7 @@ const costRowsOf=(h:History,range:CardRange):readonly CostRow[]|null=>{
  *    tokens has none. The bank order is the caller's and does not change.
  *  - Without it (no publication loaded, or "Show estimated cost" off): the history ranking's output tokens and their
  *    share of the ranking total, as before (the one page note for this case is the overview's). */
-export function cardUsage(h:History,range:CardRange):Map<string,CardUse>{
+export function cardUsage(h:History,range:CardRange,whole=0):Map<string,CardUse>{
  const out=new Map<string,CardUse>(),costRows=costRowsOf(h,range);
  if(costRows){
   const tokens=new Map<string,number>(),usd=new Map<string,number>();let total=0;
@@ -46,6 +46,8 @@ export function cardUsage(h:History,range:CardRange):Map<string,CardUse>{
    tokens.set(name,(tokens.get(name)??0)+priced+unpriced);
    if(priced>0&&cost!==null)usd.set(name,(usd.get(name)??0)+cost);
   }
+  // `whole` (rangeWhole): the range's complete tokens from the day buckets, which the producer's model-row cap never trims; the page divides by the same.
+  total=Math.max(total,finite(whole)??0);
   for(const [name,n] of tokens){
    if(!(n>0))continue;
    const cost=usd.get(name),share=total>0?Math.min(1,n/total):0;
