@@ -42,6 +42,7 @@ type codexOAuthServer struct {
 	body        []byte
 	resetStatus int
 	resetBody   []byte
+	onUsage     func() // runs while a wham/usage request is in flight
 }
 
 func (s *codexOAuthServer) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.requests) }
@@ -81,11 +82,15 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv.mu.Lock()
 		srv.requests = append(srv.requests, r.Clone(context.Background()))
+		hook := srv.onUsage
 		status, b := srv.status, srv.body
 		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
 			status, b = srv.resetStatus, srv.resetBody
 		}
 		srv.mu.Unlock()
+		if hook != nil && r.URL.Path == "/backend-api/wham/usage" {
+			hook()
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write(b)
 	}))
@@ -766,5 +771,143 @@ func TestCodexAccountSwitchDoesNotInheritModelsOrQuota(t *testing.T) {
 	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(5*time.Hour))
 	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
 		t.Fatalf("the same account lost its last good reading: %+v", s)
+	}
+}
+
+// codexSignedInAsAccount is codexSignedInAs with its own provider account id (the e-mail may be shared).
+func codexSignedInAsAccount(t *testing.T, exp time.Time, email, account string) map[string]any {
+	t.Helper()
+	auth := codexSignedInAs(t, exp, email)
+	auth["tokens"].(map[string]any)["account_id"] = account
+	return auth
+}
+
+// macrevb-1587-1: with the saved-sign-in scope refused (or never allowed) and the runtime allowed, a refresh
+// reads the runtime only: ModelPlan does not open auth.json for an account binding and derives no reference.
+func TestCodexRefusedSavedLoginMakesNoBindingRead(t *testing.T) {
+	home, _, bin, _ := codexOAuthFixtureWithout(t, true)
+	st, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny := consent.Grant{RequestID: "deny-saved-login", ExpectStoreEpoch: st.StoreEpoch, ExpectGeneration: st.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+	if _, err := consent.ApplyGrant(consent.Path(), deny, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, acctNow.Add(30*24*time.Hour), "denied@example.com", "acct-denied"))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s == nil || s.Status != "ok" || s.Route != "app-server" || s.AccountBinding != "" {
+		t.Fatalf("runtime reading: status=%v route=%q binding=%q", s != nil && s.Status == "ok", func() string {
+			if s == nil {
+				return ""
+			}
+			return s.Route
+		}(), func() string {
+			if s == nil {
+				return ""
+			}
+			return s.AccountBinding
+		}())
+	}
+	if lookupSubscription(cache, "codex-account", "denied@example.com") != "" ||
+		lookupSubscription(cache, "codex-account-id", "denied@example.com\x00acct-denied") != "" {
+		t.Fatal("a reference was derived from the refused saved sign-in")
+	}
+	// Granted, read, then forgotten (revoked): the same holds afterwards.
+	codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s.Route != "oauth" || s.AccountBinding == "" {
+		t.Fatalf("saved login not read once allowed: %+v", s)
+	}
+}
+
+// macrevb-1587-2: two provider accounts that share an e-mail are two accounts; models and last good quota
+// are not carried between them, and the same account keeps its own.
+func TestCodexSameEmailOtherAccountDoesNotInherit(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	exp := acctNow.Add(30 * 24 * time.Hour)
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	a := loadAccount(cache)
+	if len(a.ReportedModels) == 0 || a.AccountBinding == "" {
+		t.Fatalf("account 1: %+v", a)
+	}
+	broken := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-2"))
+	if err := RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	b := loadAccount(cache)
+	if b.Status != "ok" || len(b.ReportedModels) != 0 || b.ModelsAt != nil || b.AccountBinding == a.AccountBinding {
+		t.Fatalf("account 2 inherited: models=%v binding same=%v", b.ReportedModels, b.AccountBinding == a.AccountBinding)
+	}
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(3*time.Hour))
+	srv.status = 200
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-1"))
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(5*time.Hour))
+	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
+		t.Fatalf("the same account lost its last good reading: %+v", s)
+	}
+	srv.status = 200
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexAuth(t, home, codexSignedInAsAccount(t, exp, "same@example.com", "acct-2"))
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, broken, acctNow.Add(7*time.Hour))
+	if s := loadAccount(cache); s.Status == "ok" || s.Good != nil {
+		t.Fatalf("a failed read of another account with the same e-mail kept the old quota: %+v", s.Good)
+	}
+}
+
+// macrevb-1587-4: the sign-in changes while a refresh is in flight and its request then fails: the earlier
+// account's quota and models are not published under the new sign-in. A same-account failure keeps its own.
+func TestCodexSignInSwitchedMidRefreshCarriesNothing(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	exp := acctNow.Add(30 * 24 * time.Hour)
+	writeCodexAuth(t, home, codexSignedInAs(t, exp, "a@example.com"))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	srv.onUsage = func() { writeCodexAuth(t, home, codexSignedInAs(t, exp, "b@example.com")) }
+	_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(time.Hour))
+	srv.onUsage = nil
+	s := loadAccount(cache)
+	if s == nil || s.Status == "ok" || s.Good != nil || len(s.ReportedModels) != 0 {
+		t.Fatalf("the earlier account's data followed the switch: %+v", s)
+	}
+	// Control: the same account failing mid-flight keeps its own last good reading.
+	srv.status = 200
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	srv.status = 500
+	_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(3*time.Hour))
+	if s := loadAccount(cache); s.Status == "ok" || s.Good == nil || len(s.Good.Windows) == 0 {
+		t.Fatalf("same account lost its reading: %+v", s)
 	}
 }

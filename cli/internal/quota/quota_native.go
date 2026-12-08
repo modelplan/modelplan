@@ -465,6 +465,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key) {
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
+				e.StoreNonce, e.StoreProof = old.StoreNonce, old.StoreProof
 			}
 		}
 		if e.Status == "ok" {
@@ -502,6 +503,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeIdentityBasis(x), key, now) // a key is one subscription
+		}
+		if e.Status == "ok" && key != "" && IdentityOff() && stampScope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+			e.StoreNonce, e.StoreProof = storeProof(key) // AUD-02 with identity off: no reference, a per-reading proof
 		}
 		if e.Error != "" {
 			e.Error = clean(e.Error, home)

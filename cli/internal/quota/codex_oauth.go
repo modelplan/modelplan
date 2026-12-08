@@ -272,13 +272,30 @@ func codexDefaultBase(home string) bool {
 // codexOAuthRead asks wham/usage with the saved sign-in. A codexHandOff error sends the read to the
 // app-server; any other error is the read's outcome (a fixed code), as CodexBar shouldFallback.
 func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlResponse, error) {
+	var who codexWho
+	return codexOAuthReadAs(ctx, home, now, &who)
+}
+
+// codexWho is the account in the saved sign-in a read used: e-mail claim and provider account id,
+// held in memory only; the cache gets keyed references of it (codexBoundFor), never these values.
+type codexWho struct{ email, account string }
+
+// codexOAuthReadAs is codexOAuthRead that also reports, through who, the sign-in its request was made
+// with (also when the request then fails), so a failed read is bound to the account it was sent for.
+func codexOAuthReadAs(ctx context.Context, home string, now time.Time, who *codexWho) (*rlResponse, error) {
 	if codexActiveCustomProvider(home) {
 		return nil, codexHandOff{"custom_provider"}
 	}
 	if !codexDefaultBase(home) {
 		return nil, codexHandOff{"base_url"}
 	}
-	in, err := loadCodexSignIn(home, now)
+	in, expired, err := readCodexSignIn(home, now)
+	if in != nil {
+		*who = codexWho{email: in.email, account: in.account}
+	}
+	if err == nil && expired {
+		err = codexHandOff{"expired"}
+	}
 	if err != nil {
 		return nil, err
 	}

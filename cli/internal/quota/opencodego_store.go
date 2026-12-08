@@ -3,7 +3,10 @@ package quota
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -247,21 +250,60 @@ func openCodeGoStoreLive(fence consent.Fence) func() bool {
 	}
 }
 
-// openCodeGoStoreSwitched (AUD-02): e is a reading taken with the key in OpenCode's store, and the store's
-// active key is now another one. The reading is bound to its key's keyed reference (never the key itself),
-// looked up and never allocated, so a key switch under the same consent does not keep showing the old
-// key's quota or subscription binding. An unreadable store proves nothing and leaves the reading; with
-// identity off no reference exists to compare. The key is read only while the store scope is admitted.
+// openCodeGoStoreSwitched (AUD-02): e is a reading taken with the key in OpenCode's store and it may no longer
+// be shown: the store scope is no longer allowed now (the view's frozen admission is not enough to open the
+// credential store), or the store's active key is another one. The reading is bound to its key by the keyed
+// reference (looked up, never allocated) or, with identity off, by a proof salted per reading (StoreNonce,
+// StoreProof; no reference, no link between readings). An unreadable store proves nothing and leaves the
+// reading. The key is read in memory only, and only while the scope is live before and after the read.
 func openCodeGoStoreSwitched(p Paths, e codexbarEntry) bool {
-	if e.Provider != "opencodego" || e.SubscriptionRef == "" || IdentityOff() || e.Admission == nil ||
-		e.Admission.Scope != consent.ScopeOpenCodeGoAccountUsageOpenCodeStore || !captureAllowed(p, e.Provider, e.Admission, false) {
+	if e.Provider != "opencodego" || e.Admission == nil || e.Admission.Scope != consent.ScopeOpenCodeGoAccountUsageOpenCodeStore ||
+		!captureAllowed(p, e.Provider, e.Admission, false) {
+		return false // not a store reading, or the ordinary join already refuses it
+	}
+	live := func() bool {
+		s, mode := consent.Current()
+		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
+	}
+	if !live() {
+		return true
+	}
+	byProof := IdentityOff()
+	if byProof && e.StoreProof == "" || !byProof && e.SubscriptionRef == "" {
 		return false
 	}
 	key := readOpenCodeGoStoredKey()
+	if !live() {
+		return true
+	}
 	if key == "" {
 		return false
 	}
+	if byProof {
+		return !storeProofMatches(e.StoreNonce, e.StoreProof, key)
+	}
 	return lookupSubscription(p.Cache, nativeIdentityBasis(Selection{Provider: "opencodego"}), key) != e.SubscriptionRef
+}
+
+// storeProof is a keyed digest of key under a fresh random nonce, for the identity-off case: it can only
+// confirm the same key later, is replaced with every reading and links nothing across readings.
+func storeProof(key string) (nonce, proof string) {
+	n := randomBytes(16)
+	if n == nil || key == "" {
+		return "", ""
+	}
+	nonce = hex.EncodeToString(n)
+	return nonce, storeProofOf(nonce, key)
+}
+
+func storeProofOf(nonce, key string) string {
+	h := hmac.New(sha256.New, []byte(nonce))
+	h.Write([]byte("opencodego-store\x00" + key))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func storeProofMatches(nonce, proof, key string) bool {
+	return nonce != "" && hmac.Equal([]byte(storeProofOf(nonce, key)), []byte(proof))
 }
 
 // readOpenCodeGoStoredKey is openCodeGoStoredKey; tests replace it to act between the key read and the dispatch.
