@@ -93,7 +93,7 @@ public enum PortholeWire {
     if let b = m["backplate"] {
       guard let b = b as? [String: Any], Set(b.keys) == ["path", "frame", "clip", "dim"], let path = b["path"] as? String,
         backplatePath.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil,
-        let frame = rect(b["frame"]), let clip = rect(b["clip"]), let dim = number(b["dim"], 0...0.5) else { return nil }
+        let frame = Self.rect(b["frame"]), let clip = Self.rect(b["clip"]), let dim = number(b["dim"], 0...0.5) else { return nil }
       backplate = PortholeBackplate(path: path, frame: frame, clip: clip, dim: dim)
     }
     return PortholeSceneSpec(seq: seq, rect: rect, rocketPoints: pt, reduceMotion: reduce, rockets: rockets, orbits: orbits, backplate: backplate)
