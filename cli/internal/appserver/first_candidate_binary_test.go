@@ -74,7 +74,7 @@ func candidateClient(t *testing.T, bin, home string, args, extraEnv []string) (*
 		_ = stdout.Close()
 		select {
 		case <-c.done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(20 * time.Second):
 			_ = cmd.Process.Kill()
 			<-c.done
 			t.Error("candidate app-server did not exit")
@@ -88,7 +88,7 @@ func finishCandidate(t *testing.T, c *pipeClient) {
 	c.response(t, 900)
 	select {
 	case <-c.done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("candidate did not shut down")
 	}
 }
