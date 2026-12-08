@@ -12,3 +12,9 @@ export const orderModels=<T>(items:readonly T[],read:(item:T)=>UseKey):T[]=>item
  .sort((a,b)=>compareByUse(a.k,b.k)||a.i-b.i).map(x=>x.item);
 /** The ability of a model's ★ effort from its effort rows [label, ability, ...]; null when unknown. */
 export const starAbility=(rows:readonly (readonly unknown[])[]|null|undefined,rec:string):number|null=>num((rows??[]).find(r=>r[0]===rec)?.[1]);
+/** b9-owner-103: the lever cards follow the selected period. Pinned models first (in pin order), then by `compareByUse` with the
+ *  tokens of the SELECTED range (今天 / 7天 / 30天): a model running now leads, then most use first, a model with none in the period
+ *  last. Equal keys keep their incoming order. CodexBar's menu order is the user's own order
+ *  only (Sources/CodexBar/Settings/SettingsStore.swift orderedProviders()), which is our pins; it has no usage order. */
+export const orderForPeriod=<T>(items:readonly T[],read:(item:T)=>UseKey&{readonly pin?:number|null}):T[]=>items.map((item,i)=>({item,i,k:read(item)}))
+ .sort((a,b)=>(a.k.pin??Infinity)-(b.k.pin??Infinity)||compareByUse(a.k,b.k)||a.i-b.i).map(x=>x.item);

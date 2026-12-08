@@ -670,7 +670,7 @@
           "items": {
             "$ref": "#/$defs/CockpitPeak"
           },
-          "maxItems": 32,
+          "maxItems": 256,
           "type": "array"
         },
         "planModels": {
@@ -814,7 +814,8 @@
             "tight",
             "on_track",
             "surplus",
-            "exhausted"
+            "exhausted",
+            "full"
           ],
           "type": "string"
         },
@@ -6040,6 +6041,9 @@
               "type": "null"
             }
           ]
+        },
+        "full": {
+          "type": "boolean"
         },
         "id": {
           "type": "string"

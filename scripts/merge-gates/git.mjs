@@ -5,11 +5,17 @@ import { execFileSync } from "node:child_process";
 
 const SHA = /^[0-9a-f]{40}$/;
 
+// Git subprocesses never receive the API tokens (the repository is public; the proofs need no credentials).
+export function gitEnv(base = process.env) {
+  const { GITHUB_TOKEN, GH_TOKEN, ...rest } = base;
+  return { ...rest, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+}
+
 export function git(cwd, args, { allowFail = false } = {}) {
   try {
     // Replace refs and grafts would let a fetched ref rewrite a commit's parents or tree under every proof below.
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
-      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } });
+      env: gitEnv() });
   } catch (e) {
     if (allowFail) return null;
     throw e;
@@ -28,6 +34,12 @@ export function ensure(cwd, sha) {
 export const parents = (cwd, sha) => git(cwd, ["rev-list", "--parents", "-n", "1", sha]).trim().split(" ").slice(1);
 export const tree = (cwd, sha) => git(cwd, ["rev-parse", `${sha}^{tree}`]).trim();
 export const isAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { allowFail: true }) !== null;
+// D493 rollout: the commit that first added decision-tests.mjs to mainRef, or null. The decision-test rules judge only heads that
+// contain it; evaluate.mjs and scripts/check-pr-body.mjs both ask here.
+export function decisionTestsIntroduction(cwd, mainRef) {
+  const out = git(cwd, ["log", mainRef, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
+  return out.at(-1) ?? null;
+}
 export const mergeBase = (cwd, a, b) => (git(cwd, ["merge-base", a, b], { allowFail: true }) ?? "").trim() || null;
 
 // The commits reachable from sha that main does not have, as a Set of full ids.

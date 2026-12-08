@@ -6,7 +6,7 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {overview,heatCells,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {usageBlock,creditsBlock} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
@@ -17,7 +17,7 @@ import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 globalThis.document??={documentElement:{}};
 setLanguage('en');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',compiled)))symlinkSync('../../study',new URL('study',compiled).pathname);
+linkCompiledStudy();
 const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
 
 const HOUR=36e5,now=new Date(2026,10,4,12,30).getTime(),top=new Date(2026,10,4,12).getTime();
@@ -90,10 +90,10 @@ const sums=(i,o,cr,cw)=>({inputTokens:i,observedOutputTokens:o,cacheReadTokens:c
 const acct=s=>({usageStats:{recent7d:{sums:s,metrics:{generationTps:{status:'ok',value:45}}},recent30d:{sums:s,metrics:{}}}});
 test('b7-owner-4 the usage block leads with the total tokens: input + output + cache read + cache write',()=>{
  const html=usageBlock(acct(sums(1_900_000,328_000,171_000_000,0)),{range:'7d',lang:'en'});
- assert.match(html,/<span class="stat-total"><span>Total tokens<\/span><b>173M<\/b><\/span>/);
+ assert.match(html,/<span class="stat-total"><b>173M<\/b><small>token<\/small><\/span>/);
  assert.ok(html.indexOf('stat-total')<html.indexOf('Input'),'the total comes first');
  // An unreported kind makes the total unknown, never a partial sum written as the total.
- assert.doesNotMatch(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/stat-total/);
+ assert.match(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/<span class="stat-total"><b>--<\/b><\/span>/);
 });
 test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and clearly labelled with one',()=>{
  const credits={balance:100,readAt:now,limit:null,used:0,resetsAt:null,drawing:false,daily30:Array(30).fill(2)};
@@ -101,7 +101,7 @@ test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and 
  assert.doesNotMatch(html,/<em>30 d/,'no bare "30 d N"');
  assert.match(html,/Credits used in 30 d 60/);
  setLanguage('zh-CN');
- assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗积分 60/);
+ assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗点数 60/);
  setLanguage('en');
 });
 

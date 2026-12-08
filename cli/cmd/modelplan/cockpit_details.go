@@ -169,7 +169,10 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			}
 		}
 	}
-	if appserver.CockpitPeaksEnabled(ctx) {
+	if appserver.CockpitPeakCalendarEnabled(ctx) {
+		peaks := cockpitPeakCalendar(published, view, now)
+		result.Peaks = &peaks
+	} else if appserver.CockpitPeaksEnabled(ctx) {
 		peaks := cockpitPeaks(published, view, now)
 		result.Peaks = &peaks
 	}

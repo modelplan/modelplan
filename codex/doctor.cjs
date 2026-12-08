@@ -148,7 +148,7 @@ async function host(row) {
         types.includes('thread') ? null : T('更新插件后新开任务', 'Update the plugin, then open a new task'));
     } catch (e) { add('resource', 'fail', T('面板资源可读取', 'Dashboard resource readable'), e.message.split('\n')[0]); }
     const thread = await as.request('thread/start', { cwd: __dirname, ephemeral: true });
-    const r = await as.request('mcpServer/tool/call', { threadId: thread.thread.id, server: s.name, tool: 'get_model_dashboard', arguments: { lang } }, 60000);
+    const r = await as.request('mcpServer/tool/call', { threadId: thread.thread.id, server: s.name, tool: 'get_model_dashboard', arguments: { lang, include_my_usage: true } }, 60000);
     const data = r.structuredContent;
     if (r.isError || !data) {
       add('data', 'fail', T('工具可调用、公开数据可用', 'Tool callable, public data available'), ((r.content && r.content[0] && r.content[0].text) || 'error').split('\n')[0].slice(0, 300));

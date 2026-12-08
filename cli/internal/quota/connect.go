@@ -255,7 +255,13 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
-				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
+				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
+					x.KeySet = openCodeGoStorePresent()
+				}
 			}
 			switch {
 			case nativeOff():
@@ -279,6 +285,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && mode == consent.Automatic && (x.Origin == "connections.json" || x.Origin == "codexbar.json") {
 			allowed = true
+		}
+		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
+			// D529: the OpenCode store scope is its own route to the same request.
+			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
 		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"
@@ -324,6 +334,13 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	return out, nil
 }
 
+// ZCodeSignInIsTheCause: discovery found ZCode's sign-in (or ZCode without a readable source)
+// and recorded why it is not read (applyZCodeNoProviderFile reports it). Flags only; no file is
+// opened here. Then a missing GLM key is not the cause (b8-owner-37/38).
+func ZCodeSignInIsTheCause(p Paths) bool {
+	return p.ZCodeLoginConsent || p.ZCodeLoginDenied || p.ZCodeKeychainPending != "" || p.ZCodeNoProviderFile
+}
+
 // ReadPermitted is framework admission for existing readers. FEEDFIX owns the
 // implementations and will consume the same consent/generation contract in its
 // router. No credential-reading implementation lives here.
@@ -353,12 +370,7 @@ func ReadPermitted(p Paths, now time.Time) Report {
 	if s.Allows("claude", consent.Local, mode) {
 		add(readClaudeCode(p.Cache, p.ClaudeSession, now))
 	}
-	if s.Allows("codex", consent.Local, mode) && codexHistoryStillAllowed() {
-		add(readCodexFenced(p, codexFence))
-	}
-	if s.Allows("codex", consent.Runtime, mode) && p.CodexHome != "" {
-		applyAccount(&r, p.Cache, now, admission)
-	}
+	readPermittedCodex(&r, p, admission, codexFence, now)
 	add(readLocal(p.LocalFile, now))
 	applyCodexBar(&r, p, now)
 	applyNative(&r, p, now)
@@ -369,6 +381,33 @@ func ReadPermitted(p Paths, now time.Time) Report {
 		return Report{SchemaVersion: 1, EvaluatedAt: now.UTC(), Accounts: []Account{}, Sources: []SourceStatus{{Source: "readers", Status: "off", Reason: "consent-changed"}}}
 	}
 	return r
+}
+
+// CodexStatusAccount projects only the admitted Codex sources for the local status-line command.
+func CodexStatusAccount(cache string, now time.Time) *Account {
+	fence := codexRolloutFence()
+	admission := consent.Capture()
+	p := ProductionWatchPaths(cache)
+	p.Admission = &admission
+	var report Report
+	readPermittedCodex(&report, p, admission, fence, now)
+	if len(report.Accounts) == 0 || !consent.CurrentFence(admission.Fence()) {
+		return nil
+	}
+	a := &report.Accounts[0]
+	Evaluate(a, now)
+	return a
+}
+
+func readPermittedCodex(r *Report, p Paths, admission consent.Admission, fence uint64, now time.Time) {
+	if admission.Allows("codex", consent.Local) && codexHistoryStillAllowed() {
+		accounts, source := readCodexFenced(p, fence)
+		r.Accounts = append(r.Accounts, accounts...)
+		r.Sources = append(r.Sources, source)
+	}
+	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		applyAccount(r, p.Cache, now, admission)
+	}
 }
 
 // codexHistoryStillAllowed re-reads consent after the memo fence was taken (sampling 11-21 S6).
@@ -505,6 +544,14 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			}
 			continue
 		}
+		if scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore && name == "native.json" {
+			// macrevb-1388-5: a credential-class scope otherwise leaves native.json alone; the readings taken
+			// with OpenCode's stored key are this scope's own data and go with it.
+			if err := forgetScopedNative(p.Cache, tool, scope); err != nil {
+				return err
+			}
+			continue
+		}
 		if scopeClass == consent.Bridge && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
 			continue
 		}
@@ -566,6 +613,45 @@ func forgetZaiAccountNative(cache, scope string) error {
 		return err
 	}
 	return writeAtomic(path, append(b, '\n'))
+}
+
+// forgetScopedNative removes the tool's native readings stamped with exactly this scope (D529: the OpenCode
+// store scope). Readings under the tool's other scopes, other tools and the shared native request deadline stay.
+// Caller holds the reader and native locks.
+func forgetScopedNative(cache, tool, scope string) error {
+	path := nativePath(cache)
+	b, status := readBounded(path, 4<<20)
+	if status == "missing" {
+		return nil
+	}
+	var doc map[string]json.RawMessage
+	if status != "" || json.Unmarshal(b, &doc) != nil {
+		return errors.New("cached readings invalid")
+	}
+	var entries []json.RawMessage
+	if raw := doc["providers"]; len(raw) != 0 && json.Unmarshal(raw, &entries) != nil {
+		return errors.New("cached readings invalid")
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var e codexbarEntry
+		if json.Unmarshal(raw, &e) != nil {
+			return errors.New("cached readings invalid")
+		}
+		if e.Provider == tool && e.Admission != nil && e.Admission.Scope == scope {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) == len(entries) {
+		return nil
+	}
+	doc["providers"], _ = json.Marshal(kept)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(out, '\n'))
 }
 
 // filterCachedSource is shared by disconnect and local-history scope cleanup.
