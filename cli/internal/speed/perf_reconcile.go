@@ -175,14 +175,16 @@ func reconcileBuckets(mode reconMode, targets []reconTarget, reqs []reconReq, vo
 					changed = true
 				}
 			}
-		case stored == stale:
+		case stored == stale && len(ts) == 1:
+			// Only a bucket held by one saved row is rewritten: rows kept apart (by grant epoch) cannot be split
+			// back request by request, so such a bucket is ambiguous and left as saved (Codex PRRT_kwDOVFx3487BeKv5).
 			switch mode {
 			case reconInput:
 				n := fresh
-				ts[len(ts)-1].kinds.InputTokens = &n
+				ts[0].kinds.InputTokens = &n
 			case reconOutput:
 				*ts[0].out += fresh - stale
-				if len(ts) == 1 && ts[0].kinds != nil {
+				if ts[0].kinds != nil {
 					ts[0].kinds.TotalTokens = nil
 				}
 				setTotal()

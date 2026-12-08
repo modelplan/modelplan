@@ -828,3 +828,24 @@ func TestReview1591CurrentImportSharedAnchorReplacement(t *testing.T) {
 		}
 	}
 }
+
+// Codex PRRT_kwDOVFx3487BeKv5: a bucket held by several saved rows (rows apart by grant epoch) cannot be split
+// back request by request, so it is left exactly as saved: no row takes the whole bucket's figure.
+func TestReview1591MultiRowBucketIsLeftUnchanged(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	at := ms(t0)
+	for _, mode := range []reconMode{reconInput, reconOutput} {
+		rows := []PerfRow{
+			{Day: day(t0), Source: "zcode", Model: "glm-5.4", ObservedRequests: 1, ObservedOutputTokens: 200, TokenKinds: TokenKinds{InputTokens: n(200)}},
+			{Day: day(t0), Source: "zcode", Model: "glm-5.4", ObservedRequests: 1, ObservedOutputTokens: 400, TokenKinds: TokenKinds{InputTokens: n(400)}},
+		}
+		reqs := []reconReq{
+			{start: at, end: at + 1000, model: "glm-5.4", session: "s", stale: reconFig{in: n(200), out: 200}, fresh: reconFig{in: n(300), out: 300}},
+			{start: at + 1, end: at + 1001, model: "glm-5.4", session: "s", stale: reconFig{in: n(400), out: 400}, fresh: reconFig{in: n(500), out: 500}},
+		}
+		replaced, _ := reconcileBuckets(mode, perfTargets(rows, "zcode", "", "", "", ""), reqs, nil)
+		if len(replaced) != 0 || *rows[0].InputTokens != 200 || *rows[1].InputTokens != 400 || rows[0].ObservedOutputTokens != 200 || rows[1].ObservedOutputTokens != 400 {
+			t.Fatalf("mode %d: multi-row bucket rewritten: inputs %d+%d outputs %d+%d replaced %d", mode, *rows[0].InputTokens, *rows[1].InputTokens, rows[0].ObservedOutputTokens, rows[1].ObservedOutputTokens, len(replaced))
+		}
+	}
+}
