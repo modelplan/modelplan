@@ -5,11 +5,17 @@ import { execFileSync } from "node:child_process";
 
 const SHA = /^[0-9a-f]{40}$/;
 
+// Git subprocesses never receive the API tokens (the repository is public; the proofs need no credentials).
+export function gitEnv(base = process.env) {
+  const { GITHUB_TOKEN, GH_TOKEN, ...rest } = base;
+  return { ...rest, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+}
+
 export function git(cwd, args, { allowFail = false } = {}) {
   try {
     // Replace refs and grafts would let a fetched ref rewrite a commit's parents or tree under every proof below.
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
-      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } });
+      env: gitEnv() });
   } catch (e) {
     if (allowFail) return null;
     throw e;

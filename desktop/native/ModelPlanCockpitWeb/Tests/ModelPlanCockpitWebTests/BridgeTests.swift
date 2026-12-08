@@ -19,8 +19,10 @@ final class BridgeTests: XCTestCase {
   func reply(_ outgoing: String, _ type: String, _ sequence: Int, extra: [String: Any] = [:]) throws
     -> String
   {
-    var value = try object(outgoing)
-    for key in ["data", "appearance", "shell", "visible", "occluded", "key", "nowUnixMs", "reason", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "showUsedPercent", "showAllModels", "memberOrder", "hiddenMembers"] { value[key] = nil }
+    let header: Set<String> = [
+      "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
+    ]
+    var value = try object(outgoing).filter { header.contains($0.key) }
     if type == "ready" {
       value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
     }
@@ -56,6 +58,14 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try FlatReply.parse("{\"value\":{\"nested\":1}}"))
     XCTAssertEqual(try state.accept(raw, source: source), .ready)
     XCTAssertThrowsError(try state.accept(raw, source: source))
+  }
+  func testD539YellowThresholdStaysInHostAppearance() throws {
+    let state = CockpitBridgeState(context: try context())
+    let load = try state.load(.init(theme: .day, locale: .en, profile: .full, yellowBelow: 60),
+      shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+    XCTAssertEqual(try object(load)["yellowBelow"] as? Int, 60)
+    XCTAssertThrowsError(try state.accept(reply(load, "ready", 1, extra: ["yellowBelow": 60]), source: source))
+    XCTAssertEqual(try state.accept(reply(load, "ready", 1), source: source), .ready)
   }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
@@ -368,6 +378,45 @@ final class BridgeTests: XCTestCase {
     _ = try state.accept(reply(display,"rendered",2),source:source)
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
+  }
+  /// D532 option B: the gear's update lamp opens Settings on About through one fixed action with no payload.
+  func testOpenSettingsUpdateIsAFixedActionWithNoPayload() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",2),source:source)
+    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsUpdate"]),source:source),.action(.openSettingsUpdate))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsUpdate","pane":"about"]),source:source),"no pane or URL crosses")
+  }
+  /// D532 option B: the shell carries updateAvailable only while an update waits.
+  func testShellStateSendsTheUpdateLampOnlyWhenTrue() {
+    XCTAssertNil(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall).fields["updateAvailable"])
+    XCTAssertEqual(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall,updateAvailable:true).fields["updateAvailable"] as? Bool,true)
+  }
+  /// b8-owner-55 (D549): the detection list is checked before it is sent; a connect press names `supported`, `detected` or
+  /// a tool the host sent as detected, nothing else.
+  func testDetectedListAndOpenSettingsRowTargets() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",2),source:source)
+    XCTAssertThrowsError(try state.accept(reply(load,"action",3,extra:["action":"openSettingsRow","key":"codex"]),source:source),"nothing detected yet")
+    let raw=try state.detected([.init(id:"codex",name:"Codex",detected:true),.init(id:"claude",name:"Claude Code",detected:false)])
+    XCTAssertTrue(raw.contains("\"type\":\"detected\""))
+    XCTAssertFalse(raw.contains("\"idle\""),"idle is sent only when no reading path is allowed")
+    XCTAssertTrue(try state.detected([.init(id:"codex",name:"Codex",detected:true)],idle:true).contains("\"idle\":true"))
+    _ = try state.detected([.init(id:"codex",name:"Codex",detected:true),.init(id:"claude",name:"Claude Code",detected:false)])
+    XCTAssertEqual(state.detectedToolIDs,["codex"])
+    XCTAssertEqual(try state.accept(reply(load,"action",4,extra:["action":"openSettingsRow","key":"codex"]),source:source),.action(.openSettingsRow("codex")))
+    XCTAssertEqual(try state.accept(reply(load,"action",5,extra:["action":"openSettingsRow","key":"supported"]),source:source),.action(.openSettingsRow("supported")))
+    XCTAssertEqual(try state.accept(reply(load,"action",6,extra:["action":"openSettingsRow","key":"detected"]),source:source),.action(.openSettingsRow("detected")))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",7,extra:["action":"openSettingsRow","key":"claude"]),source:source),"not detected")
+    XCTAssertThrowsError(try state.accept(reply(load,"action",8,extra:["action":"openSettingsRow"]),source:source),"a key is required")
+    for bad:[CockpitDetectedTool] in [[.init(id:"Codex",name:"Codex",detected:true)],[.init(id:"codex",name:"",detected:true)],
+                                      [.init(id:"codex",name:"a\nb",detected:true)],[.init(id:"codex",name:"C",detected:true),.init(id:"codex",name:"C",detected:false)],
+                                      (0..<33).map { CockpitDetectedTool(id:"t\($0)",name:"T",detected:false) }] {
+      XCTAssertThrowsError(try state.detected(bad),"\(bad.prefix(2))")
+    }
   }
   /// Owner D277 (CKP-ENG-27): the engine table's Refresh crosses as a current rendered member key or `all`, nothing else.
   func testRefreshMemberRequiresARenderedMemberOrAll() throws {

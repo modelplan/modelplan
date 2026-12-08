@@ -24,7 +24,7 @@ import AppKit
                 row("destination.session."+session.id,title,value,session.help,.session(session.id))
             }
         }
-        if rows.isEmpty {row("destination.empty",zh ? "暂无记录":"No records available","--",HelpCatalog(p.snapshot.language).explanation(.usage))}
+        if rows.isEmpty {row("destination.empty",zh ? "还没有记录":"No records available","--",HelpCatalog(p.snapshot.language).explanation(.usage))}
         return .init(identity:"destinations.\(p.snapshot.scope).\(p.location.destinationsMode).\(p.location.projectPeriod).\(p.location.timelineRange)",viewport:area,rows:rows)
     }
     static func detail(_ p:DestinationSessionDisplay,language:InstrumentLanguage,in area:CGRect)->MainScreenListRecipe {

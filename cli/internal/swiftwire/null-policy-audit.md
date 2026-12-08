@@ -138,6 +138,7 @@ containers and failure ID retain their required-key checks.
 | rows.Account.SourceDetail | forbidden | `rows.buildAccounts` sets it only for a reviewed lane (`safeSourceDetail`: "cli", D563 agy CLI); absent means the route alone names the source. Null is refused; an unknown value decodes to nil and the label falls back to the route. Display only: `EngineAccountMemberCatalogue` keys members by row and route, never by this field (`AntigravityAgySourceDetailTests`). |
 | rows.Window.Source | forbidden | Omission means provenance unavailable; null or malformed data is rejected. |
 | rows.Window.ModelScope | forbidden | Omission means plan-wide; explicit null or a malformed object is rejected rather than interpreted as plan-wide. |
+| rows.Window.Full | forbidden | Omission means the limit cannot run over (or the engine did not say); explicit null is rejected. A malformed value reads as absent, so the window shows as used up rather than as overage. |
 | rows.Window.DurationSeconds | coalesced | [values.go:160](../rows/values.go#L160), `buildWindows`; `RowsWindow` absent/null both have no duration. |
 | rows.Window.RemainingPercent | coalesced | Same projection/decoder: absent/null both are unavailable, not zero percent. |
 | rows.Window.ResetsAt | coalesced | Same projection/decoder: absent/null both have no reset timestamp. |

@@ -9,7 +9,7 @@ public enum WidgetCardText {
     public static let today = SettingsText("Today", "今天")
     /// DOCK-3.8-51: "1 running" / "1 个在跑".
     public static func running(_ count: Int) -> SettingsText {
-        SettingsText("\(count) running", "\(count) 个在跑")
+        SettingsText("\(count) running", "\(count) 个运行中")
     }
     /// DOCK-3.8-50: the header's right side, "Updated 3 min ago" / "3 分钟前更新".
     public enum Age: Equatable, Sendable { case unknown, justNow, minutes(Int), hours(Int), days(Int), older }
@@ -49,6 +49,7 @@ public enum WidgetCardText {
     /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
     public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")
+    /// D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, not used up.
     /// G3-136: why the widget is an empty ring. A tool without permission uses the shared cause table's sentence.
     public static let stillReading = SettingsText("Still reading", "正在读取")
     public static let noSubscriptions = SettingsText("No subscriptions yet", "还没有订阅")

@@ -49,6 +49,11 @@ func Validate(in Input, out Projection) error {
 			refs[*p.AccountLocator] = true
 		}
 	}
+	for _, e := range in.Established {
+		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
+			refs[*e.SubscriptionRef] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, row := range out.Rows {
 		if seen[row.ID] {
@@ -158,7 +163,7 @@ func Validate(in Input, out Projection) error {
 // latch, which keeps the generic action text.
 func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
-	if !ok || expected.State != state || expected.Text != reason.Text {
+	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {
@@ -328,6 +333,14 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 				for _, raw := range account.Windows {
 					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
 						expectedLabel = w.Label
+					}
+				}
+				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+				if n := otherModelCount(account.Windows); n > 0 {
+					for i := 1; i <= n; i++ {
+						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+							expectedLabel = w.Label
+						}
 					}
 				}
 			}

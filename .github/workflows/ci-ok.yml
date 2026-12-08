@@ -21,8 +21,19 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
-  # Required by the macOS workflow policy because the judged workflow names below mention macOS; judges nothing.
+  # Required by the macOS workflow policy because the judged workflow names below mention macOS. The only use is the expiry wake of
+  # rerun-once.yml (AUD-03): one merge-group commit (and the groups stacked on it) or one PR head is judged again and published.
+  # With neither input it judges nothing.
   workflow_dispatch:
+    inputs:
+      group_sha:
+        description: Re-judge one merge-group commit and the groups above it
+        type: string
+        default: ""
+      pr:
+        description: Re-judge one PR head
+        type: string
+        default: ""
   workflow_run:
     # The judged workflows (the merge-gates list, without its probe). Names must match each workflow's `name:`.
     workflows:

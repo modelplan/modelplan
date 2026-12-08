@@ -78,13 +78,13 @@ import CoreText
                 continue
             }
             if col.caution >= .amber {
-                let color = col.caution == .critical ? NSColor.systemRed : .systemOrange
+                let color = col.caution == .critical ? UIToken.crit : UIToken.warn
                 commands.append(.fill(rect: frame, radius: 0, ink: EngineInk(color.withAlphaComponent(0.12))))
             }
             for row in 0..<3 {
                 guard let cell = col.cells[row] else { continue }
                 let area = CGRect(x: x + 6, y: lcd.minY + CGFloat(row) * rowHeight, width: width - 12, height: rowHeight)
-                let valueColor = cell.level == .critical ? EngineInk(NSColor.systemRed) : cell.level == .amber ? EngineInk(NSColor.systemOrange) : ink
+                let valueColor = cell.level == .critical ? EngineInk(UIToken.critText) : cell.level == .amber ? EngineInk(UIToken.warn) : ink
                 let value = cell.amount + cell.suffix
                 let fontSize: Double = p.tracks >= 5 ? 14 : 17
                 let valueFont = try font(.init(size: fontSize, weight: 600))
@@ -97,7 +97,7 @@ import CoreText
                 let barWidth = (area.width - 9 * 2) / 10
                 for n in 0..<10 {
                     let filled = n < (cell.litSegments ?? 0)
-                    let status = cell.level == .critical ? NSColor.systemRed : cell.level == .amber ? .systemOrange : .systemGreen
+                    let status = cell.level == .critical ? UIToken.crit : cell.level == .amber ? UIToken.warn : UIToken.ok
                     let rect = CGRect(x: area.minX + CGFloat(n) * (barWidth + 2), y: barY, width: barWidth, height: 4)
                     commands.append(.fill(rect: rect, radius: 0, ink: filled ? EngineInk(status) : rule))
                     if let dots = cell.timeDots {
@@ -126,7 +126,7 @@ import CoreText
             key("engine.page.previous", CGRect(x: start, y: y, width: button, height: 20), "◀", help.explanation(.page, context: .init(fact: p.previousLabel)), .changePage(p.page - 1), enabled: p.page > 0)
             for indicator in p.pageIndicators {
                 let rect = CGRect(x: start + button + CGFloat(indicator.page) * 16, y: y, width: 16, height: 20)
-                let color = indicator.caution == .critical ? EngineInk(NSColor.systemRed) : indicator.caution == .amber ? EngineInk(NSColor.systemOrange) : indicator.current ? ink : muted
+                let color = indicator.caution == .critical ? EngineInk(UIToken.crit) : indicator.caution == .amber ? EngineInk(UIToken.warn) : indicator.current ? ink : muted
                 commands.append(.ellipse(rect: CGRect(x: rect.midX - 2, y: rect.midY - 2, width: 4, height: 4), ink: color))
                 regions.append(.init(id: "engine.page.\(indicator.page)", rect: rect, label: indicator.help.accessibleDescription, help: indicator.help, role: .image))
             }

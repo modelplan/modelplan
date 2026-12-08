@@ -200,6 +200,7 @@ func windowValidUntil(account Account, window Window) *time.Time {
 
 func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 	result := []Window{}
+	others, other := otherModelCount(raw), 0
 	for _, v := range raw {
 		scope, ok := modelScope(v.ModelIDs)
 		if !ok {
@@ -209,6 +210,10 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		key := limitKey(v.Limit)
 		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
 		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
+		if isOtherModel(v, scope, key) {
+			other++
+			label = otherModelLabel(other, others)
+		}
 		mode := ResetModeUnknown
 		switch v.ResetMode {
 		case "fixed":
@@ -232,6 +237,7 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			source = &value
 		}
 		w := Window{Forecast: v.Forecast, Source: source, ModelScope: scope, ID: string(r) + ":" + durationKey + ":" + key + ":" + poolKey(v.Pool), Role: r, DurationSeconds: duration, Label: label, LimitKey: key, PoolKey: poolKey(v.Pool), ResetMode: mode, RemainingPercent: finite(v.RemainingPercent, 0, 100), ResetsAt: knownTime(v.ResetsAt), ObservedAt: observed(v.ObservedAt, now)}
+		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
 		result = append(result, w)
 	}

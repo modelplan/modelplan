@@ -85,6 +85,19 @@ class MacosHarnessTests(unittest.TestCase):
                 spec=bundle.call_args.args[0]
                 self.assertTrue(all(item['outcome']=='unsupported' for item in spec['results']))
 
+    def test_fetch_failure_is_recorded_with_its_category_and_detail(self):
+        # WP2: a failed helper fetch used to be recorded as just "FetchFailure".
+        error=mac.credential_artifact.FetchFailure('github-metadata-request-failed','HTTP 403 x-ratelimit-remaining=0')
+        env={'GITHUB_ACTIONS':'true','RUNNER_OS':'macOS'}
+        with mock.patch.object(mac.platform,'system',return_value='Darwin'),mock.patch.dict(os.environ,env,clear=True), \
+                mock.patch.object(mac,'build_app',side_effect=error),mock.patch.object(mac,'generate_bundle',return_value={'scenarios':[]}), \
+                mock.patch.object(mac,'git',side_effect=lambda repo,*args: '' if args[0]=='status' else 'a'*40):
+            output=self.root/'fetch-fail'
+            mac.run(output)
+        report=load_json(output/'report.json')
+        self.assertEqual(report['reason'],'github-metadata-request-failed')
+        self.assertEqual(report['reasonDetail'],'HTTP 403 x-ratelimit-remaining=0')
+
     def test_probe_cannot_turn_foreign_PID_or_missing_capture_into_pass(self):
         for receipt in [
             {'schemaVersion':1,'pid':999,'ax':{'outcome':'pass'},'screenshot':{'outcome':'pass'}},

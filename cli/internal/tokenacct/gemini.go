@@ -96,12 +96,15 @@ func subtractCachedOverlap(t geminiTokens) (int64, int64) {
 	return t.input - min(t.input, t.cached), t.cached
 }
 
-// normalizeSessionInput subtracts the cached overlap only when the reported
-// total proves the prompt count included the cached tokens.
+// normalizeSessionInput subtracts the cached overlap when the reported total
+// proves the prompt count included the cached tokens: it equals the inclusive
+// subtotal, or exceeds it by an unexplained remainder yet stays below the
+// exclusive subtotal (input + cached + the rest), which it could not if cache
+// reads were additional.
 func normalizeSessionInput(t geminiTokens) (int64, int64) {
 	inclusive := sat(sat(sat(t.input, t.output), t.thoughts), t.tool)
 	exclusive := sat(inclusive, t.cached)
-	if t.cached > 0 && t.hasTotal && t.total == inclusive && t.total != exclusive {
+	if t.cached > 0 && t.hasTotal && t.total >= inclusive && t.total < exclusive {
 		return subtractCachedOverlap(t)
 	}
 	return t.input, t.cached

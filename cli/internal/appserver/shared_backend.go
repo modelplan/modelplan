@@ -56,6 +56,10 @@ type SharedConfig struct {
 	Offline, ReadOnly bool
 }
 
+// SetPublicationChanged registers fn to run when the watcher sees the shared publication state file change
+// (another client synced or cleared a backoff). It must not block.
+func (b *SharedBackend) SetPublicationChanged(fn func()) { b.publicationChanged.Store(&fn) }
+
 func (b *SharedBackend) now() time.Time {
 	if b.config.now != nil {
 		return b.config.now()
@@ -86,6 +90,9 @@ type SharedBackend struct {
 	// scheduler's one-use memory callback and are never persisted here.
 	CredentialSink  CredentialReceiver
 	RefreshDeadline func(string) (time.Time, bool, bool)
+
+	// publicationChanged wakes the app's publication scheduler (see SetPublicationChanged).
+	publicationChanged atomic.Pointer[func()]
 }
 
 func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
@@ -121,7 +128,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -278,6 +285,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.ZaiSubscriptionEstablished = report.ZaiSubscriptionEstablished
+		in.Established = report.Established
 		b.reported(report, in.Now)
 		projectionReport := report
 		if admission.Allows("codex", consent.Local) {
@@ -323,6 +331,12 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				// ReadPermitted still checks each scope and the row builder enforces
 				// tool denial and cleanup.
 				if selected.Backend == quota.BackendNative && selected.Blocked == "reader-consent-or-privacy" && admission.Allows(selected.Provider, consent.Local) {
+					continue
+				}
+				// b8-owner-37/38: ZCode's own sign-in is the route and waits for its permission or Keychain
+				// choice, or ZCode keeps nothing readable. "No key" is not the cause there: as a veto it hid
+				// that state behind "No GLM key found" and the key form. The source's fixed cause stands.
+				if selected.Provider == "zai" && selected.Blocked == "no-key" && quota.ZCodeSignInIsTheCause(p) {
 					continue
 				}
 				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: selected.Blocked})
@@ -544,7 +558,9 @@ func (b *SharedBackend) zcodeKeepsDetectedSource(keyEnv string) bool {
 		return false
 	}
 	fi, err := os.Lstat(quota.ZCodeProviderConfig(home))
-	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home)
+	// b8-owner-38: ZCode present without a complete sign-in layout or provider file is still ZCode's
+	// route (its row then says why nothing can be read); an absent environment key is no source.
+	return err == nil && fi.Mode().IsRegular() || detect.ZCodeLoginPresent(home) || quota.ZCodePresent(home)
 }
 
 func grantError(err error) error {
@@ -609,6 +625,9 @@ func (b *SharedBackend) codexLocalStamps(admission consent.Admission, ticket log
 	}
 	return stamps
 }
+
+// stateFileStamp is the index of the cache's state.json in watchedStamps.
+const stateFileStamp = 1
 
 // watchedStamps is the metadata of every file whose change makes a new snapshot: the consent
 // store, the reader state, the local file, the observed captures and the permitted Codex rollouts.
@@ -797,6 +816,13 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
+	// The first sample has no earlier stamp to compare: a write between the scheduler's read and this tick would
+	// otherwise be taken as the baseline, so the first sample wakes once.
+	if len(current) > stateFileStamp && (len(w.last) <= stateFileStamp || w.last[stateFileStamp] != current[stateFileStamp]) {
+		if fn := b.publicationChanged.Load(); fn != nil {
+			(*fn)()
+		}
+	}
 	if due || !reflect.DeepEqual(w.last, current) {
 		w.last = current
 		b.notify()

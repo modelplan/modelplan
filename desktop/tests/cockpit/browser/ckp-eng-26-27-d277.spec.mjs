@@ -31,7 +31,7 @@ function fixture({remaining=60,plan={en:'Pro 200',zh:'Pro 200'}}={}) {
  return {data,row,account};
 }
 
-for(const [locale,unknown,out] of [['en','reset ?',/^(est\. out in |out )40m$/],['zh-CN','重置未知',/^(预计 40m 后用完|40m用完)$/]])
+for(const [locale,unknown,out] of [['en','reset time unknown',/^(est\. out in |out )40m$/],['zh-CN','重置时间未知',/^(预计 40m 后用完|40m用完)$/]])
  test(`CKP-ENG-26 no repeated unknown reset; the cell that runs out says so (${locale})`,async({page})=>{
   await open(page,fixture().data,locale);
   const lines=page.locator('.ck-eng .qtxt');

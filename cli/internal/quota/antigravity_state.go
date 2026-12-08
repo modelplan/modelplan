@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -290,11 +291,13 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
 	}
 	antigravityAttempts.Store(cache, now)
-	e := fetchAntigravity(ctx, nil, "local", "", now)
-	// D563: the standalone agy CLI only when no language server produced figures, and only on a refresh
-	// the user asked for (never the background poll). Its failure keeps the language server's reason
-	// (Pulse@7e248229 AntigravityCLIUsage.swift:weigh).
-	if e.Status != "ok" && IsManualRefresh(ctx) && ctx.Err() == nil {
+	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
+		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
+		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
+	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
+	// D563/D620: the standalone agy CLI only when no language server produced figures. Its failure keeps the
+	// language server's reason (Pulse@7e248229 AntigravityCLIUsage.swift:weigh).
+	if e.Status != "ok" && ctx.Err() == nil {
 		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
 			e = got
 		}

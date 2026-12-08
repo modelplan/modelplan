@@ -140,6 +140,6 @@ import XCTest
             XCTAssertTrue(InstrumentHelpDefinitions.liveSpeed(language).contains("--"))
         }
         XCTAssertTrue(InstrumentHelpDefinitions.todayAverage(.english).contains("current source binding"))
-        XCTAssertTrue(InstrumentHelpDefinitions.todayAverage(.chinese).contains("非历史账户归属"))
+        XCTAssertTrue(InstrumentHelpDefinitions.todayAverage(.chinese).contains("非历史账号归属"))
     }
 }

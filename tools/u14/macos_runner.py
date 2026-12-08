@@ -147,7 +147,7 @@ def helper_version(source):
 
 def build_app(work):
     """Reuse the production packager; supply same-source real CLI archives."""
-    binding = credential_artifact.acquire(work/'credential-input')
+    binding = credential_artifact.acquire(work/'credential-input',cache_dir=os.environ.get('MODELPLAN_FETCH_CACHE') or None)
     archive = new_directory(work/'archives')
     env = {k: v for k, v in os.environ.items() if k not in ('GH_TOKEN', 'GITHUB_TOKEN')}
     env.update(binding['environment'])
@@ -362,7 +362,9 @@ def run(destination,case='coexistence',scenarios='all'):
             outcomes={r['outcome'] for r in [*checks,*results.values()]}
             outcome='timeout' if 'timeout' in outcomes else 'fail' if 'fail' in outcomes else 'pass'
     except (OSError,ValueError,HarnessFailure,EngineFailure,subprocess.SubprocessError) as exc:
-        details['reason']=str(exc) if isinstance(exc,HarnessFailure) else type(exc).__name__
+        # FetchFailure carries a fixed category (and, for a refused GitHub read, the status and rate-limit headers).
+        details['reason']=str(exc) if isinstance(exc,(HarnessFailure,credential_artifact.FetchFailure)) else type(exc).__name__
+        if isinstance(exc,credential_artifact.FetchFailure) and exc.detail:details['reasonDetail']=exc.detail
         outcome='timeout' if isinstance(exc,(subprocess.TimeoutExpired,HarnessTimeout,EngineTimeout)) else 'fail'
         # A partially packaged bundle is not an admitted artifact.
         if app is not None:

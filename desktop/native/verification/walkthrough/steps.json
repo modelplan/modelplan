@@ -1295,7 +1295,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "title^:1 "
+          "target": "label~:· No. 1 ·"
         },
         {
           "op": "wait",
@@ -1636,7 +1636,7 @@
           "exists": "label:ModelPlan Cockpit"
         },
         {
-          "exists": "label~:ability, cost and time for the published efforts"
+          "exists": "label~:ability (left axis) and cost per task (right axis) by effort"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -2021,7 +2021,7 @@
     {
       "id": "air-1440x900",
       "title": "Cockpit at 1440x900, Dock at the bottom",
-      "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and fits between the menu bar and the Dock (G3-39). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
+      "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and its body fits between the menu bar and the Dock (G3-39); the flame-only strip under the bell row may hang below the visible area (D500). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
       "prototype": "desktop/cockpit/study/rocket-r1",
       "actions": [
         {
@@ -2063,7 +2063,7 @@
       },
       "checks": [
         {
-          "fits": "window-of:label:ModelPlan Cockpit"
+          "bodyFits": "window-of:label:ModelPlan Cockpit"
         },
         {
           "nonblank": "label:ModelPlan Cockpit"
@@ -2074,7 +2074,7 @@
     {
       "id": "air-1470x956",
       "title": "Cockpit at 1470x956, Dock at the bottom",
-      "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit fits between the menu bar and the Dock (G3-39). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
+      "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit body fits between the menu bar and the Dock (G3-39); only the flame-only strip under the bell row may hang below (D500). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
       "actions": [
         {
           "op": "toggleCockpit",
@@ -2115,7 +2115,7 @@
       },
       "checks": [
         {
-          "fits": "window-of:label:ModelPlan Cockpit"
+          "bodyFits": "window-of:label:ModelPlan Cockpit"
         },
         {
           "nonblank": "label:ModelPlan Cockpit"

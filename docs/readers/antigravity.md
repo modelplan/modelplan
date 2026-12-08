@@ -60,3 +60,9 @@ The wrapper preserves a five-minute attempt floor, ten-minute success cadence an
 The runtime side-effect gap is P1 for coordinator routing. Local identity checks prove the peer, not what it does internally. No runtime safety qualification, live quota, native app prompt proof, device L2 or L3 is claimed by this card. Do not infer plan duration or shared subscription from returned model pools.
 
 D99: the model ids of `clientModelConfigs` in the same `GetUserStatus` reply are also reported (slugs only, no extra request).
+
+## D507 follow-ups
+
+- Detection also recognizes the executable `agy` using [CodexBar@8c0541ec4](https://github.com/steipete/CodexBar/blob/8c0541ec4/Sources/CodexBarCore/PathEnvironment.swift). Its explicit `ANTIGRAVITY_CLI_PATH` controls helper lookup. Otherwise, the detector checks PATH and the normal install directories before checking the macOS Gemini.app helper in the system and user Applications folders. The check uses file metadata.
+- Antigravity 2.34 Hub reads use the same-user daemon descriptor and verified loopback socket from [Token Monitor@417f84d2](https://github.com/Javis603/token-monitor/blob/417f84d2/src/shared/providers/antigravity/probe.js). This covers servers without a command-line nonce. The linked route registry records the difference from Pulse's process-environment path.
+- Once the current generation has valid grouped windows, a running Hub supplies that reading via `RetrieveUserQuotaSummary`. An incomplete or transient reply retains the prior windows and observation time, with stale availability, following [Token Monitor@0afcf6fe](https://github.com/Javis603/token-monitor/blob/0afcf6fe/src/shared/providers/antigravity/limits.js). The legacy per-model read remains available for first reads and when only legacy servers are running. Hub readings have no account identity.
