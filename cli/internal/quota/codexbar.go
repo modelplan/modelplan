@@ -384,8 +384,8 @@ type codexbarEntry struct {
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
 	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
 	ReadingGeneration string `json:"readingGeneration,omitempty"`
-	// StoreNonce, StoreProof: with identity off, the proof that a store-route OpenCode Go reading was taken with
-	// the key still in OpenCode's store (opencodego_store.go); salted per reading, never a reference.
+	// StoreNonce, StoreProof (AUD-02, design I7): a store-route OpenCode Go reading's proof of the key it was
+	// taken with, in both identity modes: a digest of the key under a fresh per-reading nonce, never a reference.
 	StoreNonce  string `json:"storeNonce,omitempty"`
 	StoreProof  string `json:"storeProof,omitempty"`
 	ErrorCode   string `json:"errorCode,omitempty"`

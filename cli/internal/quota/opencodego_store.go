@@ -13,7 +13,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -56,11 +59,27 @@ func openCodeGoDataDir() string {
 // opened mode=ro and query_only; nothing in OpenCode's directory is created or changed. Callers hold the value
 // in memory for one request.
 func openCodeGoStoredKey() string {
-	dir := openCodeGoDataDir()
-	if dir == "" {
+	db, auth := openCodeGoStorePaths()
+	if auth == "" {
 		return ""
 	}
-	db := filepath.Join(dir, "opencode.db")
+	if db != "" {
+		if key, modern := openCodeGoDBKey(db); modern {
+			return key
+		}
+	}
+	return openCodeGoAuthFileKey(auth)
+}
+
+// openCodeGoStorePaths: the database (OPENCODE_DB honoured; "" for ":memory:") and the legacy auth.json the
+// stored-key reader opens. The projection's change token (openCodeGoStoreToken) uses the same paths, so the
+// two cannot disagree about which store holds the key (Sol r1, macrevb-1587-5).
+func openCodeGoStorePaths() (db, auth string) {
+	dir := openCodeGoDataDir()
+	if dir == "" {
+		return "", ""
+	}
+	db = filepath.Join(dir, "opencode.db")
 	switch v := os.Getenv("OPENCODE_DB"); {
 	case v == ":memory:":
 		db = ""
@@ -69,12 +88,7 @@ func openCodeGoStoredKey() string {
 	case v != "":
 		db = filepath.Join(dir, v)
 	}
-	if db != "" {
-		if key, modern := openCodeGoDBKey(db); modern {
-			return key
-		}
-	}
-	return openCodeGoAuthFileKey(filepath.Join(dir, "auth.json"))
+	return db, filepath.Join(dir, "auth.json")
 }
 
 // openCodeGoDBKey: modern reports that the database exists with a credential table, whose answer then
@@ -242,68 +256,12 @@ func openCodeGoKeyEnv(p Paths) string {
 // committed after the provider-level fence check stops the next stage instead of only its publication.
 func openCodeGoStoreLive(fence consent.Fence) func() bool {
 	return func() bool {
-		if !consent.CurrentFence(fence) {
+		s, err := consent.Load(consent.Path()) // one load: fence and scope together (design I1)
+		if err != nil || s.Fence() != fence {
 			return false
 		}
-		s, mode := consent.Current()
-		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
+		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, s.Effective(os.Getenv("MODELPLAN_READERS")))
 	}
-}
-
-// openCodeGoStoreSwitched (AUD-02): e is a reading taken with the key in OpenCode's store and it may no longer
-// be shown: the store scope is no longer allowed now (the view's frozen admission is not enough to open the
-// credential store), or the store's active key is another one. The reading is bound to its key by the keyed
-// reference (looked up, never allocated) or, with identity off, by a proof salted per reading (StoreNonce,
-// StoreProof; no reference, no link between readings). An unreadable store proves nothing and leaves the
-// reading. The key is read in memory only, and only while the scope is live before and after the read.
-func openCodeGoStoreSwitched(p Paths, e codexbarEntry) bool {
-	if e.Provider != "opencodego" || e.Admission == nil || e.Admission.Scope != consent.ScopeOpenCodeGoAccountUsageOpenCodeStore ||
-		!captureAllowed(p, e.Provider, e.Admission, false) {
-		return false // not a store reading, or the ordinary join already refuses it
-	}
-	live := func() bool {
-		s, mode := consent.Current()
-		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
-	}
-	if !live() {
-		return true
-	}
-	byProof := IdentityOff()
-	if byProof && e.StoreProof == "" || !byProof && e.SubscriptionRef == "" {
-		return false
-	}
-	key := readOpenCodeGoStoredKey()
-	if !live() {
-		return true
-	}
-	if key == "" {
-		return false
-	}
-	if byProof {
-		return !storeProofMatches(e.StoreNonce, e.StoreProof, key)
-	}
-	return lookupSubscription(p.Cache, nativeIdentityBasis(Selection{Provider: "opencodego"}), key) != e.SubscriptionRef
-}
-
-// storeProof is a keyed digest of key under a fresh random nonce, for the identity-off case: it can only
-// confirm the same key later, is replaced with every reading and links nothing across readings.
-func storeProof(key string) (nonce, proof string) {
-	n := randomBytes(16)
-	if n == nil || key == "" {
-		return "", ""
-	}
-	nonce = hex.EncodeToString(n)
-	return nonce, storeProofOf(nonce, key)
-}
-
-func storeProofOf(nonce, key string) string {
-	h := hmac.New(sha256.New, []byte(nonce))
-	h.Write([]byte("opencodego-store\x00" + key))
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func storeProofMatches(nonce, proof, key string) bool {
-	return nonce != "" && hmac.Equal([]byte(storeProofOf(nonce, key)), []byte(proof))
 }
 
 // readOpenCodeGoStoredKey is openCodeGoStoredKey; tests replace it to act between the key read and the dispatch.
@@ -327,4 +285,93 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 		return withdrawn, ""
 	}
 	return e, key
+}
+
+// AUD-02 (design I7, Sol r1/r2): a store-route OpenCode Go reading is bound to the key it was taken with by a
+// per-reading proof (StoreNonce, StoreProof), in both identity modes. Reference: CodexBar a26ca57b
+// OpenCodeGoUsageFetcher.fetch and Token Monitor goApi.js read the store's key for every request and keep no
+// reading across keys; here a cached reading is shown only while the store still holds its key.
+
+// openCodeGoStoreReading: e was read with the key in OpenCode's own store.
+func openCodeGoStoreReading(e codexbarEntry) bool {
+	return e.Provider == "opencodego" && e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+}
+
+// storeProof is a keyed digest of key under a fresh random nonce: it can only confirm the same key later, is
+// replaced with every reading and links nothing across readings.
+func storeProof(key string) (nonce, proof string) {
+	n := randomBytes(16)
+	if n == nil || key == "" {
+		return "", ""
+	}
+	nonce = hex.EncodeToString(n)
+	return nonce, storeProofOf(nonce, key)
+}
+
+func storeProofOf(nonce, key string) string {
+	h := hmac.New(sha256.New, []byte(nonce))
+	h.Write([]byte("opencodego-store\x00" + key))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func storeProofMatches(nonce, proof, key string) bool {
+	return nonce != "" && proof != "" && key != "" && hmac.Equal([]byte(storeProofOf(nonce, key)), []byte(proof))
+}
+
+// openCodeGoStoreOpens counts the projection's gated key reads (tests).
+var openCodeGoStoreOpens atomic.Int64
+
+// openCodeGoStoreMemo keeps, in memory only, whether a reading's proof matched the store's key, per
+// (nonce, view fence, change token of the store's files). Any change of the files or of consent misses it.
+var openCodeGoStoreMemo = struct {
+	sync.Mutex
+	m map[string]bool
+}{m: map[string]bool{}}
+
+func openCodeGoStoreMemoClear() {
+	openCodeGoStoreMemo.Lock()
+	openCodeGoStoreMemo.m = map[string]bool{}
+	openCodeGoStoreMemo.Unlock()
+}
+
+// openCodeGoStoreToken: device, inode, size and mtime of the database, its -wal and -shm, and auth.json
+// (openCodeGoStorePaths); a missing file is part of the token.
+func openCodeGoStoreToken() string {
+	db, auth := openCodeGoStorePaths()
+	var b strings.Builder
+	for _, p := range []string{db, db + "-wal", db + "-shm", auth} {
+		b.WriteString(fileToken(p))
+		b.WriteByte('|')
+	}
+	return b.String()
+}
+
+// openCodeGoStoreBound (projection and doctor): the store reading e may be shown now. The view's admission must
+// still be the consent store's (one gate: fence, scope and e's capture), e must carry a proof, and the key in
+// the store now must be the one the proof was made with. Anything else withdraws the reading (fail closed).
+func openCodeGoStoreBound(p Paths, e codexbarEntry) bool {
+	gate := consent.Gate{Fence: admissionFor(p).State().Fence(), Scope: consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, Stamp: e.Admission}
+	if !gate.Live() || e.StoreNonce == "" || e.StoreProof == "" {
+		return false
+	}
+	memoKey := e.StoreNonce + "|" + gate.Fence.StoreEpoch + ":" + strconv.FormatUint(gate.Fence.Generation, 10) + "|" + openCodeGoStoreToken()
+	openCodeGoStoreMemo.Lock()
+	known, hit := openCodeGoStoreMemo.m[memoKey]
+	openCodeGoStoreMemo.Unlock()
+	if hit {
+		return known && gate.Live()
+	}
+	openCodeGoStoreOpens.Add(1)
+	key := readOpenCodeGoStoredKey()
+	if !gate.Live() {
+		return false
+	}
+	ok := storeProofMatches(e.StoreNonce, e.StoreProof, key)
+	openCodeGoStoreMemo.Lock()
+	if len(openCodeGoStoreMemo.m) > 64 {
+		openCodeGoStoreMemo.m = map[string]bool{}
+	}
+	openCodeGoStoreMemo.m[memoKey] = ok
+	openCodeGoStoreMemo.Unlock()
+	return ok
 }

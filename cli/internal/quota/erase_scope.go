@@ -23,6 +23,7 @@ func EraseScope(p Paths, scope string, forget bool) error {
 // reset, or a re-grant after the obligation was met) erases nothing (macrevb-1218-5).
 func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGuard) error {
 	p.eraseGuard = guard
+	openCodeGoStoreMemoClear() // AUD-02: no verification outlives a cleanup
 	tool, path, ok := strings.Cut(scope, ".")
 	if !ok || !consent.ValidScope(scope) {
 		return errors.New("invalid scope")
