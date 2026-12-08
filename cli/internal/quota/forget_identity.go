@@ -69,6 +69,17 @@ func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
 		}
 	}
 	storeScope := scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	// Owner decision (option B, macrev2-1581-1): a shared-basis reference an older build made for the
+	// store key, whose reading was gone before any build could mark it, cannot be told apart without
+	// reading the key. Store Forget erases every unmarked shared-basis OpenCode Go reference except the
+	// one the current API-key reading carries; an idle API-key reference is re-keyed on its next read.
+	shared := nativeIdentityBasis(Selection{Provider: "opencodego"})
+	keyOwned := map[string]bool{}
+	if storeScope {
+		for _, ref := range openCodeStampedRefs(cache, false) {
+			keyOwned[ref] = true
+		}
+	}
 	for _, name := range []string{"native.json", "codexbar.json"} {
 		if storeScope && name == "native.json" {
 			// PRIV-11: the store scope's own readings are in native.json (forgetScopedNative removes
@@ -97,7 +108,7 @@ func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
 		}
 	}
 	for id, item := range m.Refs {
-		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore) {
+		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore || item.Basis == shared && !keyOwned[item.Ref]) {
 			delete(m.Refs, id)
 			continue
 		}
