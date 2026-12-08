@@ -78,7 +78,7 @@ CLI 0.5.27+. From `observed/perf.json`, a ledger beside `speed.json` that is nev
 
 One entry per configuration with a row in the last 30 days:
 
-- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/2` | `opencode-db/1`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
+- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/2` | `opencode-db/2`, and `opencode-db/1` on rows saved before the unexplained part of a reported total was kept apart from output; they keep their stamp and never merge with `/2`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
 - `basis`: `tokenBasis: "harness-reported-output"` (believed to include hidden reasoning for both harnesses, not yet confirmed), `timing: {start, first, end, quality: "harness-log-proxy"}` and `quantile: "log1.1-centre-lower"`. Codex: the input logged, the item's `started_at_ms`, the usage record logged. Claude Code: the input logged, the thinking block's time minus its duration, the last block logged. They are the times the harness logged, a proxy for the model's own;
 - `attribution: "unattributed"`: the samples belong to the harness, not to a verified subscription;
 - `since`, `lastAt` (when the newest sample completed, to the minute) and `freshness`: `fresh` within 24 hours, `aging` within 7 days, else `stale`. A recent `lastAt` does not make the figures recent, and a completed request does not mean a session is working now;

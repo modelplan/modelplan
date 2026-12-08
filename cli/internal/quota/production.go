@@ -271,7 +271,22 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	fence := state.Fence()
 	dir := ZCodeLoginDir(home)
 	cache := p.Cache
-	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir)
+	// PRIV-07: state was captured before this projection; another process may withdraw the grant
+	// (or its Keychain choice) at any moment. Every open of ZCode's sign-in files for the stamp and
+	// every derived stamp write asks the store as it is now: same store, no revoke of this scope
+	// since the capture, the scope and its Keychain choice still allowed in Automatic mode.
+	revokedAt := state.Revoked[scope]
+	admit := func() bool {
+		current, effective := consent.Current()
+		return effective == consent.Automatic && !nativeOff() && current.StoreEpoch == fence.StoreEpoch &&
+			current.Revoked[scope] == revokedAt && current.AllowsScope(scope, effective) &&
+			current.ScopeKeychainStatus(scope, effective) == "allowed"
+	}
+	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir, admit)
+	if loginSeal == zcodeStampWithdrawn {
+		p.ZCodeLoginRoute = "consent_withdrawn"
+		return
+	}
 	if loginStamp == "" {
 		// No installation key yet (or nothing to keep while ZCode writes its files): skip the route
 		// for this projection rather than emit a generation that is not installation-keyed.
@@ -297,7 +312,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			}
 			// The sealed values are those the generation was built from. A file caught mid-write
 			// keeps it: the completed write is judged by the next projection.
-			_, seal := zcodeLoginStampSeal(cache, dir)
+			_, seal := zcodeLoginStampSeal(cache, dir, admit)
 			return seal == loginSeal || seal == "transient"
 		},
 		ConfigSource: &ZaiConfigSource{Tool: zcodeLoginTool, SettingsPath: dir, Keychain: keychain,
@@ -305,7 +320,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			// generation, and only when that is the account this grant was built for (or, for a
 			// Keychain-bound store the projection could not open, exactly the sealed values it saw).
 			Resolved: func(login zcodeLogin) (string, bool) {
-				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material)
+				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material, admit)
 				if stamp == "" {
 					return "", false
 				}

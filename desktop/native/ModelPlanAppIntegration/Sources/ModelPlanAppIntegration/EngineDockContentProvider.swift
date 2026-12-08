@@ -725,8 +725,18 @@ public enum EngineDeadlineFacts {
     /// Kiro's two monthly pools, Credit and Agent (D507).
     static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
+        if scoped, let other = otherModelShort(name) { return other }
         if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
+    }
+    /// G8: an unreviewed per-model quota ("Other model" / 其他模型, numbered when an account has two or more) in the card's
+    /// six-character column: "Other", "Other2"; the Chinese form already fits. The cockpit's `otherModelShort` and
+    /// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+    static func otherModelShort(_ name: String) -> String? {
+        if name == "其他模型" || name.hasPrefix("其他模型 ") { return name }
+        if name == "Other model" { return "Other" }
+        if name.hasPrefix("Other model "), let n = Int(name.dropFirst("Other model ".count)) { return "Other\(n)" }
+        return nil
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {

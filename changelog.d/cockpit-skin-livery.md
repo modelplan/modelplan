@@ -1,0 +1,1 @@
+The cockpit now has two night colourways, deep graphite (the default) and the original side-frame grey, chosen in Settings under Appearance and switched live without reopening the cockpit. The quota widget is unchanged. Deep graphite also takes the owner's newer title edge.

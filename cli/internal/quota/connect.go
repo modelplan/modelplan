@@ -255,7 +255,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
-				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
+				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()
@@ -500,8 +502,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
+	if tool == "opencodego" {
+		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
+		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
+		// the store scope still finds them.
+		if err := markOpenCodeStoreRefs(p.Cache, openCodeStoreStampedRefs(p.Cache), time.Now()); err != nil {
+			return err
+		}
+	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
