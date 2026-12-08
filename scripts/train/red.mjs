@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 // D587 WP3 (merge-pipeline-v3.md "Red train to attributed revert"). train-ok.yml runs this from main after publish:
 //   1. The oldest train commit newer than green whose train failed is the first red. Its failed legs are rerun ONCE on
-//      the same commit (rerun-failed-jobs, attempt 2). Nothing is attributed before that rerun has finished.
+//      the same commit (rerun-failed-jobs, attempt 2). Nothing is attributed before that rerun has finished. The rerun is
+//      requested only after a fresh read shows no train waiting in the one concurrency group (it would replace it).
 //   2. A leg green on the rerun is a flake: the train passes, nothing is reverted.
-//   3. A product failure reproduced on the rerun is attributed over the first-parent range (green, first red]. The
-//      culprit is proved only when every commit in that range is a pull request merge and exactly one of them changes
-//      anything outside the inert paths (docs/, root markdown): green passed without it, the first red failed twice with
-//      it, and nothing else that can reach a Mac build changed. Anything else (two candidates, a direct push,
-//      infrastructure, product and infrastructure together, only inert changes, a train revert) is ambiguous and goes to
-//      the qualified fixer, never to a revert.
+//   3. A failure counts as reproduced only when both attempts failed the same legs, every one a product failure, each in
+//      the same step, and that step is not runner or toolchain setup (macrevb-1544-1). It is then attributed over the
+//      first-parent range (green, first red]. Every commit in that range must be a pull request that GitHub records as
+//      merged into main as exactly that commit (titles are never trusted), every diff must be readable, and exactly one
+//      merge may change anything outside the inert paths (docs/, root markdown) (macrevb-1544-2): green passed without
+//      it, the first red failed twice with it, and nothing else that can reach a Mac build changed. Anything else (two
+//      candidates, a direct push, an unreadable diff, infrastructure, a mix, only inert changes, a train revert) is
+//      ambiguous and goes to the qualified fixer, never to a revert.
 //   4. One incident issue (label train-red) per red range, keyed green..first-red; later reds of the same streak update
-//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not. One revert
-//      per first red: with TRAIN_REVERT=on a proved culprit becomes a revert plan for the revert job
-//      (scripts/train/revert.mjs), which opens one revert PR through the normal review and checks. A repeated completion
-//      finds the recorded plan (or the revert branch) and opens nothing.
+//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not. The
+//      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
+//      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
+//      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
 //   5. A rerun can replace the pending train of a newer commit (one concurrency group): when no train is queued or
 //      running and main's head has none, one train is dispatched on main.
 //   node scripts/train/red.mjs [--dry-run]   GITHUB_TOKEN (actions: write, issues: write), GITHUB_REPOSITORY,
@@ -21,28 +24,62 @@
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools } from "./train.mjs";
+import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, trainVerdict } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
 const STATE_RE = /<!-- train-red-state (.*?) -->/s;
 const BS = String.fromCharCode(92);
 export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.slice(0, 12);
+// The owner legs only (the hosted legs have their own push runs and owners).
+export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false });
+export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 
-// The pull request a first-parent commit of main merged: "Merge pull request #N from owner/branch" or a squash subject
-// ending "(#N)". null for anything else (a direct push).
-export function commitPr(message) {
-  const first = String(message ?? "").split("\n")[0];
-  const m = /^Merge pull request #(\d+) from \S+/.exec(first) ?? /\(#(\d+)\)$/.exec(first);
-  return m ? Number(m[1]) : null;
-}
 export const inert = (path) => INERT.some((re) => re.test(path));
 export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-revert/");
 
-// failed: the train legs that failed on the attempt being judged ([{key, cls}]); attempt: its number.
-// range: first-parent commits (green, first red], oldest first: [{sha, pr, files, branch}].
-// -> {kind: none|await-rerun|infrastructure|ambiguous|culprit, culprit, suspects, why}
-export function attribute({ failed, attempt, range }) {
+// --- product evidence (macrevb-1544-1) ------------------------------------------------------------------------------
+// A failed step that only prepares the runner or the toolchain is not a product result, even on an admitted owner Mac.
+// GitHub's own steps, every action step ("Run owner/action@ref"), the owner-Mac admission and Xcode selection steps and
+// any step named "Infrastructure..." (trusted-mac.yml) count as setup. A job without a recorded failed step has no
+// product evidence either.
+export const SETUP_STEPS = Object.freeze([/^Set up job$/, /^Complete job$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
+  /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/]);
+export function failingStep(job) {
+  const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
+  return steps.find((s) => s.conclusion === "failure")?.name ?? null;
+}
+// The failed legs of one judged attempt with their failing step. A product failure without a failing step, or failing in
+// a setup step, becomes infrastructure. earlier: the verdict of the attempt before; a leg rerun-failed-jobs did not rerun
+// because it passed there is not a failure of this attempt.
+export function evidence(verdict, jobs, earlier = null) {
+  const out = [];
+  for (const f of verdict.failed) {
+    if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
+    if (f.cls !== "product") { out.push({ ...f, step: null }); continue; }
+    const row = verdict.legs.find((l) => l.key === f.key);
+    const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
+    if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });
+    else if (SETUP_STEPS.some((re) => re.test(step))) out.push({ ...f, cls: "infrastructure", step, why: f.why + "; failed in setup step " + step });
+    else out.push({ ...f, step });
+  }
+  return out;
+}
+// null when the judged attempt reproduces the attempt before exactly (same legs, all product, same failing step), else why not.
+export function notReproduced(previous, failed) {
+  if (!Array.isArray(previous)) return "no record of the attempt before";
+  if (!previous.length) return "the attempt before did not fail";
+  const bad = previous.filter((f) => f.cls !== "product");
+  if (bad.length) return "the attempt before failed outside the product: " + bad.map((f) => f.key + " " + f.cls).join(", ");
+  const key = (l) => l.map((f) => f.key + "@" + f.step).sort().join(", ");
+  if (key(previous) !== key(failed)) return "the attempts failed differently: " + key(previous) + " then " + key(failed);
+  return null;
+}
+
+// failed / previous: the failed legs of the judged attempt and of the attempt before ([{key, cls, step}]); attempt: the
+// judged attempt's number. range: first-parent commits (green, first red], oldest first: [{sha, pr, verified, files,
+// branch}] (verifyRange). -> {kind: none|await-rerun|infrastructure|ambiguous|culprit, culprit, suspects, why}
+export function attribute({ failed, previous = null, attempt, range }) {
   const out = { kind: "none", culprit: null, suspects: [], why: "" };
   if (!failed.length) return out;
   const product = failed.filter((f) => f.cls === "product");
@@ -50,15 +87,19 @@ export function attribute({ failed, attempt, range }) {
   if (!product.length) return { ...out, kind: "infrastructure", why: "no product failure: " + list };
   if (attempt < 2) return { ...out, kind: "await-rerun", why: "first attempt: rerun once before attributing" };
   if (product.length !== failed.length) return { ...out, kind: "ambiguous", why: "product and infrastructure failures together: " + list };
+  const nr = notReproduced(previous, failed);
+  if (nr) return { ...out, kind: "ambiguous", why: "not a reproduced product failure: " + nr };
   if (!range.length) return { ...out, kind: "ambiguous", why: "no commit between green and the first red" };
-  const direct = range.filter((c) => !c.pr);
-  if (direct.length) return { ...out, kind: "ambiguous", why: "not a pull request merge: " + direct.map((c) => c.sha.slice(0, 12)).join(", ") };
-  const suspects = range.filter((c) => !Array.isArray(c.files) || !c.files.length || c.files.some((f) => !inert(f)));
+  const direct = range.filter((c) => !c.verified || !Number.isSafeInteger(c.pr));
+  if (direct.length) return { ...out, kind: "ambiguous", why: "not a verified pull request merge: " + direct.map((c) => c.sha.slice(0, 12)).join(", ") };
+  const unread = range.filter((c) => !Array.isArray(c.files) || !c.files.length);
+  if (unread.length) return { ...out, kind: "ambiguous", why: "no readable diff for " + unread.map((c) => "#" + c.pr).join(", ") };
+  const suspects = range.filter((c) => c.files.some((f) => !inert(f)));
   out.suspects = suspects.map((c) => ({ sha: c.sha, pr: c.pr }));
   if (!suspects.length) return { ...out, kind: "ambiguous", why: "every merge in the range is inert: the cause is outside the code (runner, toolchain, time)" };
   if (suspects.length > 1) return { ...out, kind: "ambiguous", why: "more than one merge can reach a Mac build (" + suspects.map((c) => "#" + c.pr).join(", ") + "): an interaction is not excluded" };
   if (isTrainRevert(suspects[0])) return { ...out, kind: "ambiguous", why: "the only candidate is itself a train revert" };
-  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, which failed again on attempt " + attempt };
+  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, which failed the same way (" + failed.map((f) => f.key + ": " + f.step).join(", ") + ") on attempts " + (attempt - 1) + " and " + attempt };
 }
 
 export function parseState(body) {
@@ -66,10 +107,10 @@ export function parseState(body) {
   try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
 }
 export function renderIncident(s, repo) {
-  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + String(f.why ?? "").replaceAll("|", BS + "|") + " |");
+  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + String(f.step ?? "").replaceAll("|", BS + "|") + " | " + String(f.why ?? "").replaceAll("|", BS + "|") + " |");
   const a = s.attribution;
   const next = a.kind === "culprit"
-    ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (" + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
+    ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
     : "No automatic revert (" + a.kind + "): " + a.why + ". The qualified fixer decides.";
   return [
     "The main train is red (D587 WP3). Merging continues; test builds are withheld for every commit from " + s.red.slice(0, 12) + " until green passes it.",
@@ -79,7 +120,7 @@ export function renderIncident(s, repo) {
     "- latest red: " + s.latest.slice(0, 12),
     "- range: " + s.range.map((c) => (c.pr ? "#" + c.pr : c.sha.slice(0, 12)) + (c.inert ? " (inert)" : "")).join(", "),
     "",
-    "| leg | class | detail |", "|---|---|---|", ...legs,
+    "| leg | class | failed step | detail |", "|---|---|---|---|", ...legs,
     "",
     next,
     "",
@@ -93,7 +134,7 @@ export function renderIncident(s, repo) {
 // records may hold unfinished runs as {sha, train: {state: "pending", status}}: an unfinished run older than the first red
 // (a rerun under way) defers everything; a waiting run (queued behind the running train) defers the rerun, which would
 // replace it in the one concurrency group.
-const WAITING = new Set(["queued", "pending", "waiting", "requested"]);
+export const WAITING = new Set(["queued", "pending", "waiting", "requested"]);
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter((e) => e.train.state === "fail");
   const first = reds.at(-1) ?? null; // the oldest red after green
@@ -107,68 +148,105 @@ export function plan({ green, records, open, isAncestor }) {
   const failed = first.train.failed;
   if (first.train.attempt < 2 && failed.length) {
     const waiting = records.some((e) => e.train.state === "pending" && WAITING.has(e.train.status));
-    return { rerun: waiting ? null : first.train.run, incident: null, close, wait: waiting ? "a newer train is waiting; rerun after it starts" : null };
+    return { rerun: waiting ? null : first.train.run, rerunSha: first.sha, rerunAttempt: first.train.attempt, incident: null, close, wait: waiting ? "a newer train is waiting; rerun after it starts" : null };
   }
   return { rerun: null, incident: { fingerprint, green, red: first.sha, latest: reds[0].sha, run: first.train.run, attempt: first.train.attempt, failed }, close };
 }
 
-// The incident state for this pass. prev: the open incident with this fingerprint; carry: any open incident with the
-// same first red (a superseded one), whose revert plan or PR is kept so the same red never gets a second revert.
-export function nextState({ incident, prev, carry, range, revertOn, now }) {
-  const attribution = prev?.attribution ?? attribute({ failed: incident.failed, attempt: incident.attempt, range });
-  const s = { ...incident, range: range.map(({ sha, pr, inert: i }) => ({ sha, pr, inert: !!i })), attribution,
-    revertPr: prev?.revertPr ?? carry?.revertPr ?? null, plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
-  const revert = attribution.kind === "culprit" && revertOn && !s.revertPr && !s.plannedAt;
-  if (revert) s.plannedAt = now;
+// The incident state for this pass. assessed: assess() for its first red (recomputed every pass); prev: the open incident
+// with this fingerprint; carry: any open incident with the same first red (a superseded one), whose revert PR is kept so
+// the same red never gets a second revert. revert: emit the plan (every pass until a revert PR is recorded; the writer is
+// idempotent per revert branch).
+export function nextState({ incident, assessed, prev, carry, revertOn, now }) {
+  const attribution = assessed.attribution;
+  const s = { ...incident, failed: assessed.failed, previous: assessed.previous, range: assessed.range.map(({ sha, pr, files }) => ({ sha, pr: pr ?? null, inert: Array.isArray(files) && files.length > 0 && files.every(inert) })),
+    attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
+  const revert = attribution.kind === "culprit" && revertOn && !s.revertPr;
+  if (revert && !s.plannedAt) s.plannedAt = now;
   return { state: s, revert };
 }
+export const revertPlan = (state, incident) => ({ pr: state.attribution.culprit.pr, sha: state.attribution.culprit.sha, incident, red: state.red, green: state.green, run: state.run, attempt: state.attempt, legs: state.failed.map((f) => f.key) });
 
-function git(...a) { return spawnSync("git", a, { encoding: "utf8", maxBuffer: 64 << 20 }); }
-export function rangeOf(green, red) {
-  const shas = git("rev-list", "--first-parent", "--reverse", green + ".." + red).stdout.split("\n").filter(Boolean);
-  return shas.map((sha) => {
-    const msg = git("log", "-1", "--format=%B", sha).stdout;
-    const d = git("diff", "--no-renames", "--name-only", "-z", sha + "^1", sha);
-    const files = d.status === 0 ? d.stdout.split("\0").filter(Boolean) : null;
-    const branch = /^Merge pull request #\d+ from [^/\s]+\/(\S+)/.exec(msg)?.[1] ?? null;
-    return { sha, pr: commitPr(msg), branch, files, inert: !!files && files.length > 0 && files.every(inert) };
+// --- reading the evidence -------------------------------------------------------------------------------------------
+function git(cwd, ...a) { return spawnSync("git", a, { cwd, encoding: "utf8", maxBuffer: 64 << 20 }); }
+// The first-parent commits (green, red] and their changed paths from git; files null when the diff is unreadable.
+export function rangeOf(green, red, cwd = process.cwd()) {
+  const list = git(cwd, "rev-list", "--first-parent", "--reverse", green + ".." + red);
+  if (list.status !== 0) throw new Error("cannot list " + green + ".." + red);
+  return list.stdout.split("\n").filter(Boolean).map((sha) => {
+    const d = git(cwd, "diff", "--no-renames", "--name-only", "-z", sha + "^1", sha);
+    return { sha, files: d.status === 0 ? d.stdout.split("\0").filter(Boolean) : null };
   });
 }
+// macrevb-1544-2: each commit's pull request from GitHub's own record: merged into main as exactly this commit. Anything
+// else (a direct push, whatever its title says) has no pr and is unverified.
+export async function verifyRange(gh, range) {
+  const out = [];
+  for (const c of range) {
+    const pulls = await gh.get("/commits/" + c.sha + "/pulls");
+    const p = (Array.isArray(pulls) ? pulls : []).find((x) => x?.merge_commit_sha === c.sha && !!x.merged_at && x.base?.ref === "main" && Number.isSafeInteger(x.number));
+    out.push({ ...c, pr: p ? p.number : null, branch: p ? p.head?.ref ?? null : null, verified: !!p });
+  }
+  return out;
+}
+// One attempt of a completed train run at sha, judged from that attempt's own job records.
+export async function judgeAttempt(gh, run, sha, n) {
+  const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
+  return { verdict: trainVerdict({ run: { ...run, run_attempt: n }, jobs, sha, policy: RED_POLICY }), jobs };
+}
+// Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
+export async function assess({ gh, green, red, run, readRange = rangeOf }) {
+  const n = run.run_attempt;
+  const cur = await judgeAttempt(gh, run, red, n);
+  const before = n >= 2 ? await judgeAttempt(gh, run, red, n - 1) : null;
+  const failed = evidence(cur.verdict, cur.jobs, before?.verdict ?? null);
+  const previous = before ? evidence(before.verdict, before.jobs) : null;
+  const range = await verifyRange(gh, readRange(green, red));
+  return { run: run.id, attempt: n, failed, previous, range, attribution: attribute({ failed, previous, attempt: n, range }) };
+}
 
-async function main() {
-  const env = process.env;
-  const dryRun = process.argv.includes("--dry-run");
-  const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
-  const gh = client({ token: env.GITHUB_TOKEN, repo });
-  const tools = gitTools();
-  const say = (o) => console.log(JSON.stringify(o));
-  const wf = "/actions/workflows/" + POLICY.workflow.split("/").pop();
+// The newest train run at exactly sha (a later run or rerun supersedes the earlier ones).
+export async function latestRunAt(gh, sha) {
+  return latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha) ?? null;
+}
+
+// One pass. Returns the revert plan to hand to the revert job (or null).
+export async function runRed({ gh, tools, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
   const green = await readGreen(gh);
-  if (!green) { say({ green: null, note: "no green yet: nothing to attribute" }); return; }
-  const runs = latestPerSha(await gh.all(wf + "/runs?branch=main", "workflow_runs", 100));
+  if (!green) { say({ green: null, note: "no green yet: nothing to attribute" }); return null; }
+  const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
   const records = [];
   const cache = new Map();
   for (const sha of tools.firstParent("HEAD", POLICY.window)) {
     if (sha === green) break;
     const run = runs.get(sha);
     if (!run) continue;
-    records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: { ...POLICY, hostedMain: false }, cache })
+    records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
       : { sha, train: { state: "pending", run: run.id, status: run.status } });
   }
   const issues = (await gh.all("/issues?state=open&labels=" + LABEL, null, 300)).filter((i) => !i.pull_request);
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);
   const p = plan({ green, records, open, isAncestor: tools.isAncestor });
   say({ green, reds: records.filter((e) => e.train.state === "fail").map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
-  if (dryRun) return;
+  if (dryRun) return null;
+  let reran = false;
   if (p.rerun) {
-    await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
-    say({ reran: p.rerun });
+    // macrevb-1544-4: the waiting slot is read again just before the request; a train that started waiting since the
+    // first read keeps it, and the rerun follows on a later pass. The run itself must still be the judged attempt.
+    const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const waiting = fresh.filter((r) => WAITING.has(r.status));
+    const self = fresh.find((r) => r.id === p.rerun) ?? null;
+    if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
+    else if (self && (self.status !== "completed" || self.run_attempt !== p.rerunAttempt)) say({ deferred: p.rerun, why: "run " + p.rerun + " changed since it was judged" });
+    else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
   }
+  let out = null;
   if (p.incident) {
     const prev = open.find((s) => s.fingerprint === p.incident.fingerprint);
     const carry = open.find((s) => s.red === p.incident.red && s.fingerprint !== p.incident.fingerprint);
-    const range = prev?.range ?? rangeOf(green, p.incident.red);
-    const { state, revert } = nextState({ incident: p.incident, prev, carry, range, revertOn: env.TRAIN_REVERT === "on", now: new Date().toISOString() });
+    const run = runs.get(p.incident.red);
+    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange });
+    const { state, revert } = nextState({ incident: p.incident, assessed, prev, carry, revertOn, now: now() });
     const body = renderIncident(state, repo);
     let number = prev?.number;
     if (number) { if (issues.find((i) => i.number === number)?.body !== body) await gh.patch("/issues/" + number, { body }); }
@@ -176,21 +254,30 @@ async function main() {
       try { await gh.post("/labels", { name: LABEL, color: "b60205", description: "The main train is red (D587 WP3); merging continues, builds are held" }); } catch { /* exists */ }
       number = (await gh.post("/issues", { title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "), body, labels: [LABEL] })).number;
     }
-    if (revert && env.GITHUB_OUTPUT)
-      appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify({ pr: state.attribution.culprit.pr, sha: state.attribution.culprit.sha, incident: number, red: state.red, green, legs: state.failed.map((f) => f.key) }) + "\n");
+    if (revert) out = revertPlan(state, number);
     say({ incident: number, attribution: state.attribution.kind, revert });
   }
   for (const c of p.close) {
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });
   }
-  // A rerun may have replaced the pending train of a newer commit: make sure main's head gets one.
+  // A rerun may have replaced the pending train of a newer commit: make sure main's head gets one. Not while this pass
+  // has just queued a rerun (a dispatch would replace it).
   const head = tools.firstParent("HEAD", 1)[0];
   const headRun = runs.get(head);
-  if (!p.rerun && (!headRun || (headRun.status === "completed" && headRun.conclusion === "cancelled"))) {
-    const busy = [...(await gh.all(wf + "/runs?branch=main&status=in_progress", "workflow_runs", 20)), ...(await gh.all(wf + "/runs?branch=main&status=queued", "workflow_runs", 20))];
-    if (!busy.length) { await gh.post(wf + "/dispatches", { ref: "main" }); say({ dispatched: "main", head }); }
+  if (!reran && (!headRun || (headRun.status === "completed" && headRun.conclusion === "cancelled"))) {
+    const busy = (await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100)).filter((r) => r.status !== "completed");
+    if (!busy.length) { await gh.post(WORKFLOW_API + "/dispatches", { ref: "main" }); say({ dispatched: "main", head }); }
   }
+  return out;
+}
+
+async function main() {
+  const env = process.env;
+  const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const gh = client({ token: env.GITHUB_TOKEN, repo });
+  const out = await runRed({ gh, tools: gitTools(), revertOn: env.TRAIN_REVERT === "on", dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
+  if (out && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify(out) + "\n");
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {

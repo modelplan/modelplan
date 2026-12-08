@@ -1,52 +1,83 @@
 // SPDX-License-Identifier: MIT
 // D587 WP3: red train -> rerun once -> attribution -> at most one revert PR (scripts/train/red.mjs, revert.mjs).
+// The canaries of merge-pipeline-v3.md WP3 plus the macrevb-1544-1..5 acceptance tests, against the real reducers and
+// entry points (runRed, openRevert) with a fake GitHub and real git repositories.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { attribute, plan, nextState, commitPr, inert, rangeOf, renderIncident, parseState, REVERT_BRANCH } from "../train/red.mjs";
-import { validPlan, carriedLines, revertBody } from "../train/revert.mjs";
+import { attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, LABEL } from "../train/red.mjs";
+import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { POLICY } from "../train/train.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const ex = (s) => "$" + "{{ " + s + " }}";
 const G = sha("0"), R1 = sha("1"), R2 = sha("2"), R3 = sha("3"), R4 = sha("4");
-const product = [{ key: "native", cls: "product", why: "failure on modelplan-mac-gui-2" }];
-const docsPr = { sha: sha("d"), pr: 11, files: ["docs/mac-ci.md", "README.md"] };
-const culpritPr = { sha: sha("c"), pr: 12, files: ["desktop/native/ModelPlanDock/Native/A.swift"] };
-const otherPr = { sha: sha("e"), pr: 13, files: ["cli/internal/rows/r.go"] };
+const STEP = "App integration tests, GUI leg (window-server classes; the rest run in native-headless)";
+const product = [{ key: "native", cls: "product", why: "failure on modelplan-mac-gui-2", step: STEP }];
+const docsPr = { sha: sha("d"), pr: 11, verified: true, files: ["docs/mac-ci.md", "README.md"] };
+const culpritPr = { sha: sha("c"), pr: 12, verified: true, files: ["desktop/native/ModelPlanDock/Native/A.swift"] };
+const otherPr = { sha: sha("e"), pr: 13, verified: true, files: ["cli/internal/rows/r.go"] };
+const at2 = (range, failed = product, previous = product) => attribute({ failed, previous, attempt: 2, range });
 
-test("commitPr and inert paths", () => {
-  assert.equal(commitPr("Merge pull request #1429 from modelplan/fix/ref-c-amp\n\nbody"), 1429);
-  assert.equal(commitPr("Fix the dock (#77)"), 77);
-  assert.equal(commitPr("Data: ModelPlan 0.24.41"), null);
+test("inert paths", () => {
   assert.ok(inert("docs/a/b.md") && inert("README.md"));
   assert.ok(!inert("desktop/native/README.md"), "markdown below the root can be a fixture");
   assert.ok(!inert("scripts/check-source-policy.mjs"));
 });
 
 test("canary: a seeded regression next to an unrelated docs PR is attributed to its one culprit, only after the rerun", () => {
-  assert.equal(attribute({ failed: product, attempt: 1, range: [docsPr, culpritPr] }).kind, "await-rerun");
-  const a = attribute({ failed: product, attempt: 2, range: [docsPr, culpritPr] });
+  assert.equal(attribute({ failed: product, previous: null, attempt: 1, range: [docsPr, culpritPr] }).kind, "await-rerun");
+  const a = at2([docsPr, culpritPr]);
   assert.equal(a.kind, "culprit");
   assert.deepEqual(a.culprit, { sha: culpritPr.sha, pr: 12 });
 });
 
-test("canary: no innocent revert: interaction, infrastructure, mixed, direct push, inert-only, revert of a revert", () => {
-  const two = attribute({ failed: product, attempt: 2, range: [culpritPr, docsPr, otherPr] });
+test("canary: no innocent revert: interaction, infrastructure, mixed, direct push, unreadable diff, inert-only, revert of a revert", () => {
+  const two = at2([culpritPr, docsPr, otherPr]);
   assert.equal(two.kind, "ambiguous");
   assert.deepEqual(two.suspects.map((s) => s.pr), [12, 13]);
-  assert.equal(attribute({ failed: [{ key: "native", cls: "infrastructure" }], attempt: 2, range: [culpritPr] }).kind, "infrastructure");
-  assert.equal(attribute({ failed: [...product, { key: "perf", cls: "infrastructure" }], attempt: 2, range: [culpritPr] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [{ ...culpritPr, pr: null }] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [docsPr] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [{ ...culpritPr, files: null }, docsPr] }).kind, "culprit", "an unreadable diff counts as a suspect");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [{ ...culpritPr, files: null }, otherPr] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: product, attempt: 2, range: [{ ...culpritPr, branch: "train-revert/pr-9-abc" }] }).kind, "ambiguous");
-  assert.equal(attribute({ failed: [], attempt: 2, range: [culpritPr] }).kind, "none");
+  const infra = [{ key: "native", cls: "infrastructure", step: null }];
+  assert.equal(at2([culpritPr], infra, infra).kind, "infrastructure");
+  assert.equal(at2([culpritPr], [...product, { key: "perf", cls: "infrastructure" }]).kind, "ambiguous");
+  assert.equal(at2([{ ...culpritPr, pr: null, verified: false }]).kind, "ambiguous");
+  assert.equal(at2([docsPr, { ...culpritPr, verified: false }]).kind, "ambiguous", "a PR number not verified against GitHub");
+  assert.equal(at2([docsPr]).kind, "ambiguous");
+  assert.equal(at2([]).kind, "ambiguous");
+  // macrevb-1544-2: an unreadable (or empty) diff is no evidence: the range is ambiguous, never a culprit.
+  assert.equal(at2([{ ...culpritPr, files: null }, docsPr]).kind, "ambiguous");
+  assert.equal(at2([culpritPr, { ...docsPr, files: null }]).kind, "ambiguous", "an unread inert-looking commit beside the culprit");
+  assert.equal(at2([culpritPr, { ...docsPr, files: [] }]).kind, "ambiguous");
+  assert.equal(at2([{ ...culpritPr, branch: "train-revert/pr-9-abc" }]).kind, "ambiguous");
+  assert.equal(attribute({ failed: [], previous: product, attempt: 2, range: [culpritPr] }).kind, "none");
+});
+
+test("macrevb-1544-1: only the same product failure on both attempts, in a non-setup step, is reproduced", () => {
+  const perf = [{ key: "perf", cls: "product", why: "failure", step: "Measure" }];
+  assert.equal(at2([culpritPr], product, perf).kind, "ambiguous", "different legs failed");
+  assert.equal(at2([culpritPr], product, [{ ...product[0], step: "Window/input native contracts" }]).kind, "ambiguous", "same leg, different step");
+  assert.equal(at2([culpritPr], product, [...product, ...perf]).kind, "ambiguous", "one of two first-attempt failures passed: a partial flake");
+  assert.equal(at2([culpritPr], product, [{ key: "native", cls: "infrastructure", step: "Select Xcode (26.6)" }]).kind, "ambiguous", "attempt 1 failed in setup");
+  assert.equal(at2([culpritPr], product, null).kind, "ambiguous", "no record of attempt 1");
+  assert.equal(at2([culpritPr], product, []).kind, "ambiguous");
+  assert.equal(at2([culpritPr]).kind, "culprit", "positive control: the same assertion twice with one proved culprit");
+  assert.equal(notReproduced(product, product), null);
+  // evidence(): a failure on an admitted Mac in a setup step, or with no failed step, is infrastructure.
+  const verdict = { legs: [{ key: "native", id: 7, conclusion: "failure" }], failed: [{ key: "native", cls: "product", why: "failure on m" }] };
+  const job = (name) => [{ id: 7, steps: [{ number: 1, name: "Set up job", conclusion: "success" }, { number: 3, name, conclusion: "failure" }, { number: 4, name: "Complete job", conclusion: "success" }] }];
+  for (const s of ["Set up job", "Run actions/checkout@v4", "Run actions/setup-node@v4", "Train legs run on the owner Macs only, for main's train.yml only (D587)", "Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)", "Infrastructure: GUI leg hang (rerun once)"])
+    assert.equal(evidence(verdict, job(s))[0].cls, "infrastructure", s);
+  assert.equal(evidence(verdict, [{ id: 7 }])[0].cls, "infrastructure", "no steps recorded");
+  assert.deepEqual(evidence(verdict, job(STEP)).map((f) => [f.cls, f.step]), [["product", STEP]]);
+  assert.equal(failingStep(job(STEP)[0]), STEP);
+  // A leg rerun-failed-jobs did not rerun (it passed on the attempt before) is not a failure of this attempt.
+  const missing = { legs: [{ key: "native", id: 7 }, { key: "perf", id: null }], failed: [verdict.failed[0], { key: "perf", cls: "missing", why: "no job" }] };
+  const earlier = { legs: [{ key: "native", conclusion: "failure" }, { key: "perf", conclusion: "success" }], failed: [verdict.failed[0]] };
+  assert.deepEqual(evidence(missing, job(STEP), earlier).map((f) => f.key), ["native"]);
+  assert.deepEqual(evidence(missing, job(STEP), null).map((f) => f.key), ["native", "perf"]);
 });
 
 // Records as train-ok evaluates them: newest first.
@@ -65,7 +96,6 @@ test("plan: the oldest red after green is rerun once, then attributed; an older 
   assert.equal(p.incident.fingerprint, G + ".." + R1);
   p = plan({ green: G, records: [rec(R3, "fail"), { sha: R1, train: { state: "pending", status: "in_progress" } }], open: [], isAncestor });
   assert.deepEqual([p.rerun, p.incident], [null, null]);
-  // A newer train waiting in the concurrency group would be replaced by the rerun: wait for it to start.
   p = plan({ green: G, records: [{ sha: R3, train: { state: "pending", status: "pending" } }, rec(R1, "fail")], open: [], isAncestor });
   assert.equal(p.rerun, null);
   assert.match(p.wait, /waiting/);
@@ -80,23 +110,22 @@ test("canary: a retry-green flake opens nothing", () => {
   assert.deepEqual([p2.rerun, p2.incident], [null, null]);
 });
 
-test("canary: one incident and one revert per first red; a duplicate completion plans nothing", () => {
+test("nextState: the plan is re-emitted until a revert PR is recorded; a carried revert PR is never repeated", () => {
   const incident = plan({ green: G, records: [rec(R1, "fail", { attempt: 2 })], open: [], isAncestor }).incident;
-  const range = [docsPr, culpritPr];
-  const first = nextState({ incident, prev: null, carry: null, range, revertOn: true, now: "t1" });
+  const assessed = { failed: product, previous: product, range: [docsPr, culpritPr], attribution: at2([docsPr, culpritPr]) };
+  const first = nextState({ incident, assessed, prev: null, carry: null, revertOn: true, now: "t1" });
   assert.equal(first.revert, true);
   assert.equal(first.state.plannedAt, "t1");
-  const again = nextState({ incident, prev: { ...first.state, number: 5 }, carry: null, range, revertOn: true, now: "t2" });
-  assert.equal(again.revert, false);
-  assert.equal(again.state.plannedAt, "t1");
-  const moved = nextState({ incident: { ...incident, green: sha("9"), fingerprint: sha("9") + ".." + R1 }, prev: null, carry: { ...first.state, revertPr: 99 }, range, revertOn: true, now: "t3" });
-  assert.equal(moved.revert, false);
-  assert.equal(moved.state.revertPr, 99);
-  const off = nextState({ incident, prev: null, carry: null, range, revertOn: false, now: "t4" });
-  assert.equal(off.state.attribution.kind, "culprit");
-  assert.equal(off.revert, false);
-  assert.equal(nextState({ incident, prev: null, carry: null, range: [culpritPr, otherPr], revertOn: true, now: "t5" }).revert, false);
-  const s = { ...first.state, failed: [{ key: "native", cls: "product", why: "a --> b | c" }] };
+  // macrevb-1544-5: interrupted before any PR exists -> the next pass emits the same plan again (the writer dedupes).
+  const again = nextState({ incident, assessed, prev: { ...first.state, number: 5 }, carry: null, revertOn: true, now: "t2" });
+  assert.deepEqual([again.revert, again.state.plannedAt], [true, "t1"]);
+  const done = nextState({ incident, assessed, prev: { ...first.state, revertPr: 77, number: 5 }, carry: null, revertOn: true, now: "t3" });
+  assert.equal(done.revert, false);
+  const moved = nextState({ incident: { ...incident, green: sha("9"), fingerprint: sha("9") + ".." + R1 }, assessed, prev: null, carry: { ...first.state, revertPr: 99 }, revertOn: true, now: "t3" });
+  assert.deepEqual([moved.revert, moved.state.revertPr], [false, 99]);
+  const off = nextState({ incident, assessed, prev: null, carry: null, revertOn: false, now: "t4" });
+  assert.deepEqual([off.state.attribution.kind, off.revert], ["culprit", false]);
+  const s = { ...first.state, failed: [{ key: "native", cls: "product", step: "a | b", why: "a --> b | c" }] };
   assert.deepEqual(parseState(renderIncident(s, "modelplan/modelplan")), s);
 });
 
@@ -110,35 +139,267 @@ test("canary: after the revert merges, a green recovery train closes the inciden
   assert.equal(q.incident.red, R1);
 });
 
-test("rangeOf reads first-parent merges between green and the red commit from git", () => {
+// --- real git -----------------------------------------------------------------------------------------------------------
+function repoFixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "train-red-"));
   const run = (...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { cwd: dir, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  const cwd = process.cwd();
+  run("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(dir, "a.txt"), "a\n"); run("add", "-A"); run("commit", "-qm", "base");
+  const green = run("rev-parse", "HEAD");
+  const merge = (branch, n, file) => {
+    run("checkout", "-q", "-b", branch, "main");
+    fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), branch + "\n"); run("add", "-A"); run("commit", "-qm", "work " + branch);
+    run("checkout", "-q", "main"); run("merge", "-q", "--no-ff", "-m", "Merge pull request #" + n + " from o/" + branch + "\n\nTitle " + n, branch);
+    return run("rev-parse", "HEAD");
+  };
+  const direct = (file, subject) => { fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), subject + "\n"); run("add", "-A"); run("commit", "-qm", subject); return run("rev-parse", "HEAD"); };
+  return { dir, run, green, merge, direct, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+const pullsFor = (map) => ({ get: async (p) => { const m = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(p); assert.ok(m, p); return map[m[1]] ?? []; } });
+const merged = (number, sha, branch, base = "main") => ({ number, merge_commit_sha: sha, merged_at: "2026-12-07T00:00:00Z", base: { ref: base }, head: { ref: branch } });
+
+test("macrevb-1544-2: the range is verified against GitHub's merged-PR record, never commit titles", async () => {
+  const f = repoFixture();
   try {
-    run("init", "-q", "-b", "main");
-    fs.writeFileSync(path.join(dir, "a.txt"), "a\n"); run("add", "-A"); run("commit", "-qm", "base");
-    const green = run("rev-parse", "HEAD");
-    const merge = (branch, n, file) => {
-      run("checkout", "-q", "-b", branch, "main");
-      fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
-      fs.writeFileSync(path.join(dir, file), branch + "\n"); run("add", "-A"); run("commit", "-qm", "work " + branch);
-      run("checkout", "-q", "main"); run("merge", "-q", "--no-ff", "-m", "Merge pull request #" + n + " from o/" + branch + "\n\nTitle " + n, branch);
-      return run("rev-parse", "HEAD");
-    };
-    const m1 = merge("docs-x", 21, "docs/x.md");
-    const m2 = merge("train-revert/pr-9-abc", 22, "desktop/native/y.swift");
-    process.chdir(dir);
-    const r = rangeOf(green, m2);
-    assert.deepEqual(r.map((c) => [c.sha, c.pr, c.inert, c.branch]), [[m1, 21, true, "docs-x"], [m2, 22, false, "train-revert/pr-9-abc"]]);
-    assert.deepEqual(r[1].files, ["desktop/native/y.swift"]);
-    assert.equal(attribute({ failed: product, attempt: 2, range: r }).kind, "ambiguous", "the only candidate is a train revert");
-  } finally { process.chdir(cwd); fs.rmSync(dir, { recursive: true, force: true }); }
+    const m1 = f.merge("docs-x", 21, "docs/x.md");
+    const d = f.direct("docs/y.md", "Docs touch-up (#21)");
+    const m2 = f.merge("fix-dock", 22, "desktop/native/y.swift");
+    const raw = rangeOf(f.green, m2, f.dir);
+    assert.deepEqual(raw.map((c) => [c.sha, c.files]), [[m1, ["docs/x.md"]], [d, ["docs/y.md"]], [m2, ["desktop/native/y.swift"]]]);
+    const gh = pullsFor({ [m1]: [merged(21, m1, "docs-x")], [d]: [merged(21, m1, "docs-x")], [m2]: [merged(22, m2, "fix-dock")] });
+    const r = await verifyRange(gh, raw);
+    assert.deepEqual(r.map((c) => [c.pr, c.verified]), [[21, true], [null, false], [22, true]], "the direct commit's PR-style subject earns nothing");
+    assert.equal(at2(r).kind, "ambiguous");
+    assert.match(at2(r).why, /not a verified pull request merge/);
+    // Positive control: verified merges with one non-inert change still qualify.
+    const clean = await verifyRange(gh, [raw[0], raw[2]]);
+    assert.deepEqual(at2(clean).culprit, { sha: m2, pr: 22 });
+    // A PR merged elsewhere (another base) or whose merge commit differs is not verified either.
+    const other = await verifyRange(pullsFor({ [m2]: [merged(22, m2, "fix-dock", "release")], [m1]: [merged(21, sha("f"), "docs-x")] }), [raw[0], raw[2]]);
+    assert.deepEqual(other.map((c) => c.verified), [false, false]);
+    // A merge from a train-revert branch is never the culprit.
+    const rv = await verifyRange(pullsFor({ [m1]: [merged(21, m1, "docs-x")], [m2]: [merged(22, m2, "train-revert/pr-9-abc")] }), [raw[0], raw[2]]);
+    assert.equal(at2(rv).kind, "ambiguous");
+  } finally { f.done(); }
+});
+
+// --- a fake GitHub ------------------------------------------------------------------------------------------------------
+const WF = "/actions/workflows/" + POLICY.workflow.split("/").pop();
+const LEG_JOBS = POLICY.legs.map((l) => ({ key: l.key, name: l.job, labels: l.runner === "owner-gui" ? ["self-hosted", "modelplan-mac-gui"] : l.runner === "owner-nongui" ? ["self-hosted", "modelplan-mac-nongui"] : ["macos-15"] }));
+let jobId = 1000;
+// fail: {legKey: step name}; a leg in skip has no job in this attempt (rerun-failed-jobs did not rerun it).
+function attemptJobs(sha, n, fail = {}, skip = []) {
+  const jobs = [{ id: ++jobId, name: POLICY.planJob, run_attempt: n, head_sha: sha, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions" }];
+  for (const l of LEG_JOBS) {
+    if (skip.includes(l.key)) continue;
+    const step = fail[l.key];
+    jobs.push({ id: ++jobId, name: l.name, run_attempt: n, head_sha: sha, status: "completed", conclusion: step ? "failure" : "success", labels: l.labels, runner_name: "mac-" + l.key, runner_group_name: "owner-macs",
+      steps: [{ number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step ?? "Tests", conclusion: step ? "failure" : "success" }] });
+  }
+  return jobs;
+}
+function world(over = {}) {
+  const w = { green: G, runs: [], jobs: {}, commitPulls: {}, pulls: {}, issues: {}, nextNumber: 500, writes: [], prs: [], failPullCreate: 0, onList: null, listCount: 0, ...over };
+  const runsBy = (q) => w.runs.filter((r) => !q.head_sha || r.head_sha === q.head_sha);
+  const gh = {
+    get: async (p) => {
+      if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
+      let m;
+      if ((m = /^\/commits\/(\w+)\/pulls$/.exec(p))) return w.commitPulls[m[1]] ?? [];
+      if ((m = /^\/issues\/(\d+)$/.exec(p))) return w.issues[m[1]];
+      if ((m = /^\/pulls\/(\d+)$/.exec(p))) return w.pulls[m[1]];
+      throw new Error("unexpected GET " + p);
+    },
+    all: async (p) => {
+      let m;
+      if (p.startsWith(WF + "/runs?branch=main")) {
+        const q = Object.fromEntries(new URLSearchParams(p.split("?")[1]));
+        w.listCount++;
+        if (w.onList) w.onList(w.listCount);
+        return runsBy(q).map((r) => ({ ...r }));
+      }
+      if ((m = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(p))) return w.jobs[m[1] + "#" + m[2]] ?? [];
+      if (p.startsWith("/issues?state=open&labels=" + LABEL)) return Object.values(w.issues).filter((i) => i.state === "open");
+      if ((m = /^\/pulls\?state=all&head=[^:]+:(.+)$/.exec(p))) return w.prs.filter((x) => x.head === decodeURIComponent(m[1]));
+      throw new Error("unexpected list " + p);
+    },
+    post: async (p, b) => {
+      w.writes.push(["POST", p, b]);
+      let m;
+      if (p === "/issues") { const n = w.nextNumber++; w.issues[n] = { number: n, state: "open", body: b.body, labels: [{ name: LABEL }], html_url: "https://x/issues/" + n }; return { number: n }; }
+      if (p === "/pulls") {
+        if (w.failPullCreate > 0) { w.failPullCreate--; throw new Error("POST /pulls: HTTP 502"); }
+        const n = w.nextNumber++; w.prs.push({ number: n, head: b.head, body: b.body }); return { number: n };
+      }
+      if ((m = /^\/actions\/runs\/(\d+)\/rerun-failed-jobs$/.exec(p))) return null;
+      return {};
+    },
+    patch: async (p, b) => { w.writes.push(["PATCH", p, b]); const m = /^\/issues\/(\d+)$/.exec(p); if (m) Object.assign(w.issues[m[1]], b); return {}; },
+  };
+  w.gh = gh;
+  return w;
+}
+const trainRun = (id, s, attempt, status = "completed", conclusion = "failure") => ({ id, path: POLICY.workflow, head_sha: s, head_branch: "main", event: "push", status, conclusion, run_attempt: attempt });
+const tools = (shas) => ({ firstParent: (_ref, n) => shas.slice(0, n), isAncestor, tree: () => "t" });
+const posts = (w, re) => w.writes.filter(([m, p]) => m === "POST" && re.test(p));
+
+test("macrevb-1544-4: a train that starts waiting after the first read keeps its slot; the rerun follows later", async () => {
+  const w = world();
+  w.runs = [trainRun(41, R1, 1), trainRun(42, R2, 1, "in_progress", null)];
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  // The first listing sees only the running train; before the rerun decision a train for R3 starts waiting.
+  w.onList = (n) => { if (n === 2) w.runs.push(trainRun(43, R3, 1, "pending", null)); };
+  await runRed({ gh: w.gh, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.equal(posts(w, /rerun-failed-jobs/).length, 0, "the waiting train is not replaced");
+  assert.equal(posts(w, /dispatches/).length, 0);
+  // Once nothing waits, the failed legs are rerun once on the original run (same SHA).
+  w.onList = null;
+  w.runs = [trainRun(41, R1, 1), trainRun(43, R3, 1, "in_progress", null)];
+  await runRed({ gh: w.gh, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
+});
+
+// The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
+function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k]) } = {}) {
+  const w = world();
+  w.runs = [trainRun(41, R1, 2)];
+  w.jobs["41#1"] = attemptJobs(R1, 1, fail1);
+  w.jobs["41#2"] = attemptJobs(R1, 2, fail2, skip2);
+  const range = [{ sha: docsPr.sha, files: docsPr.files }, { sha: R1, files: culpritPr.files }];
+  w.commitPulls[docsPr.sha] = [merged(11, docsPr.sha, "docs")];
+  w.commitPulls[R1] = [merged(12, R1, "seed-gui-regression")];
+  w.pulls[12] = { number: 12, merged: true, merge_commit_sha: R1, base: { ref: "main" }, body: "Reference: none\nScenarios: none" };
+  return { w, range };
+}
+
+test("canary: seeded GUI regression -> one incident naming the culprit and one revert plan; a duplicate completion opens no second incident", async () => {
+  const { w, range } = seeded();
+  const p1 = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t1" });
+  assert.deepEqual([p1.pr, p1.sha, p1.red, p1.green, p1.run, p1.attempt, p1.legs], [12, R1, R1, G, 41, 2, ["native"]]);
+  assert.ok(validPlan(p1));
+  assert.equal(posts(w, /^\/issues$/).length, 1);
+  const p2 = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range, now: () => "t2" });
+  assert.deepEqual(p2, p1, "the same plan again until a revert PR is recorded (the writer dedupes)");
+  assert.equal(posts(w, /^\/issues$/).length, 1, "one incident per red range");
+  const off = seeded();
+  assert.equal(await runRed({ gh: off.w.gh, tools: tools([R1, G]), revertOn: false, readRange: () => off.range }), null, "TRAIN_REVERT off: attributed and reported, never reverted");
+  assert.match(Object.values(off.w.issues)[0].body, /Culprit: #12/);
+});
+
+test("macrevb-1544-1 end to end: different legs, a setup failure or a partial flake on the rerun plan no revert", async () => {
+  for (const [why, o] of [
+    ["different legs", { fail1: { perf: "Measure cold start" }, fail2: { native: STEP } }],
+    ["same leg, different step", { fail1: { native: "Window/input native contracts" }, fail2: { native: STEP } }],
+    ["setup failure on an admitted owner Mac, twice", { fail1: { native: "Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)" }, fail2: { native: "Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)" } }],
+    ["partial flake", { fail1: { native: STEP, perf: "Measure cold start" }, fail2: { native: STEP } }],
+  ]) {
+    const { w, range } = seeded(o);
+    const out = await runRed({ gh: w.gh, tools: tools([R1, G]), revertOn: true, readRange: () => range });
+    assert.equal(out, null, why);
+    const st = parseState(Object.values(w.issues)[0].body);
+    assert.notEqual(st.attribution.kind, "culprit", why);
+  }
+});
+
+// --- the writer ---------------------------------------------------------------------------------------------------------
+function writerFixture() {
+  const f = repoFixture();
+  const m1 = f.merge("docs-x", 11, "docs/x.md");
+  const culprit = f.merge("seed-gui-regression", 12, "desktop/native/y.swift");
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), "train-remote-"));
+  spawnSync("git", ["init", "-q", "--bare", remote]);
+  const { w } = seeded();
+  w.runs = [trainRun(41, culprit, 2)];
+  w.jobs["41#1"] = attemptJobs(culprit, 1, { native: STEP });
+  w.jobs["41#2"] = attemptJobs(culprit, 2, { native: STEP }, LEG_JOBS.map((l) => l.key).filter((k) => k !== "native"));
+  w.green = f.green;
+  w.commitPulls = { [m1]: [merged(11, m1, "docs-x")], [culprit]: [merged(12, culprit, "seed-gui-regression")] };
+  w.pulls[12] = { number: 12, merged: true, merge_commit_sha: culprit, base: { ref: "main" }, body: "Reference: none\nScenarios: none" };
+  const plan = { pr: 12, sha: culprit, incident: 0, red: culprit, green: f.green, run: 41, attempt: 2, legs: ["native"] };
+  const range = (g, r) => rangeOf(g, r, f.dir);
+  const remoteHas = (b) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/heads/" + b], { cwd: remote }).status === 0;
+  const done = () => { f.done(); fs.rmSync(remote, { recursive: true, force: true }); };
+  return { f, w, plan, range, remote, remoteHas, done };
+}
+async function withIncident(x) {
+  const out = await runRed({ gh: x.w.gh, tools: { ...tools([x.plan.red, x.f.green]), isAncestor: (a, b) => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: x.f.dir }).status === 0 }, revertOn: true, readRange: x.range, now: () => "t1" });
+  assert.ok(out, "the reducer plans a revert");
+  return out;
+}
+const write = (x, plan) => openRevert({ gh: x.w.gh, reader: x.w.gh, plan, repo: "modelplan/modelplan", cwd: x.f.dir, pushUrl: x.remote, readRange: x.range });
+
+test("canary: one reviewed revert PR; repeated completions find and record it, never a second", async () => {
+  const x = writerFixture();
+  try {
+    const plan = await withIncident(x);
+    assert.deepEqual((await write(x, plan)).opened > 0, true);
+    assert.ok(x.remoteHas(REVERT_BRANCH(12, x.plan.sha)));
+    assert.equal(x.w.prs.length, 1);
+    assert.match(x.w.prs[0].body, /^Reverts #12 /);
+    const st = parseState(x.w.issues[plan.incident].body);
+    assert.equal(st.revertPr, x.w.prs[0].number);
+    // A duplicate completion: the incident records the PR, so the reducer plans nothing and the writer would skip.
+    assert.equal(await withIncident(x).catch(() => null), null);
+    assert.deepEqual(await write(x, plan), { skipped: "incident" });
+    // Lost record (the incident patch failed): the writer finds the PR by its branch and records it.
+    x.w.issues[plan.incident].body = renderIncident({ ...st, revertPr: null }, "modelplan/modelplan");
+    assert.deepEqual(await write(x, plan), { recorded: x.w.prs[0].number });
+    assert.equal(x.w.prs.length, 1);
+    assert.equal(posts(x.w, /^\/pulls$/).length, 1);
+  } finally { x.done(); }
+});
+
+test("macrevb-1544-5: interrupted after the branch push (PR create failed) or before it: the next completion opens exactly one PR", async () => {
+  const x = writerFixture();
+  try {
+    const plan = await withIncident(x);
+    x.w.failPullCreate = 1;
+    await assert.rejects(write(x, plan), /HTTP 502/);
+    assert.ok(x.remoteHas(REVERT_BRANCH(12, x.plan.sha)), "the branch was pushed");
+    assert.equal(x.w.prs.length, 0);
+    // The leftover branch holds something else by now (an older revert on an older main): it is replaced, not trusted.
+    const stray = x.f.run("commit-tree", "-p", x.plan.sha, "-m", "stray", x.plan.sha + "^{tree}");
+    x.f.run("push", "-q", "--force", x.remote, stray + ":refs/heads/" + REVERT_BRANCH(12, x.plan.sha));
+    const again = await withIncident(x);
+    assert.deepEqual(again, plan, "the reducer re-emits the same plan");
+    assert.ok((await write(x, again)).opened);
+    assert.equal(x.w.prs.length, 1);
+    const tip = spawnSync("git", ["log", "-1", "--format=%s", "refs/heads/" + REVERT_BRANCH(12, x.plan.sha)], { cwd: x.remote, encoding: "utf8" }).stdout.trim();
+    assert.match(tip, /^Revert "Merge pull request #12/);
+    assert.deepEqual(await write(x, again), { skipped: "incident" }, "recorded: a third completion writes nothing");
+    assert.equal(x.w.prs.length, 1);
+  } finally { x.done(); }
+});
+
+test("macrevb-1544-3: a delayed or retried writer writes nothing once green moved, the attempt changed or the attribution changed", async () => {
+  for (const [why, mutate] of [
+    ["green reached the red (recovered)", (x) => { x.w.green = x.plan.red; }],
+    ["green moved", (x) => { x.w.green = sha("9"); }],
+    ["a newer attempt of the red train", (x) => { x.w.runs = [trainRun(41, x.plan.red, 3)]; }],
+    ["a newer run at the red commit", (x) => { x.w.runs.push(trainRun(99, x.plan.red, 1)); }],
+    ["the evidence no longer reproduces", (x) => { x.w.jobs["41#1"] = attemptJobs(x.plan.red, 1, { perf: "Measure cold start" }); }],
+    ["the range is no longer proved", (x) => { x.w.commitPulls = {}; }],
+  ]) {
+    const x = writerFixture();
+    try {
+      const plan = await withIncident(x);
+      mutate(x);
+      const r = await write(x, plan);
+      assert.equal(r.skipped, "stale", why);
+      assert.equal(x.remoteHas(REVERT_BRANCH(12, x.plan.sha)), false, why + ": no branch");
+      assert.equal(x.w.prs.length, 0, why + ": no PR");
+    } finally { x.done(); }
+  }
+  // Control: the current plan still writes.
+  const x = writerFixture();
+  try { assert.ok((await write(x, await withIncident(x))).opened); } finally { x.done(); }
 });
 
 test("revert PR: a plan is fully specified; the body carries the gate's metadata lines and the evidence", () => {
-  const p = { pr: 12, sha: culpritPr.sha, incident: 5, red: R1, green: G, legs: ["native"] };
+  const p = { pr: 12, sha: culpritPr.sha, incident: 5, red: R1, green: G, run: 41, attempt: 2, legs: ["native"] };
   assert.ok(validPlan(p));
-  for (const bad of [{ ...p, pr: "12" }, { ...p, sha: "main" }, { ...p, incident: 0 }, { ...p, legs: null }, null]) assert.ok(!validPlan(bad));
+  for (const bad of [{ ...p, pr: "12" }, { ...p, sha: "main" }, { ...p, incident: 0 }, { ...p, legs: null }, { ...p, run: undefined }, { ...p, attempt: 1 }, null]) assert.ok(!validPlan(bad));
   assert.equal(REVERT_BRANCH(12, culpritPr.sha), "train-revert/pr-12-" + culpritPr.sha.slice(0, 12));
   const body = "Intro\n\nReference: CodexBar@0827f30 Sources/A.swift\nPorted from:\n- CodexBar@0827f30 Sources/A.swift:f -> cli/a.go:f\n- x\nScenarios: S1\nmore";
   assert.deepEqual(carriedLines(body, 12), ["Reference: CodexBar@0827f30 Sources/A.swift", "Ported from:", "- CodexBar@0827f30 Sources/A.swift:f -> cli/a.go:f", "- x", "Scenarios: S1"]);
@@ -157,6 +418,7 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   assert.ok(text.includes("\n  red:\n    needs: publish\n"));
   assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
+  assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");
   const bad = [
     text.replace("GH_TOKEN: " + ex("secrets.TRAIN_REVERT_TOKEN"), "GH_TOKEN: " + ex("secrets.PR_REVIEW_COMMENT_TOKEN")),
     text.replace("GITHUB_TOKEN: " + ex("github.token") + "\n          TRAIN_REVERT", "GITHUB_TOKEN: " + ex("secrets.TRAIN_REVERT_TOKEN") + "\n          TRAIN_REVERT"),

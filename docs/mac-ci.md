@@ -215,12 +215,15 @@ publisher-only: creation, update, deletion and non_fast_forward rules, bypass fo
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
-on the same commit. A failure that does not reproduce is a flake and opens nothing. A reproduced product failure is
-attributed over the first-parent range from `green`: only when every commit in it is a pull request merge and exactly
-one of them changes anything outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push,
+on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
+then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
+request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
+outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
 infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
 passes the red. With `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
-revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks.
+revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
+train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
