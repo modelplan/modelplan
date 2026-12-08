@@ -97,3 +97,28 @@ func TestOldCyclesArePruned(t *testing.T) {
 		t.Fatalf("kept = %+v", l.Cycles)
 	}
 }
+
+// AUD-01: each cycle keeps the provenance of the readings written into it, so a scoped Forget can
+// find them; a cycle begun before that was kept stays marked unknown.
+func TestCyclesKeepReadingProvenance(t *testing.T) {
+	cache, reset := t.TempDir(), now.Add(72*time.Hour)
+	r := reading("codex", "gpt-6-sol", "medium", "", 10, now, reset)
+	r.Accounts[0].Windows[0].Origin = "local_history"
+	if err := Observe(cache, r, now); err != nil {
+		t.Fatal(err)
+	}
+	r = reading("codex", "gpt-6-sol", "medium", "", 20, now.Add(time.Hour), reset)
+	r.Accounts[0].Windows[0].Origin = "runtime"
+	if err := Observe(cache, r, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if c := Load(cache).Cycles; len(c) != 1 || strings.Join(c[0].Feeds, ",") != "local_history,runtime" {
+		t.Fatalf("cycles = %+v", c)
+	}
+	if p, _ := LoadPace(cache); len(p.Cycles) != 1 || strings.Join(p.Cycles[0].Feeds, ",") != "local_history,runtime" {
+		t.Fatalf("pace = %+v", p.Cycles)
+	}
+	if got := addFeed(nil, "runtime"); strings.Join(got, ",") != "unknown,runtime" {
+		t.Fatalf("a legacy cycle continued = %v", got)
+	}
+}
