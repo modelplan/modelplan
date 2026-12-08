@@ -70,18 +70,29 @@ func lockHistoryLedger(path string) (func(), error) {
 	}
 }
 
+// readHistoryLedger reads a ledger for filterSavedLoginHistory; a test replaces it to make a read
+// fail.
+var readHistoryLedger = readBounded
+
 func filterSavedLoginHistory(path, lastKey string) error {
-	b, status := readBounded(path, 4<<20)
+	b, status := readHistoryLedger(path, 4<<20)
 	if status == "missing" {
 		return nil
+	}
+	if status == "unreadable" {
+		// macrevb-1569-1: a read that failed (permission, I/O) says nothing about the contents; the
+		// ledger may be a valid one holding other tools' history. It stays byte for byte and the
+		// cleanup obligation stays owed, so a retry filters it once it reads again.
+		return errors.New("quota history unreadable; retry cleanup")
 	}
 	var doc map[string]json.RawMessage
 	var version int
 	var rows []map[string]json.RawMessage
 	if status != "" || json.Unmarshal(b, &doc) != nil || json.Unmarshal(doc["schemaVersion"], &version) != nil || version != 1 ||
 		(doc["cycles"] != nil && string(doc["cycles"]) != "null" && json.Unmarshal(doc["cycles"], &rows) != nil) {
-		// No build can read this ledger (history.Load and LoadPace ignore it), and it may hold a
-		// saved-sign-in reading that cannot be told apart: it goes.
+		// The bytes were read (or the entry is not a regular file, or is over every reader's
+		// limit) and no build can use them (history.Load and LoadPace ignore it), and it may hold
+		// a saved-sign-in reading that cannot be told apart: it goes.
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

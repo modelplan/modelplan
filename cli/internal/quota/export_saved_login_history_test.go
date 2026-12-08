@@ -27,4 +27,18 @@ func SavedLoginHistoryFixture(t *testing.T) (cache string, refreshAt func(time.T
 	}
 }
 
+// FailQuotaHistoryReadsForTest makes the Forget cleanup's ledger reads report "unreadable" while
+// fail(path) is true, as a permission or I/O error would.
+func FailQuotaHistoryReadsForTest(t *testing.T, fail func(path string) bool) {
+	t.Helper()
+	prev := readHistoryLedger
+	readHistoryLedger = func(path string, limit int64) ([]byte, string) {
+		if fail(path) {
+			return nil, "unreadable"
+		}
+		return prev(path, limit)
+	}
+	t.Cleanup(func() { readHistoryLedger = prev })
+}
+
 func ApplyCodexAccountForTest(r *Report, cache string, now time.Time) { applyAccount(r, cache, now) }
