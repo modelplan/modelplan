@@ -18,6 +18,8 @@ const conf = R.parseDesignConf(execFileSync("cat", [join(root, "scripts/merge-ga
 const READER = "cli/internal/quota/kimi.go";
 const REF = "Reference: CodexBar@0827f30 Sources/a.swift";
 const PORTED = "Ported from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g";
+// The contents API answer of the stand-in server: a source file that names the cited symbol (the gate checks the symbol is in the file).
+const SOURCE_JSON = JSON.stringify({ encoding: "base64", content: Buffer.from("func f() {}\n").toString("base64") });
 const GOOD = `${REF}\n${PORTED}\nDeviations: none`;
 const removedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", patch: '@@ -1,2 +1,1 @@\n-test("D12 keeps the thing", () => {});\n+// gone' };
 const addedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", patch: '@@ -1,1 +1,2 @@\n+test("D12 keeps the thing", () => {});\n // x' };
@@ -175,7 +177,7 @@ const repo = (withRollout) => {
   return dir;
 };
 const serve = (status) => new Promise((ok) => {
-  const s = createServer((req, res) => { res.statusCode = status; res.end("{}"); });
+  const s = createServer((req, res) => { res.statusCode = status; res.end(status === 200 ? SOURCE_JSON : "{}"); });
   s.listen(0, "127.0.0.1", () => ok({ api: `http://127.0.0.1:${s.address().port}`, close: () => s.close() }));
 });
 
@@ -221,7 +223,7 @@ test("CLI: an absent citation fails, an unreachable or skipped verification is U
 test("CLI: the GitHub token is never sent to an alternate API origin (macrevb-1449-5)", async () => {
   const dir = repo(true);
   const seen = [];
-  const s = createServer((req, res) => { seen.push(req.headers.authorization ?? null); res.end("{}"); });
+  const s = createServer((req, res) => { seen.push(req.headers.authorization ?? null); res.end(SOURCE_JSON); });
   await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
   try {
     writeFileSync(join(dir, "body.md"), `${GOOD}\nSupersedes: D12 by D13`);

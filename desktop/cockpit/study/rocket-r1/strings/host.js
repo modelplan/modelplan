@@ -60,6 +60,7 @@ register('host', {
   pageEffort: ['aria', '模型', 'Models'],
   pageBreakdown: ['aria', '去向', 'Breakdown'],
   settingsAria: ['aria', '设置', 'Settings'],
+  settingsUpdateAria: ['aria', '设置 · 有可用更新', 'Settings · update available'],
   waiting: ['line', '等待读数', 'Waiting for readings'],
   waitingBusy: ['line', '正在读取，电脑较忙', 'Reading; your Mac is busy'],
   cleared: ['line', '读数已清除', 'Readings cleared'],

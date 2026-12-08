@@ -18,7 +18,7 @@ for(const locale of ['en','zh-CN'])test(`visual fixture populates the synthetic 
  const columns=page.locator('.eng-cols .ec[data-col]');await expect(columns).toHaveCount(4);
  for(const column of await columns.all()){
   await expect(column.locator('.qcell[data-row=first] .qvalue')).toHaveText('75');
-  await expect(column.locator('.qcell[data-row=second] .qvalue')).toHaveText('40');
+  await expect(column.locator('.qcell[data-row=second] .qvalue')).toHaveText('60');
   await expect(column.locator('.qrow-t .qtokens')).not.toBeEmpty();
   await expect(column.locator('.qrow-t .qaverage')).not.toBeEmpty();
  }

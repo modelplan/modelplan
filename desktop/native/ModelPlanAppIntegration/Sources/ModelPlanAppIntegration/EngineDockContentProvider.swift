@@ -239,7 +239,8 @@ public enum EngineDeadlineFacts {
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
-            let input = makeInput(member, now: context.now)
+            var input = makeInput(member, now: context.now)
+            input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
             let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
@@ -420,7 +421,8 @@ public enum EngineDeadlineFacts {
                 sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
                 additionalRows: reserve, resetCountExpiry: resetCount?.expiry, links: linkList,
                 windowObservations: observations, cardReadingState: cardState,
-                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now))
+                runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
+                fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             let memberPeaks=wirePeaks.filter { $0.rowId == member.rowID }
             presentation.peaks=memberPeaks.compactMap { peak in
                 guard let from=date(peak.startsAt) else { return nil }
@@ -524,6 +526,16 @@ public enum EngineDeadlineFacts {
         }
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
+    }
+    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
+        var result = Set<String>()
+        for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
+            if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
+        }
+        return result
     }
     /// WP-15: the producer's run-out forecast (WP-03) for a current window of this same verified subscription, when it
     /// falls before the window's reset; the card writes "约40m用完" in place of the reset time and the footer can alert.
@@ -713,8 +725,18 @@ public enum EngineDeadlineFacts {
     /// Kiro's two monthly pools, Credit and Agent (D507).
     static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
+        if scoped, let other = otherModelShort(name) { return other }
         if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
+    }
+    /// G8: an unreviewed per-model quota ("Other model" / 其他模型, numbered when an account has two or more) in the card's
+    /// six-character column: "Other", "Other2"; the Chinese form already fits. The cockpit's `otherModelShort` and
+    /// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+    static func otherModelShort(_ name: String) -> String? {
+        if name == "其他模型" || name.hasPrefix("其他模型 ") { return name }
+        if name == "Other model" { return "Other" }
+        if name.hasPrefix("Other model "), let n = Int(name.dropFirst("Other model ".count)) { return "Other\(n)" }
+        return nil
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {
@@ -736,7 +758,7 @@ public enum EngineDeadlineFacts {
         let account=member.account
             let accountCurrent = rowCurrent && account.valueState == .current && (date(account.freshUntil).map { now < $0 } ?? true)
             var currentReading = false, keptReading = false
-            // Decision 2 (D474): the admitted run-out of a current window (before its reset) is what turns a ring amber.
+            // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
             for window in account.windows {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)

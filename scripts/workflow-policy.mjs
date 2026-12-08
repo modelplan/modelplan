@@ -697,6 +697,73 @@ export function reviewLabelProblems(text) {
   return problems;
 }
 
+// D594: the macos-release environment holds the Developer ID certificate and the notary key. Only the sign job of
+// macos-release.yml may request it, that workflow starts only from workflow_dispatch, and the protected keys are read only
+// in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
+// boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
+// the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
+export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
+export const RELEASE_ENVIRONMENTS = {
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"] },
+};
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
+const SECRET_REF = /\bsecrets\b/;
+const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
+const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
+function secretUses(node, path = [], out = []) {
+  if (typeof node === "string") { if (SECRET_REF.test(node)) out.push({ path, value: node }); }
+  else if (Array.isArray(node)) node.forEach((x, i) => secretUses(x, [...path, i], out));
+  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (SECRET_REF.test(k)) out.push({ path: [...path, k], value: k }); secretUses(v, [...path, k], out); }
+  return out;
+}
+export function macosReleaseProblems(text, path = "") {
+  const problems = [];
+  const live = [text, decodedVariant(text)].flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  const mentioned = RELEASE_ENV_WORD().test(live);
+  if (path !== MACOS_RELEASE_PATH) {
+    // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
+    if (mentioned) problems.push("only macos-release.yml may use the release environments");
+    return problems;
+  }
+  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
+  if (parsed.doc) {
+    const doc = parsed.doc, jobs = doc.jobs && typeof doc.jobs === "object" ? doc.jobs : {};
+    for (const [key, value] of Object.entries(doc)) if (key !== "jobs" && secretUses(value).length) problems.push(`macos-release.yml reads secrets outside a job (${key})`);
+    const holders = {};
+    for (const [id, job] of Object.entries(jobs)) {
+      const env = environmentName(job?.environment);
+      if (env !== null) {
+        if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[env] ??= []).push(id);
+      }
+      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      for (const use of secretUses(job)) {
+        const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
+        const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
+        const whole = use.value.replace(SECRET_NAMES, "").match(SECRET_REF);
+        if (!stepEnv || whole || !names.length) problems.push(`macos-release.yml: job ${id} reads secrets outside a step env binding`);
+        for (const n of names) if (!allowed.has(n)) problems.push(`macos-release.yml: job ${id} may not read secret ${n}`);
+      }
+    }
+    for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
+      if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+    return [...new Set(problems)];
+  }
+  // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
+  const jobs = jobBlocks(text);
+  for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`).test(l)));
+    if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+  }
+  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
+  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
+  if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
+  return problems;
+}
+
 // GitHub runs top-level .yml and .yaml files under .github/workflows/.
 export function isWorkflowFile(path) {
   return /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
@@ -757,6 +824,7 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
