@@ -108,6 +108,47 @@
       ]
     },
     {
+      "id": "tour-invite-skipped",
+      "title": "Tour invite skipped",
+      "expected": "After the first widget the tour asks once; Skip ends it for good, so the hint steps that follow are not held back.",
+      "requires": [
+        "widget-found"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "ax:tour.skipInvite",
+          "timeout": 20
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.skipInvite"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "ax:tour.skipInvite"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
       "id": "widget-rest",
       "title": "Widget at rest",
       "expected": "Rings, gauges and percentages at rest. Pointer away from the widget.",
@@ -2195,6 +2236,186 @@
           "exists": "ax:settings.sidebar"
         }
       ]
+    },
+    {
+      "id": "tour-1",
+      "title": "Tour step 1: Launch button",
+      "expected": "Replay tour at the foot of the Help map starts step 1 and circles the Launch button.",
+      "requires": [
+        "settings-window"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "status-item",
+          "button": "right"
+        },
+        {
+          "op": "wait",
+          "seconds": 1.2
+        },
+        {
+          "op": "click",
+          "target": "ax:status.help"
+        },
+        {
+          "op": "wait",
+          "seconds": 2.5
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.replay"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.openIt",
+          "timeout": 15
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.openIt"
+        },
+        {
+          "exists": "ax:tour.skip"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-2",
+      "title": "Tour step 2: Attach to menu bar / Float as window",
+      "expected": "Open it for me opens the cockpit and moves to step 2.",
+      "requires": [
+        "tour-1"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.openIt"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.next",
+          "timeout": 25
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.next"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-3",
+      "title": "Tour step 3: Porthole and Model Map",
+      "expected": "Next moves to step 3, which circles the porthole shutter and the expand key.",
+      "requires": [
+        "tour-2"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.next"
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.next"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-4",
+      "title": "Tour step 4: Effort sliders",
+      "expected": "Next moves to step 4; Done ends the tour.",
+      "requires": [
+        "tour-3"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.next"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.done",
+          "timeout": 10
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.done"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-done",
+      "title": "Tour done",
+      "expected": "Done closes the bubble and the circles.",
+      "requires": [
+        "tour-4"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.done"
+        },
+        {
+          "op": "wait",
+          "seconds": 1.5
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "ax:tour.done"
+        }
+      ],
+      "requirement": "D641"
     }
   ]
 }

@@ -703,6 +703,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
+    var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
+    func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.

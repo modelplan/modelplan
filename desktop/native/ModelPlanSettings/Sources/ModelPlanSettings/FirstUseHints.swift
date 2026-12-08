@@ -176,6 +176,8 @@ public struct FirstUseHints: Sendable {
     private var v1IgnitionPending: Bool {
         context.ignitionAvailable && !preferences.seen.contains(.ignition) && preferences.tourEnablesHint(.ignition)
     }
+    /// D641: the tour's reducer changes the stored tour state through here; the host persists the result.
+    public mutating func updateTour(_ body: (inout FirstUseHintPreferences) -> Void) { body(&preferences) }
     public mutating func advance(at now: TimeInterval) throws { try tick(now) }
     /// Placement is supplied by the native adapter; an offer itself spends no flag or budget.
     public mutating func nextOffer(placeable: Set<FirstUseHintKind>, at now: TimeInterval) throws -> HintOffer? {
