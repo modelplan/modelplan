@@ -139,8 +139,9 @@ function columnOf(a, i, ui, status, now) {
 // {empty, pages, page, cls, rows, reserve, cols, leds, caution, used, scoped}. Rows: fixed 5h, Weekly, Other,
 // then the combined today row, then reserve when a column on the page has banked resets
 // or credits (spec 4). Columns keep the user's order (never by activity); 6 to a page.
-// D612: the tightest remaining share of a subscription (the number the hull page key's card shows), null when nothing is read.
-export const tightest = a => { const v = (a.windows || []).map(w => w.remaining).filter(Number.isFinite); return a.state === 'loading' || a.state === 'error' || !v.length ? null : Math.min(...v); };
+// D612: the tightest remaining share of a subscription (the number the hull page key's card and menu show): the general windows and the
+// extra quotas the table also draws, so a hidden subscription is never reported looser than its destination column; null when nothing is read.
+export const tightest = a => { const v = [...(a.windows || []), ...(a.extras || [])].map(w => w.remaining).filter(Number.isFinite); return a.state === 'loading' || a.state === 'error' || !v.length ? null : Math.min(...v); };
 export function engineModel(d, ui) {
   const per = Number.isInteger(ui.per) && ui.per >= 3 && ui.per <= PER ? ui.per : PER;
   const list = d.accounts || [], pages = pageCount(list.length, per), page = clamp(ui.page | 0, 0, pages - 1);

@@ -5,6 +5,7 @@
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
+import {assertChartOrder} from '../chart-order.mjs';
 
 const NOW=Date.parse('2026-11-18T12:00:00Z'),iso=minutes=>new Date(NOW+minutes*60000).toISOString();
 const ref=i=>i.toString(16).padStart(16,'0');
@@ -59,6 +60,7 @@ test('D612 drag: a key dropped on the right half of another lands after it, the 
  expect(await orders(page)).toEqual([want]);
  expect(await shownKeys(page)).toEqual(want.slice(0,6));
  expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(['1','2','3','4','5','6']);
+ assertChartOrder(await page.locator('.eng-keys .ek[data-sub]').evaluateAll(list=>list.map(b=>({id:b.dataset.sub,pos:b.getBoundingClientRect().left}))),want.slice(0,6),'the keys are drawn in the saved order, left to right');
  await expect(page.locator('.ek[aria-pressed="true"]'),'a drag is not a click: nothing got selected').toHaveCount(1);await expect(page.locator('.ek-all')).toHaveAttribute('aria-pressed','true');
 });
 
@@ -80,14 +82,15 @@ test('D612 drag: holding on the page key for 0.6 s turns the page, so a key can 
  expect((await orders(page)).length).toBe(before);
 });
 
-test('D612 drag: a drop that is not on a key changes nothing; without a host that saves, the order still changes on the page', async({page})=>{
+test('D612 drag: a drop that is not on a key changes nothing; a host that cannot save the order gets no reordering at all', async({page})=>{
  const {data}=fixture(9);await open(page,data,{edit:false});
  const keys=page.locator('.eng-keys .ek[data-sub]');
  await drag(page,keys.nth(0),page.locator('.eng-lcd'));
  expect(await shownKeys(page)).toEqual([1,2,3,4,5,6].map(ref));
  await drag(page,keys.nth(0),keys.nth(2),{after:true});
- expect(await shownKeys(page)).toEqual([2,3,1,4,5,6].map(ref));
+ expect(await shownKeys(page),'an order nobody could save is not shown').toEqual([1,2,3,4,5,6].map(ref));
  expect(await orders(page),'a host that did not negotiate gets nothing').toEqual([]);
+ await expect(page.locator('.eng-ghost')).toHaveCount(0);
 });
 
 test('D612 Alt+Shift+Arrow moves the focused key one place (Alt+Arrow alone still turns the page)', async({page})=>{
@@ -100,10 +103,14 @@ test('D612 Alt+Shift+Arrow moves the focused key one place (Alt+Arrow alone stil
 
 test('D612 the first overflow sorts once by 7-day use, saves it, and never again; an existing order or a host that cannot save is left alone', async({page,context})=>{
  const use=[10,0,500,40,0,0,90,3000,7];
- const {data}=fixture(9,use);await open(page,data);
+ const {data}=fixture(9,use);const host=await open(page,data);
  const want=[8,3,7,4,1,9,2,5,6].map(ref);
  expect(await orders(page)).toEqual([want]);
  expect(await shownKeys(page)).toEqual(want.slice(0,6));
+ // Posted is not saved: the flag waits for the host's own order to come back.
+ expect(await page.evaluate(()=>localStorage.getItem('modelplan.cockpit.subsSortedOnce'))).toBeNull();
+ const live={...appearance,locale:'zh-CN'};
+ expect(await host.receive(host.send('appearance',{theme:live.theme,locale:live.locale,reduceMotion:false,reduceTransparency:false,showProjectNames:true,memberOrder:want}))).toBe(true);
  expect(await page.evaluate(()=>localStorage.getItem('modelplan.cockpit.subsSortedOnce'))).toBe('1');
  await page.reload();await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands();for(const raw of [send('load',{appearance:{...appearance,locale:'zh-CN'},shell,redBelow:25,orderEdit:true}),send('visibility',{visible:true,occluded:false,key:true}),send('display',{data})])await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
@@ -112,6 +119,12 @@ test('D612 the first overflow sorts once by 7-day use, saves it, and never again
  const p2=await context.newPage();await p2.addInitScript(()=>localStorage.removeItem('modelplan.cockpit.subsSortedOnce'));
  await open(p2,data,{order:[9,8,7,6,5,4,3,2,1].map(ref)});
  expect(await orders(p2)).toEqual([]);expect(await shownKeys(p2)).toEqual([9,8,7,6,5,4].map(ref));
+ // A host that could not save it answers with the order it really has (none): the page goes back to it and the flag stays unset.
+ const p4=await context.newPage();await p4.addInitScript(()=>localStorage.removeItem('modelplan.cockpit.subsSortedOnce'));
+ const h4=await open(p4,data);expect(await shownKeys(p4)).toEqual(want.slice(0,6));
+ expect(await h4.receive(h4.send('appearance',{theme:'night',locale:'zh-CN',reduceMotion:false,reduceTransparency:false,showProjectNames:true}))).toBe(true);
+ expect(await shownKeys(p4)).toEqual([1,2,3,4,5,6].map(ref));
+ expect(await p4.evaluate(()=>localStorage.getItem('modelplan.cockpit.subsSortedOnce'))).toBeNull();
  // A host that did not negotiate keeps the flag unset.
  const p3=await context.newPage();await p3.addInitScript(()=>localStorage.removeItem('modelplan.cockpit.subsSortedOnce'));await open(p3,data,{edit:false});
  expect(await p3.evaluate(()=>localStorage.getItem('modelplan.cockpit.subsSortedOnce'))).toBeNull();
@@ -121,10 +134,11 @@ test('D612 the swipe follows the finger, springs back when short and slow, and i
  const {data}=fixture(15);await open(page,data);
  const lcd=await page.locator('.eng-lcd').boundingBox();await page.mouse.move(lcd.x+lcd.width/2,lcd.y+lcd.height/2);
  const dx=sel=>page.locator(sel).first().evaluate(e=>new DOMMatrix(getComputedStyle(e).transform).m41);
- // Past the first page: a band, at most 40 pt, in the finger's direction.
- await page.mouse.wheel(-300,0);
- expect(await dx('.eng-keys .ek[data-sub]')).toBeGreaterThan(5);expect(await dx('.eng-keys .ek[data-sub]')).toBeLessThanOrEqual(40);
- expect(await dx('.eng-cols > .ec')).toBeGreaterThan(5);
+ // Past the first page: a band, at most 40 pt, in the finger's direction (measured in the same task as the wheel events, before the release).
+ const band=await page.evaluate(async()=>{const lcd=document.querySelector('.eng-lcd'),m=sel=>new DOMMatrix(getComputedStyle(document.querySelector(sel)).transform).m41;
+  for(const dx of [-100,-100,-100]){lcd.dispatchEvent(new WheelEvent('wheel',{deltaX:dx,bubbles:true,cancelable:true}));await new Promise(r=>requestAnimationFrame(r));}
+  return {keys:m('.eng-keys .ek[data-sub]'),cols:m('.eng-cols > .ec')};});
+ expect(band.keys).toBeGreaterThan(5);expect(band.keys).toBeLessThanOrEqual(40);expect(band.cols).toBeGreaterThan(5);
  await expect(page.locator('.u11-engine-table')).not.toHaveAttribute('data-swiping','1');
  expect(await dataPage(page)).toBe('0');
  // Short and slow: it follows, then goes back.
@@ -174,4 +188,45 @@ test('D612 the hover card of the page key also lists the plugin columns of that 
  await page.locator('.eng-pk-next').hover();
  const card=page.locator('.hc-card');await expect(card).toBeVisible();
  await expect(card).toContainText('订阅9');await expect(card).toContainText('资源占用');
+});
+
+test('D612 a routine display refresh during a cross-page drag does not cancel it: the page still turns and one correct order is posted',async({page})=>{
+ const {data}=fixture(9);const host=await open(page,data);
+ const keys=page.locator('.eng-keys .ek[data-sub]'),next=page.locator('.eng-pk-next');
+ await drag(page,keys.nth(0),next,{release:false});
+ await page.waitForTimeout(250);
+ expect(await host.receive(host.send('display',{data}))).toBe(true);
+ await expect(page.locator('.eng-ghost'),'the ghost is put back in the new table').toHaveCount(1);
+ await page.waitForTimeout(900);
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+ expect(await host.receive(host.send('display',{data}))).toBe(true);
+ const b=await page.locator('.eng-keys .ek[data-sub]').nth(0).boundingBox();
+ await page.mouse.move(b.x+b.width*.2,b.y+b.height/2,{steps:6});await page.mouse.up();
+ expect(await orders(page)).toEqual([[2,3,4,5,6,1,7,8,9].map(ref)]);
+ await expect(page.locator('.eng-ghost')).toHaveCount(0);
+ // Escape during a refreshed drag still cancels.
+ const k=page.locator('.eng-keys .ek[data-sub]');await drag(page,k.nth(0),k.nth(1),{release:false});
+ expect(await host.receive(host.send('display',{data}))).toBe(true);
+ await page.keyboard.press('Escape');await page.mouse.up();
+ await expect(page.locator('.eng-ghost')).toHaveCount(0);expect((await orders(page)).length).toBe(1);
+});
+
+test('D612 the hidden-side card and menu report the tightest remaining share including extra quotas',async({page})=>{
+ const {data,account,sync}=fixture(9);
+ const w0=account(8).windows[0],base=w0.role+':'+(w0.durationSeconds??'unknown')+':'+w0.limitKey+':'+w0.poolKey,w=structuredClone(w0);w0.id=base+':1';w.id=base+':2';w.modelScope={models:['opus']};w.label={en:'Opus',zh:'Opus'};w.remainingPercent=5;
+ account(8).windows.push(w);sync();await open(page,data);
+ await page.locator('.eng-pk-next').hover();
+ await expect(page.locator('.hc-card')).toContainText('订阅9 · 5%');
+ await page.locator('.eng-pk-next').click({button:'right'});
+ await expect(page.locator('.eng-pgmenu [data-jump]').nth(2).locator('.p')).toHaveText('5%');
+ await page.locator('.eng-pgmenu [data-jump]').nth(2).click();
+ await expect(page.locator('.eng-cols > .ec').nth(2)).toContainText('5');
+});
+
+test('D612 exact multiples of the page size: the last page is full and every subscription stays reachable (zh 12, en 10)',async({page})=>{
+ const {data}=fixture(12);await open(page,data);
+ await page.locator('.eng-pk-next').click();
+ await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(6);await expect(page.locator('.eng-pk-prev .eng-pk-n')).toHaveText('6');
+ expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(['7','8','9','10','11','12']);
+ await page.keyboard.press('1');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
 });

@@ -82,6 +82,55 @@ function wantNudge(pages:number){
  try{if(localStorage.getItem(NUDGE_KEY)==='1'){nudged=true;return false;}}catch{return false;}
  return !navigator.webdriver||!!(window as unknown as {__cockpitNudge?:boolean}).__cockpitNudge;
 }
+// D612: dragging a subscription key to reorder. A drag starts after 6 px; the key follows the pointer as a ghost, the key under it shows a
+// bar on the side it would land, and a drag held 0.6 s on a page key turns the page (a CSS animation, like the 0.5 s hold) so a key can
+// cross pages. Escape or a drop elsewhere cancels. The state is module-wide, not per table: every routine display delivery builds a new
+// table (and aborts the old one's handlers), so the table in use is `liveEngine` and the ghost is put back in whichever table is live.
+interface EngineBind{host:HTMLElement;dead:boolean;members:()=>string[];onOrder:(ids:string[])=>boolean;goPage:(step:number)=>boolean;closeAux:()=>void;known:(id:string)=>boolean}
+interface KeyDrag{id:string;pointer:number;sx:number;sy:number;gx:number;gy:number;started:boolean;ghost:HTMLElement|null;over:{id:string;after:boolean}|null;dwell:string}
+let liveEngine:EngineBind|null=null,liveDrag:KeyDrag|null=null,suppressDragClick=false;
+const usable=()=>liveEngine&&!liveEngine.dead?liveEngine:null;
+const keyIn=(h:HTMLElement,id:string)=>h.querySelector<HTMLElement>(`.eng-keys .ek[data-sub="${CSS.escape(id)}"]`);
+function clearMarks(h:HTMLElement){for(const e of h.querySelectorAll('.dragging,.drop-before,.drop-after,.dwell'))e.classList.remove('dragging','drop-before','drop-after','dwell');}
+function markDrag(e:EngineBind){const d=liveDrag;if(!d?.started||e!==liveEngine)return;clearMarks(e.host);e.host.classList.add('reordering');keyIn(e.host,d.id)?.classList.add('dragging');
+ if(d.over)keyIn(e.host,d.over.id)?.classList.add(d.over.after?'drop-after':'drop-before');
+ if(d.dwell)e.host.querySelector(`.eng-pk[data-bpage="${d.dwell}"]`)?.classList.add('dwell');}
+function dragAt(e:EngineBind,x:number,y:number):{over:KeyDrag['over'];dwell:string}{
+ const el=document.elementFromPoint(x,y),pk=el?.closest<HTMLElement>('.eng-pk'),id=liveDrag!.id;
+ if(pk&&e.host.contains(pk))return {over:null,dwell:pk.dataset.bpage??''};
+ const k=el?.closest<HTMLElement>('.eng-keys .ek[data-sub]');
+ if(k&&e.host.contains(k)&&k.dataset.sub!==id){const r=k.getBoundingClientRect();return {over:{id:k.dataset.sub??'',after:x>r.left+r.width/2},dwell:''};}
+ // An empty bay (or the add slot) after the last key of the page: the key lands at the end of this page.
+ if(el?.closest('.eng-keys .ek:not([data-sub])')){const last=[...e.host.querySelectorAll<HTMLElement>('.eng-keys .ek[data-sub]')].filter(b=>b.dataset.sub!==id).pop();if(last)return {over:{id:last.dataset.sub??'',after:true},dwell:''};}
+ return {over:null,dwell:''};
+}
+function stopDragListeners(){document.removeEventListener('pointermove',dragMove);document.removeEventListener('pointerup',dragUp);document.removeEventListener('pointercancel',dragCancel);document.removeEventListener('keydown',dragKey,true);}
+function endDrag(commit:boolean){const d=liveDrag;liveDrag=null;stopDragListeners();if(!d?.started)return;
+ d.ghost?.remove();const e=usable();if(e){clearMarks(e.host);e.host.classList.remove('reordering');}suppressDragClick=true;
+ if(!commit||!d.over||!e)return;
+ const ids=e.members().filter(k=>k!==d.id),at=ids.indexOf(d.over.id),was=e.members();if(at<0||!was.includes(d.id))return;
+ ids.splice(d.over.after?at+1:at,0,d.id);if(ids.every((k,i)=>k===was[i]))return;
+ e.onOrder(ids);}
+/** A table that has just been put in the page takes over a drag in progress: the ghost goes back under it, and the marks are drawn again. */
+export function adoptDrag(){const d=liveDrag,e=usable(),parent=e?.host.parentElement;if(!d?.started||!e||!parent||!d.ghost)return;if(d.ghost.parentElement!==parent)parent.append(d.ghost);markDrag(e);}
+function dragMove(ev:PointerEvent){const d=liveDrag;if(!d||ev.pointerId!==d.pointer)return;const e=usable();if(!e)return;
+ if(!d.started){if(Math.hypot(ev.clientX-d.sx,ev.clientY-d.sy)<6)return;
+  const source=keyIn(e.host,d.id);if(!source){endDrag(false);return;}
+  const ghost=source.cloneNode(true) as HTMLElement,r=source.getBoundingClientRect();
+  for(const a of [...ghost.getAttributeNames()])if(/^(data-|aria-|id$|title$)/.test(a))ghost.removeAttribute(a);
+  ghost.classList.add('eng-ghost');ghost.setAttribute('aria-hidden','true');ghost.tabIndex=-1;ghost.style.width=r.width+'px';ghost.style.height=r.height+'px';
+  d.ghost=ghost;d.started=true;}
+ const parent=e.host.parentElement;if(parent&&d.ghost&&d.ghost.parentElement!==parent)parent.append(d.ghost);
+ e.closeAux();if(parent&&d.ghost){const base=parent.getBoundingClientRect();d.ghost.style.left=(ev.clientX-base.left-d.gx)+'px';d.ghost.style.top=(ev.clientY-base.top-d.gy)+'px';}
+ const hit=dragAt(e,ev.clientX,ev.clientY);d.over=hit.over;d.dwell=hit.dwell;markDrag(e);}
+function dragUp(ev:PointerEvent){if(liveDrag&&ev.pointerId===liveDrag.pointer)endDrag(true);}
+function dragCancel(ev:PointerEvent){if(liveDrag&&ev.pointerId===liveDrag.pointer)endDrag(false);}
+function dragKey(ev:KeyboardEvent){if(liveDrag?.started&&ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();endDrag(false);}}
+function startDrag(b:HTMLElement,e:PointerEvent){
+ if(liveDrag)endDrag(false);
+ const r=b.getBoundingClientRect();liveDrag={id:b.dataset.sub??'',pointer:e.pointerId,sx:e.clientX,sy:e.clientY,gx:e.clientX-r.left,gy:e.clientY-r.top,started:false,ghost:null,over:null,dwell:''};
+ document.addEventListener('pointermove',dragMove);document.addEventListener('pointerup',dragUp);document.addEventListener('pointercancel',dragCancel);document.addEventListener('keydown',dragKey,true);
+}
 /** D474 §3.1: a page holds as many columns as the language's labels allow (zh 6, en 5; the pseudo-long test locale 4), a string-table number so a language owns its own capacity. */
 export function pageCapacity(locale:Appearance['locale']):number{setLanguage(locale);const n=Number(t('eng.perPage'));return Number.isInteger(n)&&n>=3&&n<=6?n:6;}
 export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE,yellowBelow:()=>number=()=>effectiveYellowBelow(undefined,redBelow()),onOrder:(ids:string[])=>boolean=()=>false):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;memberAt:(n:number)=>string|null;pageNote:(member:string)=>string|null;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
@@ -204,7 +253,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
    b.setAttribute('aria-description',[b.dataset.hcFacts?.split('\n').join(' · '),b.dataset.hcBasis].filter(Boolean).join(' · '));b.setAttribute('aria-label',`${name} · ${shortcut}`);b.dataset.hcFacts=[b.dataset.hcFacts,shortcut].filter(Boolean).join('\n');const label=b.querySelector<HTMLElement>('.ek-name');label?.removeAttribute('title');/* the shared hover card replaces the native tooltip */}}
   const all=host.querySelector<HTMLButtonElement>('.ek[data-all]');if(all){all.dataset.scope='';const shortcut=ht(locale,'host.shortcutKey',{digit:0});all.setAttribute('aria-label',`${ht(locale,'host.allScope')} · ${shortcut}`);all.title=shortcut;}
   root.dataset.scope=scope?'subscription':'all';
-  markDrag();
+  markDrag(bind);
   const krow=host.querySelector<HTMLElement>('.eng-krow');if(krow&&turn)krow.dataset.turn=turn;
   if(krow&&wantNudge(model.pages))krow.dataset.nudge='1';
   // C27 (D474): the 全部 key carries no stale dot; failing reads say so in their own column (失败·2h) and the grey line.
@@ -341,7 +390,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  host.addEventListener('pointerdown',e=>{const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&e.button===0){pressHeld=false;b.classList.add('holding');}});
  for(const type of ['pointerup','pointercancel','pointerleave'])host.addEventListener(type,()=>{for(const b of host.querySelectorAll('.eng-pk.holding'))b.classList.remove('holding');});
  host.addEventListener('animationend',e=>{if(e.animationName==='eng-hold'){const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&b.classList.contains('holding')){b.classList.remove('holding');pressHeld=true;openMenu(b);}}
-  else if(e.animationName==='eng-dwell'){const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&drag?.started&&b.classList.contains('dwell')){b.classList.remove('dwell');drag.dwell='';goPage(b.dataset.bpage==='-1'?-1:1);}}
+  else if(e.animationName==='eng-dwell'){const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-pk'):null;if(b&&liveDrag?.started&&liveEngine===bind&&b.classList.contains('dwell')){b.classList.remove('dwell');liveDrag.dwell='';goPage(b.dataset.bpage==='-1'?-1:1);}}
   else if(e.animationName==='eng-sw-idle'&&e.target===host){settleSwipe();}
   else if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){host.querySelector('.eng-krow')?.removeAttribute('data-nudge');}});
  host.addEventListener('animationstart',e=>{if(e.animationName==='eng-nudge'||e.animationName==='eng-nudge-lite'){nudged=true;try{localStorage.setItem(NUDGE_KEY,'1');}catch{/* private mode: it may nudge again next time */}}});
@@ -368,51 +417,16 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   if(pageCount()<2)return;kick();if(swipeState==='locked')return;
   const now=performance.now();if(swipeState==='idle'){swipeState='tracking';swipeX=0;swipeStart=now;host.removeAttribute('data-swipe-back');}
   swipeX+=dx;swipeLast=now;drawSwipe();},{passive:false});
- // D612: drag a subscription key to reorder (the page keys, Settings and the widget share one order). A drag starts after 6 px; the key
- // follows the pointer as a ghost, the key under it shows a bar on the side the key would land, and a drag held 0.6 s on a page key
- // turns the page (a CSS animation, like the 0.5 s hold) so a key can cross pages. Escape or a drop elsewhere cancels. Alt+Shift+Left / Alt+Shift+Right
- // move the focused key one place for the keyboard (Alt+Left / Alt+Right alone turn the page).
- interface KeyDrag{id:string;pointer:number;sx:number;sy:number;gx:number;gy:number;started:boolean;ghost:HTMLElement|null;over:{id:string;after:boolean}|null;dwell:string}
- let drag:KeyDrag|null=null,afterDrag=false;
- const keyOf=(id:string)=>host.querySelector<HTMLElement>(`.eng-keys .ek[data-sub="${CSS.escape(id)}"]`);
- const clearMarks=()=>{for(const e of host.querySelectorAll('.dragging,.drop-before,.drop-after,.dwell'))e.classList.remove('dragging','drop-before','drop-after','dwell');};
- function markDrag(){if(!drag?.started)return;clearMarks();keyOf(drag.id)?.classList.add('dragging');
-  if(drag.over)keyOf(drag.over.id)?.classList.add(drag.over.after?'drop-after':'drop-before');
-  if(drag.dwell)host.querySelector(`.eng-pk[data-bpage="${drag.dwell}"]`)?.classList.add('dwell');}
- const dragAt=(x:number,y:number):{over:KeyDrag['over'];dwell:string}=>{
-  const el=document.elementFromPoint(x,y),pk=el?.closest<HTMLElement>('.eng-pk');
-  if(pk&&host.contains(pk))return {over:null,dwell:pk.dataset.bpage??''};
-  const k=el?.closest<HTMLElement>('.eng-keys .ek[data-sub]');
-  if(k&&host.contains(k)&&k.dataset.sub!==drag!.id){const r=k.getBoundingClientRect();return {over:{id:k.dataset.sub??'',after:x>r.left+r.width/2},dwell:''};}
-  // An empty bay (or the add slot) after the last key of the page: the key lands at the end of this page.
-  if(el?.closest('.eng-keys .ek:not([data-sub])')){const last=[...host.querySelectorAll<HTMLElement>('.eng-keys .ek[data-sub]')].filter(b=>b.dataset.sub!==drag!.id).pop();if(last)return {over:{id:last.dataset.sub??'',after:true},dwell:''};}
-  return {over:null,dwell:''};
- };
- const endDrag=(commit:boolean)=>{const d=drag;drag=null;if(!d?.started)return;
-  d.ghost?.remove();clearMarks();host.classList.remove('reordering');afterDrag=true;
-  if(!commit||!d.over)return;
-  const ids=members.map(m=>m.key).filter(k=>k!==d.id),at=ids.indexOf(d.over.id);if(at<0)return;
-  ids.splice(d.over.after?at+1:at,0,d.id);if(ids.every((k,i)=>k===members[i]!.key))return;
-  onOrder(ids);};
- host.addEventListener('pointerdown',e=>{afterDrag=false;
+ // D612: drag a subscription key to reorder (the page keys, Settings and the widget share one order). The drag lives outside this table
+ // (see KeyDrag below): a routine display refresh replaces the table mid-drag and the new table takes the drag over.
+ const bind:EngineBind={host,dead:false,members:()=>members.map(m=>m.key),onOrder:ids=>onOrder(ids),goPage:step=>goPage(step),closeAux(){closeMenu();hideCard();hover.close();},known:id=>seen.has(id)};
+ liveEngine=bind;
+ host.addEventListener('pointerdown',e=>{suppressDragClick=false;
   const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-keys .ek[data-sub]'):null;
   if(!b||!host.contains(b)||!e.isTrusted||e.button!==0||members.length<2||!seen.has(b.dataset.sub??''))return;
-  const r=b.getBoundingClientRect();drag={id:b.dataset.sub??'',pointer:e.pointerId,sx:e.clientX,sy:e.clientY,gx:e.clientX-r.left,gy:e.clientY-r.top,started:false,ghost:null,over:null,dwell:''};});
+  startDrag(b,e);});
  host.addEventListener('dragstart',e=>e.preventDefault());
- host.addEventListener('click',e=>{if(afterDrag){afterDrag=false;e.stopImmediatePropagation();e.preventDefault();}},true);
- document.addEventListener('pointermove',e=>{
-  if(!drag||e.pointerId!==drag.pointer)return;
-  if(!drag.started){if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<6)return;
-   const source=keyOf(drag.id);if(!source){drag=null;return;}
-   const ghost=source.cloneNode(true) as HTMLElement,r=source.getBoundingClientRect();
-   for(const a of [...ghost.getAttributeNames()])if(/^(data-|aria-|id$|title$)/.test(a))ghost.removeAttribute(a);
-   ghost.classList.add('eng-ghost');ghost.setAttribute('aria-hidden','true');ghost.tabIndex=-1;ghost.style.width=r.width+'px';ghost.style.height=r.height+'px';
-   (host.parentElement??host).append(ghost);drag.ghost=ghost;drag.started=true;host.classList.add('reordering');closeMenu();hideCard();}
-  hover.close();const base=(host.parentElement??host).getBoundingClientRect();drag.ghost!.style.left=(e.clientX-base.left-drag.gx)+'px';drag.ghost!.style.top=(e.clientY-base.top-drag.gy)+'px';
-  const hit=dragAt(e.clientX,e.clientY);drag.over=hit.over;drag.dwell=hit.dwell;markDrag();},{signal:docAbort.signal});
- document.addEventListener('pointerup',e=>{if(drag&&e.pointerId===drag.pointer)endDrag(true);},{signal:docAbort.signal});
- document.addEventListener('pointercancel',e=>{if(drag&&e.pointerId===drag.pointer)endDrag(false);},{signal:docAbort.signal});
- document.addEventListener('keydown',e=>{if(drag?.started&&e.key==='Escape'){e.preventDefault();e.stopPropagation();endDrag(false);}},{capture:true,signal:docAbort.signal});
+ host.addEventListener('click',e=>{if(suppressDragClick){suppressDragClick=false;e.stopImmediatePropagation();e.preventDefault();}},true);
  host.addEventListener('keydown',e=>{if(!e.isTrusted||!e.altKey||!e.shiftKey||e.ctrlKey||e.metaKey)return;const dir=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;if(!dir)return;
   const b=e.target instanceof Element?e.target.closest<HTMLElement>('.eng-keys .ek[data-sub]'):null;if(!b||!host.contains(b))return;
   const ids=members.map(m=>m.key),at=ids.indexOf(b.dataset.sub??''),to=at+dir;if(at<0||to<0||to>=ids.length)return;
@@ -420,6 +434,6 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  // D612: where a subscription sits when it is not on the page shown (the ALERT list says "on page 2").
  const pageNote=(member:string)=>{const at=members.findIndex(m=>m.key===member);if(at<0||pageCount()<2)return null;const p=pageOf(at);if(p===page)return null;setLanguage(locale);return t('eng.pgOn',{p:p+1});};
  plugins?.bindEngine(()=>paint());paint();const pageBy=(step:number)=>goPage(step);
- return {table:host,applyScope,pageBy,pageNote,memberAt:(n:number)=>members[n-1]?.key??null,detachHover(){hover.detach();closeMenu();docAbort.abort();},setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
+ return {table:host,applyScope,pageBy,pageNote,memberAt:(n:number)=>members[n-1]?.key??null,detachHover(){hover.detach();closeMenu();docAbort.abort();bind.dead=true;},setRange(){paint();},refresh:paint,setLocale(value,now){const before=perPage(),first=firstShown();locale=value;// A language switch that changes the page capacity keeps the scoped subscription on screen (when it was), else the first column on screen; one that does not leaves the page alone.
   if(perPage()!==before){const at=scope?members.findIndex(m=>m.key===scope):-1,shown=at>=first&&at<first+before;page=pageOf(Math.max(0,shown?at:first));}paint(now);},focusIdentity(element){return focusIdentities.get(element)??null;},fit};
 }
