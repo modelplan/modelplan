@@ -78,3 +78,16 @@ test('a Mac that missed the announcement shows the current stage directly, with 
 test('only announced, due and confirmed ask for attention',()=>{
  assert.deepEqual(['announced','due','awaiting','confirmed','observed','expired'].filter(remindsAttention),['announced','due','confirmed']);
 });
+
+test('ghglm-1589-3 an unscheduled direct reset is about its confirmation, never a period that began before it or in the future',()=>{
+ const c=ev('d','confirmed',{publishedAt:iso(T),confirmedAt:iso(T+10*H)});
+ assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+5*H})).stage,'confirmed','a routine restart between publication and confirmation is not the confirmed reset');
+ assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+11*H})).stage,'observed');
+ assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+13*H})).stage,'confirmed','a period cannot begin in the future');
+});
+
+test('the reserve ledger clear forgets every subscription',()=>{
+ const l=createReserveLedger();l.record('x',1,T-H);l.record('y',2,T-H);
+ l.clear();
+ assert.deepEqual(l.around('x',T),{baseline:null,count:null});assert.deepEqual(l.around('y',T),{baseline:null,count:null});
+});

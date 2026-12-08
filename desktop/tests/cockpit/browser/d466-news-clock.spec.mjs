@@ -12,7 +12,7 @@ import {visualFixture} from '../visual-fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=new Date(2026,10,27,9,24).getTime(),MIN=60_000,H=36e5,iso=t=>new Date(t).toISOString();
-async function open(page,data,locale='zh-CN',{hidden,plugins,news}={}){
+async function open(page,data,locale='zh-CN',{hidden,plugins,news,prior}={}){
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.clock.setFixedTime(new Date(NOW));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -21,8 +21,18 @@ async function open(page,data,locale='zh-CN',{hidden,plugins,news}={}){
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  if(plugins)expect(await receive(send('plugins',{plugins}))).toBe(true);
  if(news)expect(await receive(send('news',{items:news}))).toBe(true);
+ if(prior)expect(await receive(send('display',{data:prior}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive};
+}
+// 12-03 design: the reserve "+1" is drawn only once this Mac has read a larger reserve count after the confirmation than before
+// it. This gives `data` the later reading (1 card, read after the confirmation) and returns the earlier display (0 cards, read before).
+function withReadings(data){
+ const at=new Date(2026,10,27,0,29).getTime();
+ const cards=(n,read)=>({state:'complete',count:n,truncated:false,sources:[{source:'saved_login',observedAt:iso(read)}],items:Array.from({length:n},(_,i)=>({id:String(i+1).padStart(64,'0'),expiresAt:iso(NOW+(29+i)*24*H)}))});
+ const prior=structuredClone(data);prior.details.resetEvents=[];prior.details.subscriptions[0].resetCards=cards(0,at-2*H);
+ data.details.subscriptions[0].resetCards=cards(1,NOW-MIN);
+ return prior;
 }
 // Codex: a banked reset confirmed at 00:29 today, with its event expiry weeks away (the 11-27 screenshots).
 function banked(status='confirmed',kind='reset_credit'){
@@ -37,7 +47,8 @@ function banked(status='confirmed',kind='reset_credit'){
 const key=page=>page.locator('.eng-keys .ek[data-sub]').first(),col=page=>page.locator('.eng-cols .ec[data-col]').first();
 
 test('D466 a confirmed banked reset: solid key dot and reserve +1, never a cell announcement',async({page})=>{
- await open(page,banked());
+ const data=banked();
+ await open(page,data,'zh-CN',{prior:withReadings(data)});
  await expect(key(page).locator('.ek-news')).toHaveCount(1);await expect(key(page).locator('.ek-news')).toHaveClass(/\bsolid\b/);
  await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveText('+1');
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
@@ -47,7 +58,8 @@ test('D466 a confirmed banked reset: solid key dot and reserve +1, never a cell 
  for(const cell of await page.locator('.qcell .qtxt').all())expect(await cell.getAttribute('data-full')).not.toMatch(/已重置|等读数/);
 });
 test('D466 the news clock ends 30 min after the look: dot, +1 and alert line go; the page asked for that tick',async({page})=>{
- const {send,receive}=await open(page,banked());
+ const data=banked();
+ const {send,receive}=await open(page,data,'zh-CN',{prior:withReadings(data)});
  await page.locator('[data-caution]').click();
  const line=page.locator('.pg-alerts .mfd-alerts.all li.al-blue');
  await expect(line).toHaveCount(1);await expect(line.locator('i.al-dot.solid')).toHaveCount(1);
@@ -106,7 +118,8 @@ test('macrevb-1290-1 hidden subscription: no look and no newsLook; shown again, 
 // macrevb-1290-2: one clock lookup per event on every surface. At the look deadline the calendar's all-day line, the key
 // dot, the reserve +1 and the alert row all go together; the reserve count stays.
 test('macrevb-1290-2 the key dot, +1 and alert row retire at the same tick (the 日历 page line: d466-band-calendar)',async({page})=>{
- const {send,receive}=await open(page,banked(),'zh-CN',{plugins:{version:1,entries:[{id:'calendar',enabled:true,pinned:false}],settings:{}}});
+ const data=banked();
+ const {send,receive}=await open(page,data,'zh-CN',{prior:withReadings(data),plugins:{version:1,entries:[{id:'calendar',enabled:true,pinned:false}],settings:{}}});
  // D466: the calendar is a fixed page, not a plugin column; its news line retires with the same clock in d466-band-calendar.spec.
  await expect(key(page).locator('.ek-news')).toHaveCount(1);await expect(col(page).locator('.qrv-plus')).toHaveCount(1);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);

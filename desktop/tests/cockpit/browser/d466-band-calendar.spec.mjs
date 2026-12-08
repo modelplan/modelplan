@@ -34,7 +34,7 @@ function band(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(NOW+50*H).replace('.000Z','Z')}]};
  return data;
 }
-async function open(page,{locale='zh-CN',data=band(),range}={}){
+async function open(page,{locale='zh-CN',data=band(),range,prior}={}){
  await page.clock.setFixedTime(new Date(NOW));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -42,6 +42,7 @@ async function open(page,{locale='zh-CN',data=band(),range}={}){
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range:range??'today'},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
+ if(prior)expect(await receive(send('display',{data:prior}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive,data};
 }
@@ -274,7 +275,11 @@ for(const locale of ['zh-CN','en'])test(`D466 five page keys and the Resources s
 test('D466 the agenda news line and the key dot retire together at the look deadline',async({page})=>{
  const data=band(),at=local(27,0,29);
  data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
- const {send,receive}=await open(page,{data});
+ // 12-03 design: the "+1" needs a reserve count read after the confirmation that exceeds the one read before it.
+ const prior=structuredClone(data);prior.details.resetEvents=[];
+ prior.details.subscriptions[0].resetCards={state:'complete',count:0,truncated:false,sources:[{source:'saved_login',observedAt:iso(at-2*H)}],items:[]};
+ data.details.subscriptions[0].resetCards.sources=[{source:'saved_login',observedAt:iso(NOW-60_000)}];
+ const {send,receive}=await open(page,{data,prior});
  await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
  const news=page.locator('.pg-calendar .cal-news');
  await expect(news).toHaveCount(1);await expect(news).toContainText('+1');await expect(news).toHaveAttribute('data-news','codex-banked-1127#confirmed');

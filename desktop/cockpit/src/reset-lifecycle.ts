@@ -2,7 +2,8 @@
 // 12-03 reset/calendar design (design-audit-1202 LIFECYCLE.md; D466, D537, D530): ONE answer to "where is this reset message
 // now, and what changed for THIS account". Pure: it reads only the published event, the clock and this Mac's own reading, so a
 // Mac that missed earlier states (a second Mac, an app opened after the announcement) lands on the current stage directly
-// instead of replaying history. The calendar, the key dot, the alert list and the reserve "+1" all read this one result.
+// instead of replaying history. The calendar, the key dot and the reserve "+1" read this one result (the alert list keeps its own news clock).
+// The pending bounds below equal the widget card's and #1586's news-clock `pendingRetired`: keep the three in step.
 import type {WireResetEvent} from '../generated/wire.js';
 
 export type ResetStage='announced'|'due'|'awaiting'|'confirmed'|'observed'|'expired';
@@ -45,12 +46,14 @@ export function pendingUntil(e:WireResetEvent):number {
 }
 
 /** Does this Mac's reading show the change the confirmation announced? Only fresh, matching evidence counts. */
-export function observed(e:WireResetEvent,local:LocalEvidence):boolean {
+export function observed(e:WireResetEvent,local:LocalEvidence,now:number):boolean {
  if(e.status!=='confirmed'||!local.readable||!local.fresh)return false;
  if(e.kind==='reset_credit')return local.reserveCount!==null&&local.reserveBaseline!==null&&local.reserveCount>local.reserveBaseline;
  // A direct reset: the weekly period now showing began at or after the time the message is about, never in the future.
- const from=ms(e.schedule?.from)??ms(e.publishedAt);
- return local.weeklyPeriodStart!==null&&from!==null&&local.weeklyPeriodStart>=from-CLOCK_SKEW_MS;
+ // An unscheduled confirmation is about its confirmation (the same anchor as news-clock.ts newsRetired, DOCK-3.7-03), not its
+ // publication: a routine weekly restart between the two is not the confirmed reset (ghglm-1589-3).
+ const from=ms(e.schedule?.from)??ms(e.confirmedAt)??ms(e.publishedAt);
+ return local.weeklyPeriodStart!==null&&from!==null&&local.weeklyPeriodStart<=now&&local.weeklyPeriodStart>=from-CLOCK_SKEW_MS;
 }
 
 export interface ResetState {readonly stage:ResetStage;readonly note:AccountNote|null}
@@ -59,7 +62,7 @@ export function resetState(e:WireResetEvent,now:number,local:LocalEvidence=NO_EV
  const credit=e.kind==='reset_credit';
  if(e.status==='confirmed'){
   const expires=ms(e.expiresAt);if(expires!==null&&expires<=now)return {stage:'expired',note:null};
-  if(observed(e,local))return {stage:'observed',note:credit?'creditObserved':'weeklyObserved'};
+  if(observed(e,local,now))return {stage:'observed',note:credit?'creditObserved':'weeklyObserved'};
   return {stage:'confirmed',note:!local.readable?'readingUnreadable':!local.fresh?'readingStale':credit?'creditNotSeen':'weeklyNotSeen'};
  }
  if(now>=pendingUntil(e))return {stage:'expired',note:null};
@@ -74,6 +77,8 @@ export const remindsAttention=(s:ResetStage)=>s==='announced'||s==='due'||s==='c
 /** A reserve count ledger: remembers the counts read, so a count read after a confirmation can be compared with the one read before it. */
 export interface ReserveLedger {
  record(key:string,count:number|null,at:number):void;
+ /** Forget every reading (the store/consent barrier: derived history must not survive a Forget). */
+ clear():void;
  /** The count read before `confirmedAt` and the latest one read at or after it. */
  around(key:string,confirmedAt:number):{baseline:number|null;count:number|null};
 }
@@ -88,6 +93,7 @@ export function createReserveLedger(max=32):ReserveLedger {
    if(list.length>max)list.shift();
    seen.set(key,list);
   },
+  clear(){seen.clear();},
   around(key,confirmedAt){
    const list=seen.get(key)??[];let baseline:number|null=null,count:number|null=null;
    for(const x of list){if(x.at<confirmedAt)baseline=x.count;else count=x.count;}

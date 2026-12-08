@@ -42,7 +42,7 @@ export interface CalItem {
  /** 12-03 design: where the message is now (announced, due, awaiting, confirmed, observed) and what it means for this account. */
  readonly stage:ResetStage|null;
  readonly note:AccountNote|null;
- /** An announcement with no schedule at all: "time to be set"; it never sits at its publication time as if that were the event. */
+ /** An announcement with no schedule at all: "time to be set"; its words say the time is to be set (the item still sits on its publication day, as an all-day line). */
  readonly undated:boolean;
 }
 export interface CalModel {readonly now:number;readonly subs:readonly CalSub[];readonly items:readonly CalItem[]}
