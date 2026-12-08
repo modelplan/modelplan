@@ -710,6 +710,8 @@ var clientDigestSchema = z3.object({
       // client-v1.7: the estimated score a single-configuration model is ranked at (absent otherwise).
       // A published verdict: the reader never computes or re-ranks with it.
       rankEstimate: z3.object({ ability: scalar.nonnegative(), basis: z3.enum(["same-model", "population"]) }).strict().optional(),
+      // client-v1.7: what a single-configuration ★ is called (fixed setting, thinking on, observed, top effort only). A label.
+      starSetting: z3.enum(["fixed", "thinking-on", "observed", "top-only"]).optional(),
       harnessIds: harnessIdsSchema,
       harnessEvidence: z3.object({
         checkedAt: text3,
@@ -845,6 +847,8 @@ var clientDigestSchema = z3.object({
   if (d.lineups.some((l) => pending.has(l.baseline) || l.frontier.some((id3) => pending.has(id3)) || l.members.some((r) => pending.has(r.id)) || l.steps.some((s) => pending.has(s.from) || pending.has(s.to))))
     fail("invalid_client_pending_model");
   for (const m of d.models) {
+    if (m.starSetting !== void 0 && (minor < 7 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest"))
+      fail("invalid_client_star_setting");
     if (m.rankEstimate === void 0) continue;
     const star = m.efforts.find((e) => e.effort === m.recommended);
     if (minor < 7 || m.evaluation !== void 0 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest" || typeof star?.ability !== "number" || m.rankEstimate.ability > star.ability)

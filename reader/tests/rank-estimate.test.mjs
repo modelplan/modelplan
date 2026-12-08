@@ -75,3 +75,11 @@ test('a rank estimate is rejected below client-v1.7, on a balanced ★, above th
   await rejects(estimated(m => { m.rankEstimate.basis = 'vendor'; }), 'invalid_value');
   await rejects(estimated(m => { m.rankEstimate.gap = 5; }), 'unrecognized_keys');
 });
+
+test('a client-v1.7 single-configuration model may carry a star setting label; elsewhere it is rejected', async () => {
+  const value = await publication(estimated(m => { m.starSetting = 'top-only'; }));
+  await verifyClientDigest(value);
+  assert.equal(target(value.component.data).starSetting, 'top-only');
+  await rejects(estimated(m => { m.starSetting = 'top-only'; m.recommendationBasis = 'balanced'; delete m.rankEstimate; }), 'invalid_client_star_setting');
+  await rejects(estimated(m => { m.starSetting = 'maybe'; }), 'invalid_value');
+});
