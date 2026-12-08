@@ -60,10 +60,14 @@ environment and guards sign and notarize it. `developer_id.py --owner-test` acce
 package with `ModelPlanOwnerTestBuild` and the cockpit entry set. Without the flag it
 refuses an owner test package, as before (D39/D-E). The signing record and receipt carry
 `ownerTestBuild`, and the notarize stage refuses a record of the other kind. The archive
-is `ModelPlan-owner-test-arm64.zip` in the separate CI artifact
-`modelplan-macos-developer-id-owner-test`, and the receipt keeps `updateCandidate: false`,
-so no feed or update host takes it. It is for the owner's own testing and is never
-published.
+`ModelPlan-owner-test-arm64.zip`, its receipt and `SHA256SUMS` go only to a draft release
+(`owner-test-<run id>`), which only collaborators with write access can see. They never go
+to an Actions artifact, which any signed-in reader of this public repository can download.
+The receipt keeps `updateCandidate: false`, so no feed or update host takes the package.
+It is for the owner's own testing; do not publish the draft.
+
+Step bodies use `if`/`else` instead of arrays: the hosted `/bin/bash` is 3.2, where an
+empty array under `set -u` aborts.
 
 1. `keychain`: imports the Developer ID Application identity from
    `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned

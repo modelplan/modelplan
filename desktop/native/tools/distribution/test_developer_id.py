@@ -633,8 +633,7 @@ class WorkflowShape(unittest.TestCase):
             self.assertNotIn('startsWith(github.ref', condition, name)
 
     def test_owner_test_signing_uses_the_same_protected_job_and_stays_private(self):
-        """D617: one owner_test input on the same main-only dispatch; signing still only in the macos-release job; the
-        owner test archive gets its own artifact name and is never published."""
+        """D617: one owner_test input on the same main-only dispatch; signing still only in the macos-release job."""
         on = re.search(r'^on:\n((?:  .*\n|\n)*)', self.workflow, re.M).group(1)
         self.assertIn('      owner_test:\n', on)
         self.assertIn('        type: boolean\n', on[on.index('owner_test:'):])
@@ -643,9 +642,67 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(set(jobs), {'build', 'sign'})
         self.assertIn('--owner-test', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
-        self.assertIn("modelplan-macos-developer-id${{ inputs.owner_test && '-owner-test' || '' }}", jobs['sign'])
-        for publisher in ('gh release', 'appcast', 'wrangler', 'aws s3', 'R2_'):
+        for publisher in ('appcast', 'wrangler', 'aws s3', 'R2_'):
             self.assertNotIn(publisher, self.workflow)
+
+    def steps(self, job):
+        """(name or uses, if, text) for each step of a job."""
+        text = self.jobs()[job]
+        out = []
+        for chunk in re.split(r'\n      - ', '\n' + text.split('\n    steps:\n', 1)[1])[1:]:
+            head = chunk.split('\n', 1)[0]
+            condition = re.search(r'^        if: (.*)$', chunk, re.M)
+            out.append((head, condition.group(1) if condition else '', chunk))
+        return out
+
+    def test_owner_test_package_is_delivered_only_as_a_draft_release(self):
+        """macrevb-1594-2: Actions artifacts of a public repository are readable by any signed-in reader; a draft
+        release is visible only to collaborators with write access. The owner test package never becomes an artifact."""
+        steps = self.steps('sign')
+        uploads = [s for s in steps if 'actions/upload-artifact@' in s[0]]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0][1], '${{ !inputs.owner_test }}')
+        deliver = [s for s in steps if 'draft release' in s[0]]
+        self.assertEqual(len(deliver), 1)
+        self.assertEqual(deliver[0][1], '${{ inputs.owner_test }}')
+        self.assertIn('gh release create', deliver[0][2])
+        self.assertIn('--draft', deliver[0][2])
+        self.assertIn('ModelPlan-owner-test-arm64.zip', deliver[0][2])
+        self.assertNotIn('secrets.', deliver[0][2])
+        self.assertLess(steps.index(deliver[0]), next(i for i, s in enumerate(steps) if 'Delete the temporary keychain' in s[0]))
+        self.assertIn('\n      contents: write\n', self.jobs()['sign'])
+        self.assertIn('\n      contents: read\n', self.jobs()['build'])
+
+    def test_step_bodies_never_expand_a_possibly_empty_array(self):
+        """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""
+        for line in self.workflow.splitlines():
+            self.assertNotRegex(line, r'\[@\]', line)
+
+    def test_package_kind_flags_reach_every_command_for_both_inputs(self):
+        """macrevb-1594-1: replay the four step bodies with stubbed commands for both input values."""
+        import subprocess
+        bodies = []
+        for job in ('build', 'sign'):
+            for head, _, chunk in self.steps(job):
+                if 'OWNER_TEST' in chunk and 'run: |' in chunk:
+                    bodies.append((head, chunk.split('run: |\n', 1)[1]))
+        self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
+        for owner in ('true', 'false'):
+            for head, body in bodies:
+                script = '\n'.join(line[10:] for line in body.splitlines())
+                stub = 'python3() { printf "%s\\n" "$*" >> "$LOG"; }\nbash() { printf "%s\\n" "$*" >> "$LOG"; }\n'
+                with tempfile.TemporaryDirectory() as directory:
+                    log = Path(directory) / 'log'
+                    result = subprocess.run(['bash', '-c', stub + script], capture_output=True, text=True,
+                                            env={'OWNER_TEST': owner, 'LOG': str(log), 'RUNNER_TEMP': directory, 'PATH': os.environ['PATH']})
+                    self.assertEqual(result.returncode, 0, (head, owner, result.stderr))
+                    calls = log.read_text().splitlines()
+                self.assertEqual(len(calls), 1, (head, owner, calls))
+                call = calls[0]
+                if 'check_cli_pin_consistency' in call:
+                    self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
+                else:
+                    self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
 
     def test_ad_hoc_ci_path_stays_secret_free(self):
         text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
