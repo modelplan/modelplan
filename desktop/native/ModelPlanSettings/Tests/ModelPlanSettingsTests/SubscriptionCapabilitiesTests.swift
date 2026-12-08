@@ -151,7 +151,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
                                                isReading: { _ in true },
                                                capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
         let capability = model.added[0].capability
-        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "已同步"])
+        XCTAssertEqual(capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "—"], "sessions have no reading of their own (macrevb-1568-1)")
         XCTAssertEqual(capability?.cells[1].mark, .hollow)
         XCTAssertEqual(capability?.line?.chinese, "用量记录需要授权")
     }
